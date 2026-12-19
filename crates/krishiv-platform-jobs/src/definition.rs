@@ -20,6 +20,12 @@ pub const MAX_TASKS: usize = 100;
 pub const MAX_RETRIES: u32 = 10;
 /// Most triggers of one job.
 pub const MAX_TRIGGERS: usize = 10;
+/// The least `min_interval_seconds` of a file trigger, and its default.
+pub const MIN_INTERVAL_SECONDS: u32 = 60;
+/// The most: the events a trigger has not read are kept for a day.
+pub const MAX_INTERVAL_SECONDS: u32 = 86_400;
+/// Longest `glob`.
+pub const MAX_GLOB_CHARS: usize = 256;
 /// Failed scheduled runs in a row that pause a job whose definition names no number.
 pub const PAUSE_AFTER_FAILURES: u32 = 5;
 /// Most failed runs in a row a definition may name: the Sweeper reads that many runs on every pass.
@@ -120,6 +126,18 @@ pub enum TriggerDefinition {
         #[serde(default = "succeeded")]
         states: Vec<RunState>,
     },
+    /// A file was written through the platform under a volume path. Writes made outside the platform are not seen.
+    FileArrived {
+        /// `/Volumes/<catalog>/<schema>/<volume>[/<folder>]` or `vol://<catalog>.<schema>.<volume>[/<folder>]`.
+        path: String,
+        /// Which files under the folder count: `*` and `?` stay within one folder, `**` crosses folders. Without it,
+        /// every file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        glob: Option<String>,
+        /// The least time between two runs of this trigger; files that arrive sooner start one run later.
+        #[serde(default = "min_interval")]
+        min_interval_seconds: u32,
+    },
 }
 
 impl TriggerDefinition {
@@ -129,8 +147,13 @@ impl TriggerDefinition {
         match self {
             Self::Cron { .. } => "cron",
             Self::JobFinished { .. } => "job_finished",
+            Self::FileArrived { .. } => "file_arrived",
         }
     }
+}
+
+const fn min_interval() -> u32 {
+    MIN_INTERVAL_SECONDS
 }
 
 fn succeeded() -> Vec<RunState> {
@@ -292,6 +315,34 @@ impl JobDefinition {
                             _ => "expression",
                         };
                         problems.push(Problem::at(format!("/triggers/{i}/{field}"), e.to_string()));
+                    }
+                }
+                TriggerDefinition::FileArrived {
+                    path,
+                    glob,
+                    min_interval_seconds,
+                } => {
+                    if !path.starts_with("/Volumes/") && !path.starts_with("vol://") {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/path"),
+                            "a volume path (`/Volumes/…`); outside locations cannot be watched yet",
+                        ));
+                    }
+                    if glob
+                        .as_ref()
+                        .is_some_and(|g| g.is_empty() || g.chars().count() > MAX_GLOB_CHARS)
+                    {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/glob"),
+                            format!("1 to {MAX_GLOB_CHARS} characters"),
+                        ));
+                    }
+                    if !(MIN_INTERVAL_SECONDS..=MAX_INTERVAL_SECONDS).contains(min_interval_seconds)
+                    {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/min_interval_seconds"),
+                            format!("{MIN_INTERVAL_SECONDS} to {MAX_INTERVAL_SECONDS}"),
+                        ));
                     }
                 }
                 TriggerDefinition::JobFinished { job, states } => {
@@ -629,6 +680,37 @@ mod tests {
                 "/triggers/1/states",
                 "/triggers/2/states/1",
                 "/triggers/2/states/2",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_trigger_reads_with_its_default_and_refuses_an_outside_location()
+    -> Result<(), serde_json::Error> {
+        let def: JobDefinition = serde_json::from_str(
+            r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"]}], "triggers": [
+            {"kind": "file_arrived", "path": "/Volumes/main/shop/in"},
+            {"kind": "file_arrived", "path": "s3://bucket/in", "glob": "", "min_interval_seconds": 59},
+            {"kind": "file_arrived", "path": "vol://main.shop.in", "min_interval_seconds": 86401}]}"#,
+        )?;
+        assert_eq!(def.triggers[0].kind(), "file_arrived");
+        assert!(matches!(
+            def.triggers[0],
+            TriggerDefinition::FileArrived {
+                glob: None,
+                min_interval_seconds: 60,
+                ..
+            }
+        ));
+        let found: Vec<_> = def.check().into_iter().map(|p| p.pointer).collect();
+        assert_eq!(
+            found,
+            [
+                "/triggers/1/path",
+                "/triggers/1/glob",
+                "/triggers/1/min_interval_seconds",
+                "/triggers/2/min_interval_seconds",
             ]
         );
         Ok(())

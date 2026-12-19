@@ -180,6 +180,8 @@ text_enum! {
         Manual => "manual",
         /// A `job_finished` trigger.
         JobFinished => "job_finished",
+        /// A `file_arrived` trigger.
+        FileArrived => "file_arrived",
     }
 }
 

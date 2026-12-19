@@ -31,6 +31,7 @@ pub mod sandboxes;
 pub mod serve;
 pub mod task_session;
 pub mod usage;
+pub mod volumes;
 
 pub use krishiv_platform_http::{KeptBudget, TraceContext};
 pub(crate) use krishiv_platform_http::{caller, extract, respond, route};

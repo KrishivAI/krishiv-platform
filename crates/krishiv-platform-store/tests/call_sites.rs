@@ -52,6 +52,8 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/trigger.rs",
         "AssertSqlSafe",
     ),
+    // Who may read a watched volume: the dynamic texts join a constant and a constant.
+    ("crates/platformd/src/job_volumes.rs", "AssertSqlSafe"),
     // The jobs event triggers: the search for triggers with an event to read, over every organization. The
     // dynamic texts join constants only.
     (

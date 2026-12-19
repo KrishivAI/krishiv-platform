@@ -3594,11 +3594,16 @@ export interface components {
         };
         /** @description What a token may do: a cap on its holder's grants, never wider. */
         TokenScope: ("read" | "run" | "write") | string;
-        /** @description The runs whose end a `job_finished` trigger took up. Ends that came while the run had not started joined it. */
+        /**
+         * @description What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
+         *     started joined it.
+         */
         TriggerRef: {
+            /** @description The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). */
+            files?: string[];
             /**
              * Format: int64
-             * @description How many more there were.
+             * @description How many more runs or files there were.
              */
             more: number;
             /** @description `run_…`, at most 100, in the order they ended. */
@@ -8117,7 +8122,7 @@ export interface operations {
                 /** @description Only runs in this state. */
                 state?: "queued" | "waiting" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
                 /** @description Only runs this kind of trigger started. */
-                trigger?: "cron" | "manual" | "job_finished";
+                trigger?: "cron" | "manual" | "job_finished" | "file_arrived";
             };
             header?: never;
             path: {

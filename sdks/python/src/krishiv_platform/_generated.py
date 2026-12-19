@@ -1139,8 +1139,10 @@ class TokenRequest(TypedDict):
 
 
 class TriggerRef(TypedDict):
-    """The runs whose end a `job_finished` trigger took up. Ends that came while the run had not started joined it."""
+    """What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
+    started joined it."""
 
+    files: NotRequired[list[str]]
     more: Required[int]
     runs: Required[list[str]]
 

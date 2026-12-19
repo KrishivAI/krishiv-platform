@@ -856,7 +856,8 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(&metrics),
-    );
+    )
+    .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())));
     let router = krishiv_platform_jobs::mount(router, &jobs)?;
     // Projects: their bundles, targets and plans. No kind of object is registered yet, so a plan that declares a
     // resource is refused.

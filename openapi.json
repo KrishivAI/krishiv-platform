@@ -5176,10 +5176,17 @@
         "x-krishiv-open": true
       },
       "TriggerRef": {
-        "description": "The runs whose end a `job_finished` trigger took up. Ends that came while the run had not started joined it.",
+        "description": "What an event trigger's run was started for: the ended runs, or the files. What came while the run had not\nstarted joined it.",
         "properties": {
+          "files": {
+            "description": "The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "more": {
-            "description": "How many more there were.",
+            "description": "How many more runs or files there were.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -14133,7 +14140,8 @@
               "enum": [
                 "cron",
                 "manual",
-                "job_finished"
+                "job_finished",
+                "file_arrived"
               ],
               "type": "string",
               "x-krishiv-open": true

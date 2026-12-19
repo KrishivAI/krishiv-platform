@@ -201,12 +201,16 @@ pub struct Run {
     pub ended_at: Option<String>,
 }
 
-/// The runs whose end a `job_finished` trigger took up. Ends that came while the run had not started joined it.
+/// What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
+/// started joined it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct TriggerRef {
     /// `run_…`, at most 100, in the order they ended.
     pub runs: Vec<String>,
-    /// How many more there were.
+    /// The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// How many more runs or files there were.
     pub more: u64,
 }
 

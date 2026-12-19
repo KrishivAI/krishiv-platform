@@ -18,6 +18,7 @@
 //! with `overlap_outcome = 'queued'`; Dispatch holds it back.
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::volumes::{NoVolumes, VolumeReader};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::{Value, json};
@@ -49,6 +50,8 @@ const PAGE: i64 = 200;
 pub const MISSED_WINDOW: &str = "missed_window";
 /// `runs.skip_reason` of a fire the overlap policy did not let start.
 pub const OVERLAP: &str = "overlap";
+/// `runs.skip_reason` of a file fire whose run-as principal may not read the watched volume.
+pub const VOLUME_NOT_READABLE: &str = "volume_not_readable";
 
 /// One trigger with its holder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +159,19 @@ impl Due {
 /// # Errors
 /// The database refused the search. A fire's own error is in [`Pass::failed`].
 pub async fn pass(store: &Store, metrics: &Metrics, now: Timestamp) -> Result<Pass, StoreError> {
+    pass_with(store, metrics, &NoVolumes, now).await
+}
+
+/// [`pass`] with the answer to who may read a volume, which a `file_arrived` trigger's fire asks for.
+///
+/// # Errors
+/// As [`pass`].
+pub async fn pass_with(
+    store: &Store,
+    metrics: &Metrics,
+    volumes: &dyn VolumeReader,
+    now: Timestamp,
+) -> Result<Pass, StoreError> {
     let mut done = Pass::default();
     let mut after = None;
     // By key, not by offset: a trigger that fails again and again does not hold back the ones behind it.
@@ -177,7 +193,7 @@ pub async fn pass(store: &Store, metrics: &Metrics, now: Timestamp) -> Result<Pa
         };
         after = last.trigger_id;
         for key in page {
-            match feed::fire(store, metrics, &key).await {
+            match feed::fire(store, metrics, volumes, &key).await {
                 Ok(Some(fired)) => done.fired.push((key, fired)),
                 Ok(None) => {}
                 Err(error) => done.failed.push((key, error)),
@@ -402,7 +418,7 @@ impl NewRun {
 pub(crate) struct JobOf {
     name: String,
     version_id: Uuid,
-    run_as: Uuid,
+    pub(crate) run_as: Uuid,
     definition: JobDefinition,
 }
 
