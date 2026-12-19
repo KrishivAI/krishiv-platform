@@ -35,7 +35,14 @@
 //! [`Caller`](krishiv_platform_api::Caller); none leaves the request without one, so a `Credential::Needs` route answers `401`) and decides
 //! with the access module's minimal checker ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
-//! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted. A cookie session's
+//! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
+//! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
+//! ([`krishiv_platform_access::entries`]; grants resolve the `workspace` kind only, every other kind is `404` until
+//! its module registers a resolver with `GrantRoutes::with`). **The gate honours less than these routes write:** they
+//! write and explain by the full decision, the gate reads memberships and the roles bound to the caller itself. So a
+//! role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace given by a grant
+//! have no effect on `serve`'s routes until it decides with the full decision, although `access:explain` says they
+//! hold. A cookie session's
 //! state-changing request is admitted only from the console's origin ([`CONSOLE_URL`], the frame's
 //! `allowed_origins`); the sign-in routes' host is that origin's. The public table holds only the entries of
 //! mounted modules: [`krishiv_platform_api::ApiRouter::finish`] refuses an unmounted one. The Iceberg REST catalog
@@ -62,6 +69,11 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use krishiv_platform_access::decide::RoleCheck;
+use krishiv_platform_access::explain::mount_explain;
+use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
+use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
+use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
+use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
@@ -592,6 +604,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
+    entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
@@ -832,6 +845,15 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::team_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
+    // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
+    // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
+    let grants = GrantRoutes::new(store.clone());
+    let router = mount_shared(
+        mount_explain(mount_grants(router, &grants)?, &grants)?,
+        &grants,
+    )?;
+    let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
+    let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     let router = krishiv_platform_tenancy::mount(router)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).

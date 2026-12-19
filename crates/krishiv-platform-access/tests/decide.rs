@@ -427,6 +427,51 @@ async fn the_workspace_roles_decide_and_a_stranger_sees_nothing() -> TestResult 
     Ok(())
 }
 
+/// The gate counts the roles the full decision counts: a person's only with a membership, an agent's only `viewer`.
+#[tokio::test]
+async fn a_person_without_membership_and_an_agents_operator_role_give_nothing() -> TestResult {
+    let w = world().await?;
+    let db = &w._db;
+    let (gone, agent) = (Uuid::new_v4(), Uuid::new_v4());
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES \
+         ($1, $2, 'person', 'p', 'p', 'p@example.com', 'p@example.com'), \
+         ($1, $3, 'agent', 'a', 'a', NULL, NULL)",
+        &[w.org, gone, agent],
+    )
+    .await?;
+    role(db, w.org, w.ws, gone, "admin").await?;
+    for entry in [&WS_USE, &WS_MANAGE, &RUN_COMPUTE] {
+        assert_eq!(
+            w.status(entry, w.ws, person(gone)).await?,
+            StatusCode::NOT_FOUND,
+            "{}",
+            entry.path
+        );
+    }
+    // The same binding counts once the person is a member.
+    member(db, w.org, w.ws, gone).await?;
+    assert_eq!(
+        w.status(&WS_MANAGE, w.ws, person(gone)).await?,
+        StatusCode::OK
+    );
+
+    role(db, w.org, w.ws, agent, "operator").await?;
+    assert_eq!(
+        w.status(&RUN_COMPUTE, w.ws, person(agent)).await?,
+        StatusCode::NOT_FOUND
+    );
+    role(db, w.org, w.ws, agent, "viewer").await?;
+    assert_eq!(
+        w.status(&RUN_COMPUTE, w.ws, person(agent)).await?,
+        StatusCode::OK
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_organization_admin_manages_without_a_data_right() -> TestResult {
     let w = world().await?;
