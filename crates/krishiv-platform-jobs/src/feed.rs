@@ -12,8 +12,13 @@
 //! overlap policy `queue`), so an event is not lost to a busy job.
 //!
 //! **How far back.** [`FeedHold`] keeps the events a trigger has still to read, up to the outbox's
-//! [`KEEP_AT_MOST`](krishiv_platform_store::outbox::KEEP_AT_MOST). An event older than that, after a stop as long,
-//! starts nothing.
+//! [`KEEP_AT_MOST`](krishiv_platform_store::outbox::KEEP_AT_MOST). Events older than that, after a stop as long, start
+//! nothing: one `skipped` run with the reason `missed_window` names the runs whose end was missed. They are found by the
+//! runs, not by the positions: those are the install's, so the removal also passes the place of a trigger that had
+//! nothing to read. "Missed" counts from the trigger's last fire, so one case leaves no trace: an event written before a fire
+//! that did not read it (not stamped yet, or past the batch), removed unread because every copy stopped right after.
+
+use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_store::outbox::Hold;
@@ -25,8 +30,9 @@ use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
 
+use crate::metrics::seconds;
 use crate::model::{OverlapPolicy, RunState, TriggerKind};
-use crate::trigger::{Fired, JobOf, NewRun, TriggerKey, event, lock_job, skipped};
+use crate::trigger::{Fired, JobOf, MISSED_WINDOW, NewRun, TriggerKey, event, lock_job, skipped};
 
 /// Most events one fire reads. The rest is read by the next pass.
 const BATCH: i64 = 1_000;
@@ -38,19 +44,21 @@ const MAX_NAMED: usize = 100;
 /// Triggers read at a time.
 const PAGE: i64 = 200;
 
-/// The events (`o`, with their run `r`) that trigger `t` has still to read and starts a run for.
+/// The events (`o`, with their run `r`) that trigger `t` starts a run for, read or not.
 const FOR_TRIGGER: &str = "FROM outbox o JOIN runs r ON r.org_id = o.org_id AND r.workspace_id = o.workspace_id \
                                                     AND r.id = o.subject_id \
-     WHERE o.org_id = t.org_id AND o.workspace_id = t.workspace_id AND o.position > t.feed_position \
+     WHERE o.org_id = t.org_id AND o.workspace_id = t.workspace_id \
        AND o.type = 'run.state' AND r.job_id = t.upstream_job_id AND t.spec->'states' ? (o.data->>'state')";
 
-/// One page of the event triggers after `after` with something to read, in every organization.
+/// One page of the event triggers after `after` with something to read, or whose place the outbox's removal has
+/// passed, in every organization.
 pub(crate) async fn due(store: &Store, after: Uuid) -> Result<Vec<TriggerKey>, StoreError> {
     let mut tx = store.cross_organization().await?;
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT t.org_id, t.workspace_id, t.job_id, t.id FROM job_triggers t \
          WHERE t.enabled AND t.kind = 'job_finished' AND t.feed_position IS NOT NULL AND t.id > $1 \
-           AND (EXISTS (SELECT 1 {FOR_TRIGGER}) \
+           AND (t.feed_position < (SELECT removed_through FROM outbox_floor) \
+                OR EXISTS (SELECT 1 {FOR_TRIGGER} AND o.position > t.feed_position) \
                 OR t.feed_position + $2 < (SELECT max(o.position) FROM outbox o \
                                            WHERE o.org_id = t.org_id AND o.workspace_id = t.workspace_id)) \
          ORDER BY t.id LIMIT $3"
@@ -73,12 +81,30 @@ pub(crate) async fn due(store: &Store, after: Uuid) -> Result<Vec<TriggerKey>, S
         .collect()
 }
 
+/// How long the oldest event that a trigger has still to read has waited, in every organization; zero when there is
+/// none. An event the relay has not stamped yet counts too, so a relay that stands still shows.
+pub(crate) async fn lag(store: &Store) -> Result<Duration, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let behind: Option<f64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT extract(epoch FROM clock_timestamp() - min(first.written))::float8 FROM job_triggers t \
+         CROSS JOIN LATERAL (SELECT min(o.created_at) AS written {FOR_TRIGGER} \
+                             AND (o.position > t.feed_position OR o.position IS NULL)) first \
+         WHERE t.enabled AND t.kind = 'job_finished' AND t.feed_position IS NOT NULL"
+    )))
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(seconds(behind).unwrap_or_default())
+}
+
 /// What one fire read.
 struct Batch {
-    /// The position of the last event read.
+    /// The position read to.
     through: i64,
     /// The runs whose end starts this trigger's, in the order they ended.
     ended: Vec<Uuid>,
+    /// The runs whose end would have, had the event not been removed before it was read.
+    missed: Vec<Uuid>,
 }
 
 impl Batch {
@@ -97,23 +123,58 @@ impl Batch {
         .bind(BATCH)
         .fetch_all(&mut **tx)
         .await?;
-        let Some(last) = rows.last() else {
-            return Ok(None);
-        };
-        let mut ended = Vec::new();
+        let mut ended: Vec<Uuid> = Vec::new();
         for row in &rows {
             if row.try_get("ours")? {
                 ended.push(row.try_get("subject_id")?);
             }
         }
+        let last: Option<i64> = rows.last().map(|r| r.try_get("position")).transpose()?;
+        // Read after the events: a removal that took events this read did not see has moved the floor by now.
+        let floor: Option<i64> = sqlx::query_scalar(
+            "SELECT f.removed_through FROM job_triggers t JOIN outbox_floor f ON t.feed_position < f.removed_through \
+             WHERE t.id = $1",
+        )
+        .bind(key.trigger_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(through) = last.max(floor) else {
+            return Ok(None);
+        };
+        let missed = match floor {
+            Some(_) => Self::missed(tx, key, &ended).await?,
+            None => Vec::new(),
+        };
         Ok(Some(Self {
-            through: last.try_get("position")?,
+            through,
             ended,
+            missed,
         }))
+    }
+
+    /// The runs that ended since the trigger last read and whose event is gone, but for those in `read`.
+    async fn missed(
+        tx: &mut CrossOrgTx,
+        key: &TriggerKey,
+        read: &[Uuid],
+    ) -> Result<Vec<Uuid>, StoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT r.id FROM job_triggers t \
+             JOIN runs r ON r.org_id = t.org_id AND r.workspace_id = t.workspace_id AND r.job_id = t.upstream_job_id \
+             WHERE t.id = $1 AND r.ended_at > t.feed_read_at AND t.spec->'states' ? r.state AND r.id <> ALL ($2) \
+               AND NOT EXISTS (SELECT 1 FROM outbox o \
+                               WHERE o.org_id = r.org_id AND o.workspace_id = r.workspace_id \
+                                 AND o.subject_id = r.id AND o.type = 'run.state' AND o.data->>'state' = r.state) \
+             ORDER BY r.ended_at, r.id",
+        )
+        .bind(key.trigger_id)
+        .bind(read)
+        .fetch_all(&mut **tx)
+        .await?)
     }
 }
 
-/// Adds `ended` to a run's `trigger_ref`: the first [`MAX_NAMED`] by id, the rest as a number.
+/// Adds `ended` to a run's `trigger_ref`: the first [`MAX_NAMED`] in the order they ended, the rest as a number.
 fn refer(before: Option<&Value>, ended: &[Uuid]) -> Value {
     let mut runs = before
         .and_then(|b| b["runs"].as_array().cloned())
@@ -130,7 +191,8 @@ fn refer(before: Option<&Value>, ended: &[Uuid]) -> Value {
 }
 
 /// Reads the next events of one trigger: starts a run for those it follows, or adds them to its run that has not
-/// started. `None` when another copy has the trigger or no event was for it.
+/// started. Events that were removed unread leave one `skipped` run. `None` when another copy has the trigger or no
+/// event was for it.
 pub(crate) async fn fire(
     store: &Store,
     metrics: &Metrics,
@@ -157,17 +219,28 @@ pub(crate) async fn fire(
         return Ok(None);
     };
     let mut run_ends = Vec::new();
+    let mut missed = 0;
+    if !batch.missed.is_empty() {
+        let new = NewRun {
+            kind: TriggerKind::JobFinished,
+            at: None,
+            trigger_ref: Some(refer(None, &batch.missed)),
+            skip: Some(MISSED_WINDOW),
+            overlap_outcome: None,
+        };
+        job_of(&mut tx, key)
+            .await?
+            .insert(&mut tx, key, &new)
+            .await?;
+        run_ends.push(skipped(TriggerKind::JobFinished));
+        missed = 1;
+    }
     let run = if batch.ended.is_empty() {
         None
     } else if let Some(run) = join(&mut tx, key, &batch.ended).await? {
         Some((run, RunState::Queued))
     } else {
-        let job = JobOf::read(&mut tx, key).await?.ok_or_else(|| {
-            StoreError::Refused(format!(
-                "jobs: trigger {}: its job's definition does not read",
-                key.trigger_id
-            ))
-        })?;
+        let job = job_of(&mut tx, key).await?;
         let (skip, overlap_outcome) = job
             .overlap(&mut tx, key, OverlapPolicy::Queue, &mut run_ends)
             .await?;
@@ -184,7 +257,10 @@ pub(crate) async fn fire(
         }
         job.insert(&mut tx, key, &new).await?.map(|id| (id, state))
     };
-    sqlx::query("UPDATE job_triggers SET feed_position = $2 WHERE id = $1")
+    // The clock after the read, not the transaction's start: a run whose event was read ended before this.
+    sqlx::query(
+        "UPDATE job_triggers SET feed_position = $2, feed_read_at = clock_timestamp() WHERE id = $1",
+    )
         .bind(key.trigger_id)
         .bind(batch.through)
         .execute(&mut *tx)
@@ -193,10 +269,16 @@ pub(crate) async fn fire(
     for end in run_ends {
         end.count(metrics);
     }
-    Ok(run.map(|run| Fired {
-        run: Some(run),
-        missed: 0,
-    }))
+    Ok((run.is_some() || missed > 0).then_some(Fired { run, missed }))
+}
+
+async fn job_of(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<JobOf, StoreError> {
+    JobOf::read(tx, key).await?.ok_or_else(|| {
+        StoreError::Refused(format!(
+            "jobs: trigger {}: its job's definition does not read",
+            key.trigger_id
+        ))
+    })
 }
 
 /// Adds the events to the trigger's run that has not started; `None` when there is none. The run's lock waits for a
@@ -245,7 +327,8 @@ impl Hold for FeedHold {
         Box::pin(async move {
             let oldest = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT min(first.position) FROM job_triggers t \
-                 CROSS JOIN LATERAL (SELECT min(o.position) AS position {FOR_TRIGGER}) first \
+                 CROSS JOIN LATERAL (SELECT min(o.position) AS position {FOR_TRIGGER} \
+                                     AND o.position > t.feed_position) first \
                  WHERE t.enabled AND t.kind = 'job_finished' AND t.feed_position IS NOT NULL"
             )))
             .fetch_one(&mut **tx)

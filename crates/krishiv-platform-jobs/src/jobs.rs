@@ -682,6 +682,10 @@ fn principal_uuid(text: &str) -> Option<Uuid> {
         .ok()
 }
 
+/// A trigger a save replaces: its id, the job it follows, its place in the events, its definition and when it last read
+/// (as the database writes it).
+type Followed = (Uuid, Option<Uuid>, Option<i64>, Value, String);
+
 impl Jobs {
     /// Over `store`; `holds` answers whether a caller holds a verb on jobs in a workspace, and `metrics` counts the
     /// runs a request ends.
@@ -820,6 +824,9 @@ impl Jobs {
     /// The jobs that `definition`'s `job_finished` triggers follow, in the order of its triggers (`None` for the other
     /// kinds). The caller reads each, and none of them follows `job`, at any distance: such jobs would start each other
     /// for ever.
+    ///
+    /// A `job` that the saved triggers have already is not looked up again: after a rename its name may be another job's
+    /// or nobody's, and who edits the rest of the job need not read it. It is when that job is deleted.
     async fn upstreams(
         &self,
         tx: &mut TenantTx,
@@ -828,6 +835,14 @@ impl Jobs {
         job: Uuid,
         definition: &JobDefinition,
     ) -> Result<Vec<Option<Uuid>>, ApiError> {
+        let saved: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT t.spec->>'job', t.upstream_job_id FROM job_triggers t JOIN jobs j ON j.id = t.upstream_job_id \
+             WHERE t.job_id = $1",
+        )
+        .bind(job)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?;
         let mut found = Vec::with_capacity(definition.triggers.len());
         let mut locked = false;
         for (i, trigger) in definition.triggers.iter().enumerate() {
@@ -835,6 +850,10 @@ impl Jobs {
                 found.push(None);
                 continue;
             };
+            if let Some((_, upstream)) = saved.iter().find(|(text, _)| text == name) {
+                found.push(Some(*upstream));
+                continue;
+            }
             let refused = |class, problem: &str| {
                 let field = FieldProblem {
                     field: format!("/definition/triggers/{i}/job"),
@@ -905,23 +924,23 @@ impl Jobs {
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
-        let mut followed: Vec<(Uuid, Uuid, Option<i64>)> = sqlx::query_as(
+        let mut followed: Vec<Followed> = sqlx::query_as(
             "DELETE FROM job_triggers WHERE job_id = $1 \
-             RETURNING id, coalesce(upstream_job_id, '00000000-0000-0000-0000-000000000000'), feed_position",
+             RETURNING id, upstream_job_id, feed_position, spec, feed_read_at::text",
         )
         .bind(job)
         .fetch_all(&mut **tx)
         .await
         .map_err(sql_error)?;
-        followed.sort_unstable();
+        followed.sort_unstable_by_key(|(id, ..)| *id);
         let now = database_now(tx).await?;
         for (trigger, upstream) in definition.triggers.iter().zip(upstreams) {
             let kept = upstream
-                .and_then(|u| followed.iter().position(|(_, followed, _)| *followed == u))
+                .and_then(|u| followed.iter().position(|(_, f, ..)| *f == Some(u)))
                 .map(|at| followed.remove(at));
-            let position = match (upstream, kept) {
+            let position = match (upstream, &kept) {
                 (Some(_), _) if paused => None,
-                (Some(_), Some((_, _, Some(position)))) => Some(position),
+                (Some(_), Some((_, _, Some(position), ..))) => Some(*position),
                 (Some(_), _) => Some(outbox::start_position(tx).await.map_err(store_error)?),
                 (None, _) => None,
             };
@@ -932,14 +951,20 @@ impl Jobs {
             };
             let spec = serde_json::to_value(trigger)
                 .map_err(|_| internal("a trigger does not serialize"))?;
+            // With other states than before, what ended until now was not waited for, so it is not missed either.
+            let read_at = kept
+                .as_ref()
+                .filter(|(_, _, _, before, _)| *before == spec)
+                .map(|(.., at)| at.as_str());
             sqlx::query(
                 "INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, enabled, created_by, \
-                                           next_fire_at, upstream_job_id, feed_position) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9::bigint), $10, $11)",
+                                           next_fire_at, upstream_job_id, feed_position, feed_read_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9::bigint), $10, $11, \
+                         coalesce($12::text::timestamptz, clock_timestamp()))",
             )
             .bind(caller.org_id)
             .bind(ws)
-            .bind(kept.map_or_else(Uuid::now_v7, |(id, _, _)| id))
+            .bind(kept.as_ref().map_or_else(Uuid::now_v7, |(id, ..)| *id))
             .bind(job)
             .bind(trigger.kind())
             .bind(spec)
@@ -948,6 +973,7 @@ impl Jobs {
             .bind(next)
             .bind(upstream)
             .bind(position)
+            .bind(read_at)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -986,7 +1012,7 @@ impl Jobs {
             };
             sqlx::query(
                 "UPDATE job_triggers SET enabled = $2, next_fire_at = to_timestamp($3::bigint), \
-                                         feed_position = $4, updated_at = now() \
+                                         feed_position = $4, feed_read_at = clock_timestamp(), updated_at = now() \
                  WHERE id = $1",
             )
             .bind(id)
