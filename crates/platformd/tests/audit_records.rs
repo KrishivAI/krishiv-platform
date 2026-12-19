@@ -26,7 +26,7 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     AuditRecords, PersonId, PlatformId as _, ServicePrincipalId, SessionId, TeamId, TokenId,
-    WorkspaceId, audit_action,
+    WebhookId, WorkspaceId, audit_action,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -289,7 +289,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 73;
+const OPERATIONS: usize = 76;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -430,10 +430,12 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 6] = [
+const WITHOUT_ALLOWED: [&str; 7] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
+    // `503` until the install has a secrets store; `platformd`'s `webhook_routes` tests make one over a double.
+    "create_webhook",
     "regenerate_my_recovery_codes",
     "restart_compute",
     "retry_workspace",
@@ -755,6 +757,41 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         with(&team, json!({"roles": ["org_admin"]})),
     )
     .await?;
+
+    // A webhook, put in as the create would: the server here has no secrets store to make its secret.
+    let webhook = Uuid::now_v7();
+    let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
+    sqlx::query(
+        "INSERT INTO webhook_endpoints \
+             (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position, owner_id) \
+         VALUES ($1, $2, $3, 'hook', 'hook', 'https://hooks.example.com/', '{a.b}', 'none', 0, $4)",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(webhook)
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let webhook = WebhookId::from_uuid(webhook).to_string();
+    run.fails(
+        "create_webhook",
+        with(
+            "",
+            json!({"name": "other", "url": "http://hooks.example.com/", "events": ["a.b"]}),
+        ),
+    )
+    .await?;
+    run.made("update_webhook", with(&webhook, json!({"state": "paused"})))
+        .await?;
+    run.fails(
+        "update_webhook",
+        stale(&webhook, json!({"state": "active"})),
+    )
+    .await?;
+    run.fails("delete_webhook", stale(&webhook, Value::Null))
+        .await?;
+    run.made("delete_webhook", to(&webhook)).await?;
 
     // Last: a deleted workspace takes no other call, and a revoked session makes none.
     run.fails("delete_workspace", stale(&home, Value::Null))

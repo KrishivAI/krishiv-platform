@@ -227,6 +227,27 @@ class CreatedToken(TypedDict):
     token: Required["Token"]
 
 
+class Webhook(TypedDict):
+    """An endpoint as the API answers it."""
+
+    created_at: Required[str]
+    events: Required[list[str]]
+    id: Required[str]
+    name: Required[str]
+    owner: Required[str]
+    state: Required[str]
+    state_reason: NotRequired[Union[str, None]]
+    updated_at: Required[str]
+    url: Required[str]
+    version: Required[int]
+
+
+class CreatedWebhook(Webhook):
+    """The answer of a create: the endpoint and its signing secret, which no later answer carries."""
+
+    signing_secret: Required[str]
+
+
 class Credential(TypedDict):
     """A credential as the security page lists it: never its secret or its key."""
 
@@ -617,6 +638,14 @@ class NewToken(TypedDict):
     workspaces: NotRequired[list["WorkspaceId"]]
 
 
+class NewWebhook(TypedDict):
+    """The body of a create."""
+
+    events: Required[list[str]]
+    name: Required[str]
+    url: Required[str]
+
+
 class ObjectGrants(TypedDict):
     """The grants of one object (`GET …/grants?object=<kind>/<id>`)."""
 
@@ -884,7 +913,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment", "project plan"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "sandbox", "project deployment", "project plan"], str]]
 
 
 class ResultColumn(TypedDict):
@@ -1179,6 +1208,26 @@ class VersionInfo(TypedDict):
     platform: Required[str]
 
 
+class WebhookChange(TypedDict):
+    """The body of a change; a field left out is kept."""
+
+    events: NotRequired[Union[list[str], None]]
+    name: NotRequired[Union[str, None]]
+    owner: NotRequired[Union[str, None]]
+    state: NotRequired[Union[str, None]]
+    url: NotRequired[Union[str, None]]
+
+
+class WebhookDelivery(TypedDict):
+    """One attempt to send an event."""
+
+    at: Required[str]
+    attempt: Required[int]
+    duration_ms: Required[int]
+    event_id: Required[str]
+    status: NotRequired[Union[int, None]]
+
+
 class Workspace(TypedDict):
     """A workspace."""
 
@@ -1319,6 +1368,7 @@ __all__ = [
     "ComputeSize",
     "ComputeSizeList",
     "CreatedToken",
+    "CreatedWebhook",
     "Credential",
     "CredentialId",
     "CredentialKind",
@@ -1373,6 +1423,7 @@ __all__ = [
     "NewPasskey",
     "NewPerson",
     "NewToken",
+    "NewWebhook",
     "ObjectGrants",
     "ObjectItem",
     "ObjectPatch",
@@ -1460,6 +1511,9 @@ __all__ = [
     "UsageBody",
     "UsageScope",
     "VersionInfo",
+    "Webhook",
+    "WebhookChange",
+    "WebhookDelivery",
     "WireState",
     "Workspace",
     "WorkspaceId",
@@ -1488,6 +1542,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_team": ("POST", "/api/v1/org/teams"),
+    "create_webhook": ("POST", "/api/v1/w/{ws}/webhooks"),
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
@@ -1499,6 +1554,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
+    "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
@@ -1527,6 +1583,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
+    "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
@@ -1554,6 +1611,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_table_commits": ("GET", "/api/v1/w/{ws}/tables/{id}/commits"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
+    "list_webhook_deliveries": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}/deliveries"),
+    "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
@@ -1600,5 +1659,6 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_person": ("PATCH", "/api/v1/org/people/{person}"),
     "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
+    "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
 }
