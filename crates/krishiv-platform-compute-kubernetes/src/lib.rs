@@ -5,9 +5,12 @@
 //! - [`crd`]: the kind (TA2.5), shared with the operator (`krishiv-operator`), which owns only it.
 //! - [`names`]: the object, Pod, Service, ConfigMap and Secret names of one member.
 //! - [`settings`]: the member's engine settings (`engine.conf`), client certificates `optional`, no bearer method.
+//! - [`backend`]: `ComputeBackend` over [`cluster`], the Kubernetes API calls `platformd` makes.
 //!
-//! The backend itself (`ComputeBackend` over the Kubernetes API) and the operator come in later changes.
+//! The operator is the crate `krishiv-operator`.
 
+pub mod backend;
+pub mod cluster;
 pub mod crd;
 pub mod names;
 pub mod settings;
