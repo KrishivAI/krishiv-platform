@@ -439,7 +439,7 @@ const WITHOUT_ALLOWED: [&str; 7] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 9] = [
+const WITHOUT_FAILED: [&str; 10] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
