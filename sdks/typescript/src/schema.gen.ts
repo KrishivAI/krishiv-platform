@@ -2916,6 +2916,19 @@ export interface components {
             memory_per_query_bytes?: components["schemas"]["Enforcement"] | null;
             time_limit_seconds?: components["schemas"]["Enforcement"] | null;
         };
+        /** @description A kernel of the workspace's list. */
+        ListedKernel: components["schemas"]["Kernel"] & {
+            /** @description The compute's name. Absent when the compute no longer exists. */
+            compute?: string | null;
+            /** @description The notebook's file id. Absent when the caller may not read the file. */
+            file_id?: string | null;
+            /** @description The notebook's path. Absent when the caller may not read the file. */
+            path?: string | null;
+            /** @description Whose it is. */
+            person: components["schemas"]["NotebookPerson"];
+            /** @description Its session. */
+            session_id: string;
+        };
         /**
          * @description `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
          *     space) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
@@ -3084,6 +3097,78 @@ export interface components {
             name: string;
             /** @description An `https` address. */
             url: string;
+        };
+        /** @description Editing is being handed over to the caller. */
+        NotebookHandover: {
+            /** @description Who is still editing. */
+            holder: components["schemas"]["NotebookPerson"];
+            /**
+             * Format: int32
+             * @description Ask again after this many milliseconds (500 today).
+             */
+            retry_after_ms: number;
+            /** @description Where the take over is. */
+            state: components["schemas"]["HandoverState"];
+        };
+        /** @description A person, as others see them. */
+        NotebookPerson: {
+            /** @description Their id. */
+            id: string;
+            /** @description Their name. */
+            name: string;
+        };
+        /** @description Who is editing a notebook. */
+        NotebookPresence: {
+            /** @description The notebook's catalog file id. */
+            file_id: string;
+            holder?: components["schemas"]["NotebookPerson"] | null;
+            /** @description Since when they are editing. Absent when nobody is. */
+            since?: string | null;
+        };
+        /** @description A person's session for one notebook. */
+        NotebookSession: {
+            /** @description The compute's name. Absent when the compute no longer exists. */
+            compute?: string | null;
+            /** @description When it was made. */
+            created_at: string;
+            /** @description The notebook's catalog file id. */
+            file_id: string;
+            /** @description Its id. */
+            id: string;
+            /** @description Its kernels, one for each language: the live one, else the last one stopped. */
+            kernels: components["schemas"]["Kernel"][];
+        };
+        /** @description A ticket for the notebook paths of the data plane. */
+        NotebookTicket: {
+            /** @description When it ends: 60 seconds after it was made. */
+            expires_at: string;
+            /**
+             * Format: int64
+             * @description With `edit`: the editing row's generation, to read only. A save after a take over is refused with
+             *     `KRISHIV_NOTEBOOK_BEING_EDITED`; a stale `If-Match` with `KRISHIV_NOTEBOOK_CHANGED`.
+             */
+            generation?: number | null;
+            /** @description What it allows. */
+            right: components["schemas"]["TicketRight"];
+            /**
+             * @description Sent as `Authorization: Bearer` on the notebook paths of the data plane, and as the first message on a kernel
+             *     socket; never with the cookie.
+             */
+            ticket: string;
+        };
+        /** @description Asks for a ticket. */
+        NotebookTicketRequest: {
+            /** @description The notebook's catalog file id: a rename or move keeps it. */
+            file_id: string;
+            /** @description With `run`: the kernel the socket is for (the caller's own). */
+            kernel_id?: string | null;
+            /**
+             * @description What the ticket is to allow.
+             * @enum {string}
+             */
+            right: "read" | "edit" | "run";
+            /** @description With `edit`: take editing over from the person holding it. */
+            take_over?: boolean | null;
         };
         /** @description The grants of one object (`GET …/grants?object=<kind>/<id>`). */
         ObjectGrants: {
@@ -3592,7 +3677,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan") | string;
         };
         /** @description One result column. */
         ResultColumn: {
