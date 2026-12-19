@@ -917,8 +917,10 @@ fn a_push_to_main_starts_neither_the_rust_nor_the_ui_jobs() {
         "ui",
     ] {
         let (_, body) = ci.split_once(&format!("\n  {job}:\n")).unwrap_or_default();
+        // Only this job's own lines: the next job's `if:` must not stand in for a missing one.
         let condition = body
             .lines()
+            .take_while(|l| l.is_empty() || l.starts_with("   "))
             .find_map(|l| l.strip_prefix("    if: "))
             .unwrap_or_default();
         assert!(
@@ -928,4 +930,27 @@ fn a_push_to_main_starts_neither_the_rust_nor_the_ui_jobs() {
             "{job}: {condition}"
         );
     }
+}
+
+/// `gates-ready` asks a push for the light jobs alone. The queue and nightly still need the whole gate.
+#[test]
+fn only_a_push_passes_gates_ready_without_the_heavy_jobs() {
+    let ci = include_str!("../../.github/workflows/ci.yml");
+    let gates = ci
+        .split_once("\n  gates-ready:\n")
+        .map(|(_, body)| body)
+        .unwrap_or_default();
+    let heavy = r#"if [ "$EVENT" != push ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.heavy')" != true ]; then"#;
+    assert!(gates.contains(heavy));
+    let push = gates
+        .split_once(r#"elif [ "$EVENT" = push ]; then"#)
+        .and_then(|(_, rest)| rest.split_once("\n          else\n"));
+    let (push, rest) = push.unwrap_or_default();
+    assert!(
+        push.trim_end().ends_with(r#"jobs="private-terms""#),
+        "{push}"
+    );
+    let queue = rest.split_once("\n          fi\n").unwrap_or_default().0;
+    let jobs = r#"jobs="rust openapi generated semgrep private-terms osv machete""#;
+    assert!(queue.trim_end().ends_with(jobs), "{queue}");
 }
