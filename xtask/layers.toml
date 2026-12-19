@@ -70,6 +70,8 @@ krishiv-platform-sandboxes = 3
 krishiv-platform-sandbox-local = 3
 # The `docker` sandbox backend: a container and a Docker network per sandbox; no store.
 krishiv-platform-sandbox-docker = 3
+# The egress proxy of sandboxes and its `krishiv-egress-proxy` program: no store.
+krishiv-platform-egress = 3
 krishiv-platform-compute-docker = 3
 krishiv-platform-compute-kubernetes = 3
 platformd = 4

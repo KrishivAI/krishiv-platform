@@ -2532,6 +2532,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-egress"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "krishiv-platform-outbound",
+ "krishiv-platform-telemetry",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "krishiv-platform-engine-client"
 version = "0.1.0"
 dependencies = [

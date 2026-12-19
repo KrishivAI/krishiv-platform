@@ -12,8 +12,8 @@
 //! there already; the backend never pulls.
 //!
 //! Docker enforces the processor, memory and process limits, which is what [`SandboxCaps::limits_enforced`] says.
-//! Nothing enforces the disk size: a sandbox can fill the disk that holds Docker's data. That has to be settled before
-//! an install for several people may choose this backend.
+//! For an install with a single person only, for now: nothing enforces the disk size, so a sandbox can fill the disk
+//! that holds Docker's data. That has to be settled before an install for several people may choose this backend.
 
 #![forbid(unsafe_code)]
 
