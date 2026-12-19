@@ -990,8 +990,28 @@ async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
 
     let history = json!({"tool": "query_history"});
 
+    // What the workspace wrote about its data: one term everybody may read, and one not finished yet.
+    for (name, state) in [("Churn", "published"), ("Churn of mine", "draft")] {
+        sqlx::query(
+            "INSERT INTO context_items (org_id, workspace_id, id, kind, name, name_key, document, source, state, \
+             created_by) \
+             VALUES ($1, $2, gen_random_uuid(), 'term', $3, lower($3), \
+             '{\"kind\": \"term\", \"definition\": \"Customers who left.\"}', 'the data team', $4, $5)",
+        )
+        .bind(f.org)
+        .bind(f.ws)
+        .bind(name)
+        .bind(state)
+        .bind(stranger)
+        .execute(&mut admin)
+        .await?;
+    }
+    let terms = json!({"tool": "search_terms", "query": "churn"});
+    let verified = json!({"tool": "list_verified_queries"});
+    let table = json!({"tool": "get_table_context", "table": "main.sales.orders"});
+
     // Not in the workspace: every tool answers as for a workspace that never was, the person's own statements too.
-    for read in [&list, &get, &history] {
+    for read in [&list, &get, &history, &terms, &verified, &table] {
         let (status, answer) = read_tool(&socket, &live, read.clone()).await?;
         assert_eq!(status, 404, "{answer}");
         assert!(!answer.to_string().contains("mine"), "{answer}");
@@ -1026,6 +1046,26 @@ async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
     let (status, answer) = read_tool(&socket, &live, unknown).await?;
     assert_eq!(status, 400, "{answer}");
 
+    // The finished term, with what it needs to be named as a source, and not the draft. A table that is not there.
+    let (status, answer) = read_tool(&socket, &live, terms.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(texts(&answer, "terms", "name"), ["Churn"], "{answer}");
+    let term = &answer["result"]["terms"][0];
+    assert!(
+        term["id"].as_str().is_some_and(|id| id.starts_with("ctx_")),
+        "{answer}"
+    );
+    assert_eq!(term["version"], 1, "{answer}");
+    assert_eq!(term["source"], "the data team", "{answer}");
+    let (status, answer) = read_tool(&socket, &live, verified.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert!(
+        texts(&answer, "verified_queries", "name").is_empty(),
+        "{answer}"
+    );
+    let (status, answer) = read_tool(&socket, &live, table.clone()).await?;
+    assert_eq!(status, 404, "{answer}");
+
     // `c1` is somebody else's now: the person still may use it by role, and the history stays their own.
     f.give_c1_away().await?;
     let (_, answer) = read_tool(&socket, &live, history.clone()).await?;
@@ -1052,7 +1092,7 @@ async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
         &[f.org, f.ws, f.person],
     )
     .await?;
-    for read in [&list, &get, &history] {
+    for read in [&list, &get, &history, &terms, &verified, &table] {
         let (status, answer) = read_tool(&socket, &live, read.clone()).await?;
         assert_eq!(status, 404, "{answer}");
         assert!(!answer.to_string().contains("mine"), "{answer}");

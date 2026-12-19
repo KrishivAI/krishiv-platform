@@ -96,6 +96,15 @@ const COMPUTE: &[AuditField] = &[
     plain("trusts_install_root"),
 ];
 
+/// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
+/// the text.
+const CONTEXT_ITEM: &[AuditField] = &[
+    plain("name"),
+    plain("source"),
+    plain("tables"),
+    plain("published"),
+];
+
 /// A field that is no secret.
 const fn plain(name: &'static str) -> AuditField {
     AuditField {
@@ -173,6 +182,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
+    action("context_item.create", &["create_context_item"]),
+    action("context_item.delete", &["delete_context_item"]),
+    changing(
+        "context_item.update",
+        &["update_context_item"],
+        CONTEXT_ITEM,
+    ),
     action("credential.delete", &["delete_my_credential"]),
     action(
         "credential.enrol",

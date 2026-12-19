@@ -82,6 +82,13 @@ class ClientRequest(TypedDict):
     state: NotRequired[Union[str, None]]
 
 
+class ColumnsOf(TypedDict):
+    """Columns of one table."""
+
+    columns: Required[list[str]]
+    table: Required["TableId"]
+
+
 class Compute(TypedDict):
     """A compute (`GET /computes/{compute}`, each item of `GET /computes`)."""
 
@@ -191,6 +198,18 @@ class ComputeSizeList(TypedDict):
     """The install's sizes."""
 
     items: Required[list["ComputeSize"]]
+
+
+class ContextItem(TypedDict):
+    """One item of the workspace's context."""
+
+    document: Required["ContextDocument"]
+    id: Required["ContextItemId"]
+    name: Required[str]
+    published: Required[bool]
+    source: Required[str]
+    tables: Required[list["TableId"]]
+    version: Required[int]
 
 
 class CreatedToken(TypedDict):
@@ -979,6 +998,20 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+
+class WriteContextItem(TypedDict):
+    """`POST /w/{ws}/context`, and `PUT /w/{ws}/context/{item}` with `If-Match`: the whole item."""
+
+    document: Required[dict[str, Any]]
+    name: Required[str]
+    published: NotRequired[bool]
+    source: Required[str]
+    tables: NotRequired[list["TableId"]]
+
+ContextDocument: TypeAlias = dict[str, Any]
+
+ContextItemId: TypeAlias = str
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
@@ -1033,6 +1066,8 @@ StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_sta
 
 SupportId: TypeAlias = str
 
+TableId: TypeAlias = str
+
 TeamId: TypeAlias = str
 
 Theme: TypeAlias = Union[Literal["system", "light", "dark"], str]
@@ -1067,6 +1102,7 @@ __all__ = [
     "ClientDecision",
     "ClientRegistration",
     "ClientRequest",
+    "ColumnsOf",
     "Compute",
     "ComputeCreate",
     "ComputeLimits",
@@ -1075,6 +1111,9 @@ __all__ = [
     "ComputePrincipal",
     "ComputeSize",
     "ComputeSizeList",
+    "ContextDocument",
+    "ContextItem",
+    "ContextItemId",
     "CreatedToken",
     "Credential",
     "CredentialId",
@@ -1176,6 +1215,7 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "SupportId",
+    "TableId",
     "Team",
     "TeamId",
     "TeamRef",
@@ -1196,6 +1236,7 @@ __all__ = [
     "WorkspaceNamed",
     "WorkspaceRole",
     "WorkspaceState",
+    "WriteContextItem",
 ]
 
 
@@ -1210,6 +1251,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
+    "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
@@ -1220,6 +1262,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
+    "delete_context_item": ("DELETE", "/api/v1/w/{ws}/context/{item}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
@@ -1257,6 +1300,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
+    "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_oidc_providers": ("GET", "/api/v1/org/oidc-providers"),
@@ -1293,6 +1337,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
+    "update_context_item": ("PUT", "/api/v1/w/{ws}/context/{item}"),
     "update_me": ("PATCH", "/api/v1/me"),
     "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
     "update_organization": ("PATCH", "/api/v1/org"),
