@@ -208,8 +208,39 @@ impl SystemHealth {
 
     /// The install's health as `org_id`'s admin sees it: the kept answer while it is fresh, else read again, one
     /// read at a time.
+    ///
+    /// The read runs in a task of its own: a request that goes away does not cut it short (which would leave its
+    /// parts' reads running, and the next page would find them all busy).
     pub async fn read(&self, org_id: Uuid) -> SystemHealthBody {
-        self.kept.get(org_id, || self.read_parts(org_id)).await
+        let this = self.clone();
+        let read = self
+            .kept
+            .get_detached(org_id, move || async move { this.read_parts(org_id).await })
+            .await;
+        match read {
+            Some(body) => body,
+            // The read panicked: every part unavailable, nothing kept.
+            None => self.unavailable(),
+        }
+    }
+
+    fn unavailable(&self) -> SystemHealthBody {
+        let parts: Vec<_> = self
+            .parts
+            .iter()
+            .map(|g| PartReport::unavailable(g.part.name(), PartReason::Error))
+            .collect();
+        SystemHealthBody {
+            state: page_state(&parts),
+            checked_at: Timestamp::now(),
+            parts,
+            version: VersionFacts {
+                platform: self.platform.clone(),
+                release: self.release.clone(),
+                schema_release: None,
+                oldest_release: None,
+            },
+        }
     }
 
     async fn read_parts(&self, org_id: Uuid) -> SystemHealthBody {
@@ -389,6 +420,36 @@ mod tests {
         }
         let _ = health.read(Uuid::nil()).await;
         assert_eq!(starts.load(Ordering::SeqCst), 2);
+    }
+
+    /// Ends after a while; counts its starts.
+    struct Slow(Arc<AtomicUsize>);
+
+    impl SystemPart for Slow {
+        fn name(&self) -> &'static str {
+            "database"
+        }
+
+        fn read(&self, _org_id: Uuid) -> SystemPartFuture {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                PartReport::new("database", HealthState::Ok).into()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_goes_away_does_not_leave_its_parts_busy_for_the_next() {
+        let starts = Arc::new(AtomicUsize::new(0));
+        let health = SystemHealth::new("0.2.0", "0.2").part(Arc::new(Slow(Arc::clone(&starts))));
+        // The first caller goes away while its read runs.
+        let gone = tokio::time::timeout(Duration::from_millis(10), health.read(Uuid::nil())).await;
+        assert!(gone.is_err());
+        // The next joins that read: `ok`, not `timeout`, and the part was started once.
+        let body = health.read(Uuid::nil()).await;
+        assert_eq!(body.parts[0].state, HealthState::Ok, "{body:?}");
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

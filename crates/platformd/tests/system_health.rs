@@ -97,7 +97,10 @@ async fn an_org_admin_reads_it_and_another_principal_is_refused() -> TestResult 
         )?))))
         .part(Arc::new(SigningKeyPart::new(None)))
         .part(Arc::new(CollectorPart))
-        .part(Arc::new(DiskPart::new([folder.clone()])))
+        .part(Arc::new(DiskPart::new([(
+            folder.clone(),
+            "KRISHIV_STORAGE_ROOT",
+        )])))
         .keep_for(Duration::ZERO);
 
     let as_admin = app(

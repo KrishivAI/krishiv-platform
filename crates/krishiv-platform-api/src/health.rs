@@ -285,21 +285,48 @@ impl<K: Eq + Hash + Clone, V: Clone> Flights<K, V> {
         F: FnOnce() -> Fut,
         Fut: Future<Output = V>,
     {
-        let cell = {
-            let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
-            let now = Instant::now();
-            let keep_for = self.keep_for;
-            // An ended read past its time goes; a running one stays, so the callers still to come join it.
-            cells.retain(|_, cell| {
-                cell.get()
-                    .is_none_or(|(at, _)| now.duration_since(*at) < keep_for)
-            });
-            Arc::clone(cells.entry(key).or_default())
-        };
+        let cell = self.cell(key);
         let (_, value) = cell
             .get_or_init(|| async { (Instant::now(), read().await) })
             .await;
         value.clone()
+    }
+
+    /// The key's cell: an ended read past its time goes; a running one stays, so the callers still to come join it.
+    fn cell(&self, key: K) -> Cell<V> {
+        let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        let keep_for = self.keep_for;
+        cells.retain(|_, cell| {
+            cell.get()
+                .is_none_or(|(at, _)| now.duration_since(*at) < keep_for)
+        });
+        Arc::clone(cells.entry(key).or_default())
+    }
+}
+
+impl<K: Eq + Hash + Clone, V: Clone + Send + Sync + 'static> Flights<K, V> {
+    /// As [`Flights::get`], but the read runs in a task of its own: **a caller that goes away does not stop it**,
+    /// so the callers after it join that read instead of starting another. `None` only when the read panicked.
+    pub(crate) async fn get_detached<F, Fut>(&self, key: K, read: F) -> Option<V>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = V> + Send + 'static,
+    {
+        let cell = self.cell(key);
+        if let Some((_, value)) = cell.get() {
+            return Some(value.clone());
+        }
+        // Every caller's task waits on the same cell; the first runs `read` to its end whatever its caller does,
+        // and the others' reads run only if that one panicked.
+        tokio::spawn(async move {
+            let (_, value) = cell
+                .get_or_init(|| async { (Instant::now(), read().await) })
+                .await;
+            value.clone()
+        })
+        .await
+        .ok()
     }
 }
 

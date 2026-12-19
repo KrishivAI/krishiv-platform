@@ -55,8 +55,9 @@ const FIX_AUTHORITY: &str = "see `platformd`'s log for `install_authority_*`";
 const FIX_NOT_INSTALLED: &str = "run `platformd init` with `KRISHIV_AUTHORITY_DIR` set; the authority is read at \
                                  its first use after that";
 const FIX_COLLECTOR: &str = "nothing to do: this release's `platformd` starts no records collector";
-const FIX_DISK: &str = "free space on the disk that holds `KRISHIV_STORAGE_ROOT`; old snapshots go with table \
-                        maintenance";
+const FIX_STORAGE_REPLACED: &str = "the folder `KRISHIV_STORAGE_ROOT` names is not the one `platformd` started \
+                                    with (a lost mount or a moved folder): put it back, or restart `platformd` to \
+                                    take the new one";
 const FIX_DISK_UNSET: &str =
     "neither `KRISHIV_STORAGE_ROOT` nor `KRISHIV_AUTHORITY_DIR` is set: no folder to read";
 
@@ -285,7 +286,7 @@ pub fn storage_report(fault: Option<StorageFault>) -> PartReport {
     let (reason, fix) = match fault {
         None => return report("storage", HealthState::Ok, None, None),
         Some(StorageFault::NotAFolder) => (PartReason::NotAFolder, FIX_STORAGE),
-        Some(StorageFault::Replaced) => (PartReason::Replaced, FIX_STORAGE),
+        Some(StorageFault::Replaced) => (PartReason::Replaced, FIX_STORAGE_REPLACED),
         Some(StorageFault::NotWritable) => (PartReason::NotWritable, FIX_STORAGE),
         Some(StorageFault::Full) => (PartReason::Full, FIX_STORAGE_FULL),
     };
@@ -480,13 +481,14 @@ impl SystemPart for CollectorPart {
 /// The space available to this process on the file systems of the storage root and the authority folder.
 #[derive(Debug, Clone)]
 pub struct DiskPart {
-    folders: Vec<PathBuf>,
+    /// Each folder with the setting that names it (`KRISHIV_STORAGE_ROOT`), for the `fix` line.
+    folders: Vec<(PathBuf, &'static str)>,
 }
 
 impl DiskPart {
-    /// Over the folders that are set (the storage root, the authority folder).
+    /// Over the folders that are set (the storage root, the authority folder), each with its setting's name.
     #[must_use]
-    pub fn new(folders: impl IntoIterator<Item = PathBuf>) -> Self {
+    pub fn new(folders: impl IntoIterator<Item = (PathBuf, &'static str)>) -> Self {
         Self {
             folders: folders.into_iter().collect(),
         }
@@ -496,6 +498,8 @@ impl DiskPart {
 /// One file system's space: what this process may use, and its size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Space {
+    /// The setting that names the folder on this file system (`KRISHIV_STORAGE_ROOT`).
+    pub setting: &'static str,
     /// Bytes available to this process (`f_bavail` × `f_frsize`).
     pub free_bytes: u64,
     /// The file system's size in bytes (`f_blocks` × `f_frsize`).
@@ -512,8 +516,22 @@ impl Space {
     }
 }
 
-/// The disk part's report from the file systems read (`None` when none is set). The smallest space over them
-/// counts: `failing` under 1 GiB, or under 5 % and 5 GiB; `attention` under 15 % and 20 GiB.
+/// One file system's state: `failing` under 1 GiB, or under 5 % and 5 GiB; `attention` under 15 % and 20 GiB.
+fn judge_space(space: Space) -> (HealthState, Option<PartReason>) {
+    let (free, percent) = (space.free_bytes, space.percent());
+    if free < GIB || (percent < 5 && free < 5 * GIB) {
+        (HealthState::Failing, Some(PartReason::VeryLow))
+    } else if percent < 15 && free < 20 * GIB {
+        (HealthState::Attention, Some(PartReason::Low))
+    } else {
+        (HealthState::Ok, None)
+    }
+}
+
+/// The disk part's report from the file systems read (`None` when none is set). **Each file system is judged
+/// alone** ([`judge_space`]) and the worst is reported, with its own figures and its setting in the `fix` line
+/// (between two in the same state, the one with less free space). A pair of figures from two disks would describe
+/// no real disk.
 #[must_use]
 pub fn disk_report(spaces: Option<&[Space]>) -> PartReport {
     let Some(spaces) = spaces else {
@@ -521,37 +539,29 @@ pub fn disk_report(spaces: Option<&[Space]>) -> PartReport {
         out.fix = Some(FIX_DISK_UNSET.to_owned());
         return out;
     };
-    let Some(free_bytes) = spaces.iter().map(|s| s.free_bytes).min() else {
+    let Some((space, (state, reason))) = spaces
+        .iter()
+        .map(|s| (*s, judge_space(*s)))
+        .max_by(|(a, (sa, _)), (b, (sb, _))| sa.cmp(sb).then(b.free_bytes.cmp(&a.free_bytes)))
+    else {
         return PartReport::unavailable("disk", PartReason::Error);
     };
-    let free_percent = spaces.iter().map(|s| s.percent()).min().unwrap_or(0);
-    let very_low = free_bytes < GIB || (free_percent < 5 && free_bytes < 5 * GIB);
-    let low = free_percent < 15 && free_bytes < 20 * GIB;
-    let mut out = if very_low {
-        report(
-            "disk",
-            HealthState::Failing,
-            Some(PartReason::VeryLow),
-            Some(FIX_DISK),
+    let fix = (state != HealthState::Ok).then(|| {
+        format!(
+            "free space on the disk that holds `{}`; old snapshots go with table maintenance",
+            space.setting
         )
-    } else if low {
-        report(
-            "disk",
-            HealthState::Attention,
-            Some(PartReason::Low),
-            Some(FIX_DISK),
-        )
-    } else {
-        report("disk", HealthState::Ok, None, None)
-    };
-    count(&mut out, "free_bytes", free_bytes);
-    count(&mut out, "free_percent", free_percent);
+    });
+    let mut out = report("disk", state, reason, fix.as_deref());
+    count(&mut out, "free_bytes", space.free_bytes);
+    count(&mut out, "free_percent", space.percent());
     out
 }
 
-fn space_of(folder: &Path) -> io::Result<Space> {
+fn space_of(folder: &Path, setting: &'static str) -> io::Result<Space> {
     let s = rustix::fs::statvfs(folder)?;
     Ok(Space {
+        setting,
         free_bytes: s.f_bavail.saturating_mul(s.f_frsize),
         total_bytes: s.f_blocks.saturating_mul(s.f_frsize),
     })
@@ -571,7 +581,7 @@ impl SystemPart for DiskPart {
             let read = tokio::task::spawn_blocking(move || {
                 folders
                     .iter()
-                    .map(|f| space_of(f))
+                    .map(|(f, setting)| space_of(f, setting))
                     .collect::<io::Result<Vec<_>>>()
             })
             .await;
@@ -735,6 +745,7 @@ mod tests {
             storage_report(check_storage(&root)),
             storage_report(Some(StorageFault::Full)),
             disk_report(Some(&[Space {
+                setting: "KRISHIV_STORAGE_ROOT",
                 free_bytes: 1,
                 total_bytes: 100,
             }])),
@@ -801,6 +812,7 @@ mod tests {
 
     fn space(free_gib: u64, total_gib: u64) -> Space {
         Space {
+            setting: "KRISHIV_STORAGE_ROOT",
             free_bytes: free_gib * GIB,
             total_bytes: total_gib * GIB,
         }
@@ -818,6 +830,7 @@ mod tests {
         // Under 1 GiB always fails, whatever the share.
         assert_eq!(
             state(&[Space {
+                setting: "KRISHIV_STORAGE_ROOT",
                 free_bytes: GIB - 1,
                 total_bytes: 2 * GIB
             }]),
@@ -834,7 +847,7 @@ mod tests {
             state(&[space(10, 100)]),
             (HealthState::Attention, Some(PartReason::Low))
         );
-        // The smallest of the file systems counts.
+        // The worst file system counts, with its own figures.
         let out = disk_report(Some(&[space(1400, 10_000), space(10, 100)]));
         assert_eq!(out.state, HealthState::Attention);
         assert_eq!(out.counts["free_percent"], 10);
@@ -844,10 +857,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn two_healthy_disks_are_judged_each_alone() {
+        let authority = |free_mib: u64, total_gib: u64| Space {
+            setting: "KRISHIV_AUTHORITY_DIR",
+            free_bytes: free_mib * 1024 * 1024,
+            total_bytes: total_gib * GIB,
+        };
+        // 10 TiB at 4 % free (about 400 GiB) and 50 GiB with 16 GiB free (32 %): each is fine alone, so the page is.
+        let storage = space(400, 10 * 1024);
+        let out = disk_report(Some(&[storage, authority(16 * 1024, 50)]));
+        assert_eq!(out.state, HealthState::Ok, "{out:?}");
+        assert_eq!(out.fix, None);
+        // The same storage with 25 GiB holding 4.5 GiB free (18 %): still fine.
+        let out = disk_report(Some(&[storage, authority(4608, 25)]));
+        assert_eq!(out.state, HealthState::Ok, "{out:?}");
+        // The low disk's own figures and its own setting in the fix line.
+        let out = disk_report(Some(&[storage, authority(2048, 25)]));
+        assert_eq!(
+            (out.state, out.reason),
+            (HealthState::Attention, Some(PartReason::Low))
+        );
+        assert_eq!(out.counts["free_percent"], 8);
+        assert!(
+            out.fix
+                .as_deref()
+                .is_some_and(|f| f.contains("KRISHIV_AUTHORITY_DIR")),
+            "{out:?}"
+        );
+    }
+
     #[tokio::test]
     async fn the_disk_of_a_real_folder_is_read() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
-        let out = DiskPart::new([dir.path().to_owned()])
+        let out = DiskPart::new([(dir.path().to_owned(), "KRISHIV_STORAGE_ROOT")])
             .read(Uuid::nil())
             .await
             .report;

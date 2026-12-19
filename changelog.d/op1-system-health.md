@@ -1,4 +1,4 @@
-- Added (self-hosted): `GET /api/v1/org/system/health` tells an organization admin whether the install itself works,
+- Added: on a self-hosted install, `GET /api/v1/org/system/health` tells an organization admin whether the install itself works,
   part by part: `database` (the app pool, `SELECT 1`, whether the schema matches this binary), `storage` (the storage
   root is still the folder `platformd` started with, and a probe file can be written), `signing_key` (time left on
   the install authority's issuing certificates), `collector` (`unavailable`: this release starts no records collector)

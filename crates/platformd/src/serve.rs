@@ -917,9 +917,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
     let disk_folders = kept_root
         .as_ref()
-        .map(|r: &KeptRoot| r.folder().to_owned())
+        .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
         .into_iter()
-        .chain(config.authority_dir.clone());
+        .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
     let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
         .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
         .part(Arc::new(StoragePart::new(kept_root.clone())))
