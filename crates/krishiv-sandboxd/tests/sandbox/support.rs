@@ -3,7 +3,7 @@
 //! One agent and the two kinds of connection to it.
 
 use std::collections::BTreeMap;
-use std::io::{Read as _, Write as _};
+use std::io::{PipeReader, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -177,6 +177,26 @@ impl Sandbox {
 
     /// An agent that waits for its first connection.
     pub(crate) fn start(change: impl FnOnce(&mut AgentConfig)) -> Self {
+        Self::start_with(Stdio::null(), change)
+    }
+
+    /// An agent that runs `script` and records its end on the pipe.
+    pub(crate) fn with_record(script: &str) -> (Self, Connection, PipeReader) {
+        let (reading, writing) = std::io::pipe().unwrap();
+        let sandbox = Self::start_with(writing.into(), |c| {
+            c.end_on_stdin = true;
+            c.command = Some(SandboxCommand {
+                argv: sh(script),
+                is_work: true,
+            });
+        });
+        let mut control = sandbox.first_control();
+        control.give_identity();
+        (sandbox, control, reading)
+    }
+
+    /// An agent with this standard input.
+    pub(crate) fn start_with(stdin: Stdio, change: impl FnOnce(&mut AgentConfig)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         for folder in ["home", "identity", "outside"] {
@@ -215,6 +235,7 @@ impl Sandbox {
             },
             helper: PathBuf::from(env!("CARGO_BIN_EXE_krishiv-sandbox-files")),
             cgroup: None,
+            end_on_stdin: false,
         };
         change(&mut config);
         std::fs::write(at("agent.json"), serde_json::to_vec(&config).unwrap()).unwrap();
@@ -222,7 +243,7 @@ impl Sandbox {
             .arg("run")
             .arg(at("agent.json"))
             .env("FROM_AGENT", "a variable of the agent")
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .spawn()
             .unwrap();
         Self { dir, agent }

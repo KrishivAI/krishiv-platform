@@ -7,7 +7,10 @@
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use krishiv_sandbox_protocol::End;
+
 use crate::processes::{self, Registry};
+use crate::record::Record;
 
 /// Exit code: the deadline passed, and everything in the sandbox was ended.
 pub const DEADLINE: u8 = 124;
@@ -29,7 +32,11 @@ pub(crate) struct Deadline {
 
 impl Deadline {
     /// Starts the thread.
-    pub(crate) fn start(at_ms: i64, registry: Arc<Registry>) -> std::io::Result<Arc<Self>> {
+    pub(crate) fn start(
+        at_ms: i64,
+        registry: Arc<Registry>,
+        record: Arc<Record>,
+    ) -> std::io::Result<Arc<Self>> {
         let deadline = Arc::new(Self {
             at_ms: Mutex::new(at_ms),
             changed: Condvar::new(),
@@ -42,6 +49,7 @@ impl Deadline {
                 eprintln!("krishiv-sandboxd: the deadline passed; ending the sandbox");
                 registry.close();
                 processes::kill_all();
+                record.send(End::Deadline, now_ms());
                 std::process::exit(i32::from(DEADLINE));
             })?;
         Ok(deadline)

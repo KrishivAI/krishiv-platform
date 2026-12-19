@@ -33,6 +33,7 @@ mod files;
 mod helper;
 mod listen;
 mod processes;
+mod record;
 mod seccomp;
 mod tls;
 mod trust;

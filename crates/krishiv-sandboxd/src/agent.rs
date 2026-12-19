@@ -32,6 +32,7 @@ use crate::channel::{Reader, Writer, refusal};
 use crate::deadline::{Deadline, now_ms};
 use crate::listen::{Caller, Connection, Listener};
 use crate::processes::{self, Registry, Running};
+use crate::record::Record;
 use crate::{control, data, enter, files, trust};
 
 /// How long a new connection has to send its first frame.
@@ -83,12 +84,17 @@ async fn serve(config: AgentConfig, exe: PathBuf) -> Result<(), String> {
         .map_err(system("the agent cannot become the parent of orphans"))?;
 
     let registry = Arc::new(Registry::default());
-    let deadline = Deadline::start(config.deadline_ms, Arc::clone(&registry))
-        .map_err(|e| format!("the deadline cannot be watched: {e}"))?;
+    let record = Arc::new(Record::new(config.end_on_stdin)?);
+    let deadline = Deadline::start(
+        config.deadline_ms,
+        Arc::clone(&registry),
+        Arc::clone(&record),
+    )
+    .map_err(|e| format!("the deadline cannot be watched: {e}"))?;
     let mut term = signal(SignalKind::terminate()).map_err(|e| format!("SIGTERM: {e}"))?;
     let listener = Listener::bind(config.endpoint.clone()).await?;
 
-    let agent = Arc::new(Agent::new(config, exe, registry, deadline));
+    let agent = Arc::new(Agent::new(config, exe, registry, deadline, record));
     let opening = Arc::new(Semaphore::new(OPENING));
     let mut stops = agent.stops.subscribe();
     let mut reap = pin!(agent.registry.reap());
@@ -215,6 +221,7 @@ pub(crate) struct Agent {
     store: String,
     registry: Arc<Registry>,
     deadline: Arc<Deadline>,
+    record: Arc<Record>,
     held: Mutex<Held>,
     state: watch::Sender<State>,
     stops: watch::Sender<Stops>,
@@ -235,6 +242,7 @@ impl Agent {
         exe: PathBuf,
         registry: Arc<Registry>,
         deadline: Arc<Deadline>,
+        record: Arc<Record>,
     ) -> Self {
         Self {
             held: Mutex::new(Held::Bootstrap(hash(&config.bootstrap))),
@@ -243,6 +251,7 @@ impl Agent {
             store: trust::load(),
             registry,
             deadline,
+            record,
             state: watch::Sender::new(State {
                 phase: Phase::Waiting,
                 operations: 0,
@@ -363,6 +372,7 @@ impl Agent {
             Err(_) => End::Unknown,
         };
         let at_ms = now_ms();
+        self.record.send(end, at_ms);
         if let Some(file) = &self.config.values_file {
             let read = match self.not_stopping() {
                 Ok(()) => files::values(&self, file).await,
