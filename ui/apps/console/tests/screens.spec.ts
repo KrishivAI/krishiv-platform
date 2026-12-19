@@ -98,6 +98,7 @@ const PAGES: Screen[] = [
   },
   { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  { name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },

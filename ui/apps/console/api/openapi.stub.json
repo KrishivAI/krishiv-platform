@@ -8329,6 +8329,52 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "delete_object",
+        "summary": "Deletes an object; a secret goes at once and never to the trash.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The version the page last showed (TA4.5)."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/w/{ws}/notebook-sessions": {
@@ -12817,10 +12863,414 @@
           }
         }
       }
+    },
+    "/api/v1/w/{ws}/secrets": {
+      "get": {
+        "operationId": "list_secrets",
+        "summary": "The secrets the caller may see, by dotted name then id; no value in any item.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "schema",
+            "in": "query",
+            "required": false,
+            "description": "Only the secrets of this schema id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only secrets of this kind.",
+            "schema": {
+              "$ref": "#/components/schemas/SecretKind"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "description": "At most this many.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "description": "From the last page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_secret",
+        "summary": "Creates a secret with its first value, kind and host.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/secrets/{id}": {
+      "patch": {
+        "operationId": "patch_secret",
+        "summary": "Changes a secret's comment; never the kind or host.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The version the page last showed (TA4.5)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/secrets/{id}:rotate": {
+      "post": {
+        "operationId": "rotate_secret",
+        "summary": "Replaces the value, and with it only, the kind or host; the older versions are deleted.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretRotate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "SecretKind": {
+        "description": "What a secret is for: `generic` (any value a job, a connection or the gateway uses) or `git_credential` (sent only to its host).",
+        "enum": ["generic", "git_credential"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "SecretItem": {
+        "description": "A secret as the routes show it; never its value.",
+        "type": "object",
+        "required": [
+          "id",
+          "schema_id",
+          "name",
+          "full_name",
+          "kind",
+          "host",
+          "owner",
+          "comment",
+          "current_version",
+          "rotated_at",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "description": "The secret's id (`sec_`), an object's.",
+            "type": "string"
+          },
+          "schema_id": {
+            "description": "The schema it is in.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name in the schema.",
+            "type": "string"
+          },
+          "full_name": {
+            "description": "Its dotted name.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretKind"
+          },
+          "host": {
+            "description": "A `git_credential`'s host, else null.",
+            "type": ["string", "null"]
+          },
+          "owner": {
+            "description": "The owner's principal id.",
+            "type": "string"
+          },
+          "comment": {
+            "description": "The comment, when it has one.",
+            "type": ["string", "null"]
+          },
+          "current_version": {
+            "description": "The version of the value the resolve reads; older ones are deleted at the rotate.",
+            "type": "integer",
+            "format": "int64"
+          },
+          "rotated_at": {
+            "description": "When the value was last replaced; null before the first `:rotate`.",
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "created_at": {
+            "description": "When it was created.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "description": "The version `If-Match` takes.",
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SecretList": {
+        "description": "A page of secrets.",
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretItem"
+            }
+          },
+          "next_page_token": {
+            "description": "Opaque; absent on the last page.",
+            "type": "string"
+          }
+        }
+      },
+      "SecretCreate": {
+        "description": "A new secret.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schema_id", "name", "value"],
+        "properties": {
+          "schema_id": {
+            "description": "The schema to make it in.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name: one bare part.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretKind"
+          },
+          "host": {
+            "description": "Required for a `git_credential`, refused for a `generic` one.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value, 1 byte to 64 KiB. Never answered.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "comment": {
+            "description": "A comment.",
+            "type": "string"
+          }
+        }
+      },
+      "SecretRotate": {
+        "description": "A new value, and with it the kind or host when they change.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value"],
+        "properties": {
+          "value": {
+            "description": "The new value, 1 byte to 64 KiB. Never answered.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretKind"
+          },
+          "host": {
+            "description": "Left out: the current one while the kind stays `git_credential`.",
+            "type": "string"
+          }
+        }
+      },
+      "SecretPatch": {
+        "description": "A change to a secret's comment.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "description": "The new comment; null removes it.",
+            "type": ["string", "null"]
+          }
+        }
+      },
       "PurgeAnswer": {
         "type": "object",
         "description": "POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json.",

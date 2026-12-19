@@ -1644,7 +1644,8 @@ export interface paths {
     get: operations["get_object"];
     put?: never;
     post?: never;
-    delete?: never;
+    /** Deletes an object; a secret goes at once and never to the trash. */
+    delete: operations["delete_object"];
     options?: never;
     head?: never;
     /** Changes an object's comment (audit table.update); If-Match on its version; 412 when it changed. */
@@ -2664,10 +2665,143 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/secrets": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The secrets the caller may see, by dotted name then id; no value in any item. */
+    get: operations["list_secrets"];
+    put?: never;
+    /** Creates a secret with its first value, kind and host. */
+    post: operations["create_secret"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/secrets/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Changes a secret's comment; never the kind or host. */
+    patch: operations["patch_secret"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/secrets/{id}:rotate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Replaces the value, and with it only, the kind or host; the older versions are deleted. */
+    post: operations["rotate_secret"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * @description What a secret is for: `generic` (any value a job, a connection or the gateway uses) or `git_credential` (sent only to its host).
+     * @enum {string}
+     */
+    SecretKind: "generic" | "git_credential";
+    /** @description A secret as the routes show it; never its value. */
+    SecretItem: {
+      /** @description The secret's id (`sec_`), an object's. */
+      id: string;
+      /** @description The schema it is in. */
+      schema_id: string;
+      /** @description Its name in the schema. */
+      name: string;
+      /** @description Its dotted name. */
+      full_name: string;
+      kind: components["schemas"]["SecretKind"];
+      /** @description A `git_credential`'s host, else null. */
+      host: string | null;
+      /** @description The owner's principal id. */
+      owner: string;
+      /** @description The comment, when it has one. */
+      comment: string | null;
+      /**
+       * Format: int64
+       * @description The version of the value the resolve reads; older ones are deleted at the rotate.
+       */
+      current_version: number;
+      /**
+       * Format: date-time
+       * @description When the value was last replaced; null before the first `:rotate`.
+       */
+      rotated_at: string | null;
+      /**
+       * Format: date-time
+       * @description When it was created.
+       */
+      created_at: string;
+      /**
+       * Format: date-time
+       * @description When it last changed.
+       */
+      updated_at: string;
+      /**
+       * Format: int64
+       * @description The version `If-Match` takes.
+       */
+      version: number;
+    };
+    /** @description A page of secrets. */
+    SecretList: {
+      items: components["schemas"]["SecretItem"][];
+      /** @description Opaque; absent on the last page. */
+      next_page_token?: string;
+    };
+    /** @description A new secret. */
+    SecretCreate: {
+      /** @description The schema to make it in. */
+      schema_id: string;
+      /** @description Its name: one bare part. */
+      name: string;
+      kind?: components["schemas"]["SecretKind"];
+      /** @description Required for a `git_credential`, refused for a `generic` one. */
+      host?: string;
+      /** @description The value, 1 byte to 64 KiB. Never answered. */
+      value: string;
+      /** @description A comment. */
+      comment?: string;
+    };
+    /** @description A new value, and with it the kind or host when they change. */
+    SecretRotate: {
+      /** @description The new value, 1 byte to 64 KiB. Never answered. */
+      value: string;
+      kind?: components["schemas"]["SecretKind"];
+      /** @description Left out: the current one while the kind stays `git_credential`. */
+      host?: string;
+    };
+    /** @description A change to a secret's comment. */
+    SecretPatch: {
+      /** @description The new comment; null removes it. */
+      comment?: string | null;
+    };
     /** @description POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json. */
     PurgeAnswer: {
       id: string;
@@ -10253,6 +10387,39 @@ export interface operations {
       };
     };
   };
+  delete_object: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description The version the page last showed (TA4.5). */
+        "If-Match": string;
+      };
+      path: {
+        ws: string;
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Done. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   patch_object: {
     parameters: {
       query?: never;
@@ -12824,6 +12991,156 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ForeignTableDetail"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_secrets: {
+    parameters: {
+      query?: {
+        /** @description Only the secrets of this schema id. */
+        schema?: string;
+        /** @description Only secrets of this kind. */
+        kind?: components["schemas"]["SecretKind"];
+        /** @description At most this many. */
+        page_size?: string;
+        /** @description From the last page. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SecretList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_secret: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SecretCreate"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SecretItem"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  patch_secret: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description The version the page last showed (TA4.5). */
+        "If-Match": string;
+      };
+      path: {
+        ws: string;
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SecretPatch"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SecretItem"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  rotate_secret: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SecretRotate"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SecretItem"];
         };
       };
       /** @description The error object (TA4.6). */
