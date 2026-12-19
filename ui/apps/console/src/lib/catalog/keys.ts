@@ -23,6 +23,10 @@ export const catalogKeys = {
   foreign: (ws: string, cat: string, ...parts: string[]) => ["w", ws, "catalog", "foreign", cat, ...parts] as const,
   commits: (ws: string, id: string) => ["w", ws, "table", "commits", id] as const,
   dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
+  /**
+   * The volumes the Files page found. Not under `object`: every change of any object would walk all schemas again.
+   */
+  places: (ws: string) => ["w", ws, "volume", "places"] as const,
   /** Every folder of a volume, for an upload that ends while another folder is open. */
   filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
   files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,

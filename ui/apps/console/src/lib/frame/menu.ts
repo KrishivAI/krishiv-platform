@@ -46,8 +46,9 @@ export const NEW_MENU: readonly NewEntry[] = [
 
 /**
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
- * an area whose page ships in a later release (files, pipelines, audit): its entry
- * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page.
+ * an area whose page ships in a later release (pipelines, audit): its entry
+ * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page. "files" has its page but
+ * not its entry: no server makes a volume yet, so the page would always be empty. Add it here when one does.
  */
 export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "home",

@@ -940,6 +940,25 @@ export const VOLUME_PAGE: Overrides = {
     },
   },
 };
+/** The Files page: the volumes of two schemas, and the files of `main.raw.landing`. */
+const volume = (id: string, schema: string, name: string) => ({
+  ...object(id, "volume", name, { managed: true }),
+  full_name: `main.${schema}.${name}`,
+});
+export const FILES_PAGE: Overrides = {
+  ...VOLUME_PAGE,
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": {
+    json: { items: [volume("vol_invoices", "sales", "invoices")] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": {
+    json: { items: [volume("vol_landing", "raw", "landing")] },
+  },
+};
+/** A workspace without a volume. */
+export const NO_VOLUMES: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": { json: { items: [] } },
+};
 /** A dropped schema with a table dropped with it, and a table on its own whose name was taken since. */
 export const DROPPED_PAGE: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": {

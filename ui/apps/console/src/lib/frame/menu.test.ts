@@ -61,7 +61,9 @@ describe("entries without a page in this build", () => {
   });
 
   it("are exactly the ones whose route is missing", () => {
-    for (const e of WORKSPACE_MENU)
+    // Files has its page; its entry waits until a server makes volumes.
+    expect(pages.has("files") && !WORKSPACE_PAGES.has("files")).toBe(true);
+    for (const e of WORKSPACE_MENU.filter((x) => x.id !== "files"))
       expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(e.path === "" || pages.has(e.path.slice(1)));
   });
 });

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The Files page: the volumes a person may read, the files of the open one, and files dropped onto them.
+import { expect, test, type Page } from "@playwright/test";
+import { FILES_PAGE, NO_VOLUMES, NOW, stubApi, type Overrides } from "./stubs";
+
+const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const LANDING = "/w/acme/files/main/raw/landing";
+const FILES_API = `${W}/volumes/vol_landing/files`;
+
+async function open(page: Page, path: string, overrides: Overrides = FILES_PAGE) {
+  const url = test.info().project.use.baseURL ?? "http://127.0.0.1:4173";
+  await page.context().addCookies([{ name: "krishiv_session", value: "s1", url }]);
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await stubs.settled();
+  return stubs;
+}
+const places = (page: Page) => page.getByRole("navigation", { name: "Volumes" });
+
+test("lists the volumes of every schema, and opens one beside them", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/files");
+  await expect(places(page).getByRole("link")).toHaveText([/landing\s*main\.raw/, /invoices\s*main\.sales/]);
+  const asked = stubs.sent.filter((s) => s.path.endsWith("/objects")).map((s) => new URL(s.request.url()));
+  expect(asked.map((u) => u.searchParams.get("kind"))).toEqual(["volume", "volume"]);
+  await expect(page.getByRole("heading", { name: "Choose a volume" })).toBeVisible();
+  await places(page)
+    .getByRole("link", { name: /landing/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`${LANDING}$`));
+  await expect(page.getByRole("heading", { name: "main.raw.landing" })).toBeVisible();
+  await expect(places(page).locator("[aria-current=page]")).toContainText("landing");
+  await expect(page.getByRole("table", { name: "Files" })).toContainText("readme.txt");
+  await expect(page.getByRole("link", { name: "Open in Catalog" })).toHaveAttribute(
+    "href",
+    "/w/acme/catalog/main/raw/landing",
+  );
+});
+
+test("the open volume's own entry leads back to its root", async ({ page }) => {
+  await open(page, LANDING);
+  await page.getByRole("button", { name: "incoming/" }).click();
+  await expect(page).toHaveURL(/\?prefix=incoming%2F$/);
+  await places(page)
+    .getByRole("link", { name: /landing/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`${LANDING}$`));
+  await expect(page.getByText("Uploads go to incoming/")).toHaveCount(0);
+});
+
+test("on a phone each address shows one part, and an open volume does not read the list", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stubs = await open(page, LANDING);
+  await expect(page.getByRole("table", { name: "Files" })).toContainText("readme.txt");
+  await expect(places(page)).toHaveCount(0);
+  expect(stubs.sent.filter((s) => s.path.endsWith("/objects"))).toEqual([]);
+  await page.getByRole("link", { name: "All volumes" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/files\/?$/);
+  await expect(places(page).getByRole("link")).toHaveCount(2);
+  await expect(page.getByRole("table", { name: "Files" })).toHaveCount(0);
+});
+
+test("a workspace without volumes says so", async ({ page }) => {
+  await open(page, "/w/acme/files", NO_VOLUMES);
+  await expect(page.getByRole("heading", { name: "No volumes yet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose a volume" })).toHaveCount(0);
+});
+
+test("an address that names no volume is not found", async ({ page }) => {
+  await open(page, "/w/acme/files/main/raw");
+  await expect(page.getByRole("heading", { name: "This volume was not found" })).toBeVisible();
+});
+
+test("a volume the server does not show is not found, with the list still there", async ({ page }) => {
+  await open(page, LANDING, { ...FILES_PAGE, [`GET ${W}/lookup`]: { json: { items: [] } } });
+  await expect(page.getByText("This volume was not found")).toBeVisible();
+  await expect(places(page).getByRole("link")).toHaveCount(2);
+});
+
+test("a file dropped on the list is uploaded into the open folder", async ({ page }) => {
+  const stubs = await open(page, LANDING, {
+    ...FILES_PAGE,
+    [`POST ${FILES_API}:upload`]: { status: 403, json: {} },
+  });
+  await page.getByRole("button", { name: "incoming/" }).click();
+  await expect(page).toHaveURL(/prefix=/);
+  const data = await page.evaluateHandle(() => {
+    const d = new DataTransfer();
+    d.items.add(new File(["abc"], "abc.txt", { type: "text/plain" }));
+    return d;
+  });
+  const zone = page.getByRole("group", { name: "Files" });
+  await zone.dispatchEvent("dragover", { dataTransfer: data });
+  await expect(zone).toHaveClass(/f-over/);
+  await zone.dispatchEvent("drop", { dataTransfer: data });
+  await expect(zone).not.toHaveClass(/f-over/);
+  await expect(page.getByRole("list", { name: "Uploads" })).toContainText("incoming/abc.txt");
+  await expect
+    .poll(() => stubs.sent.find((s) => s.path === `${FILES_API}:upload`)?.request.postDataJSON() as unknown)
+    .toMatchObject({ path: "incoming/abc.txt", size: 3 });
+});
+
+test("text dragged over the list is left alone", async ({ page }) => {
+  await open(page, LANDING);
+  const data = await page.evaluateHandle(() => {
+    const d = new DataTransfer();
+    d.setData("text/plain", "abc");
+    return d;
+  });
+  const zone = page.getByRole("group", { name: "Files" });
+  await zone.dispatchEvent("dragover", { dataTransfer: data });
+  await expect(zone).not.toHaveClass(/f-over/);
+});
