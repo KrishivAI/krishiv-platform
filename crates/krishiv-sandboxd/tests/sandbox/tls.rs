@@ -216,6 +216,7 @@ impl Remote {
         let sandbox = Sandbox::start(|c| {
             c.endpoint = Endpoint::Tls {
                 address,
+                toward: None,
                 certificate: own.certificate.clone(),
                 key: Sensitive::new(own.key),
                 client_ca: authority.certificate(),
@@ -444,6 +445,7 @@ fn it_does_not_start_with_a_key_that_is_not_its_certificates() {
     let mut sandbox = Sandbox::start(|c| {
         c.endpoint = Endpoint::Tls {
             address: address(),
+            toward: None,
             certificate: authority.role("spiffe://install/agent").certificate,
             key: Sensitive::new(authority.key.to_pkcs8_pem(LineEnding::LF).unwrap().as_str()),
             client_ca: authority.certificate(),

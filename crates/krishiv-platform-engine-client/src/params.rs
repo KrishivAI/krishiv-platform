@@ -4,48 +4,24 @@
 //! Spark literal of one type. The engine binds them as values (Spark Connect `SQL.named_arguments` and
 //! `pos_arguments`); nothing is spliced into the text. Their `Debug` names types and counts, never values: a value
 //! can be as private as a statement's text.
+//!
+//! The types are `krishiv_platform_types`'s; the traits here write them as Spark Connect messages.
+
+pub use krishiv_platform_types::{ParamType, ParamValue, Parameters};
 
 use crate::proto::{
     ArrayType, DataType, DecimalType, Expression, Literal, LiteralArray, LiteralDecimal,
     NamedArgument, PlainType, Sql,
 };
 
-/// A parameter's Spark type.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ParamType {
-    /// `VOID`: the type of an untyped `null`.
-    Void,
-    /// `BOOLEAN`.
-    Boolean,
-    /// `INT`.
-    Int,
-    /// `BIGINT`.
-    BigInt,
-    /// `DOUBLE`.
-    Double,
-    /// `DECIMAL(precision, scale)`.
-    Decimal {
-        /// Digits in all, 1 to 38.
-        precision: u8,
-        /// Digits after the point, at most `precision`.
-        scale: u8,
-    },
-    /// `STRING`.
-    String,
-    /// `DATE`.
-    Date,
-    /// `TIMESTAMP` (an instant).
-    Timestamp,
-    /// `TIMESTAMP_NTZ` (a wall clock without a zone).
-    TimestampNtz,
-    /// `ARRAY<element>`, elements may be null.
-    Array(Box<ParamType>),
+/// A parameter type as Spark Connect writes it.
+pub trait TypeProto {
+    /// The type as Spark Connect writes it.
+    fn proto(&self) -> DataType;
 }
 
-impl ParamType {
-    /// The type as Spark Connect writes it.
-    #[must_use]
-    pub fn proto(&self) -> DataType {
+impl TypeProto for ParamType {
+    fn proto(&self) -> DataType {
         let plain = Some(PlainType::default());
         let mut t = DataType::default();
         match self {
@@ -75,73 +51,28 @@ impl ParamType {
     }
 }
 
-/// One parameter's value, already checked against its type.
-#[derive(Clone, PartialEq)]
-pub enum ParamValue {
-    /// A null of this type.
-    Null(ParamType),
-    /// `BOOLEAN`.
-    Boolean(bool),
-    /// `INT`.
-    Int(i32),
-    /// `BIGINT`.
-    BigInt(i64),
-    /// `DOUBLE`.
-    Double(f64),
-    /// `DECIMAL(precision, scale)`: the digits as text (a sign, digits, at most one point), within the type.
-    Decimal {
-        /// The value's text.
-        digits: String,
-        /// The type's precision.
-        precision: u8,
-        /// The type's scale.
-        scale: u8,
-    },
-    /// `STRING`.
-    String(String),
-    /// `DATE`: days since 1970-01-01.
-    Date(i32),
-    /// `TIMESTAMP`: microseconds since the epoch.
-    Timestamp(i64),
-    /// `TIMESTAMP_NTZ`: microseconds since 1970-01-01T00:00 of a wall clock.
-    TimestampNtz(i64),
-    /// `ARRAY<element>`; each value is of `element` or a null.
-    Array {
-        /// The element type.
-        element: ParamType,
-        /// The elements, in order.
-        values: Vec<ParamValue>,
-    },
-}
-
-impl ParamValue {
-    /// The value's type.
-    #[must_use]
-    pub fn kind(&self) -> ParamType {
-        match self {
-            Self::Null(t) => t.clone(),
-            Self::Boolean(_) => ParamType::Boolean,
-            Self::Int(_) => ParamType::Int,
-            Self::BigInt(_) => ParamType::BigInt,
-            Self::Double(_) => ParamType::Double,
-            Self::Decimal {
-                precision, scale, ..
-            } => ParamType::Decimal {
-                precision: *precision,
-                scale: *scale,
-            },
-            Self::String(_) => ParamType::String,
-            Self::Date(_) => ParamType::Date,
-            Self::Timestamp(_) => ParamType::Timestamp,
-            Self::TimestampNtz(_) => ParamType::TimestampNtz,
-            Self::Array { element, .. } => ParamType::Array(Box::new(element.clone())),
-        }
-    }
-
+/// A parameter value as Spark Connect writes it.
+pub trait ValueProto {
     /// The value as a Spark Connect literal. An array carries its type twice: the element type in the array
     /// message (which every engine reads) and the whole type in `data_type` (Spark 4.1's form).
-    #[must_use]
-    pub fn literal(&self) -> Literal {
+    fn literal(&self) -> Literal;
+    /// An element's literal: typed by its array, so without a `data_type` of its own (the engine refuses a nested
+    /// type that disagrees, and a nested array's type is in its parent's).
+    fn nested(&self) -> Literal {
+        let mut l = self.literal();
+        l.data_type = None;
+        l
+    }
+    /// The value as a literal expression.
+    fn expression(&self) -> Expression {
+        Expression {
+            literal: Some(self.literal()),
+        }
+    }
+}
+
+impl ValueProto for ParamValue {
+    fn literal(&self) -> Literal {
         let mut l = Literal::default();
         match self {
             Self::Null(t) => l.null = Some(t.proto()),
@@ -167,65 +98,23 @@ impl ParamValue {
             Self::Array { element, values } => {
                 l.array = Some(LiteralArray {
                     element_type: Some(element.proto()),
-                    elements: values.iter().map(Self::nested).collect(),
+                    elements: values.iter().map(ValueProto::nested).collect(),
                 });
                 l.data_type = Some(self.kind().proto());
             }
         }
         l
     }
-
-    /// An element's literal: typed by its array, so without a `data_type` of its own (the engine refuses a nested
-    /// type that disagrees, and a nested array's type is in its parent's).
-    fn nested(&self) -> Literal {
-        let mut l = self.literal();
-        l.data_type = None;
-        l
-    }
-
-    fn expression(&self) -> Expression {
-        Expression {
-            literal: Some(self.literal()),
-        }
-    }
 }
 
-impl std::fmt::Debug for ParamValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Null(t) => write!(f, "Null({t:?})"),
-            Self::Array { element, values } => write!(f, "Array<{element:?}>[{}]", values.len()),
-            other => write!(f, "{:?}", other.kind()),
-        }
-    }
-}
-
-/// A statement's parameters: none, named, or positional (Spark refuses a statement with both).
-#[derive(Clone, Default, PartialEq)]
-pub enum Parameters {
-    /// No parameters.
-    #[default]
-    None,
-    /// By name, each bound to `:name`; names are unique.
-    Named(Vec<(String, ParamValue)>),
-    /// By position, bound to the `?` markers in order.
-    Positional(Vec<ParamValue>),
-}
-
-impl Parameters {
-    /// Whether there are none.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        match self {
-            Self::None => true,
-            Self::Named(v) => v.is_empty(),
-            Self::Positional(v) => v.is_empty(),
-        }
-    }
-
+/// A statement's parameters as a Spark Connect `SQL` relation.
+pub trait SqlProto {
     /// The `SQL` relation of `query` with these parameters.
-    #[must_use]
-    pub fn sql(&self, query: &str) -> Sql {
+    fn sql(&self, query: &str) -> Sql;
+}
+
+impl SqlProto for Parameters {
+    fn sql(&self, query: &str) -> Sql {
         let mut sql = Sql {
             query: query.to_owned(),
             ..Sql::default()
@@ -242,23 +131,10 @@ impl Parameters {
                     .collect();
             }
             Self::Positional(values) => {
-                sql.pos_arguments = values.iter().map(ParamValue::expression).collect();
+                sql.pos_arguments = values.iter().map(ValueProto::expression).collect();
             }
         }
         sql
-    }
-}
-
-impl std::fmt::Debug for Parameters {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::None => f.write_str("None"),
-            Self::Named(values) => f
-                .debug_map()
-                .entries(values.iter().map(|(name, value)| (name, value)))
-                .finish(),
-            Self::Positional(values) => f.debug_list().entries(values).finish(),
-        }
     }
 }
 

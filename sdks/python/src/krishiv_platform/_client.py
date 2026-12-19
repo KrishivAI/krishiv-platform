@@ -9,8 +9,10 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import warnings
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from email.message import Message
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -57,6 +59,10 @@ class OperationFailed(Exception):
         super().__init__(f"operation {operation['id']} {operation['state']}: {operation.get('error')}")
 
 
+class ApiDeprecationWarning(FutureWarning):
+    """The server marked the called operation as deprecated. A ``FutureWarning``, so it is shown by default."""
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     # Following a redirect would send the token to wherever it points.
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
@@ -73,6 +79,7 @@ class Client:
         self._token = token
         self._timeout = timeout
         self._opener = urllib.request.build_opener(_NoRedirect)
+        self._warned: set[str] = set()
 
     def request(
         self,
@@ -110,10 +117,21 @@ class Client:
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with self._opener.open(request, timeout=self._timeout if timeout is None else timeout) as answer:
+                self._warn_if_deprecated(operation_id, answer.headers)
                 return Response(answer.status, _decode(answer.read()), answer.headers.get("ETag"))
         except urllib.error.HTTPError as failure:
             with failure:
+                self._warn_if_deprecated(operation_id, failure.headers)
                 raise _api_error(failure) from None
+
+    def _warn_if_deprecated(self, operation_id: str, headers: Message) -> None:
+        """Warns once for each deprecated operation this client calls."""
+        if headers.get("Deprecation") is None or operation_id in self._warned:
+            return
+        self._warned.add(operation_id)
+        sunset = headers.get("Sunset")
+        end = f" and stops working after {sunset}" if sunset else ""
+        warnings.warn(f"{operation_id} is deprecated{end}", ApiDeprecationWarning, stacklevel=3)
 
     def paginate(
         self,

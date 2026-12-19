@@ -28,6 +28,7 @@ fn target() -> Target {
         principal: Uuid::new_v4(),
         session_id: Uuid::new_v4(),
         operation_id: Uuid::new_v4(),
+        mode: krishiv_platform_engine_client::SessionMode::Read,
         engine_handle: None,
     }
 }
