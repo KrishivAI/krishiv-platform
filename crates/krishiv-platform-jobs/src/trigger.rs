@@ -501,7 +501,7 @@ impl JobOf {
                 &self.definition,
             )
             .await?;
-            record::fired(tx, key, &self.name, id).await?;
+            record::fired(tx, key, &self.name, id, new.kind).await?;
         }
         event(tx, key, id, "run.state", detail).await?;
         Ok(Some(id))

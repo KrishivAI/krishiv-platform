@@ -38,6 +38,7 @@ use uuid::Uuid;
 
 use crate::metrics::seconds;
 use crate::model::{OverlapPolicy, RunState, TriggerKind};
+use crate::runs::ADMISSION;
 use crate::trigger::{
     Fired, JobOf, MISSED_WINDOW, NewRun, TriggerKey, VOLUME_NOT_READABLE, event, lock_job, skipped,
 };
@@ -344,6 +345,18 @@ pub(crate) async fn fire(
 ) -> Result<Option<Fired>, StoreError> {
     let mut tx = key.holder().begin(store).await?;
     if !lock_job(&mut tx, key).await? {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    // The job's admission lock, as the cron fire and a manual run take it, so each counts after the other's insert.
+    // Not waited for: the position has not moved, so a later pass reads the same events.
+    let admitted: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_try_advisory_xact_lock({ADMISSION})"
+    )))
+    .bind(key.job_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !admitted {
         tx.rollback().await?;
         return Ok(None);
     }
