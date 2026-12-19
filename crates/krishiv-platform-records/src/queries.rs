@@ -231,8 +231,9 @@ pub struct QueryRecord {
     pub compute_id: String,
     /// The engine's session.
     pub session_id: String,
-    /// The compute member (process) it ran in.
-    pub member_id: String,
+    /// The compute member (process) it ran in; absent until a member sent its first event of the query.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_id: Option<String>,
     /// `queued`, `running`, `finished`, `failed` or `cancelled`.
     pub state: String,
     /// `sql_editor`, `notebook`, `job_run`, `bi_tool`, `agent` or `other` (see the list's `source`).

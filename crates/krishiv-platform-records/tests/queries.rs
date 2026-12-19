@@ -556,6 +556,48 @@ async fn the_detail_is_the_live_row_else_the_newest_ended_one() -> TestResult {
     Ok(())
 }
 
+/// A row that the platform wrote before the submit has no member until the engine's first event, and none at all when
+/// no event comes: both phases leave it out, in the list and by id.
+#[tokio::test]
+async fn a_query_without_a_member_is_shown_without_one() -> TestResult {
+    let f = fixture().await?;
+    let me = f.me();
+    seed(
+        &f,
+        &[
+            Row::new("cmp_a", "q_live", "queued", &me).ago(Some(5)),
+            Row::new("cmp_a", "q_old", "failed", &me).ago(Some(30)),
+            Row::new("cmp_a", "q_known", "failed", &me).ago(Some(40)),
+        ],
+    )
+    .await?;
+    let mut admin = f.db.connect_admin().await?;
+    for table in ["query_live", "query_history"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET member_id = NULL WHERE query_id <> 'q_known'"
+        )))
+        .execute(&mut admin)
+        .await?;
+    }
+    let app = app(&f, Some(f.caller), &[])?;
+    let ws = f.ws();
+    let (status, page) = get(&app, &format!("/api/v1/w/{ws}/queries")).await?;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let members: Vec<Option<&Value>> = page["items"]
+        .as_array()
+        .ok_or("no items")?
+        .iter()
+        .map(|q| q.get("member_id"))
+        .collect();
+    assert_eq!(members, [None, None, Some(&Value::from("m1"))]);
+    for id in ["q_live", "q_old"] {
+        let (status, one) = get(&app, &format!("/api/v1/w/{ws}/queries/{id}")).await?;
+        assert_eq!(status, StatusCode::OK, "{one}");
+        assert_eq!(one.get("member_id"), None, "{one}");
+    }
+    Ok(())
+}
+
 /// J6-D ((e)): a query a console or MCP statement ran names that statement, by the key the statement sent
 /// (compute, session, operation id), and its live source is the statement's origin; a query the statement routes
 /// did not send names none and is `other`, and so is one whose key differs only in its session.
