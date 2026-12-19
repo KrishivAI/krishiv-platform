@@ -3020,4 +3020,236 @@ mod auto_loop {
         );
         Ok(())
     }
+
+    /// RT2-a2: a member of `key`'s compute in `state`, and its id.
+    async fn member(w: &World, key: &ComputeKey, state: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut admin = w.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new) \
+             VALUES ($1, $2, $3, $4, 'small', $5, 'start', true)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(id)
+        .bind(key.compute_id)
+        .bind(state)
+        .execute(&mut admin)
+        .await?;
+        Ok(id)
+    }
+
+    /// A `query_live` row of `member`: running since `started` seconds before `now` (queued when `None`), submitted
+    /// `submitted` seconds before it.
+    async fn live(
+        w: &World,
+        key: &ComputeKey,
+        member: Uuid,
+        query: &str,
+        now: Timestamp,
+        submitted: i64,
+        started: Option<i64>,
+    ) -> TestResult {
+        let ago = |s: i64| (now - SignedDuration::from_secs(s)).to_string();
+        let mut admin = w.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, \
+             submitted_at, started_at, seq) VALUES ($1, $2, $3, 's', $4, $5, $6, $7::timestamptz, $8::timestamptz, 1)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(key.compute_id.to_string())
+        .bind(query)
+        .bind(member.to_string())
+        .bind(if started.is_some() { "running" } else { "queued" })
+        .bind(ago(submitted))
+        .bind(started.map(ago))
+        .execute(&mut admin)
+        .await?;
+        Ok(())
+    }
+
+    /// Four 20-minute queries fill four slots and two wait behind them.
+    async fn full_with_a_queue(
+        w: &World,
+        key: &ComputeKey,
+        member: Uuid,
+        now: Timestamp,
+    ) -> TestResult {
+        for n in 0..4 {
+            live(w, key, member, &format!("r{n}"), now, 1200, Some(1200)).await?;
+        }
+        live(w, key, member, "q0", now, 400, None).await?;
+        live(w, key, member, "q1", now, 30, None).await
+    }
+
+    async fn concurrency_of(w: &World) -> Result<Value, Box<dyn Error>> {
+        let (status, _, c) = w.read(&format!("{}/etl", w.base())).await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        Ok(c["effective"]["concurrency"].clone())
+    }
+
+    #[tokio::test]
+    async fn concurrency_does_not_move_while_its_limit_is_pending() -> TestResult {
+        use krishiv_platform_computes::auto_loop::{ConcurrencyStep, Hold};
+
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'h').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        full_with_a_queue(&w, &key, m, now).await?;
+        let mut windows = HashMap::new();
+        assert_eq!(
+            steps(&w, 86_400)?
+                .concurrency_step(&key, now, &mut windows)
+                .await?,
+            ConcurrencyStep::Held(Hold::Pending)
+        );
+        assert!(windows.is_empty(), "no signal is read while pending");
+        // The housekeeping counts the hold.
+        let metrics = Arc::new(Metrics::new());
+        let loop_ = AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        );
+        let mut tx = w.db.store.cross_organization().await?;
+        loop_.run(&mut tx, now).await?;
+        tx.rollback().await?;
+        let text = metrics.render();
+        assert!(
+            text.contains("krishiv_platform_auto_held_total{reason=\"pending\"} 1"),
+            "{text}"
+        );
+        assert_eq!(concurrency_of(&w).await?, 4);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn long_queries_that_fill_every_slot_raise_concurrency_once_in_force() -> TestResult {
+        use krishiv_platform_computes::auto_loop::ConcurrencyStep;
+
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'i').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        // A dead member's two open rows count for nothing: alone they give no decision.
+        let dead = member(&w, &key, "stopped").await?;
+        live(&w, &key, dead, "d0", now, 600, Some(600)).await?;
+        live(&w, &key, dead, "d1", now, 600, None).await?;
+        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        assert_eq!(
+            loop_
+                .concurrency_step(&key, now, &mut HashMap::new())
+                .await?,
+            ConcurrencyStep::Nothing
+        );
+        full_with_a_queue(&w, &key, m, now).await?;
+        let step = loop_
+            .concurrency_step(&key, now, &mut HashMap::new())
+            .await?;
+        let ConcurrencyStep::Changed(d) = step else {
+            return Err(format!("{step:?}").into());
+        };
+        assert_eq!((d.from, d.to, d.reason), (4, 6, Reason::QueueWait));
+        assert_eq!(concurrency_of(&w).await?, 6);
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        let item = &page["items"][0];
+        assert_eq!(
+            (&item["knob"], &item["reason"]),
+            (&"concurrency".into(), &"queue_wait".into()),
+            "{page}"
+        );
+        assert_eq!(item["signals"]["queries"], 6, "{page}");
+        // The 15 minutes hold a second change.
+        assert_eq!(
+            loop_
+                .concurrency_step(
+                    &key,
+                    now + SignedDuration::from_mins(1),
+                    &mut HashMap::new()
+                )
+                .await?,
+            ConcurrencyStep::Nothing
+        );
+        // A pinned `concurrency`, or a compute with no limit, never moves.
+        for change in [
+            "UPDATE computes SET pinned = '{concurrency}' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            "UPDATE computes SET pinned = '{}', limits = '{}', auto_values = '{}' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        ] {
+            w.exec(change, key.compute_id).await?;
+            let later = now + SignedDuration::from_mins(20);
+            assert_eq!(
+                loop_
+                    .concurrency_step(&key, later, &mut HashMap::new())
+                    .await?,
+                ConcurrencyStep::Nothing,
+                "{change}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn out_of_memory_aborts_in_two_slices_lower_concurrency() -> TestResult {
+        use krishiv_platform_computes::auto_loop::{ConcurrencyStep, Hold};
+
+        let w = World::new().await?;
+        krishiv_platform_store::records::partitions::ensure(&w.db.store).await?;
+        let key = auto_compute(&w, "etl", 'j').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        let mut admin = w.db.connect_admin().await?;
+        // Five ended queries, one a minute; the first and the fourth aborted out of memory, without usage columns.
+        for n in 0..5_i64 {
+            let ended = (now - SignedDuration::from_secs(30 + 60 * n)).to_string();
+            let oom = n == 0 || n == 3;
+            sqlx::query(
+                "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+                 member_id, state, error_class, started_at, queued_ns, wall_ns, seq, ended_by) \
+                 VALUES ($1, $2, $3, 's', $4, $5::timestamptz, $6, $7, $8, \
+                 CASE WHEN $9 THEN NULL ELSE $5::timestamptz - interval '5 seconds' END, \
+                 CASE WHEN $9 THEN NULL ELSE 0 END, CASE WHEN $9 THEN NULL ELSE 5000000000 END, $10, 'engine')",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .bind(key.compute_id.to_string())
+            .bind(format!("e{n}"))
+            .bind(&ended)
+            .bind(m.to_string())
+            .bind(if oom { "failed" } else { "finished" })
+            .bind(oom.then_some("KRISHIV_QUERY_ABORTED_OUT_OF_MEMORY"))
+            .bind(oom)
+            .bind(n + 1)
+            .execute(&mut admin)
+            .await?;
+        }
+        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        let step = loop_
+            .concurrency_step(&key, now, &mut HashMap::new())
+            .await?;
+        let ConcurrencyStep::Changed(d) = step else {
+            return Err(format!("{step:?}").into());
+        };
+        assert_eq!((d.from, d.to, d.reason), (4, 3, Reason::Oom));
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        assert_eq!(page["items"][0]["signals"]["oom_aborts"], 2, "{page}");
+        // A full compute with a queue beside one abort: the raise is held, not written.
+        sqlx::query("DELETE FROM query_history WHERE query_id = 'e3'")
+            .execute(&mut admin)
+            .await?;
+        sqlx::query("DELETE FROM compute_auto_decisions")
+            .execute(&mut admin)
+            .await?;
+        full_with_a_queue(&w, &key, m, now).await?;
+        assert_eq!(
+            loop_
+                .concurrency_step(&key, now, &mut HashMap::new())
+                .await?,
+            ConcurrencyStep::Held(Hold::Oom)
+        );
+        Ok(())
+    }
 }
