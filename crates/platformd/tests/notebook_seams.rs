@@ -8,6 +8,7 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -45,6 +46,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
