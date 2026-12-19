@@ -21,6 +21,7 @@ pub mod claims;
 pub mod compute_api;
 pub mod compute_state;
 pub mod engine;
+pub mod health;
 pub mod home;
 pub mod local;
 pub mod member;
