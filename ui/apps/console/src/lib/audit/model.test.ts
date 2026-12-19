@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   filtersOf,
   jsonText,
@@ -53,6 +53,15 @@ describe("the query", () => {
     expect(problemOf(dates("2026-11-05", "2026-11-01"), NOW)).toMatch(/must not be after/);
     expect(problemOf(dates("2026-12-05", "2026-12-06"), NOW)).toMatch(/in the future/);
     expect(problemOf(dates("2026-09-01", "2026-11-01"), NOW)).toBe("Give at most 31 days.");
+  });
+  it("counts calendar days where summer time ends", () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    const october = dates("2026-10-01", "2026-10-31");
+    const { from, to } = paramsOf(october, NOW);
+    expect([from, to]).toEqual(["2026-09-30T22:00:00.000Z", "2026-10-31T23:00:00.000Z"]);
+    expect(problemOf(october, NOW)).toBe("");
+    expect(problemOf(dates("2026-10-01", "2026-11-01"), NOW)).toBe("Give at most 31 days.");
+    vi.unstubAllEnvs();
   });
 });
 

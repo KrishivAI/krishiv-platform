@@ -21,8 +21,8 @@ const SPAN: Record<Exclude<AuditTime, "dates">, number> = {
   "7d": 7 * 24 * HOUR,
   "30d": 30 * 24 * HOUR,
 };
-/** The longest time one search may cover. */
-const MAX_SPAN = 31 * 24 * HOUR;
+/** The most days one search may cover: calendar days, as 31 days last an hour longer when summer time ends. */
+const MAX_DAYS = 31;
 
 /** A search as the form holds it; "" is "not set". `from` and `to` are days (`2026-12-01`), used with `dates`. */
 export type AuditFilters = {
@@ -98,7 +98,7 @@ export function problemOf(f: AuditFilters, asOf: number): string {
   const { from, to } = range(f, asOf);
   if (!Number.isFinite(from) || !Number.isFinite(to)) return m.datesMissing();
   if (from >= to) return m.datesOrder();
-  return to - from > MAX_SPAN ? m.datesLong() : "";
+  return f.time === "dates" && to > dayStart(f.from, MAX_DAYS) ? m.datesLong() : "";
 }
 
 /** The API's query for a search that ends at `asOf`; every page of one search asks for the same times. */
