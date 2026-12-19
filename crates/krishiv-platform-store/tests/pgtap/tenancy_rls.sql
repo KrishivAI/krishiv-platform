@@ -334,6 +334,12 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
+        ('flags', 'org_id', 'organization',
+         'INSERT INTO flags (org_id, key, kind, owner_id) VALUES ({org}, ''k.'' || replace(gen_random_uuid()::text, ''-'', ''''), ''bool'', gen_random_uuid())',
+         'state = ''archived''', false, NULL, false, NULL),
+        ('flag_rules', 'org_id', 'organization',
+         'WITH f AS (INSERT INTO flags (org_id, key, kind, owner_id) VALUES ({org}, ''k.'' || replace(gen_random_uuid()::text, ''-'', ''''), ''bool'', gen_random_uuid()) RETURNING org_id, key) INSERT INTO flag_rules (org_id, flag_key, value) SELECT org_id, key, ''true'' FROM f',
+         'version = 2', false, NULL, false, NULL),
         ('saved_queries', 'org_id', 'workspace',
          'INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid())',
@@ -722,6 +728,10 @@ BEGIN
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('d' || o, 'UTF8')), sha256(convert_to('u' || o, 'UTF8')),
            'krishiv', now() + interval '10 minutes'
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO flags (org_id, key, kind, owner_id)
+    SELECT tap_tests.id(o), 'console.x', 'bool', gen_random_uuid() FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO flag_rules (org_id, flag_key, value)
+    SELECT tap_tests.id(o), 'console.x', 'true' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by)
     SELECT tap_tests.id(o), gen_random_uuid(), 'team', 'x', 'MANAGE', '', tap_tests.id('p' || o), tap_tests.id('p' || o)
     FROM unnest(ARRAY['a', 'b']) AS o;

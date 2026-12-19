@@ -285,6 +285,8 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
+    INSERT INTO flags (org_id, key, kind, owner_id) VALUES ({org}, 'console.x', 'bool', {p}); \
+    INSERT INTO flag_rules (org_id, flag_key, value) VALUES ({org}, 'console.x', 'true'); \
     INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, gen_random_uuid(), 'team', 'x', 'MANAGE', '', {p}, {p}); \
     INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ({org}, {p}, 'org_admin', {p}); \
@@ -556,6 +558,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
     ("device_requests", "org_id", "polled_at = now()"),
+    ("flags", "org_id", "state = 'archived'"),
+    ("flag_rules", "org_id", "version = 2"),
     ("grants", "org_id", "granted_at = now()"),
     ("org_grants", "org_id", "granted_at = now()"),
     ("grant_versions", "org_id", "version = 1"),

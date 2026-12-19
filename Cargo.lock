@@ -2925,6 +2925,7 @@ dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
+ "serde_json",
  "sha1",
  "sha2",
  "sqlx",
