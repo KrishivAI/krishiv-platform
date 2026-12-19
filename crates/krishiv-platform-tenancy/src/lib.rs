@@ -10,6 +10,7 @@ mod common;
 pub mod label;
 pub mod names;
 pub mod org;
+mod quotas;
 pub mod runner;
 pub mod settings;
 pub mod workspaces;
@@ -17,18 +18,20 @@ pub mod workspaces;
 use axum::extract::FromRef;
 use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 use krishiv_platform_identity::tenancy::{
-    ORG, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE, WORKSPACE_DELETE,
-    WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
+    ORG, ORG_QUOTAS, ORG_QUOTAS_PUT, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE,
+    WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
 };
 use krishiv_platform_store::Store;
 
-/// The eleven entries [`mount`] mounts, for a router's table that holds only mounted modules' entries
+/// The thirteen entries [`mount`] mounts, for a router's table that holds only mounted modules' entries
 /// (`platformd serve`: [`krishiv_platform_api::ApiRouter::finish`] refuses an unmounted one).
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
         &ORG,
         &ORG_UPDATE,
+        &ORG_QUOTAS,
+        &ORG_QUOTAS_PUT,
         &WORKSPACES,
         &WORKSPACE_CREATE,
         &WORKSPACE,
@@ -41,7 +44,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     ]
 }
 
-/// Mounts the eleven tenancy entries (the organization, the seven workspace ones, the setting's two) on `router`.
+/// Mounts the thirteen tenancy entries (the organization, its quotas, the seven workspace ones, the setting's two) on `router`.
 ///
 /// # Errors
 /// [`MountError`] when an entry is not in the router's table or is mounted already.
@@ -52,5 +55,6 @@ where
 {
     workspaces::mount(router)
         .and_then(org::mount)
+        .and_then(quotas::mount)
         .and_then(settings::mount)
 }
