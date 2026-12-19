@@ -35,3 +35,19 @@ mod connection;
 
 /// The port HTTP requests and `CONNECT` are taken on.
 pub const PROXY_PORT: u16 = 3128;
+
+/// The most lookups that run at once for all sandboxes: the whole number of 256 of them, so that a few whose name
+/// servers never answer do not stop the lookups of the others.
+const LOOKUPS_OF_ALL: usize = 256 * connection::LOOKUPS;
+
+/// The runtime for a [`proxy::Proxy`] with the system's resolver, which takes one of its blocking threads for a lookup.
+/// A thread is made when it is needed, and ends some seconds after its last lookup.
+///
+/// # Errors
+/// The system does not give the threads or the event queue.
+pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .max_blocking_threads(LOOKUPS_OF_ALL)
+        .build()
+}

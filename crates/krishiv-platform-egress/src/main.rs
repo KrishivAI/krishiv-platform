@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use krishiv_platform_egress::proxy::Proxy;
+use krishiv_platform_egress::runtime;
 use krishiv_platform_egress::state_dir::{StateDir, new_run};
 use krishiv_platform_outbound::{SystemResolver, TcpDial};
 use krishiv_platform_telemetry::LevelFilter;
@@ -54,12 +55,11 @@ fn start() -> Result<(), String> {
     }
     let run = new_run().map_err(|e| format!("randomness: {e}"))?;
     krishiv_platform_telemetry::init(LevelFilter::INFO).map_err(|e| format!("log: {e}"))?;
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("runtime: {e}"))?
-        .block_on(serve(state, run))
-        .map_err(|e| format!("signals: {e}"))
+    let runtime = runtime().map_err(|e| format!("runtime: {e}"))?;
+    let end = runtime.block_on(serve(state, run));
+    // Without waiting for the lookups that still run: a name server that does not answer must not delay the end.
+    runtime.shutdown_background();
+    end.map_err(|e| format!("signals: {e}"))
 }
 
 fn main() -> ExitCode {

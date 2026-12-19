@@ -6,7 +6,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::proxy::Proxy;
 use crate::wanted::{Applied, Wanted};
@@ -23,6 +23,9 @@ const LARGEST: u64 = 16 * 1024 * 1024;
 
 /// How long the ports stay open without a whole [`WANTED`].
 const GRACE: Duration = Duration::from_secs(2);
+
+/// How old [`WANTED`] may be before the log says so. platformd writes it every minute, changed or not.
+const UNCONFIRMED: Duration = Duration::from_secs(5 * 60);
 
 /// Why a [`WANTED`] does not count.
 #[derive(Debug, thiserror::Error)]
@@ -64,6 +67,25 @@ fn understand(
     Ok((text, wanted))
 }
 
+/// Finds out that nobody confirms the rules any more.
+#[derive(Debug, Default)]
+struct Unconfirmed {
+    said: bool,
+}
+
+impl Unconfirmed {
+    /// Whether to say it now: once for every time that the file grew too old.
+    fn look(&mut self, written: SystemTime, now: SystemTime) -> bool {
+        // A file from the future is a clock that was set back: not old.
+        let old = now
+            .duration_since(written)
+            .is_ok_and(|age| age >= UNCONFIRMED);
+        let say = old && !self.said;
+        self.said = old;
+        say
+    }
+}
+
 /// A word for one run of the program, that no earlier run had.
 ///
 /// # Errors
@@ -91,6 +113,9 @@ impl StateDir {
     /// Without a current state everything is closed. A file that is missing, cannot be read or ends too early may be
     /// one that is being replaced, so it has two seconds to become whole; one that is whole and wrong has none.
     ///
+    /// The age of a file closes nothing: sandboxes keep their connections while platformd restarts. When platformd has
+    /// not written the file for five minutes and a sandbox is open, the log says so once.
+    ///
     /// The two files are read and written on the thread that polls this future, not on the runtime's blocking threads:
     /// the lookups of sandboxes run there, and a change of the rules must not wait for them. Give it a thread that
     /// serves nothing else, as `block_on` does in the program.
@@ -104,8 +129,13 @@ impl StateDir {
         let mut last = Vec::new();
         let mut current = false;
         let mut bad_since = None;
+        let mut unconfirmed = Unconfirmed::default();
         loop {
-            match self.read() {
+            let (read, written) = match self.read() {
+                Ok((text, written)) => (Ok(text), Some(written)),
+                Err(error) => (Err(error), None),
+            };
+            match read {
                 Ok(text) if text == last && current && answer.failed.is_empty() => bad_since = None,
                 read => match read
                     .map_err(StateError::Read)
@@ -136,6 +166,15 @@ impl StateDir {
                     }
                 },
             }
+            if let Some(written) = written
+                && !answer.open.is_empty()
+                && unconfirmed.look(written, SystemTime::now())
+            {
+                tracing::warn!(
+                    sandboxes = answer.open.len(),
+                    "nobody has confirmed the rules for five minutes: is platformd running? The open ports stay open"
+                );
+            }
             if !answered {
                 let written = self.write(&answer);
                 if let Err(error) = &written {
@@ -147,17 +186,39 @@ impl StateDir {
         }
     }
 
-    fn read(&self) -> io::Result<Vec<u8>> {
+    /// The text of the file, and when it was written.
+    fn read(&self) -> io::Result<(Vec<u8>, SystemTime)> {
         let mut text = Vec::new();
-        File::open(self.0.join(WANTED))?
-            .take(LARGEST)
-            .read_to_end(&mut text)?;
-        Ok(text)
+        let file = File::open(self.0.join(WANTED))?;
+        let written = file.metadata()?.modified()?;
+        file.take(LARGEST).read_to_end(&mut text)?;
+        Ok((text, written))
     }
 
     fn write(&self, applied: &Applied) -> io::Result<()> {
         let new = self.0.join("applied.json.new");
         fs::write(&new, serde_json::to_vec(applied)?)?;
         fs::rename(&new, self.0.join(APPLIED))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_that_nobody_confirms_are_said_once() {
+        let written = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let after = |seconds| written + Duration::from_secs(seconds);
+        let mut unconfirmed = Unconfirmed::default();
+        assert!(!unconfirmed.look(written, after(0)));
+        assert!(!unconfirmed.look(written, after(299)));
+        assert!(unconfirmed.look(written, after(300)));
+        assert!(!unconfirmed.look(written, after(301)));
+        // Confirmed again, and left alone again.
+        assert!(!unconfirmed.look(after(310), after(311)));
+        assert!(unconfirmed.look(after(310), after(610)));
+        // Written "later" than now.
+        assert!(!unconfirmed.look(after(900), after(800)));
     }
 }

@@ -1078,6 +1078,24 @@ async fn the_same_create_again_opens_the_way_out_again() {
 }
 
 #[tokio::test]
+async fn a_lost_list_is_written_above_what_the_proxy_applied() {
+    let (fake, config) = proxied();
+    let spec = with_way_out(&config);
+    let made = open(&fake, &config).await.create(&spec).await;
+    made.expect("a sandbox");
+    // The file is gone, and the proxy still runs with what it read from it.
+    let applied = {
+        let mut state = fake.state();
+        state.proxy.wanted = None;
+        state.proxy.applied.version
+    };
+    let again = open(&fake, &config).await.create(&spec).await;
+    again.expect("the sandbox");
+    assert_eq!(fake.open_ids(), [key(&spec)]);
+    assert!(fake.state().proxy.applied.version > applied);
+}
+
+#[tokio::test]
 async fn what_the_proxy_cannot_do_is_refused() {
     let (fake, config) = proxied();
     let backend = open(&fake, &config).await;

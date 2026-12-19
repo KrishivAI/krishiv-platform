@@ -549,6 +549,27 @@ async fn one_sandbox_cannot_take_every_lookup() -> Outcome {
     Ok(())
 }
 
+#[test]
+fn stuck_lookups_of_many_sandboxes_leave_room_and_do_not_delay_the_end() -> Outcome {
+    let runtime = krishiv_platform_egress::runtime()?;
+    // What 70 sandboxes can hold; a runtime has 512 such threads when nobody says otherwise.
+    let (release, stuck) = std::sync::mpsc::channel::<()>();
+    let stuck = Arc::new(Mutex::new(stuck));
+    for _ in 0..70 * 8 {
+        let stuck = Arc::clone(&stuck);
+        runtime.spawn_blocking(move || stuck.lock().map(|end| end.recv()).is_ok());
+    }
+    let another = runtime.spawn_blocking(|| "found");
+    let found = runtime.block_on(async { timeout(SOON, another).await })??;
+    assert_eq!(found, "found");
+
+    let begin = std::time::Instant::now();
+    runtime.shutdown_background();
+    assert!(begin.elapsed() < Duration::from_secs(1));
+    drop(release);
+    Ok(())
+}
+
 async fn applied(dir: &std::path::Path, version: u64) -> Outcome<Applied> {
     timeout(SOON, async {
         loop {
