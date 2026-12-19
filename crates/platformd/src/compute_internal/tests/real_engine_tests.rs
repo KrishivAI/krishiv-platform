@@ -62,6 +62,8 @@ use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
+mod writes;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const MEMBER: &str = "member-1";
@@ -215,12 +217,16 @@ fn parquet_under(dir: &Path) -> Result<PathBuf, Box<dyn Error>> {
 /// The bodies of the refusals the listener answered, in order.
 type Refusals = Arc<Mutex<Vec<String>>>;
 
-/// Keeps `answer`'s body in `refusals` when its status is an error's.
+/// Keeps the answer's body in `refusals` when its status is an error's. A table's commit that meets a set
+/// [`writes::Hold`] waits there first.
 async fn record(
-    State(refusals): State<Refusals>,
+    State((refusals, knobs)): State<(Refusals, writes::Knobs)>,
     request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
+    if let Some(hold) = knobs.taken(&request) {
+        hold.wait().await;
+    }
     let answer = next.run(request).await;
     if !answer.status().is_client_error() && !answer.status().is_server_error() {
         return Ok(answer);
@@ -237,8 +243,13 @@ async fn record(
 }
 
 /// The compute-internal listener over `router`, on a loopback port, its refusals kept in `refusals`.
-async fn listen(router: axum::Router, refusals: &Refusals) -> Result<SocketAddr, Box<dyn Error>> {
-    let router = router.layer(middleware::from_fn_with_state(refusals.clone(), record));
+async fn listen(
+    router: axum::Router,
+    refusals: &Refusals,
+    knobs: &writes::Knobs,
+) -> Result<SocketAddr, Box<dyn Error>> {
+    let state = (refusals.clone(), knobs.clone());
+    let router = router.layer(middleware::from_fn_with_state(state, record));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     tokio::spawn(async move {
@@ -421,6 +432,7 @@ struct Lab {
     /// The prefix of the first of the catalogs asked for.
     prefix: String,
     refusals: Refusals,
+    knobs: writes::Knobs,
     authority: Authority,
     server: Server,
     _base: Folder,
@@ -471,7 +483,8 @@ impl Lab {
         root.prepare()?;
         let commits = ManagedCommits::new(&root);
         let writes = Arc::new(commits.writes());
-        let state = iceberg_state(db.store.clone(), Arc::new(commits));
+        let knobs = writes::Knobs::default();
+        let state = iceberg_state(db.store.clone(), Arc::new(knobs.over(commits)));
         if samples {
             bundle(&bundle_dir)?;
             let data = DirBundle::open(&bundle_dir, writes)?;
@@ -498,7 +511,7 @@ impl Lab {
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
         let router = router_over(state, keys, FrameConfig::default())?;
-        let address = listen(router.clone(), &refusals).await?;
+        let address = listen(router.clone(), &refusals, &knobs).await?;
 
         // The member's settings, as the spec resolver makes them (its managed folder made first).
         let mut folder = root
@@ -534,6 +547,7 @@ impl Lab {
                 .encode()
             }),
             refusals,
+            knobs,
             authority,
             server,
             _base: base,
@@ -957,13 +971,22 @@ async fn a_statement_that_may_write_writes_what_its_owner_s_grants_allow() -> Te
     }
     // No path named. Client code is refused by its own class, and the one root a member may use keeps the engine's own
     // catalog from writing.
-    for text in [
-        "CREATE TEMPORARY FUNCTION f AS 'com.example.F'",
-        "CREATE TABLE spark_catalog.default.mine USING parquet AS SELECT 1 AS a",
-        "CREATE TABLE spark_catalog.default.mine (a INT) USING parquet",
+    for (text, class) in [
+        (
+            "CREATE TEMPORARY FUNCTION f AS 'com.example.F'",
+            "KRISHIV_JVM_FUNCTION_UNSUPPORTED",
+        ),
+        (
+            "CREATE TABLE spark_catalog.default.mine USING parquet AS SELECT 1 AS a",
+            NOT_BY_NAME,
+        ),
+        (
+            "CREATE TABLE spark_catalog.default.mine (a INT) USING parquet",
+            NOT_BY_NAME,
+        ),
     ] {
         let f = failure(lab.writing(lab.asha, text).await?)?;
-        eprintln!("{text}: {f:?} {}", f.message);
+        assert_eq!(f.class, class, "{text}: {f:?} {}", f.message);
     }
     rows(1).await
 }
