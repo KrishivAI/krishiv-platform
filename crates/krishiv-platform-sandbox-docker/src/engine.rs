@@ -51,6 +51,8 @@ pub struct NetworkSpec {
     pub name: String,
     /// No way out of it, and no way in but from the machine itself.
     pub internal: bool,
+    /// A container can be given an address of its own choice in it.
+    pub fixed_addresses: bool,
     /// Its labels.
     pub labels: BTreeMap<String, String>,
 }
@@ -220,12 +222,14 @@ pub trait Engine: Send + Sync + 'static {
         value: &str,
     ) -> impl Future<Output = Result<Vec<NetworkInfo>, EngineError>> + Send;
 
-    /// Puts a container into one more network, at this address if one is given.
+    /// Puts a container into one more network, at this address. The network was made with
+    /// [`NetworkSpec::fixed_addresses`]; [`EngineError::NotFound`] if it does not exist, also for a container that does
+    /// not run.
     fn connect(
         &self,
         network: &str,
         container: &str,
-        address: Option<IpAddr>,
+        address: IpAddr,
     ) -> impl Future<Output = Result<(), EngineError>> + Send;
 
     /// Takes a container out of a network; that either does not exist, or that it is not in it, is fine.

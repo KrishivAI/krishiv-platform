@@ -4,7 +4,7 @@
 //! is set here, so no caller can leave it out.
 
 use std::collections::{BTreeMap, HashMap};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::pin::pin;
 
@@ -14,9 +14,9 @@ use bollard::errors::Error as BollardError;
 use bollard::models::{
     ContainerCreateBody, ContainerInspectResponse, ContainerStateStatusEnum,
     ContainerSummaryStateEnum, EndpointIpamConfig, EndpointSettings, HealthConfig, HostConfig,
-    HostConfigCgroupnsModeEnum, HostConfigLogConfig, Ipam, Mount, MountType, MountVolumeOptions,
-    NetworkConnectRequest, NetworkCreateRequest, NetworkDisconnectRequest, RestartPolicy,
-    RestartPolicyNameEnum,
+    HostConfigCgroupnsModeEnum, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType,
+    MountVolumeOptions, NetworkConnectRequest, NetworkCreateRequest, NetworkDisconnectRequest,
+    RestartPolicy, RestartPolicyNameEnum,
 };
 use bollard::query_parameters::{
     ContainerArchiveInfoOptionsBuilder, CreateContainerOptionsBuilder,
@@ -33,6 +33,9 @@ use crate::engine::{
     MountKind, NetworkInfo, NetworkSpec, PathKind, Purpose,
 };
 use crate::proxy::USER as PROXY_USER;
+
+/// How often a range is picked when others take it first.
+const RANGE_TRIES: u32 = 5;
 
 /// How long one call may take.
 const CALL_TIMEOUT_SECS: u64 = 30;
@@ -81,6 +84,50 @@ impl BollardEngine {
     }
 }
 
+impl BollardEngine {
+    /// Makes a network and returns its number.
+    async fn make_network(
+        &self,
+        spec: &NetworkSpec,
+        range: Option<IpamConfig>,
+    ) -> Result<String, EngineError> {
+        let request = NetworkCreateRequest {
+            name: spec.name.clone(),
+            driver: Some("bridge".to_owned()),
+            internal: Some(spec.internal),
+            attachable: Some(false),
+            enable_ipv4: Some(true),
+            enable_ipv6: Some(false),
+            labels: Some(unordered(&spec.labels)),
+            ipam: range.map(|range| Ipam {
+                config: Some(vec![range]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        match self.docker.create_network(request).await {
+            Ok(made) => Ok(made.id),
+            Err(BollardError::DockerResponseServerError { message, .. })
+                if message.contains("address pool") =>
+            {
+                Err(EngineError::PoolsUsedUp(message))
+            }
+            Err(e) => Err(map(&e)),
+        }
+    }
+
+    async fn range(&self, network: &str) -> Result<IpamConfig, EngineError> {
+        let found = self
+            .docker
+            .inspect_network(network, None::<InspectNetworkOptions>)
+            .await
+            .map_err(|e| map(&e))?;
+        same_range(found.ipam).ok_or_else(|| {
+            EngineError::Unavailable("the engine does not tell a network's range".to_owned())
+        })
+    }
+}
+
 impl Engine for BollardEngine {
     async fn info(&self) -> Result<EngineInfo, EngineError> {
         let info = self.docker.info().await.map_err(|e| map(&e))?;
@@ -121,24 +168,24 @@ impl Engine for BollardEngine {
     }
 
     async fn create_network(&self, spec: &NetworkSpec) -> Result<(), EngineError> {
-        let request = NetworkCreateRequest {
-            name: spec.name.clone(),
-            driver: Some("bridge".to_owned()),
-            internal: Some(spec.internal),
-            attachable: Some(false),
-            enable_ipv4: Some(true),
-            enable_ipv6: Some(false),
-            labels: Some(unordered(&spec.labels)),
-            ..Default::default()
-        };
-        match self.docker.create_network(request).await {
-            Ok(_) => Ok(()),
-            Err(BollardError::DockerResponseServerError { message, .. })
-                if message.contains("address pool") =>
-            {
-                Err(EngineError::PoolsUsedUp(message))
+        if !spec.fixed_addresses {
+            return self.make_network(spec, None).await.map(|_| ());
+        }
+        // Engines before 29.1 take a fixed address only in a network whose range was asked for. The engine knows which
+        // ranges are free, so it picks one for a first network, and the second asks for that one.
+        let mut tries = RANGE_TRIES;
+        loop {
+            let first = self.make_network(spec, None).await?;
+            let range = self.range(&first).await;
+            // By its number: the name is about to be another network's.
+            self.remove_network(&first).await?;
+            tries -= 1;
+            match self.make_network(spec, Some(range?)).await {
+                // Another network took the range in between.
+                Err(EngineError::Refused(reason) | EngineError::Unavailable(reason))
+                    if tries > 0 && reason.contains("overlaps") => {}
+                made => return made.map(|_| ()),
             }
-            Err(e) => Err(map(&e)),
         }
     }
 
@@ -182,12 +229,18 @@ impl Engine for BollardEngine {
         &self,
         network: &str,
         container: &str,
-        address: Option<IpAddr>,
+        address: IpAddr,
     ) -> Result<(), EngineError> {
+        // For a container that does not run, the engine notes a network that does not exist without a word, and the
+        // container then cannot start.
+        self.docker
+            .inspect_network(network, None::<InspectNetworkOptions>)
+            .await
+            .map_err(|e| map(&e))?;
         let request = NetworkConnectRequest {
             container: container.to_owned(),
             endpoint_config: Some(EndpointSettings {
-                ipam_config: address.map(|address| EndpointIpamConfig {
+                ipam_config: Some(EndpointIpamConfig {
                     ipv4_address: Some(address.to_string()),
                     ..Default::default()
                 }),
@@ -201,6 +254,22 @@ impl Engine for BollardEngine {
     }
 
     async fn disconnect(&self, network: &str, container: &str) -> Result<(), EngineError> {
+        // To leave a network that is missing or that the container is not in is an error of the engine's own (500), not
+        // a "not found". What counts is the name of the network: it is there before the container has an address.
+        let found = self
+            .docker
+            .inspect_container(container, None::<InspectContainerOptions>)
+            .await;
+        let member = match found {
+            Ok(found) => found
+                .network_settings
+                .and_then(|settings| settings.networks)
+                .is_some_and(|networks| networks.contains_key(network)),
+            Err(e) => return none_when_missing::<()>(&e).map(|_| ()),
+        };
+        if !member {
+            return Ok(());
+        }
         let request = NetworkDisconnectRequest {
             container: container.to_owned(),
             force: Some(true),
@@ -519,6 +588,26 @@ fn inspected(found: ContainerInspectResponse) -> Result<ContainerInfo, EngineErr
     })
 }
 
+/// The range to ask for, out of the one that the engine picked. Some engines leave the gateway out when nobody asked for
+/// it; it is the first address then.
+fn same_range(ipam: Option<Ipam>) -> Option<IpamConfig> {
+    ipam?.config?.into_iter().find_map(|config| {
+        let subnet = config.subnet?;
+        let IpAddr::V4(start) = address(Some(&subnet))? else {
+            return None;
+        };
+        let gateway = match address(config.gateway.as_deref()) {
+            Some(gateway) => gateway,
+            None => IpAddr::V4(Ipv4Addr::from(u32::from(start).checked_add(1)?)),
+        };
+        Some(IpamConfig {
+            subnet: Some(subnet),
+            gateway: Some(gateway.to_string()),
+            ..Default::default()
+        })
+    })
+}
+
 fn gateway(ipam: Option<Ipam>) -> Option<IpAddr> {
     ipam?
         .config?
@@ -615,6 +704,27 @@ mod tests {
         let read = read_up_to(tokio_stream::iter(endless), 2048).await;
         assert!(matches!(read, Err(EngineError::TooLarge(2048))), "{read:?}");
         assert_eq!(taken.get(), 5, "one part past the limit and no more");
+    }
+
+    #[test]
+    fn a_range_is_asked_for_with_its_gateway() {
+        let picked = |gateway: Option<&str>| {
+            let config = IpamConfig {
+                subnet: Some("172.31.0.0/16".to_owned()),
+                gateway: gateway.map(str::to_owned),
+                ..Default::default()
+            };
+            let range = same_range(Some(Ipam {
+                config: Some(vec![config]),
+                ..Default::default()
+            }));
+            let range = range.expect("a range");
+            assert_eq!(range.subnet.as_deref(), Some("172.31.0.0/16"));
+            range.gateway
+        };
+        assert_eq!(picked(None).as_deref(), Some("172.31.0.1"));
+        assert_eq!(picked(Some("172.31.0.9/16")).as_deref(), Some("172.31.0.9"));
+        assert!(same_range(None).is_none());
     }
 
     #[tokio::test]

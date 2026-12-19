@@ -52,8 +52,9 @@ struct State {
     pools_used_up: bool,
     no_gateway: bool,
     proxy: Proxy,
-    next_address: u8,
     internal: BTreeSet<String>,
+    /// The networks in which a container can have an address of its choice.
+    fixed: BTreeSet<String>,
 }
 
 /// What the program in the proxy's container does, without the network.
@@ -203,6 +204,9 @@ impl Engine for Fake {
         if spec.internal {
             state.internal.insert(spec.name.clone());
         }
+        if spec.fixed_addresses {
+            state.fixed.insert(spec.name.clone());
+        }
         state.networks.insert(spec.name.clone(), network);
         Ok(())
     }
@@ -224,16 +228,16 @@ impl Engine for Fake {
         &self,
         network: &str,
         container: &str,
-        address: Option<IpAddr>,
+        address: IpAddr,
     ) -> Result<(), EngineError> {
-        let mut state = self.state();
+        let state = self.state();
         if !state.networks.contains_key(network) {
             return Err(EngineError::NotFound(network.to_owned()));
         }
-        state.next_address += 1;
-        let next = IpAddr::V4(Ipv4Addr::new(127, 0, 1, state.next_address));
+        if !state.fixed.contains(network) {
+            return Err(EngineError::Refused(format!("{network}: no range")));
+        }
         drop(state);
-        let address = address.unwrap_or(next);
         self.change(container, |info| {
             info.addresses.insert(network.to_owned(), address);
         })
@@ -260,6 +264,8 @@ impl Engine for Fake {
             assert!(!(runs && open), "{name}: the proxy still serves it");
         }
         state.networks.remove(name);
+        state.internal.remove(name);
+        state.fixed.remove(name);
         Ok(())
     }
 
@@ -287,6 +293,11 @@ impl Engine for Fake {
     async fn start(&self, name: &str) -> Result<(), EngineError> {
         let mut state = self.state();
         let prints = state.prints.clone();
+        let joined = state.containers.get(name).map(|held| &held.info.addresses);
+        let mut joined = joined.into_iter().flat_map(BTreeMap::keys);
+        if joined.any(|network| network != name && !state.networks.contains_key(network)) {
+            return Err(EngineError::NotFound(name.to_owned()));
+        }
         if name == PROXY {
             state.proxy.starts();
         }
@@ -1062,6 +1073,43 @@ async fn a_lost_or_changed_proxy_is_made_anew_at_the_same_addresses() {
     let state = fake.state();
     let wanted = state.proxy.wanted.as_ref().expect("a list");
     assert!(wanted.closed.is_empty());
+}
+
+#[tokio::test]
+async fn a_sandbox_is_made_and_removed_beside_a_running_proxy() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let first = with_way_out(&config);
+    backend.create(&first).await.expect("a sandbox");
+    backend.create(&spec(&config)).await.expect("no way out");
+    let second = with_way_out(&config);
+    backend.create(&second).await.expect("a way out");
+
+    // A create that was cut off before the proxy joined its network.
+    let cut = with_way_out(&config);
+    let made = backend.create(&cut).await.expect("a sandbox");
+    let network = network_of(&key(&cut));
+    fake.disconnect(&network, PROXY).await.expect("it left");
+    backend.destroy(&made).await.expect("it is gone");
+    assert!(!fake.state().networks.contains_key(&network));
+    assert_eq!(fake.open_ids().len(), 2);
+}
+
+#[tokio::test]
+async fn a_network_that_is_gone_does_not_keep_the_proxy_from_its_start() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let (first, second) = (with_way_out(&config), with_way_out(&config));
+    backend.create(&first).await.expect("a sandbox");
+    backend.create(&second).await.expect("a sandbox");
+    let network = network_of(&key(&first));
+    fake.state().networks.remove(&network);
+    let ended = |info: &mut ContainerInfo| info.status = ContainerStatus::Exited;
+    fake.change(PROXY, ended).expect("the proxy");
+    backend.create(&with_way_out(&config)).await.expect("one");
+    assert!(fake.proxy_at(&first).is_none());
+    assert!(fake.proxy_at(&second).is_some());
+    assert_eq!(fake.open_ids().len(), 2);
 }
 
 #[tokio::test]

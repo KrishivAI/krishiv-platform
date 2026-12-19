@@ -8,12 +8,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use krishiv_platform_sandbox_backend::{
-    AllowedHost, Egress, InCellEndpoint, SandboxBackend as _, label,
+    AllowedHost, Egress, InCellEndpoint, SandboxBackend as _, SandboxSpec, label,
 };
 use krishiv_platform_sandbox_conformance::{self as suite, Harness as _};
 use krishiv_platform_sandbox_docker::client::BollardEngine;
 use krishiv_platform_sandbox_docker::engine::Engine as _;
-use krishiv_platform_sandbox_docker::{EgressProxy, PinnedImage};
+use krishiv_platform_sandbox_docker::{DockerSandboxes, EgressProxy, PinnedImage};
+use krishiv_platform_types::PlatformId as _;
 use krishiv_sandbox_protocol::End;
 use tokio::process::Command;
 
@@ -171,6 +172,8 @@ async fn way_out(docker: &mut Docker, endpoint: &str) -> Result {
         return Err(format!("a case of the script failed: {end:?}").into());
     }
 
+    beside(docker, &backend, &spec).await?;
+
     // Another program path makes another container, which has to get the same addresses on the sandbox's network.
     docker.config.proxy = Some(proxy(docker, "/opt/krishiv/./proxy"));
     let before = proxies(docker).await?;
@@ -185,6 +188,28 @@ async fn way_out(docker: &mut Docker, endpoint: &str) -> Result {
         Some(End::Exited(0)) => Ok(()),
         end => Err(format!("after the proxy was made again: {end:?}").into()),
     }
+}
+
+/// Makes and removes sandboxes while the proxy runs for another one.
+async fn beside(docker: &Docker, backend: &DockerSandboxes, open: &SandboxSpec) -> Result {
+    let plain = docker.task("exec true");
+    let mut second = docker.task("exec true");
+    second.egress = open.egress.clone();
+    let mut cut = docker.task("exec true");
+    cut.egress = open.egress.clone();
+    for spec in [&plain, &second] {
+        let made = backend.create(spec).await?;
+        backend.destroy(&made).await?;
+    }
+    // As after a create that was cut off before the proxy joined the network.
+    let made = backend.create(&cut).await?;
+    let network = format!("krishiv-sbx-{}", cut.id.as_uuid().simple());
+    run(Command::new("docker")
+        .args(["network", "disconnect", "--force", &network])
+        .arg("krishiv-egress-proxy"))
+    .await?;
+    backend.destroy(&made).await?;
+    Ok(())
 }
 
 /// When the containers of this install were made.

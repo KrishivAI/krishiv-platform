@@ -86,6 +86,8 @@ pub(crate) fn network(spec: &SandboxSpec, proxied: bool) -> NetworkSpec {
         name: name(spec.id),
         // With the proxy, the proxy is the only way out.
         internal: proxied || !has_inet(spec),
+        // The sandbox knows the proxy by its address.
+        fixed_addresses: proxied,
         labels: labels(spec),
     }
 }

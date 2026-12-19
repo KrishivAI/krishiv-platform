@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read as _};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -99,8 +99,16 @@ impl Keeper {
         if let Some(address) = found.address_in(network) {
             return Ok(address);
         }
+        // Always the first address after the gateway's. One that the engine picks may be another after a new start, and
+        // a sandbox keeps the one it was told.
+        let address = engine
+            .network(network)
+            .await
+            .map_err(|e| engine_error(&e))?
+            .and_then(|network| after(network.gateway?))
+            .ok_or_else(|| unavailable("the sandbox's network has no address for the proxy"))?;
         engine
-            .connect(network, NAME, None)
+            .connect(network, NAME, address)
             .await
             .map_err(|e| engine_error(&e))?;
         self.look(engine)
@@ -287,8 +295,9 @@ impl Keeper {
         });
         match usable {
             Some(found) if found.status == ContainerStatus::Running => return Ok(found),
-            Some(_) => engine.start(NAME).await.map_err(|e| engine_error(&e))?,
-            None => self.make(engine, &mut held.wanted).await?,
+            // One that cannot start again, for one because a network of its was removed, is made again.
+            Some(_) if engine.start(NAME).await.is_ok() => {}
+            _ => self.make(engine, &mut held.wanted).await?,
         }
         held.changed();
         self.look(engine)
@@ -326,7 +335,7 @@ impl Keeper {
         let mut gone = Vec::new();
         for (id, attachment) in &wanted.sandboxes {
             match engine
-                .connect(&network_of(id), NAME, Some(attachment.listen))
+                .connect(&network_of(id), NAME, attachment.listen)
                 .await
             {
                 Ok(()) => {}
@@ -352,13 +361,21 @@ impl Keeper {
             .create_network(&NetworkSpec {
                 name: NETWORK.to_owned(),
                 internal: false,
+                fixed_addresses: false,
                 labels: BTreeMap::from([(label::INSTALL.to_owned(), self.install.clone())]),
             })
             .await
             .map_err(|e| engine_error(&e))
     }
 
+    /// The container, with a label that tells what it was made from.
     fn container(&self, image: String) -> ContainerSpec {
+        let mut spec = self.unlabelled(image);
+        spec.labels.insert(MADE_FROM.to_owned(), self.made_from());
+        spec
+    }
+
+    fn unlabelled(&self, image: String) -> ContainerSpec {
         ContainerSpec {
             name: NAME.to_owned(),
             image,
@@ -367,10 +384,7 @@ impl Keeper {
                 "--state".to_owned(),
                 STATE.to_owned(),
             ],
-            labels: BTreeMap::from([
-                (label::INSTALL.to_owned(), self.install.clone()),
-                (MADE_FROM.to_owned(), self.made_from()),
-            ]),
+            labels: BTreeMap::from([(label::INSTALL.to_owned(), self.install.clone())]),
             runtime: None,
             network: Some(NETWORK.to_owned()),
             // A forward may lead to a role on this machine; the rules for allowed hosts close it there.
@@ -390,14 +404,11 @@ impl Keeper {
         }
     }
 
+    /// All of the container, its limits and host names too: a proxy that an older version made otherwise is made again.
     fn made_from(&self) -> String {
         let image = &self.config.image;
-        format!(
-            "{}@{}|{}",
-            image.reference,
-            image.digest,
-            self.config.program.display()
-        )
+        let image = format!("{}@{}", image.reference, image.digest);
+        format!("{:?}", self.unlabelled(image))
     }
 
     fn own(&self, labels: &BTreeMap<String, String>) -> Result<(), SandboxError> {
@@ -409,6 +420,14 @@ impl Keeper {
             ))
         }
     }
+}
+
+/// The address after this one.
+fn after(address: IpAddr) -> Option<IpAddr> {
+    let IpAddr::V4(address) = address else {
+        return None;
+    };
+    Some(Ipv4Addr::from(u32::from(address).checked_add(1)?).into())
 }
 
 fn network_of(id: &str) -> String {
