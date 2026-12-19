@@ -1805,6 +1805,76 @@ async fn an_org_admin_adds_lists_and_removes_org_grants_with_one_record_per_chan
     Ok(())
 }
 
+/// `USE` on a service principal (work may run as it) is granted and removed beside `MANAGE`, one row and one record
+/// for each verb; an agent is never granted it, and no other verb is taken.
+#[tokio::test]
+async fn use_on_a_service_principal_is_its_own_row_and_record() -> TestResult {
+    let w = world().await?;
+    w.make_org_admin(w.admin).await?;
+    let object = w.sp_object();
+    let body = |grantee: String, verbs: Value| json!({ "object": object, "grantee": grantee, "verbs": verbs });
+    let verbs = |answer: &Value| {
+        let mut verbs: Vec<String> = items(answer).into_iter().map(|i| i.1).collect();
+        verbs.sort();
+        verbs
+    };
+    let (status, answer) = w
+        .org_grant(
+            w.admin,
+            "POST",
+            body(person(w.viewer), json!(["MANAGE", "USE"])),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = w.org_grants(w.admin, &object, None).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(verbs(&answer), ["MANAGE", "USE"]);
+    let (status, answer) = w
+        .org_grant(w.admin, "DELETE", body(person(w.viewer), json!(["MANAGE"])))
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    let (_, answer) = w.org_grants(w.admin, &object, None).await?;
+    assert_eq!(verbs(&answer), ["USE"]);
+
+    let mut records: Vec<_> = w
+        .org_grant_records()
+        .await?
+        .into_iter()
+        .map(|(action, _, _, kind, privilege)| (action, kind, privilege))
+        .collect();
+    records.sort();
+    let record = |action: &str, verb: &str| {
+        (
+            action.to_owned(),
+            Some("service_principal".to_owned()),
+            Some(verb.to_owned()),
+        )
+    };
+    assert_eq!(
+        records,
+        [
+            record("org_grant.create", "MANAGE"),
+            record("org_grant.create", "USE"),
+            record("org_grant.delete", "MANAGE"),
+        ]
+    );
+
+    let (status, answer) = w
+        .org_grant(w.admin, "POST", body(sp(w.agent), json!(["USE"])))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(class(&answer), AGENT_GRANT_NOT_ALLOWED, "{answer}");
+    let (status, answer) = w
+        .org_grant(w.admin, "POST", body(person(w.viewer), json!(["READ"])))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(
+        answer["error"]["details"][0]["field"], "verbs[0]",
+        "{answer}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn org_grants_refuse_non_admins_agents_other_verbs_and_unknown_objects() -> TestResult {
     let w = world().await?;
@@ -2255,6 +2325,113 @@ async fn looped_refusals_of_grant_role_and_org_grant_writes_write_ten_records_a_
             (s("ws"), s("identical"), Some(s("role_binding.set")), 12, 10),
         ]
     );
+    Ok(())
+}
+
+/// A role change waits for a held revoke of the caller's own right, then is refused on what the revoke committed:
+/// the gate's earlier read is not enough. The refusal is recorded and no role is written.
+#[tokio::test]
+async fn a_role_change_waits_for_a_held_revoke_and_decides_on_what_it_committed() -> TestResult {
+    let w = world().await?;
+    exec(
+        &w.db,
+        w.org,
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES \
+         ($1, $2, 'org_admin', $2), ($1, $3, 'org_admin', $2)",
+        &[w.org, w.viewer, w.stranger],
+    )
+    .await?;
+    // `admin` manages the workspace by its role alone; the permission row exists after this first change.
+    let ws_uri = w.ws_binding(&sp(w.sp));
+    let (status, body) = w.put_roles(w.admin, &ws_uri, json!(["viewer"])).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let org_uri = format!("/api/v1/org/role-bindings/{}", person(w.admin));
+    let cases = [
+        (
+            Held {
+                what: "the workspace role",
+                who: w.admin,
+                ws: Some(w.ws),
+                sqls: &[
+                    "UPDATE workspace_permission_versions SET version = version + 1 WHERE workspace_id = $1 \
+                     AND $2::uuid IS NOT NULL",
+                    "DELETE FROM role_bindings WHERE workspace_id = $1 AND principal_id = $2",
+                ],
+                binds: vec![w.ws, w.admin],
+            },
+            ws_uri,
+            json!(["admin"]),
+            "role_binding.set",
+        ),
+        (
+            Held {
+                what: "the organization role",
+                who: w.stranger,
+                ws: None,
+                sqls: &["DELETE FROM org_role_bindings WHERE principal_id = $1"],
+                binds: vec![w.stranger],
+            },
+            org_uri,
+            json!(["org_admin"]),
+            "org_role_binding.set",
+        ),
+    ];
+    for (held, uri, wanted, action) in cases {
+        let mut tx = match held.ws {
+            Some(ws) => w.db.store.workspace(w.org, ws).await?,
+            None => w.db.store.organization(w.org).await?,
+        };
+        for &sql in held.sqls {
+            let mut query = sqlx::query(sql);
+            for b in &held.binds {
+                query = query.bind(*b);
+            }
+            let done = query.execute(&mut *tx).await?;
+            assert!(done.rows_affected() > 0, "{}: {sql}", held.what);
+        }
+        let request = Request::builder()
+            .method("PUT")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "roles": wanted }).to_string()))?;
+        let change = tokio::spawn(w.app(held.who)?.oneshot(request));
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            !change.is_finished(),
+            "{}: the change did not wait for the held revoke",
+            held.what
+        );
+        tx.commit().await?;
+        let status = change.await??.status();
+        assert_eq!(status, StatusCode::FORBIDDEN, "{}", held.what);
+        let denied = if held.ws.is_some() {
+            w.records()
+                .await?
+                .into_iter()
+                .filter(|(a, o, _)| a == action && o == "denied")
+                .count()
+        } else {
+            w.org_records()
+                .await?
+                .into_iter()
+                .filter(|(a, o)| a == action && o == "denied")
+                .count()
+        };
+        assert_eq!(denied, 1, "{}: the refusal is recorded", held.what);
+    }
+    let (ws_admins, org_admins): (i64, i64) = {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM role_bindings WHERE principal_id = $1 AND role = 'admin'), \
+             (SELECT count(*) FROM org_role_bindings WHERE principal_id = $2)",
+        )
+        .bind(w.sp)
+        .bind(w.admin)
+        .fetch_one(&mut *tx)
+        .await?
+    };
+    assert_eq!((ws_admins, org_admins), (0, 0), "no role was written");
     Ok(())
 }
 
