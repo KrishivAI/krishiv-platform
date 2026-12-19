@@ -108,7 +108,13 @@ pub fn fold(name: &str) -> String {
 /// The key every uniqueness index and lookup compares: `nfc(fold(nfc(name)))`.
 #[must_use]
 pub fn name_key(name: &str) -> String {
-    nfc(&fold(&nfc(name)))
+    key_of_nfc(&nfc(name))
+}
+
+/// [`name_key`] of a name that is in NFC already: it saves the first normalisation.
+#[must_use]
+pub fn key_of_nfc(name: &str) -> String {
+    nfc(&fold(name))
 }
 
 /// The key the one-address rule compares (D 6): the address trimmed, then [`name_key`]. Every writer of

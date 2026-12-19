@@ -28,7 +28,7 @@
 
 use krishiv_platform_types::has_id_form;
 use krishiv_platform_types::names::NAME_RESERVED;
-pub use krishiv_platform_types::names::{fold, name_key, nfc};
+pub use krishiv_platform_types::names::{fold, key_of_nfc, name_key, nfc};
 
 /// The version of [`name_key`]: of the fold and the NFC tables together. Stored by the catalog's migration as the install setting
 /// `catalog.fold_version`; [`check_fold_version`](crate::check_fold_version) refuses a database of another version, and `platformd`
@@ -137,7 +137,7 @@ impl Name {
 
     fn of(name: &str) -> Self {
         let name = nfc(name);
-        let key = name_key(&name);
+        let key = key_of_nfc(&name);
         Self { name, key }
     }
 
