@@ -62,12 +62,15 @@ const ALSO_REFRESHES: ReadonlyMap<string, readonly string[]> = new Map([
   // in that column; a person's name and state show in the member lists.
   ["team.member_add", ["team", "person"]],
   ["team.member_remove", ["team", "person"]],
-  ["team.update", ["person"]],
+  ["team.update", ["person", "agent"]],
   ["team.delete", ["person"]],
-  ["person.update", ["team_member"]],
+  ["person.update", ["team_member", "agent"]],
   ["person.deactivate", ["team_member"]],
   ["person.reactivate", ["team_member"]],
   ["person.accept", ["team_member"]],
+  // Agents: a new owner and a delete end the credentials.
+  ["agent.transfer", ["agent_credential"]],
+  ["agent.delete", ["agent_credential"]],
 ]);
 
 /** The queries a stream's event invalidates: those of its subject type under the stream's root, and of the others it
@@ -120,6 +123,12 @@ export const keys = {
   servicePrincipals: () => ["org", "service_principal", "list"] as const,
   servicePrincipal: (id: string) => ["org", "service_principal", "one", id] as const,
   serviceTokens: (id: string) => ["org", "token", id] as const,
+  // Agents: the list and each agent sit under the events' subject `agent`, the credentials of one
+  // under `agent_credential`.
+  agentAll: () => ["org", "agent"] as const,
+  agents: () => ["org", "agent", "list"] as const,
+  agent: (id: string) => ["org", "agent", "one", id] as const,
+  agentCredentials: (id: string) => ["org", "agent_credential", id] as const,
   // `oidc_provider` and `setting`: the subject types of `oidc_provider.*` and `setting.update`.
   providers: () => ["org", "oidc_provider", "list"] as const,
   systemHealth: () => ["org", "system", "health"] as const,

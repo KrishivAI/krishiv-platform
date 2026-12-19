@@ -110,6 +110,8 @@ const PAGES: Screen[] = [
     ready: "ci-deploy",
     at: NOW,
   },
+  { name: "agents", path: "/org/agents", ready: "Agents", at: NOW },
+  { name: "agent", path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", at: NOW },
   { name: "sign-in", path: "/org/sign-in", ready: "Sign-in", at: NOW },
   { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
   { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },

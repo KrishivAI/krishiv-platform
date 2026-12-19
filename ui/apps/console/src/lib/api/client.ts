@@ -76,6 +76,13 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-F's service principals and their tokens.
   "POST /api/v1/org/service-principals",
   "POST /api/v1/org/service-principals/{service_principal}/tokens",
+  // PG2-f's agents and their credentials.
+  "POST /api/v1/org/agents",
+  "POST /api/v1/org/agents/{agent}/credentials",
+  "POST /api/v1/org/agents/{agent}:transfer",
+  "POST /api/v1/org/agents/{agent}:suspend",
+  "POST /api/v1/org/agents/{agent}:resume",
+  "POST /api/v1/w/{ws}/agents",
   // UI-F's identity providers.
   "POST /api/v1/org/oidc-providers",
   "POST /api/v1/org/oidc-providers/{provider}:test",
