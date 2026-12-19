@@ -46,6 +46,7 @@
     "/(app)/w/[ws]/notebooks/[file]": "editor",
     "/(app)/w/[ws]/dashboards": "home-or-list",
     "/(app)/w/[ws]/dashboards/[dashboard]": "query-and-profile",
+    "/(app)/w/[ws]/dashboards/[dashboard]/edit": "editor",
     "/(app)/w/[ws]/queries": "home-or-list",
     "/(app)/w/[ws]/queries/[id]": "query-and-profile",
     "/(app)/w/[ws]/catalog": "home-or-list",

@@ -19,6 +19,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const mine = $derived(page.url.searchParams.get("owner") === "me");
@@ -26,12 +27,21 @@
   const me = createQuery(() => meQuery());
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const now = Date.now();
+  let creating = $state(false);
+  /** The form is loaded the first time it is asked for, and stays. */
+  let asked = $state(false);
 
   function setMine(on: boolean) {
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
     void goto(resolve("/(app)/w/[ws]/dashboards", { ws }) + (on ? "?owner=me" : ""), { replace: true });
   }
 </script>
+
+{#snippet create()}
+  <button class="k-btn k-btn--primary" onclick={() => (creating = asked = true)}>
+    <Icon name="plus" small />{m.newDashboard()}
+  </button>
+{/snippet}
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
@@ -40,6 +50,7 @@
       <h1>{m.title()}</h1>
       <p class="sub">{m.intro({ ws })}</p>
     </div>
+    <div class="actions">{@render create()}</div>
   </div>
   <div class="q-filters" role="group" aria-label={m.filtersLabel()}>
     <label class="c-filter db-mine">
@@ -88,5 +99,12 @@
       </div>
     </div>
     {#if list.isFetchNextPageError}<ErrorState error={list.error} onRetry={() => list.fetchNextPage()} />{/if}
+  {/if}
+  {#if asked}
+    {#await import("#lib/dashboards/NewDashboard.svelte") then { default: NewDashboard }}
+      <NewDashboard {ws} bind:open={creating} />
+    {:catch error}
+      <ErrorState {error} onRetry={() => location.reload()} />
+    {/await}
   {/if}
 </div>

@@ -12,6 +12,9 @@ export const MAX_SERIES = 8;
 /** Bars a chart draws; more cannot be read. */
 export const MAX_BARS = 50;
 
+/** The most rows each form reads: a number its two, a bar chart its bars, a table what the page draws. */
+export const MOST = { number: 2, bar: MAX_BARS, line: 5_000, table: 200, text: 0, unknown: 0 } as const;
+
 /** A value as a number; the engine sends 64-bit integers and decimals as text. Null for anything else. */
 export function numberOf(cell: Cell): number | null {
   const n = typeof cell === "number" ? cell : typeof cell === "string" && cell.trim() !== "" ? Number(cell) : NaN;

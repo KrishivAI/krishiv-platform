@@ -73,5 +73,7 @@
   "tableLabel": "[{title}: röwš ····]",
   "pointText": "[{at}: {values} ····]",
   "seriesText": "[{name} {value} ····]",
-  "noValue": "[Ñö válüé ··]"
+  "noValue": "[Ñö válüé ··]",
+  "edit": "[Édît ·]",
+  "newDashboard": "[Ñéw dášhböárd ····]"
 }

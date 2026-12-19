@@ -3,6 +3,7 @@
 <!-- One panel: its title, its rows in its form, when they were read, its query, and its own error. A panel never
      fails its neighbours. While a newer run is on its way the last rows stay, dimmed. -->
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
@@ -21,7 +22,7 @@
   import PanelTable from "./PanelTable.svelte";
   import { placed } from "./placed.ts";
   import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
-  import { chartData, MAX_BARS, numberData } from "./rows.ts";
+  import { chartData, MAX_BARS, MOST, numberData } from "./rows.ts";
   import { notAllowed } from "./text.ts";
 
   let {
@@ -31,6 +32,10 @@
     renewing,
     now,
     retry,
+    tools,
+    corner,
+    chosen = false,
+    hint,
   }: {
     ws: string;
     panel: Panel;
@@ -40,10 +45,16 @@
     renewing: boolean;
     now: number;
     retry: () => void;
+    /** While editing: what stands at the end of the head in place of the table switch. */
+    tools?: Snippet;
+    /** While editing: the corner that resizes the panel. */
+    corner?: Snippet;
+    /** While editing: this panel's settings are open. */
+    chosen?: boolean;
+    /** Said in place of the rows while there is no run to wait for. */
+    hint?: string | undefined;
   } = $props();
 
-  /** The most rows each form reads: a number its two, a bar chart its bars, a table what the page draws. */
-  const MOST = { number: 2, bar: MAX_BARS, line: 5_000, table: 200, text: 0, unknown: 0 } as const;
   const id = $derived(run?.statement_id ?? undefined);
   const statement = createQuery(() => panelStatementQuery(ws, hasRows(panel) ? id : undefined));
   const done = $derived(statement.data?.state === "succeeded");
@@ -80,10 +91,16 @@
 
 {#snippet plain(text: string)}<p class="db-empty">{text}</p>{/snippet}
 
-<section class={["db-panel", `db-panel--${panel.viz.type}`]} aria-labelledby={headId} {@attach placed(panel.grid)}>
+<section
+  class={["db-panel", `db-panel--${panel.viz.type}`, chosen && "db-panel--chosen"]}
+  aria-labelledby={headId}
+  {@attach placed(panel.grid)}
+>
   <header class="db-panel-head">
     <h2 id={headId}>{title}</h2>
-    {#if chart && rows.data && !failure}
+    {#if tools}
+      {@render tools()}
+    {:else if chart && rows.data && !failure}
       <button
         class="k-btn k-btn--ghost k-btn--sm k-btn--icon"
         aria-pressed={table}
@@ -95,11 +112,13 @@
       </button>
     {/if}
   </header>
-  <div class={["db-body", dim && "db-body--old"]} aria-busy={hasRows(panel) && !rows.data && !failure}>
+  <div class={["db-body", dim && "db-body--old"]} aria-busy={hasRows(panel) && !rows.data && !failure && !hint}>
     {#if panel.viz.type === "text"}
       <div class="db-text"><Markdown blocks={markdown(panel.viz.markdown)} /></div>
     {:else if panel.viz.type === "unknown" || panel.source.type === "unknown"}
       {@render note(m.unknownTitle(), m.unknownBody())}
+    {:else if hint}
+      {@render plain(hint)}
     {:else if failure}
       {#if notAllowed(failure.class)}
         {@render note(m.noAccessTitle(), m.noAccessBody())}
@@ -152,4 +171,5 @@
       </a>
     </footer>
   {/if}
+  {@render corner?.()}
 </section>

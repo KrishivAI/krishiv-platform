@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The dashboard editor's calls: create, save with the version it was read at, and the saved queries its panels and
+// filters name.
+import { api, body, ifMatch } from "#lib/api/client.ts";
+import type { components, paths } from "#lib/api/schema.gen.ts";
+import type { DashboardObject } from "./document.ts";
+import type { Raw } from "./edit.ts";
+
+type Schemas = components["schemas"];
+export type SavedQuerySummary = Schemas["ObjectSummary"];
+
+type Sent = paths["/api/v1/w/{ws}/dashboards"]["post"]["requestBody"]["content"]["application/json"]["document"];
+
+/** The editor keeps the document as it was read, fields it does not know included, so that a save loses nothing. */
+const sent = (doc: Raw) => doc as unknown as Sent;
+
+export const createDashboard = async (ws: string, name: string, doc: Raw): Promise<DashboardObject> =>
+  body(await api.POST("/api/v1/w/{ws}/dashboards", { params: { path: { ws } }, body: { name, document: sent(doc) } }));
+
+/** Saves the whole document; refused with 412 when somebody saved after `version`. */
+export const saveDashboard = async (
+  ws: string,
+  dashboard: string,
+  version: number,
+  doc: Raw,
+): Promise<DashboardObject> =>
+  body(
+    await api.PATCH("/api/v1/w/{ws}/dashboards/{dashboard}", {
+      params: { path: { ws, dashboard }, header: ifMatch(version) },
+      body: { document: sent(doc) },
+    }),
+  );
+
+const PAGE = 1_000;
+const MOST_PAGES = 5;
+
+/** Saved queries to choose from, by title. A workspace with more than five thousand shows the first ones. */
+export const savedQueriesQuery = (ws: string) => ({
+  queryKey: ["w", ws, "saved-query", "choices"] as const,
+  queryFn: async (): Promise<SavedQuerySummary[]> => {
+    const held: SavedQuerySummary[] = [];
+    let token: string | undefined;
+    for (let i = 0; i < MOST_PAGES; i += 1) {
+      const page = body(
+        await api.GET("/api/v1/w/{ws}/saved-queries", {
+          params: { path: { ws }, query: { page_size: PAGE, ...(token ? { page_token: token } : {}) } },
+        }),
+      );
+      held.push(...page.items);
+      token = page.next_page_token ?? undefined;
+      if (!token) break;
+    }
+    return held.sort((a, b) => (a.title || a.name).localeCompare(b.title || b.name));
+  },
+});
+
+export const savedQueryQuery = (ws: string, name: string) => ({
+  queryKey: ["w", ws, "saved-query", name] as const,
+  queryFn: async (): Promise<Schemas["SavedQueryObject"]> =>
+    body(await api.GET("/api/v1/w/{ws}/saved-queries/{saved_query}", { params: { path: { ws, saved_query: name } } })),
+  staleTime: 60_000,
+});
+
+/** The text of a saved query. */
+export const sqlOf = (q: Schemas["SavedQueryObject"]): string => {
+  const { sql } = q.document as Raw;
+  return typeof sql === "string" ? sql : "";
+};

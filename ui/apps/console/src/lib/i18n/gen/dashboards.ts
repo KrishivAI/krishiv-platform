@@ -81,3 +81,5 @@ export const tableLabel = (values: { title: string | number }): string => msg("d
 export const pointText = (values: { at: string | number; values: string | number }): string => msg("dashboards", "pointText", "{at}: {values}", values);
 export const seriesText = (values: { name: string | number; value: string | number }): string => msg("dashboards", "seriesText", "{name} {value}", values);
 export const noValue = (): string => msg("dashboards", "noValue", "No value");
+export const edit = (): string => msg("dashboards", "edit", "Edit");
+export const newDashboard = (): string => msg("dashboards", "newDashboard", "New dashboard");

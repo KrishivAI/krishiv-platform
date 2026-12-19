@@ -2674,7 +2674,8 @@ export interface paths {
     /** The workspace's dashboard objects the caller may read, by name, without their documents. */
     get: operations["list_dashboards"];
     put?: never;
-    post?: never;
+    /** Creates a dashboard and its version 1. A name in use is `409`. */
+    post: operations["create_dashboard"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2692,10 +2693,12 @@ export interface paths {
     get: operations["get_dashboard"];
     put?: never;
     post?: never;
-    delete?: never;
+    /** Deletes a dashboard; its name is free at once. `If-Match` takes the `version`. */
+    delete: operations["delete_dashboard"];
     options?: never;
     head?: never;
-    patch?: never;
+    /** Saves a new document, whole, and keeps its version. At most one version is kept a minute for each person. `If-Match` takes the `version` (stale: `412`). */
+    patch: operations["update_dashboard"];
     trace?: never;
   };
   "/api/v1/w/{ws}/dashboards/{dashboard}:run": {
@@ -2709,6 +2712,74 @@ export interface paths {
     put?: never;
     /** Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The state and the rows are read by each statement's id. */
     post: operations["run_dashboard"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/dashboards/{dashboard}/versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The kept versions, newest first, without their documents. */
+    get: operations["list_dashboard_versions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/dashboards/{dashboard}:restore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Saves a kept version's document as the current one, in a new version: nothing is lost. `If-Match` takes the `version` (stale: `412`). */
+    post: operations["restore_dashboard"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/saved-queries/{saved_query}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One saved query with its current document. `ETag` is the `version`. */
+    get: operations["get_saved_query"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/saved-queries": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's saved query objects the caller may read, by name, without their documents. */
+    get: operations["list_saved_queries"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -5648,6 +5719,222 @@ export interface components {
       panel: string;
       /** @description The statement to read the rows from (`stmt_…`); absent when it did not start. */
       statement_id?: string | null;
+    };
+    SavedQueryObject: {
+      /** @description When it was created (RFC 3339). */
+      created_at: string;
+      /** @description Who made it. */
+      created_by: components["schemas"]["ObjectAuthor"];
+      /**
+       * @description The current document, in the form a create takes. A later release may hold kinds this one does not
+       *     know.
+       */
+      document: Record<string, never>;
+      /** @description The id. */
+      id: string;
+      /** @description The name. */
+      name: string;
+      /** @description When it last changed. */
+      updated_at: string;
+      /**
+       * Format: int64
+       * @description The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
+       */
+      version: number;
+    };
+    /** @description `POST …:restore`. */
+    RestoreVersion: {
+      /** @description A note for the new version, at most 500 characters. */
+      note?: string | null;
+      /**
+       * Format: int64
+       * @description The number of the kept version to go back to.
+       */
+      number: number;
+    };
+    /**
+     * @description One kept version. At most one is kept a minute for each person: a save within a minute of their last kept one
+     *     replaces it. So `number` counts the kept versions, not the saves, and is not the object's `version`.
+     */
+    ObjectVersion: {
+      /** @description Who saved it. */
+      author: components["schemas"]["ObjectAuthor"];
+      /** @description The number as text: a version is named by it within its object. */
+      id: string;
+      /** @description The note given with the save. */
+      note?: string | null;
+      /**
+       * Format: int64
+       * @description From 1, without gaps.
+       */
+      number: number;
+      /** @description When (RFC 3339). */
+      saved_at: string;
+    };
+    UpdateDashboard: {
+      /** @description The new document, whole. */
+      document: components["schemas"]["Dashboard"];
+      /** @description A note for the version, at most 500 characters. */
+      note?: string | null;
+    };
+    /** @description A dashboard definition. */
+    Dashboard: {
+      /** @description The compute the panels run on, by name; `None` means the workspace's default compute. */
+      compute?: string | null;
+      /** @description The panels. */
+      panels?: components["schemas"]["Panel"][];
+      /** @description How often an open dashboard re-runs its panels. */
+      refresh?: components["schemas"]["Refresh"];
+      /**
+       * @description The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range. A statement
+       *     reads it as `:time_from` and `:time_to`.
+       */
+      time_range?: string | null;
+      /** @description The title shown at the top. */
+      title: string;
+      /** @description The dashboard variables, in the order the filter bar shows them. */
+      variables?: components["schemas"]["Variable"][];
+      /**
+       * Format: int32
+       * @description The document version ([`DOCUMENT_VERSION`] when written by this crate).
+       */
+      version: number;
+    };
+    /** @description A dashboard variable: a named value the panels' queries take as a parameter. */
+    Variable: {
+      /** @description The value a viewer sees first, as text; `None` means "all" for a list and empty otherwise. */
+      default?: string | null;
+      /** @description What values it takes. */
+      kind: components["schemas"]["VariableKind"];
+      /** @description The label in the filter bar. */
+      label: string;
+      /** @description The parameter name, `[a-z][a-z0-9_]*`; a query reads it as `:name`. */
+      name: string;
+    };
+    /**
+     * @description The values a variable takes. A variant without fields has braces here and in the enums below: serde ignores
+     *     unknown fields of a unit variant, and a typo must be refused.
+     */
+    VariableKind:
+      | {
+          /** @enum {string} */
+          type: "text";
+        }
+      | {
+          /** @enum {string} */
+          type: "list";
+          /** @description The values, in order. */
+          values: string[];
+        }
+      | {
+          /** @description The saved query, by name. */
+          saved_query: string;
+          /** @enum {string} */
+          type: "query";
+        };
+    /**
+     * @description How often an open dashboard re-runs its panels.
+     * @enum {string}
+     */
+    Refresh: "off" | "one_minute" | "five_minutes" | "fifteen_minutes" | "one_hour";
+    /** @description One panel: one query and one visualisation, at a place on the grid. */
+    Panel: {
+      /** @description The place and size on the grid. */
+      grid: components["schemas"]["GridPos"];
+      /** @description Unique in the dashboard, `[a-z][a-z0-9_]*`; history diffs and alerts name a panel by it. */
+      id: string;
+      /** @description Where the rows come from. */
+      source: components["schemas"]["PanelSource"];
+      /** @description The panel title. */
+      title: string;
+      /** @description How the rows are drawn. */
+      viz: components["schemas"]["Viz"];
+    };
+    /** @description How a panel draws its rows. */
+    Viz:
+      | {
+          /** @enum {string} */
+          type: "number";
+          /** @description The column with the value. */
+          value: string;
+        }
+      | {
+          /** @enum {string} */
+          type: "line";
+          /** @description The time column. */
+          x: string;
+          /** @description The value columns. */
+          y: string[];
+        }
+      | {
+          /** @enum {string} */
+          type: "bar";
+          /** @description The category column. */
+          x: string;
+          /** @description The value columns. */
+          y: string[];
+        }
+      | {
+          /** @enum {string} */
+          type: "table";
+        }
+      | {
+          /** @description The Markdown. */
+          markdown: string;
+          /** @enum {string} */
+          type: "text";
+        };
+    /** @description Where a panel's rows come from. */
+    PanelSource:
+      | {
+          /** @description The saved query's name. */
+          name: string;
+          /** @enum {string} */
+          type: "saved_query";
+        }
+      | {
+          /** @description The statement; parameters are `:name`. */
+          sql: string;
+          /** @enum {string} */
+          type: "sql";
+        }
+      | {
+          /** @enum {string} */
+          type: "none";
+        };
+    /** @description A panel's place on the grid, in grid columns and rows. */
+    GridPos: {
+      /**
+       * Format: int32
+       * @description Height in rows, at least 1.
+       */
+      h: number;
+      /**
+       * Format: int32
+       * @description Width in columns, at least 1.
+       */
+      w: number;
+      /**
+       * Format: int32
+       * @description Left column, from 0.
+       */
+      x: number;
+      /**
+       * Format: int32
+       * @description Top row, from 0.
+       */
+      y: number;
+    };
+    CreateDashboard: {
+      /** @description The document of version 1. */
+      document: components["schemas"]["Dashboard"];
+      /**
+       * @description `[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's objects of the kind. It does
+       *     not change: other documents and `krishiv.yaml` name the object by it.
+       */
+      name: string;
+      /** @description A note for the version, at most 500 characters. */
+      note?: string | null;
     };
   };
   responses: never;
@@ -13032,6 +13319,53 @@ export interface operations {
       };
     };
   };
+  create_dashboard: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateDashboard"];
+      };
+    };
+    responses: {
+      /** @description The dashboard. */
+      201: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DashboardObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   get_dashboard: {
     parameters: {
       query?: never;
@@ -13045,6 +13379,96 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description The dashboard. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DashboardObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_dashboard: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        dashboard: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_dashboard: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        dashboard: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateDashboard"];
+      };
+    };
     responses: {
       /** @description The dashboard. */
       200: {
@@ -13104,6 +13528,193 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DashboardRun"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_dashboard_versions: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order number, newest first, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        dashboard: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of versions. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["ObjectVersion"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  restore_dashboard: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        dashboard: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RestoreVersion"];
+      };
+    };
+    responses: {
+      /** @description The dashboard. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DashboardObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_saved_query: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        saved_query: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The saved query. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SavedQueryObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_saved_queries: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+        page_token?: string;
+        /** @description `me`: only the caller's own. */
+        created_by?: "me";
+        /** @description Only the one of this name. */
+        name?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["ObjectSummary"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
         };
       };
       /** @description An error: `code` is what a program branches on. */
