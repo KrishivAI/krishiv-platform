@@ -674,7 +674,7 @@ async fn a_first_pass_step_stops_at_500_queued_or_10000_looked_and_goes_on_from_
 /// walk, in a workspace whose history was empty; an older one below the second walk's bound is left alone. Deleting
 /// the pass row runs the pass again, which queues only what has neither a diagnosis nor a due row.
 #[tokio::test]
-async fn the_second_walk_finds_an_old_copys_failure_and_deleting_the_row_runs_the_pass_again()
+async fn the_second_walk_finds_an_old_copy_failure_and_deleting_the_row_runs_the_pass_again()
 -> TestResult {
     let mut f = Fixture::new().await?;
     let a = f.a;
