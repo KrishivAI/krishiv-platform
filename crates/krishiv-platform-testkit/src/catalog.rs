@@ -62,6 +62,8 @@ use helper::{
     policies_of,
 };
 
+mod webhooks;
+
 /// One install-wide table: its row-security state and the exact privileges each role has (table-level privileges
 /// as `SELECT`, column-level as `SELECT (col)`). The migration owner owns every table and is not listed.
 #[derive(Debug, Clone, Copy)]
@@ -313,7 +315,12 @@ pub struct XorgGrant {
     pub why: &'static str,
 }
 
-/// The cross-organization role's named writes on tenant tables, exactly.
+/// [`XORG_GRANTS`] and the lists kept in files of their own.
+fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
+    XORG_GRANTS.iter().chain(webhooks::GRANTS)
+}
+
+/// The cross-organization role's named writes on tenant tables, exactly (with `webhooks::GRANTS`).
 pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
         table: "workspaces",
@@ -355,7 +362,7 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "outbox",
         privilege: "INSERT (<content>)",
         why: "query.state in the transaction that changes a query_live row's state, through outbox::append_holder \
-              (AU-T2)",
+; and the jobs loops' event of every state change",
     },
     XorgGrant {
         table: "sign_in_steps",
@@ -658,6 +665,26 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (ended_at)",
         why: "the sandbox meter closed in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
     },
+    XorgGrant {
+        table: "runs",
+        privilege: "INSERT",
+        why: "the Trigger loop: a fire's run, its root attempts and timeline",
+    },
+    XorgGrant {
+        table: "task_attempts",
+        privilege: "INSERT",
+        why: "the Trigger loop: a fire's run, its root attempts and timeline",
+    },
+    XorgGrant {
+        table: "job_run_events",
+        privilege: "INSERT",
+        why: "the Trigger loop: a fire's run, its root attempts and timeline",
+    },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (next_fire_at)",
+        why: "the Trigger loop: the move to the next fire",
+    },
 ];
 
 /// Column grants of the cross-organization role on a tenant table beyond the helper's defaults, one entry per
@@ -676,6 +703,43 @@ pub struct XorgColumnGrant {
 
 /// The cross-organization role's column writes on tenant tables, exactly (with [`XORG_GRANTS`]).
 pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
+    XorgColumnGrant {
+        table: "runs",
+        privilege: "UPDATE",
+        columns: &[
+            "cancel_requested_at",
+            "overlap_outcome",
+            "state",
+            "wait_reason",
+            "wait_holder",
+            "ended_at",
+            "compute_id",
+            "compute_rule",
+            "started_at",
+        ],
+        why: "the Trigger loop: overlap replace; Dispatch: the run starts or waits",
+    },
+    XorgColumnGrant {
+        table: "task_attempts",
+        privilege: "UPDATE",
+        columns: &[
+            "state",
+            "wait_reason",
+            "ended_at",
+            "lease_owner",
+            "lease_epoch",
+            "lease_expires_at",
+            "compute_id",
+            "engine_session_id",
+            "started_at",
+            "error_class",
+            "error_message",
+            "session_closed_at",
+        ],
+        why: "the Trigger loop: overlap replace ends a waiting run's attempts; Dispatch: the claim; the Reaper: the \
+          take-over, a lost attempt's end and the close of its session \
+",
+    },
     XorgColumnGrant {
         table: "query_live",
         privilege: "INSERT",
@@ -881,6 +945,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "expires_at",
             "owner_principal",
             "updated_at",
+            "writes",
         ],
     ),
 ];
@@ -1735,8 +1800,7 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             .map(|(_, c)| (POSITION.to_owned(), format!("SELECT ({c})"))),
     );
     out.extend(
-        XORG_GRANTS
-            .iter()
+        xorg_grants()
             .filter(|g| g.table == table)
             .map(|g| (XORG.to_owned(), g.privilege.to_owned())),
     );

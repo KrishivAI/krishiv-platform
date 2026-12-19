@@ -39,15 +39,15 @@ use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
 use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
 use krishiv_platform_computes::statement_api::{
-    ConnectEngine, EngineFailure, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE, StatementEngine,
-    Submission, Submitted, Target,
+    ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE,
+    StatementEngine, Submission, Submitted, Target,
 };
 use krishiv_platform_engine_client::client::{ACT_AS_GROUPS, ACT_AS_USER};
 use krishiv_platform_engine_client::codec::ProstCodec;
 use krishiv_platform_engine_client::proto::{
     ExecutePlanRequest, ExecutePlanResponse, Plan, Relation, Sql, UserContext,
 };
-use krishiv_platform_engine_client::{CLIENT_TYPE, TlsMaterial};
+use krishiv_platform_engine_client::{CLIENT_TYPE, SessionMode, TlsMaterial};
 use krishiv_platform_identity::authority::{
     Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP, WRITES_GROUP,
 };
@@ -61,6 +61,8 @@ use uuid::Uuid;
 use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
+
+mod writes;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -92,13 +94,15 @@ impl Drop for Server {
     }
 }
 
-/// One organization, workspace `w`, person `asha`, compute `c1`, and asha's running statement on `member`.
+/// One organization, workspace `w`, person `asha`, compute `c1`, and asha's running statement on `member`, which may
+/// write when `writes` (the listener then gives the member's catalog calls the scope `write`, else `read`).
 async fn world(
     db: &krishiv_platform_testkit::TestDb,
     org: Uuid,
     ws: Uuid,
     asha: Uuid,
     member: Uuid,
+    writes: bool,
 ) -> TestResult {
     let compute = Uuid::new_v4();
     let mut tx = db.store.organization(org).await?;
@@ -158,15 +162,16 @@ async fn world(
     .await?;
     sqlx::query(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, \
-         member_id, session_id, operation_id, idempotency_key, request_hash, state, submitted_at, expires_at) \
+         member_id, session_id, operation_id, idempotency_key, request_hash, state, writes, submitted_at, expires_at) \
          VALUES ($1, $2, gen_random_uuid(), $3, 'console', $4, $5, gen_random_uuid(), gen_random_uuid(), \
-         'k0', sha256('r'::bytea), 'running', now(), now() + interval '1 hour')",
+         'k0', sha256('r'::bytea), 'running', $6, now(), now() + interval '1 hour')",
     )
     .bind(org)
     .bind(ws)
     .bind(asha)
     .bind(compute)
     .bind(member)
+    .bind(writes)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -215,12 +220,16 @@ fn parquet_under(dir: &Path) -> Result<PathBuf, Box<dyn Error>> {
 /// The bodies of the refusals the listener answered, in order.
 type Refusals = Arc<Mutex<Vec<String>>>;
 
-/// Keeps `answer`'s body in `refusals` when its status is an error's.
+/// Keeps the answer's body in `refusals` when its status is an error's. A table's commit that meets a set
+/// [`writes::Hold`] waits there first.
 async fn record(
-    State(refusals): State<Refusals>,
+    State((refusals, knobs)): State<(Refusals, writes::Knobs)>,
     request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
+    if let Some(hold) = knobs.taken(&request) {
+        hold.wait().await;
+    }
     let answer = next.run(request).await;
     if !answer.status().is_client_error() && !answer.status().is_server_error() {
         return Ok(answer);
@@ -237,8 +246,13 @@ async fn record(
 }
 
 /// The compute-internal listener over `router`, on a loopback port, its refusals kept in `refusals`.
-async fn listen(router: axum::Router, refusals: &Refusals) -> Result<SocketAddr, Box<dyn Error>> {
-    let router = router.layer(middleware::from_fn_with_state(refusals.clone(), record));
+async fn listen(
+    router: axum::Router,
+    refusals: &Refusals,
+    knobs: &writes::Knobs,
+) -> Result<SocketAddr, Box<dyn Error>> {
+    let state = (refusals.clone(), knobs.clone());
+    let router = router.layer(middleware::from_fn_with_state(state, record));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     tokio::spawn(async move {
@@ -363,6 +377,30 @@ async fn run_at(
     catalog: Option<&str>,
     schema: Option<&str>,
 ) -> Result<Outcome, Box<dyn Error>> {
+    let submission = Submission {
+        target: Target {
+            member_id: member,
+            address: server.address.to_string(),
+            principal,
+            session_id: Uuid::new_v4(),
+            operation_id: Uuid::new_v4(),
+            mode: SessionMode::Read,
+            engine_handle: None,
+        },
+        text: text.to_owned(),
+        catalog: catalog.map(str::to_owned),
+        schema: schema.map(str::to_owned),
+        parameters: Default::default(),
+    };
+    submit(authority, server, &submission).await
+}
+
+/// Runs `submission` through the statement path's engine and waits for its end.
+async fn submit(
+    authority: &Authority,
+    server: &Server,
+    submission: &Submission,
+) -> Result<Outcome, Box<dyn Error>> {
     let program = authority.issue_program(ROLE_STATEMENTS, SystemTime::now())?;
     let tls = TlsMaterial {
         ca_pem: authority.root_pem().to_owned(),
@@ -371,20 +409,7 @@ async fn run_at(
         domain: MEMBER.to_owned(),
     };
     let engine = ConnectEngine::new(Arc::new(move |_| Ok(tls.clone())), Duration::from_secs(1));
-    let submission = Submission {
-        target: Target {
-            member_id: member,
-            address: server.address.to_string(),
-            principal,
-            session_id: Uuid::new_v4(),
-            operation_id: Uuid::new_v4(),
-            engine_handle: None,
-        },
-        text: text.to_owned(),
-        catalog: catalog.map(str::to_owned),
-        schema: schema.map(str::to_owned),
-    };
-    match engine.submit(&submission).await? {
+    match engine.submit(submission).await? {
         Submitted::Accepted { .. } => Ok(Outcome::Ended(
             engine.progress(&submission.target, LONG).await?,
         )),
@@ -399,6 +424,8 @@ async fn run_at(
 
 /// A workspace with its storage, the compute-internal listener and a started member engine.
 struct Lab {
+    org: Uuid,
+    ws: Uuid,
     asha: Uuid,
     member: Uuid,
     /// The managed root's folder.
@@ -409,10 +436,11 @@ struct Lab {
     /// The prefix of the first of the catalogs asked for.
     prefix: String,
     refusals: Refusals,
+    knobs: writes::Knobs,
     authority: Authority,
     server: Server,
     _base: Folder,
-    _db: krishiv_platform_testkit::TestDb,
+    db: krishiv_platform_testkit::TestDb,
 }
 
 impl Lab {
@@ -425,7 +453,8 @@ impl Lab {
             Uuid::new_v4(),
             Uuid::new_v4(),
         );
-        world(&db, org, ws, asha, member).await?;
+        // The sample is only read.
+        world(&db, org, ws, asha, member, !samples).await?;
         let mut ids = Vec::new();
         let mut tx = db.store.workspace(org, ws).await?;
         for name in catalogs {
@@ -459,7 +488,8 @@ impl Lab {
         root.prepare()?;
         let commits = ManagedCommits::new(&root);
         let writes = Arc::new(commits.writes());
-        let state = iceberg_state(db.store.clone(), Arc::new(commits));
+        let knobs = writes::Knobs::default();
+        let state = iceberg_state(db.store.clone(), Arc::new(knobs.over(commits)));
         if samples {
             bundle(&bundle_dir)?;
             let data = DirBundle::open(&bundle_dir, writes)?;
@@ -486,7 +516,7 @@ impl Lab {
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
         let router = router_over(state, keys, FrameConfig::default())?;
-        let address = listen(router.clone(), &refusals).await?;
+        let address = listen(router.clone(), &refusals, &knobs).await?;
 
         // The member's settings, as the spec resolver makes them (its managed folder made first).
         let mut folder = root
@@ -507,6 +537,8 @@ impl Lab {
         let authority = Authority::create("e5-test", SystemTime::now())?;
         let server = start(&authority, &engine_dir, made.settings, &token).await?;
         Ok(Self {
+            org,
+            ws,
             asha,
             member,
             lake,
@@ -520,10 +552,11 @@ impl Lab {
                 .encode()
             }),
             refusals,
+            knobs,
             authority,
             server,
             _base: base,
-            _db: db,
+            db,
         })
     }
 
@@ -571,6 +604,8 @@ impl Lab {
                 root: Some(Relation {
                     sql: Some(Sql {
                         query: text.to_owned(),
+                        named_arguments: Vec::new(),
+                        pos_arguments: Vec::new(),
                     }),
                     catalog: None,
                 }),
@@ -600,6 +635,93 @@ impl Lab {
                 Err(status) => return Ok(Err(status.message().to_owned())),
             }
         }
+    }
+
+    /// Another person of the workspace, with no role in it and a statement open on the member.
+    async fn person(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', $3, $3, $3 || '@x', $3 || '@x')",
+        )
+        .bind(self.org)
+        .bind(id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        for statement in [
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+            "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, \
+             member_id, session_id, operation_id, idempotency_key, request_hash, state, writes, submitted_at, \
+             expires_at) \
+             SELECT org_id, workspace_id, gen_random_uuid(), $3, origin, compute_id, member_id, gen_random_uuid(), \
+             gen_random_uuid(), 'k-' || $3::text, request_hash, state, writes, now(), now() + interval '1 hour' \
+             FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $4",
+        ] {
+            sqlx::query(statement)
+                .bind(self.org)
+                .bind(self.ws)
+                .bind(id)
+                .bind(self.asha)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// Grants `verb` on the `kind` named `name`, the only one of its name here, to `grantee`, as asha.
+    async fn grant(&self, grantee: Uuid, verb: &str, kind: &str, name: &str) -> TestResult {
+        let find = match kind {
+            "catalog" => "SELECT id FROM catalogs WHERE workspace_id = $1 AND name = $2",
+            "schema" => "SELECT id FROM schemas WHERE workspace_id = $1 AND name = $2",
+            "table" => "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2",
+            other => return Err(format!("no kind {other}").into()),
+        };
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let object: Uuid = sqlx::query_scalar(find)
+            .bind(self.ws)
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+             granted_by) VALUES ($1, $2, gen_random_uuid(), $3, $4::text, $5, '', $6, $7)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(kind)
+        .bind(object)
+        .bind(verb)
+        .bind(grantee)
+        .bind(self.asha)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Runs `text` as `principal` in a session that may write, through the statement path.
+    async fn writing(&self, principal: Uuid, text: &str) -> Result<Outcome, Box<dyn Error>> {
+        let submission = Submission {
+            target: Target {
+                member_id: self.member,
+                address: self.server.address.to_string(),
+                principal,
+                session_id: Uuid::new_v4(),
+                operation_id: Uuid::new_v4(),
+                mode: SessionMode::Write,
+                engine_handle: None,
+            },
+            text: text.to_owned(),
+            catalog: None,
+            schema: None,
+            parameters: Default::default(),
+        };
+        submit(&self.authority, &self.server, &submission).await
     }
 
     fn log(&self) -> String {
@@ -785,4 +907,96 @@ async fn only_the_writes_group_writes_and_only_through_the_workspace_s_catalog()
         );
     }
     Ok(())
+}
+
+/// WR1-a's whole path: a statement in a session that may write changes a table when its owner holds `WRITE` on it, and
+/// nothing when they only read it, although the engine's role is the same for both. What names a path, client code or
+/// the engine's own catalog is refused for everybody.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn a_statement_that_may_write_writes_what_its_owner_s_grants_allow() -> TestResult {
+    let lab = Lab::new(&["lab"], false).await?;
+    lab.post("/namespaces", &serde_json::json!({"namespace": ["n"]}))
+        .await?;
+    lab.post(
+        "/namespaces/n/tables",
+        &serde_json::json!({"name": "t", "schema": {"type": "struct", "schema-id": 0, "fields": [
+            {"id": 1, "name": "a", "required": false, "type": "long"}]}}),
+    )
+    .await?;
+    let ben = lab.person("ben").await?;
+    lab.grant(ben, "USE", "catalog", "lab").await?;
+    lab.grant(ben, "USE", "schema", "n").await?;
+    lab.grant(ben, "READ", "table", "t").await?;
+    let rows = async |expected: u32| -> TestResult {
+        let text = format!("SELECT assert_true(count(*) = {expected}) FROM lab.n.t");
+        let end = lab.writing(ben, &text).await?;
+        assert!(
+            matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
+            "{text}: {end:?}\n{}",
+            lab.log()
+        );
+        Ok(())
+    };
+    let failure = |end: Outcome| match end {
+        Outcome::Refused(f) | Outcome::Ended(Progress::Failed(f)) => Ok(f),
+        other => Err(format!("ran: {other:?}")),
+    };
+
+    let insert = "INSERT INTO lab.n.t VALUES (1)";
+    rows(0).await?;
+    let refused = failure(lab.writing(ben, insert).await?)?;
+    // The catalog's answer, not the engine's: to the engine both people are writers.
+    assert!(
+        refused.message.contains("403"),
+        "{refused:?} {}",
+        refused.message
+    );
+    rows(0).await?;
+    lab.grant(ben, "WRITE", "table", "t").await?;
+    let end = lab.writing(ben, insert).await?;
+    assert!(
+        matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
+        "{end:?}\n{}",
+        lab.log()
+    );
+    rows(1).await?;
+
+    let lake = lab.lake.display();
+    for text in [
+        format!(
+            "CREATE TABLE spark_catalog.default.mine USING parquet LOCATION '{lake}/mine' AS SELECT 1 AS a"
+        ),
+        format!(
+            "CREATE TABLE spark_catalog.default.mine (a INT) USING parquet LOCATION '{lake}/mine'"
+        ),
+        format!("INSERT INTO lab.n.t SELECT * FROM parquet.`{lake}`"),
+        format!("INSERT OVERWRITE DIRECTORY '{lake}/out' USING parquet SELECT 1 AS a"),
+        "SET spark.sql.ansi.enabled=false".to_owned(),
+    ] {
+        // As asha, who holds every grant.
+        let f = failure(lab.writing(lab.asha, &text).await?)?;
+        assert_eq!(f.class, NOT_BY_NAME, "{text}: {f:?} {}", f.message);
+    }
+    // No path named. Client code is refused by its own class. The engine's own catalog would write in its warehouse, where
+    // the principal has no grant: a member may use one root only.
+    for (text, class) in [
+        (
+            "CREATE TEMPORARY FUNCTION f AS 'com.example.F'",
+            "KRISHIV_JVM_FUNCTION_UNSUPPORTED",
+        ),
+        (
+            "CREATE TABLE spark_catalog.default.mine USING parquet AS SELECT 1 AS a",
+            NO_PERMISSION,
+        ),
+        (
+            "CREATE TABLE spark_catalog.default.mine (a INT) USING parquet",
+            NO_PERMISSION,
+        ),
+    ] {
+        let f = failure(lab.writing(lab.asha, text).await?)?;
+        assert_eq!(f.class, class, "{text}: {f:?} {}", f.message);
+        assert!(!f.message.contains("file:"), "{text}: {}", f.message);
+    }
+    rows(1).await
 }

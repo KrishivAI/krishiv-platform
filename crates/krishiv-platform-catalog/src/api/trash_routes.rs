@@ -414,7 +414,7 @@ impl TrashRoutes {
             action: action(request.entry),
             privilege,
             party,
-            kind,
+            kind: kind.word(),
             id: request.id,
             recorder: &request.recorder,
         }

@@ -1,0 +1,47 @@
+# krishiv-platform-jobs
+
+Layer 3 module crate: jobs and the scheduler. No edge to another layer-3 crate: compute placement, secrets, access and sandboxes come
+through traits of `krishiv-platform-api` given when `platformd` is composed. The tables are the store's
+migration `jobs_core`.
+
+## Layout
+- `src/model.rs`: `RunState`, `AttemptState`, `WaitReason`, `TriggerKind`, `TaskKind`, `OverlapPolicy`: stored text
+ and the moves between states (`can_move_to`).
+- `src/definition.rs`: `JobDefinition` (unknown keys refused), `check()` → `Problem`s with JSON pointers; a cycle
+  is `cycle: true` (`KRISHIV_JOB_CYCLE`).
+- `src/cron.rs`: the one cron evaluator (`Schedule::parse`, `next_after`, `Dst`) over jiff's built-in zone database.
+  `jobs.rs` writes `next_fire_at` with it on save and resume; a pause clears it.
+- `src/scheduler.rs`: `AttemptKey`, `LEASE`, `RENEW_EVERY`, `MAX_LOST`, `backoff`, `after_attempt`,
+  `Holder` (a loop's transaction under one holder), `event` (timeline row and outbox event under one `seq`),
+  `insert_root_attempts` (called by every transaction that inserts a run; wakes Dispatch on `run_ready`).
+- `src/trigger.rs`: the Trigger loop's `pass` and `fire` (cross-organization role, one transaction per fire under its
+  holder): missed fires, overlap policies, `next_fire_at`. A run that must wait for an active one is `queued` with
+  `overlap_outcome = 'queued'`: Dispatch must hold it. Its writes are `GRANT` lines of `jobs_core` and entries of the
+  testkit's `XORG_GRANTS` / `XORG_COLUMN_GRANTS`.
+- `src/dispatch.rs`: Dispatch's pass (`Dispatch::pass`): claims ready attempts under a lease, one transaction per
+  holder, behind an advisory lock per workspace so the cap is exact. An attempt held back stays `pending` with its
+  wait reason (`overlap`, `concurrency`, or the placement's); only a run that has not started goes `waiting`. The
+  compute comes from `krishiv_platform_api::placement::ComputePlacement`, asked before the transaction.
+- `src/executor.rs`: an executor's fenced writes in tenant transactions: `renew` (answers the run's cancel mark), `end`
+  (the outcome transaction) and `session_closed`. Dispatch does not claim a retry before the earlier attempt's engine
+  session is recorded closed. Running the task itself is not here yet.
+- `src/reaper.rs`: the Reaper's pass (takes lapsed leases over, at most the copy's free slots) and what a holder
+  reports: `work_gone` (ends the attempt `lost`, or `failed` when a statement of it has a recorded outcome; its retry
+  stays `waiting` under this copy's lease) and `confirm` (renews that hold, or hands the retry to Dispatch). Stopping the
+  old work (queries, session, sandbox) is the caller's, not here yet.
+- `src/runs.rs`: the run routes (`run_entries()`, `mount_runs`): start by hand, cancel, pause and resume, the run reads.
+- `src/outcome.rs`: what one outcome writes under the run's lock, for the Executor and the Reaper: the retry, the
+  attempts that became due (`due`, by `run_if` and the repair pass), the run's end. `cancel` is the cancel of a run and of
+  a deleted job's runs. Generic over `scheduler::HeldTx`.
+- `src/api.rs`: the bodies `CreateJob`, `PatchJob`, `Job`, `JobPrincipal`, `JobVersion`, `RunJob`, `Run`, `Attempt`.
+- `src/jobs.rs`: the job routes (`job_entries()`, `Jobs`, `mount_jobs`): create, list, read, `PATCH` (a new
+  definition makes the next version and replaces the cron triggers), hard `DELETE` (`409` while a run is
+  active, unless `cancel_runs=true`), versions; owner or
+  `HoldsCheck` decides who sees and changes a job. Not mounted by `platformd` yet.
+- `tests/jobs.rs`: the job routes over HTTP on the test Postgres.
+- `tests/trigger.rs`: the Trigger pass.
+- `tests/dispatch.rs`: the Dispatch pass (two copies, the overlap hold, the cap, the bounds, placement, cancels).
+- `tests/executor.rs`: renewal, the fence, retries, `lost`, cancels, two ends at once. `tests/common`: shared helpers.
+- `tests/reaper.rs`: take-overs, the hold of a lost attempt's retry, a copy that dies while it confirms, cancels.
+  `tests/common/run.rs`: one run with given tasks, shared with `tests/executor.rs`.
+- `tests/journey.rs`: one test per journey step, `#[ignore = "journey step N: …"]` until it lands.

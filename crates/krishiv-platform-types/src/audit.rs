@@ -158,13 +158,17 @@ const fn starting(
 
 /// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself (a
 /// background task, a start-up step or a command on the machine) or by a route outside the API's route table: the
-/// Iceberg REST catalog's writes of namespaces and tables (`object.*`, `schema.create`, `schema.drop`,
-/// `schema.update`, `table.*`).
+/// Iceberg REST catalog's table creates and registers (`object.create`, `object.register`) and `table.*`. Its drops,
+/// renames and namespace writes share the actions of the REST API's routes (`object.drop`, `object.rename`,
+/// `schema.*`).
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("catalog.create", &["create_catalog"]),
+    action("catalog.drop", &["drop_catalog"]),
     action("catalog.purge", &["purge_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
+    action("catalog.update", &["patch_catalog"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
@@ -199,10 +203,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("me.update", &["update_me"]),
     action("network.connection.refused", &[]),
     action("object.create", &[]),
-    action("object.drop", &[]),
+    action("object.drop", &["drop_object"]),
     action("object.purge", &["purge_object"]),
     action("object.register", &[]),
-    action("object.rename", &[]),
+    action("object.rename", &["rename_object"]),
     action("object.undrop", &["undrop_object"]),
     action("object.update", &["patch_object"]),
     action("oidc_provider.create", &["create_oidc_provider"]),
@@ -239,11 +243,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
     starting("sample.install", &["install_samples"], "sample.install"),
-    action("schema.create", &[]),
-    action("schema.drop", &[]),
+    action("schema.create", &["create_schema"]),
+    action("schema.drop", &["drop_schema"]),
     action("schema.purge", &["purge_schema"]),
     action("schema.undrop", &["undrop_schema"]),
-    action("schema.update", &[]),
+    action("schema.update", &["patch_schema"]),
     action("service_principal.create", &["create_service_principal"]),
     action(
         "service_principal.deactivate",
