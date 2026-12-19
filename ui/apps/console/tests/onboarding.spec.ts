@@ -14,7 +14,7 @@ const steps = (page: Page) => page.getByRole("main").getByRole("listitem");
 /** A capability report that may create a connection (the connection form's entry shows then). */
 const CAN_CONNECT = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
-    json: { ...CAPABILITIES, create: [...CAPABILITIES.create, "connection"] },
+    json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
   },
 };
 

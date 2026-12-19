@@ -38,6 +38,14 @@ class AuditFieldInfo(TypedDict):
     secret: Required[bool]
 
 
+class CapabilityReport(TypedDict):
+    """What the caller may do in a workspace."""
+
+    closed: Required[list["ClosedPage"]]
+    pages: Required[list[str]]
+    verbs: Required[dict[str, list[str]]]
+
+
 class CatalogColumn(TypedDict):
     """One column of [`ObjectItem::columns`]."""
 
@@ -68,6 +76,13 @@ class ChainLink(TypedDict):
     role: NotRequired[str]
     through: NotRequired[str]
     verb: Required[str]
+
+
+class ClosedPage(TypedDict):
+    """A console page that is closed to the caller."""
+
+    page: Required[str]
+    reason: Required["ClosedReason"]
 
 
 class CommitItem(TypedDict):
@@ -1138,6 +1153,8 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
@@ -1229,9 +1246,12 @@ __all__ = [
     "AuditActionInfo",
     "AuditActions",
     "AuditFieldInfo",
+    "CapabilityReport",
     "CatalogColumn",
     "CatalogItem",
     "ChainLink",
+    "ClosedPage",
+    "ClosedReason",
     "CommitItem",
     "Compute",
     "ComputeCreate",
@@ -1422,6 +1442,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_me": ("GET", "/api/v1/me"),
+    "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
