@@ -137,6 +137,30 @@ const CLASSES: &[(&str, Class)] = &[
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
         ),
     ),
+    (
+        "/api/v1/w/{ws}/audit",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/audit/{record}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/org/audit",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/org/audit/{record}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),

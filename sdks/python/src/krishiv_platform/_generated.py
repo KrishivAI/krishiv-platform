@@ -31,11 +31,64 @@ class AuditActions(TypedDict):
     actions: Required[list["AuditActionInfo"]]
 
 
+AuditChange = TypedDict(
+    "AuditChange",
+    {
+        "field": "Required[str]",
+        "from": "NotRequired[Union[str, None]]",
+        "to": "NotRequired[Union[str, None]]",
+    },
+)
+
+
+class AuditEntry(TypedDict):
+    """One audit record."""
+
+    action: Required[str]
+    actor: NotRequired[Union["AuditParty", None]]
+    at: Required[str]
+    chain: NotRequired[Any]
+    changes: Required[list["AuditChange"]]
+    client: NotRequired[Union[str, None]]
+    client_ip: NotRequired[Union[str, None]]
+    compute_id: NotRequired[Union[str, None]]
+    details: Required[Any]
+    id: Required[str]
+    object: NotRequired[Union["AuditObject", None]]
+    on_behalf_of: NotRequired[Union[str, None]]
+    outcome: Required[str]
+    principal: NotRequired[Union["AuditParty", None]]
+    privilege: NotRequired[Union[str, None]]
+    query_id: NotRequired[Union[str, None]]
+    reason_class: NotRequired[Union[str, None]]
+    repeat_count: NotRequired[Union[int, None]]
+    source: Required[str]
+    support_id: NotRequired[Union[str, None]]
+    token_id: NotRequired[Union[str, None]]
+    user_agent: NotRequired[Union[str, None]]
+
+
 class AuditFieldInfo(TypedDict):
     """A field of an audit action's `changes`."""
 
     name: Required[str]
     secret: Required[bool]
+
+
+class AuditObject(TypedDict):
+    """What was acted on."""
+
+    id: NotRequired[Union[str, None]]
+    kind: Required[str]
+    name: NotRequired[Union[str, None]]
+
+
+class AuditParty(TypedDict):
+    """Who acted, or for whom."""
+
+    id: Required[str]
+    kind: NotRequired[Union[str, None]]
+    name: NotRequired[Union[str, None]]
 
 
 class CatalogColumn(TypedDict):
@@ -1228,7 +1281,11 @@ __all__ = [
     "AddedPerson",
     "AuditActionInfo",
     "AuditActions",
+    "AuditChange",
+    "AuditEntry",
     "AuditFieldInfo",
+    "AuditObject",
+    "AuditParty",
     "CatalogColumn",
     "CatalogItem",
     "ChainLink",
@@ -1416,6 +1473,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
@@ -1425,6 +1483,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
+    "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
@@ -1484,6 +1543,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
+    "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
+    "search_org_audit": ("GET", "/api/v1/org/audit"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),

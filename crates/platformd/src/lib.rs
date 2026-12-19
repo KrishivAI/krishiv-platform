@@ -46,6 +46,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
+    entries.extend(krishiv_platform_records::audit::audit_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries
 }

@@ -27,10 +27,11 @@
 //!    names nothing.
 //! 4. A route that names a workspace (`{ws}`): a workspace that is not one of the organization's live ones is
 //!    `404`. The organization admin has `manage` on its `workspace` and `object` kinds (members, role bindings,
-//!    settings, grants: managing the workspace, section 4 rule 2) and no data right (rule 2: "gives no data
-//!    right"); anything else goes by the caller's workspace roles: `admin` holds every verb (`MANAGE` covers the
-//!    rest; `run_code` is granted by name, access model section 6, so never by a role), `operator` `use`, `run`
-//!    and the `create` of a catalog, a compute and a job, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
+//!    settings, grants: managing the workspace, section 4 rule 2), `use` on its `audit` kind (who did what there,
+//!    which is no data) and no data right (rule 2: "gives no data right"); anything else goes by the caller's
+//!    workspace roles: `admin` holds every verb (`MANAGE` covers the rest; `run_code` is granted by name, access
+//!    model section 6, so never by a role), `operator` `use`, `run` and the `create` of a catalog, a compute and a
+//!    job, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
 //!    a member nor holds a role nor is the organization admin gets `404` (hidden means absent, rule 5); one who
 //!    sees the workspace but lacks the verb gets `403`.
 //!    **Which roles count** is the full decision's rule, so this gate is never wider than it: a person's only while
@@ -341,8 +342,12 @@ fn in_workspace(facts: &Facts, verb: &str, kind: &str) -> Outcome {
     }
     let by_role = facts.roles.iter().any(|role| role_holds(*role, verb, kind))
         || (facts.member && verb == "use");
-    let as_org_admin =
-        facts.org_admin && verb == "manage" && matches!(kind, "workspace" | "object");
+    let as_org_admin = facts.org_admin
+        && match verb {
+            "manage" => matches!(kind, "workspace" | "object"),
+            "use" => kind == "audit",
+            _ => false,
+        };
     if by_role || as_org_admin {
         Outcome::Allowed
     } else if facts.member || !facts.roles.is_empty() || facts.org_admin {
@@ -430,6 +435,31 @@ mod tests {
             rule(&inactive, Place::Organization(false), "manage", "team"),
             Outcome::Denied
         );
+    }
+
+    #[test]
+    fn the_audit_trail_of_a_workspace_is_open_to_its_members_and_the_organizations_admin() {
+        let on = |f: &Facts| rule(f, Place::Workspace, "use", "audit");
+        assert_eq!(on(&facts(true, false, &[])), Outcome::Allowed);
+        assert_eq!(on(&facts(false, true, &[])), Outcome::Allowed);
+        assert_eq!(
+            on(&facts(false, false, &[WsRole::Viewer])),
+            Outcome::Allowed
+        );
+        assert_eq!(on(&facts(false, false, &[])), Outcome::Hidden);
+        // It gives the organization's admin no other `use` there.
+        assert_eq!(
+            rule(
+                &facts(true, false, &[]),
+                Place::Workspace,
+                "use",
+                "workspace"
+            ),
+            Outcome::Denied
+        );
+        let mut deleted = facts(true, false, &[]);
+        deleted.live = false;
+        assert_eq!(on(&deleted), Outcome::Hidden);
     }
 
     #[test]
