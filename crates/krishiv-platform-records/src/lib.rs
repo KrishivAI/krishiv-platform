@@ -15,7 +15,10 @@
 //!
 //! OP-1 piece 4 so far: [`figures`], the figures of a window's ended queries, and [`health`], the `queries` part of
 //! the workspace's health over them.
+//!
+//! OP-1 piece 5 so far: [`alerts`], the alert rules a workspace admin writes.
 
+pub mod alerts;
 pub mod collect;
 pub mod diagnoses;
 pub mod diagnosis;
