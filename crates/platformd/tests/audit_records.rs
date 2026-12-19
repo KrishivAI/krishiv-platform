@@ -286,7 +286,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 51;
+const OPERATIONS: usize = 59;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -479,6 +479,30 @@ const DIRECTORY: [&str; 18] = [
     "update_team",
 ];
 
+/// The job and run operations. No scheduler runs, so a run stays queued until it is cancelled.
+async fn jobs(run: &mut Run<'_>) -> TestResult {
+    let job = json!({"name": "nightly", "definition": {"tasks": [
+        {"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]}});
+    run.made("create_job", with("", job.clone())).await?;
+    run.fails("create_job", with("", job)).await?;
+    run.made("update_job", with("nightly", json!({"name": "daily"})))
+        .await?;
+    run.fails("update_job", stale("daily", json!({"name": "weekly"})))
+        .await?;
+    run.made("pause_job", to("daily")).await?;
+    run.made("resume_job", to("daily")).await?;
+    let queued = run.made("run_job", to("daily")).await?;
+    let id = text(&queued, "id")?;
+    run.fails("repair_run", to(&id)).await?;
+    run.made("cancel_run", to(&id)).await?;
+    run.made("repair_run", to(&id)).await?;
+    // Nothing is deleted while a run is not over.
+    run.made("cancel_run", to(&id)).await?;
+    run.fails("delete_job", stale("daily", Value::Null)).await?;
+    run.made("delete_job", to("daily")).await?;
+    Ok(())
+}
+
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]
 async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
@@ -658,6 +682,8 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         .execute(&mut admin)
         .await?;
     run.made("install_samples", to("")).await?;
+
+    jobs(&mut run).await?;
 
     // Last: a deleted workspace takes no other call, and a revoked session makes none.
     run.fails("delete_workspace", stale(&home, Value::Null))

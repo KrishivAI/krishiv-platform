@@ -35,8 +35,9 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    ApiError, ComputeId, CredentialId, ErrorCode, HiddenObject, OidcProviderId, OperationId, OrgId,
-    PersonId, PlatformId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId, WorkspaceId,
+    ApiError, ComputeId, CredentialId, ErrorCode, HiddenObject, JobId, OidcProviderId, OperationId,
+    OrgId, PersonId, PlatformId, RunId, ServicePrincipalId, SessionId, StatementId, TeamId,
+    TokenId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -50,11 +51,13 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("compute", "compute"),
     ("credential", "credential"),
+    ("job", "job"),
     ("key", "workspace_setting"),
     ("op", "operation"),
     ("person", "person"),
     ("principal", "principal"),
     ("provider", "oidc_provider"),
+    ("run", "run"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
@@ -234,6 +237,7 @@ impl Denials {
             };
             let named = match name.as_str() {
                 "compute" => compute(tx, None, Some(text)).await?,
+                "job" => job(tx, text).await?,
                 "key" => {
                     let of_org = !entry.path.starts_with("/api/v1/w/");
                     let kind = if of_org { "org_setting" } else { *kind };
@@ -326,6 +330,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
+        "run" => id::<RunId>(text),
         "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),
@@ -359,6 +364,29 @@ async fn compute(
     Ok(row.map(|(id, name)| Named {
         kind: ComputeId::KIND.name,
         id: ComputeId::from_uuid(id).to_string(),
+        name: Some(name),
+    }))
+}
+
+/// The job of the transaction's workspace that `text`, its id or its name, asks for.
+async fn job(tx: &mut TenantTx, text: &str) -> Result<Option<Named>, ApiError> {
+    if text.contains('\0') {
+        return Ok(None);
+    }
+    let id = text.parse::<JobId>().ok().map(|id| id.as_uuid());
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, name FROM jobs \
+         WHERE workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+           AND (id = $1 OR name_key = $2)",
+    )
+    .bind(id)
+    .bind(id.is_none().then(|| name_key(text)))
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| store_error(StoreError::from(e)))?;
+    Ok(row.map(|(id, name)| Named {
+        kind: "job",
+        id: JobId::from_uuid(id).to_string(),
         name: Some(name),
     }))
 }

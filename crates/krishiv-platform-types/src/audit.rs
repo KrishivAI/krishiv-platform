@@ -85,6 +85,9 @@ const NAME: &[AuditField] = &[AuditField {
     secret: false,
 }];
 
+/// What a person may change of a job; a new definition is a version, in the record's details.
+const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
+
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
     plain("idle_timeout"),
@@ -189,6 +192,12 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
+    action("job.create", &["create_job"]),
+    action("job.delete", &["delete_job"]),
+    action("job.pause", &["pause_job"]),
+    action("job.resume", &["resume_job"]),
+    action("job.run", &["run_job"]),
+    changing("job.update", &["update_job"], JOB),
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
     action("mcp_statement.run", &["mcp_run_statement"]),
@@ -227,6 +236,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("retention.delete", &[], RETENTION_DAYS),
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
+    action("run.cancel", &["cancel_run"]),
+    action("run.repair", &["repair_run"]),
     starting("sample.install", &["install_samples"], "sample.install"),
     action("service_principal.create", &["create_service_principal"]),
     action(

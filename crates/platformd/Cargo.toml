@@ -23,6 +23,7 @@ krishiv-platform-computes = { workspace = true }
 krishiv-platform-engine-client = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-identity = { workspace = true }
+krishiv-platform-jobs = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-records = { workspace = true }

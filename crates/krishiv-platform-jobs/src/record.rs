@@ -7,9 +7,6 @@
 //! no record. A delete with `cancel_runs=true` leaves a `run.cancel` record of each run it cancels beside its own,
 //! tied by the support id. A repair leaves one `run.repair` record. A run the Trigger starts is recorded with `actor`
 //! `scheduler` and no principal; a skipped fire is not recorded, it is a row of the run history.
-//!
-//! **Not here yet:** the records of refused and failed calls, and the entries of these actions in the audit registry,
-//! which come with the mounting of the routes.
 
 use axum::Extension;
 use krishiv_platform_api::audited::{Changed, Recorder};

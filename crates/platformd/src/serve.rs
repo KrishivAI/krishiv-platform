@@ -90,6 +90,7 @@ use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
@@ -593,6 +594,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(krishiv_platform_jobs::entries());
     entries
 }
 
@@ -846,6 +848,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleCheck::new(store.clone())),
     );
     let router = mount_usage(router, &usage)?;
+    // The jobs, their runs and their coming fires. Nothing in this process runs them yet: a run stays queued.
+    let jobs = Jobs::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Arc::clone(&metrics),
+    );
+    let router = krishiv_platform_jobs::mount(router, &jobs)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
