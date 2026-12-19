@@ -1037,22 +1037,33 @@ impl Jobs {
         .map_err(sql_error)?;
         followed.sort_unstable_by_key(|(id, ..)| *id);
         let now = database_now(tx).await?;
+        let mut saved = Vec::with_capacity(definition.triggers.len());
         for ((trigger, upstream), watched) in definition.triggers.iter().zip(upstreams).zip(watched)
         {
             let spec = serde_json::to_value(trigger)
                 .map_err(|_| internal("a trigger does not serialize"))?;
-            let same = |f: &Followed| {
-                upstream.is_some_and(|u| f.1 == Some(u))
-                    || watched
-                        .as_ref()
-                        .is_some_and(|(v, p)| f.5.as_ref() == Some(v) && f.6.as_ref() == Some(p))
-            };
-            // The same spec first: of two triggers on one folder each keeps its own place.
-            let kept = followed
-                .iter()
-                .position(|f| same(f) && f.3 == spec)
-                .or_else(|| followed.iter().position(same))
-                .map(|at| followed.remove(at));
+            saved.push((trigger, upstream, watched, spec, None::<Followed>));
+        }
+        // All equal specs take their rows first, then the changed ones what is left of the same folder or job: a trigger
+        // put in front of another does not take its place and waiting files.
+        for equal in [true, false] {
+            for (_, upstream, watched, spec, kept) in &mut saved {
+                if kept.is_some() {
+                    continue;
+                }
+                let same = |f: &Followed| {
+                    upstream.is_some_and(|u| f.1 == Some(u))
+                        || watched.as_ref().is_some_and(|(v, p)| {
+                            f.5.as_ref() == Some(v) && f.6.as_ref() == Some(p)
+                        })
+                };
+                *kept = followed
+                    .iter()
+                    .position(|f| same(f) && (!equal || f.3 == *spec))
+                    .map(|at| followed.remove(at));
+            }
+        }
+        for (trigger, upstream, watched, spec, kept) in saved {
             let reads_events = upstream.is_some() || watched.is_some();
             let position = match &kept {
                 _ if !reads_events || paused => None,

@@ -677,11 +677,12 @@ async fn too_soon(
 ) -> Result<bool, StoreError> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = $1 AND trigger_id = $2 \
-                        AND queued_at > clock_timestamp() - make_interval(secs => $3::float8))",
+                        AND skip_reason IS DISTINCT FROM $4 AND queued_at > clock_timestamp() - make_interval(secs => $3::float8))",
     )
     .bind(key.job_id)
     .bind(key.trigger_id)
     .bind(interval)
+    .bind(EVENTS_REMOVED)
     .fetch_one(&mut **tx)
     .await?)
 }
@@ -766,7 +767,7 @@ async fn mark_lost(tx: &mut CrossOrgTx, now: Timestamp) -> Result<(), StoreError
     let keep = KEEP_AT_MOST.as_secs();
     let rows = sqlx::query(
         "SELECT t.org_id, t.workspace_id, t.id, t.kind, t.spec, t.volume_ref, t.volume_prefix, \
-                o.data->>'path' AS path, \
+                o.data->>'path' AS path, o.position, \
                 extract(epoch FROM o.positioned_at)::bigint AS at \
          FROM job_triggers t JOIN outbox o ON o.org_id = t.org_id AND o.workspace_id = t.workspace_id \
               AND o.position > t.feed_position AND o.type = 'file.written' AND o.data->>'volume_id' = t.volume_ref \
@@ -775,7 +776,7 @@ async fn mark_lost(tx: &mut CrossOrgTx, now: Timestamp) -> Result<(), StoreError
     .bind(now.as_second().saturating_sub(keep))
     .fetch_all(&mut **tx)
     .await?;
-    let mut lost: std::collections::BTreeMap<(Uuid, Uuid, Uuid), i64> =
+    let mut lost: std::collections::BTreeMap<(Uuid, Uuid, Uuid), (i64, i64)> =
         std::collections::BTreeMap::new();
     for row in &rows {
         let path: Option<String> = row.try_get("path")?;
@@ -786,20 +787,23 @@ async fn mark_lost(tx: &mut CrossOrgTx, now: Timestamp) -> Result<(), StoreError
                 row.try_get("workspace_id")?,
                 row.try_get("id")?,
             );
-            let newest = lost.entry(key).or_insert(at);
-            *newest = (*newest).max(at);
+            let position: i64 = row.try_get("position")?;
+            let newest = lost.entry(key).or_insert((at, position));
+            *newest = (newest.0.max(at), newest.1.max(position));
         }
     }
     // With no holder set the role writes nothing: each mark goes under its trigger's own, and both are cleared again
     // for what the removal does next.
-    for ((org, workspace, id), at) in lost {
+    // Not when the trigger has read them while the update waited for its row.
+    for ((org, workspace, id), (at, position)) in lost {
         set_holder(tx, &org.to_string(), &workspace.to_string()).await?;
         sqlx::query(
             "UPDATE job_triggers SET feed_lost_before = greatest(feed_lost_before, to_timestamp($2::bigint)) \
-             WHERE id = $1",
+             WHERE id = $1 AND feed_position < $3",
         )
         .bind(id)
         .bind(at)
+        .bind(position)
         .execute(&mut **tx)
         .await?;
     }
