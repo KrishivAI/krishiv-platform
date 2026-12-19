@@ -58,7 +58,7 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "outbox",
         privilege: "INSERT (<content>)",
         why: "query.state in the transaction that changes a query_live row's state, through outbox::append_holder \
-              (AU-T2)",
+; and the jobs loops' event of every state change",
     },
     XorgGrant {
         table: "sign_in_steps",
@@ -375,5 +375,25 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "sandbox_intervals",
         privilege: "UPDATE (ended_at)",
         why: "the sandbox meter closed in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
+    },
+    XorgGrant {
+        table: "runs",
+        privilege: "INSERT",
+        why: "the Trigger loop: a fire's run, its root attempts and timeline",
+    },
+    XorgGrant {
+        table: "task_attempts",
+        privilege: "INSERT",
+        why: "the Trigger loop: a fire's run, its root attempts and timeline",
+    },
+    XorgGrant {
+        table: "job_run_events",
+        privilege: "INSERT",
+        why: "the Trigger loop: a fire's run, its root attempts and timeline",
+    },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (next_fire_at)",
+        why: "the Trigger loop: the move to the next fire",
     },
 ];
