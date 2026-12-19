@@ -1,0 +1,271 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- Register a database, `/w/{ws}/catalog/__connect`. Step 1 picks a connection or makes one
+     (its password is a secret's name, never typed here); the connection is then kept in the address, so a reload
+     loses nothing. Step 2 tests it and gives the database its catalog name; the server decides what is allowed, so a
+     test that says no does not block the button. It ends on the database's own page. -->
+<script lang="ts">
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { tick } from "svelte";
+  import { api, ApiError, body } from "#lib/api/client.ts";
+  import ConnectionCheck from "#lib/catalog/ConnectionCheck.svelte";
+  import {
+    catalogNameOk,
+    connectionBody,
+    connectionProblems,
+    connectionQuery,
+    connectionsQuery,
+    schemaNames,
+    type Connection,
+    type ConnectionField,
+    type ConnectionForm,
+  } from "#lib/catalog/external.ts";
+  import * as m from "#lib/i18n/gen/external.ts";
+  import * as f from "#lib/i18n/gen/frame.ts";
+  import { catalogKeys as keys } from "#lib/catalog/keys.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
+
+  const ws = $derived(page.params.ws ?? "");
+  const uid = $props.id();
+  const client = useQueryClient();
+  const chosen = $derived(page.url.searchParams.get("connection") ?? "");
+  const choose = (id: string) =>
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- this page resolved, plus its query string
+    goto(`${resolve("/(app)/w/[ws]/catalog/__connect", { ws })}?connection=${encodeURIComponent(id)}`);
+
+  // Step 1.
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const canCreate = $derived(caps.data?.create.includes("connection") ?? false);
+  const list = createInfiniteQuery(() => ({ ...connectionsQuery(ws), enabled: chosen === "" }));
+  const existing = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
+  let picked = $state("");
+  const making = $derived(picked === "" && canCreate);
+
+  let form = $state<ConnectionForm>({ name: "", host: "", port: "5432", database: "", user: "", secret: "" });
+  let problems = $state<ConnectionField[]>([]);
+  let element = $state<HTMLFormElement>();
+  const focusFirst = async () => {
+    await tick();
+    element?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+  };
+  const FIELDS: Record<ConnectionField, { label: () => string; help: () => string; need: () => string }> = {
+    name: { label: m.fieldName, help: m.fieldNameHelp, need: m.needName },
+    host: { label: m.fieldHost, help: m.fieldHostHelp, need: m.needHost },
+    port: { label: m.fieldPort, help: m.fieldPortHelp, need: m.needPort },
+    database: { label: m.fieldDatabase, help: m.fieldDatabaseHelp, need: m.needDatabase },
+    user: { label: m.fieldUser, help: m.fieldUserHelp, need: m.needUser },
+    secret: { label: m.fieldSecret, help: m.fieldSecretHelp, need: m.needSecret },
+  };
+  const taken = (e: unknown) => e instanceof ApiError && e.status === 409 && e.code === "conflict";
+
+  const create = createMutation(() => ({
+    mutationFn: async (typed: ConnectionForm) =>
+      body(await api.POST("/api/v1/w/{ws}/connections", { params: { path: { ws } }, body: connectionBody(typed) })),
+    onSuccess: async (made: Connection) => {
+      client.setQueryData(keys.connection(ws, made.id), made);
+      void client.invalidateQueries({ queryKey: keys.connections(ws) });
+      await choose(made.id);
+    },
+  }));
+  async function first(e: SubmitEvent) {
+    e.preventDefault();
+    if (!making) {
+      if (picked !== "") await choose(picked);
+      return;
+    }
+    problems = connectionProblems(form);
+    if (problems.length > 0) await focusFirst();
+    else create.mutate({ ...form });
+  }
+
+  // Step 2.
+  const connection = createQuery(() => ({ ...connectionQuery(ws, chosen), enabled: chosen !== "", retry: false }));
+  let catalog = $state("");
+  let database = $state<string>();
+  let schemas = $state("");
+  let badCatalog = $state(false);
+  let badDatabase = $state(false);
+  const databaseShown = $derived(database ?? connection.data?.options.database ?? "");
+
+  const register = createMutation(() => ({
+    mutationFn: async () => {
+      const only = schemaNames(schemas);
+      return body(
+        await api.POST("/api/v1/w/{ws}/catalogs", {
+          params: { path: { ws } },
+          body: {
+            name: catalog.trim(),
+            kind: "foreign",
+            connection: chosen,
+            options: { database: databaseShown.trim(), ...(only.length > 0 ? { schemas: only } : {}) },
+          },
+        }),
+      );
+    },
+    onSuccess: async (made: { name: string }) => {
+      void client.invalidateQueries({ queryKey: keys.catalogs(ws) });
+      await goto(resolve("/(app)/w/[ws]/catalog/__database/[...path]", { ws, path: encodeURIComponent(made.name) }));
+    },
+  }));
+  async function second(e: SubmitEvent) {
+    e.preventDefault();
+    badCatalog = !catalogNameOk(catalog);
+    badDatabase = databaseShown.trim() === "";
+    if (badCatalog || badDatabase) await focusFirst();
+    else register.mutate();
+  }
+</script>
+
+<svelte:head><title>{m.connectTitle()} · {ws} · {f.productName()}</title></svelte:head>
+
+{#snippet field(
+  id: string,
+  label: string,
+  help: string,
+  value: string,
+  set: (v: string) => void,
+  problem: string | undefined,
+)}
+  <div class="k-field" class:k-field--error={problem}>
+    <label for="{uid}-{id}">{label}</label>
+    <input
+      id="{uid}-{id}"
+      class="k-input"
+      type="text"
+      autocomplete="off"
+      autocapitalize="none"
+      spellcheck="false"
+      {value}
+      oninput={(e) => set(e.currentTarget.value)}
+      aria-invalid={problem ? "true" : undefined}
+      aria-describedby={problem ? `${uid}-${id}-h ${uid}-${id}-e` : `${uid}-${id}-h`}
+    />
+    <p class="help" id="{uid}-{id}-h">{help}</p>
+    {#if problem}<p class="k-field-msg" id="{uid}-{id}-e">{problem}</p>{/if}
+  </div>
+{/snippet}
+
+<div class="k-page">
+  <div class="k-page-head">
+    <div>
+      <h1>{m.connectTitle()}</h1>
+      <p class="sub">{chosen === "" ? m.connectIntro1() : m.connectIntro2()}</p>
+    </div>
+  </div>
+
+  {#if chosen === ""}
+    {#if list.isPending || caps.isPending}
+      <Loading lines={5} />
+    {:else if list.isError && !list.isFetchNextPageError}
+      <ErrorState read error={list.error} onRetry={() => list.refetch()} />
+    {:else if existing.length === 0 && !canCreate && !list.hasNextPage}
+      <Empty title={m.connectNone()} body={m.connectNoneBody()} icon="lock" />
+    {:else}
+      <form class="stack x-form" novalidate onsubmit={first} bind:this={element} aria-label={m.connectTitle()}>
+        {#if existing.length > 0}
+          <div class="k-field">
+            <label for="{uid}-pick">{m.connectPick()}</label>
+            <select id="{uid}-pick" class="k-input" bind:value={picked}>
+              <option value="" disabled={!canCreate}>{canCreate ? m.connectNew() : m.connectChoose()}</option>
+              {#each existing as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+            </select>
+          </div>
+        {/if}
+        <More {list} label={m.dbMore()} />
+        {#if making}
+          <fieldset class="stack" disabled={create.isPending}>
+            {#each Object.entries(FIELDS) as [name, text] (name)}
+              {@const key = name as ConnectionField}
+              {@render field(
+                key,
+                text.label(),
+                text.help(),
+                form[key],
+                (v) => {
+                  form[key] = v;
+                  problems = problems.filter((p) => p !== key);
+                },
+                problems.includes(key) ? text.need() : undefined,
+              )}
+            {/each}
+          </fieldset>
+          {#if taken(create.error)}
+            <p class="k-field-msg" role="alert">{m.nameTaken()}</p>
+          {:else if create.isError}
+            <ErrorState error={create.error} title={m.createFailed()} />
+          {/if}
+        {/if}
+        <div class="row">
+          <button class="k-btn k-btn--primary" disabled={create.isPending || (!making && picked === "")}>
+            {create.isPending ? m.creating() : making ? m.create() : m.connectContinue()}
+          </button>
+        </div>
+      </form>
+    {/if}
+  {:else if connection.isPending}
+    <Loading lines={5} />
+  {:else if connection.isError}
+    <ErrorState read error={connection.error} onRetry={() => connection.refetch()} />
+  {:else}
+    <div class="stack x-form">
+      <p><strong>{connection.data.name}</strong></p>
+      {#key chosen}<ConnectionCheck {ws} id={chosen} />{/key}
+      <form class="stack" novalidate onsubmit={second} bind:this={element} aria-label={m.registerDatabase()}>
+        <fieldset class="stack" disabled={register.isPending}>
+          {@render field(
+            "catalog",
+            m.catalogName(),
+            m.catalogNameHelp(),
+            catalog,
+            (v) => {
+              catalog = v;
+              badCatalog = false;
+            },
+            badCatalog ? m.needCatalog() : undefined,
+          )}
+          {@render field(
+            "db",
+            m.fieldDatabase(),
+            m.fieldDatabaseHelp(),
+            databaseShown,
+            (v) => {
+              database = v;
+              badDatabase = false;
+            },
+            badDatabase ? m.needDatabase() : undefined,
+          )}
+          {@render field("schemas", m.schemas(), m.schemasHelp(), schemas, (v) => (schemas = v), undefined)}
+        </fieldset>
+        {#if taken(register.error)}
+          <p class="k-field-msg" role="alert">{m.nameTaken()}</p>
+        {:else if register.isError}
+          <ErrorState error={register.error} title={m.registerFailed()} />
+        {/if}
+        <div class="row">
+          <button class="k-btn k-btn--primary" disabled={register.isPending}>
+            {register.isPending ? m.registering() : m.registerDatabase()}
+          </button>
+        </div>
+      </form>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .x-form {
+    max-width: 44rem;
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+</style>

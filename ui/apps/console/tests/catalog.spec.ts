@@ -4,8 +4,9 @@
 // data in, and recover and copy, that run in the console, and the spec's page tests. Draft: Recently
 // deleted runs against stubs of the catalog API's draft routes (api/openapi.stub.json); every other test
 // is `fixme` and names the step it will check, so the list is the bundle's test plan.
-import { expect, test, type Page } from "@playwright/test";
-import { COMPUTES, NOW, OBJECT_ORDER, stubApi, type Overrides } from "./stubs";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page, type Request } from "@playwright/test";
+import { COMPUTES, GRANTS, NOW, OBJECT_ORDER, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -29,10 +30,14 @@ const DROPPED = {
       dropped_by: "usr_asha",
       dropped_by_name: "Asha Rao",
       purge_after: at(6),
+      parent_id: "cat_main",
+      parent_dropped: false,
       within: null,
       children: 1,
       grants: 3,
       name_taken: false,
+      purge_rows: 2,
+      purge_bytes: 2048,
     },
     {
       id: "tbl_orders",
@@ -42,10 +47,14 @@ const DROPPED = {
       dropped_by: "usr_asha",
       dropped_by_name: "Asha Rao",
       purge_after: at(6),
+      parent_id: "sch_sales",
+      parent_dropped: true,
       within: "sch_sales",
       children: 0,
       grants: 1,
       name_taken: false,
+      purge_rows: 1,
+      purge_bytes: 2048,
     },
     {
       id: "tbl_tmp",
@@ -55,10 +64,14 @@ const DROPPED = {
       dropped_by: null,
       dropped_by_name: null,
       purge_after: at(4),
+      parent_id: "sch_scratch",
+      parent_dropped: false,
       within: null,
       children: 0,
       grants: 0,
       name_taken: true,
+      purge_rows: 1,
+      purge_bytes: 512,
     },
   ],
 };
@@ -73,9 +86,11 @@ const undropped = (id: string, kind: string, full_name: string, restored_childre
   version: 4,
 });
 
-const refusal = (status: number, code: string) => ({
+const refusal = (status: number, code: string, errorClass?: string) => ({
   status,
-  json: { error: { code, message: code, support_id: `stub-${status}` } },
+  json: {
+    error: { code, ...(errorClass ? { class: errorClass } : {}), message: code, support_id: `stub-${status}` },
+  },
 });
 
 const row = (page: Page, name: string) =>
@@ -83,7 +98,7 @@ const row = (page: Page, name: string) =>
 
 test.describe("recover a dropped schema", () => {
   test("find it in Recently deleted: the schema with its table under it, days left", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted", {
+    await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
     });
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Recently deleted");
@@ -99,7 +114,7 @@ test.describe("recover a dropped schema", () => {
   });
 
   test("UNDROP the schema: one call by id, the tree and its grants come back", async ({ page }) => {
-    const stubs = await open(page, "/w/acme/catalog/~deleted", {
+    const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales:undrop": {
         json: undropped("sch_sales", "schema", "main.sales", 1),
@@ -118,7 +133,7 @@ test.describe("recover a dropped schema", () => {
   });
 
   test("children past their own period stay deleted, and the page says how many", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted", {
+    await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales:undrop": {
         json: undropped("sch_sales", "schema", "main.sales", 0, 2),
@@ -131,7 +146,7 @@ test.describe("recover a dropped schema", () => {
   });
 
   test("UNDROP ... AS: a reused name opens the new-name dialog, which sends as_name", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted", {
+    await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(409, "conflict"),
     });
@@ -162,7 +177,7 @@ test.describe("recover a dropped schema", () => {
   });
 
   test("the new-name dialog cancels without a second call", async ({ page }) => {
-    const stubs = await open(page, "/w/acme/catalog/~deleted", {
+    const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(409, "conflict"),
     });
@@ -177,7 +192,7 @@ test.describe("recover a dropped schema", () => {
   });
 
   test("past purge_after: a 404 says it can no longer come back and reads the list again", async ({ page }) => {
-    const stubs = await open(page, "/w/acme/catalog/~deleted", {
+    const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(404, "not_found"),
     });
@@ -191,35 +206,43 @@ test.describe("recover a dropped schema", () => {
   });
 
   test("a table whose schema is still deleted says to undrop the schema first (409 not_ready)", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted", {
+    await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(409, "not_ready"),
     });
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Undrop" }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
     await expect(row(page, "main.scratch.tmp").getByRole("alert")).toHaveText(
-      "Its schema or catalog is still deleted. Undrop that first: this comes back with it.",
+      "Its schema or catalog is still deleted. Undrop that first.",
     );
   });
 
-  test("a 403 (ownership changed since the list) says who can undrop", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted", {
+  test("a 403 (no create right in the parent) says who to ask", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(403, "permission_denied"),
     });
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Undrop" }).click();
     await expect(row(page, "main.scratch.tmp").getByRole("alert")).toHaveText(
-      "Only the owner or a workspace admin can undrop this.",
+      "You may not create this in its schema or catalog. Ask its owner or a workspace admin.",
     );
   });
 
-  test("PURGE one: Delete now asks first, then purges by id", async ({ page }) => {
-    const stubs = await open(page, "/w/acme/catalog/~deleted", {
+  const purged = (id: string, kind: string, purged_rows: number, purged_bytes: number) => ({
+    status: 202,
+    json: { id, kind, purged_rows, purged_bytes },
+  });
+
+  test("PURGE one: Delete now asks first with what goes, then purges by id", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
-      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:purge": {},
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:purge": purged("tbl_tmp", "table", 1, 512),
     });
+    const reads = () => stubs.sent.filter((s) => s.method === "GET" && s.path.endsWith("/dropped")).length;
+    const before = reads();
     await row(page, "main.scratch.tmp").getByRole("button", { name: "Delete now" }).click();
     const dialog = page.getByRole("dialog", { name: "Delete main.scratch.tmp for good?" });
+    await expect(dialog).toContainText("This deletes 1 item for good. Its stored table data: 512 bytes.");
     await expect(dialog).toContainText("It cannot be brought back");
     expect(stubs.sent.filter((s) => s.path.endsWith(":purge"))).toHaveLength(0);
     await dialog.getByRole("button", { name: "Delete for good" }).click();
@@ -228,32 +251,70 @@ test.describe("recover a dropped schema", () => {
       "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:purge",
     ]);
     await expect(page.getByRole("status").filter({ hasText: "for good" })).toHaveText(
-      /main\.scratch\.tmp is deleted for good\./,
+      /main\.scratch\.tmp is deleted for good\.\s*The storage it used \(512 bytes\) is freed in the background\./,
+    );
+    await expect.poll(reads).toBeGreaterThan(before);
+  });
+
+  test("a schema's purge counts everything in the trash under it", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__deleted", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales:purge": purged("sch_sales", "schema", 2, 2048),
+    });
+    await row(page, "main.sales").getByRole("button", { name: "Delete now" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete main.sales for good?" });
+    await expect(dialog).toContainText("This deletes 2 items for good. Its stored table data: 2 KiB.");
+    await expect(dialog).toContainText("neither can anything deleted from it, then or before");
+    await dialog.getByRole("button", { name: "Delete for good" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "for good" })).toContainText(
+      "main.sales is deleted for good: 2 items.",
     );
   });
 
-  test("a held purge (202) says the files take a while", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted", {
-      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
-      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales:purge": { status: 202 },
+  for (const [why, answer, text] of [
+    [
+      "409 past the safety stop",
+      refusal(409, "conflict", "KRISHIV_PURGE_TOO_LARGE"),
+      /^This is too much to delete at once/,
+    ],
+    ["403 for files", refusal(403, "permission_denied"), /^Only a workspace admin can delete this now/],
+  ] as const) {
+    test(`a refused purge (${why}) says why on the row, which stays`, async ({ page }) => {
+      await open(page, "/w/acme/catalog/__deleted", {
+        "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
+        "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales:purge": answer,
+      });
+      await row(page, "main.sales").getByRole("button", { name: "Delete now" }).click();
+      await page.getByRole("button", { name: "Delete for good" }).click();
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await expect(row(page, "main.sales").getByRole("alert")).toHaveText(text);
+      await expect(page.getByRole("status").filter({ hasText: "for good" })).toHaveCount(0);
     });
-    await row(page, "main.sales").getByRole("button", { name: "Delete now" }).click();
+  }
+
+  test("a purge of a row no longer in the trash (404) says so and reads the list again", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__deleted", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:purge": refusal(404, "not_found"),
+    });
+    const reads = () => stubs.sent.filter((s) => s.method === "GET" && s.path.endsWith("/dropped")).length;
+    const before = reads();
+    await row(page, "main.scratch.tmp").getByRole("button", { name: "Delete now" }).click();
     await page.getByRole("button", { name: "Delete for good" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "being deleted" })).toContainText(
-      "main.sales is being deleted: its files take a while to go.",
+    await expect(page.getByRole("status").filter({ hasText: "no longer here" })).toContainText(
+      "main.scratch.tmp is no longer here: it was deleted for good or brought back.",
     );
+    await expect.poll(reads).toBeGreaterThan(before);
   });
 
   test("empty: says what the page is for", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted", {
+    await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: { items: [] } },
     });
     await expect(page.getByText("Nothing deleted")).toBeVisible();
   });
 
   test.fixme("the undropped schema's table page lists its grants as before the drop", () => {});
-  test.fixme("CLONE a table from the table page's statement", () => {});
-  test.fixme("branch a table and discard the branch", () => {});
 });
 
 test.describe("Recently deleted filters", () => {
@@ -267,17 +328,17 @@ test.describe("Recently deleted filters", () => {
   const ORDERS_ONLY = { retention_days: 7, items: DROPPED.items.filter((i) => i.within === "sch_sales") };
 
   test("by kind: the menu sets ?kind= and the list is read again with it", async ({ page }) => {
-    const stubs = await open(page, "/w/acme/catalog/~deleted", {
+    const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
     });
     const kind = page.getByLabel("Kind");
     await expect(kind).toHaveValue("");
     await kind.selectOption({ label: "Tables" });
-    await expect(page).toHaveURL(/\/catalog\/~deleted\?kind=table$/);
+    await expect(page).toHaveURL(/\/catalog\/__deleted\?kind=table$/);
     await expect.poll(() => droppedCalls(stubs).at(-1)).toEqual({ kind: "table", within: null });
     // Back to all kinds: no filter in the address; the unfiltered list (already read) is shown again.
     await kind.selectOption({ label: "All kinds" });
-    await expect(page).toHaveURL(/\/catalog\/~deleted$/);
+    await expect(page).toHaveURL(/\/catalog\/__deleted$/);
     await expect(page.getByRole("list", { name: "Recently deleted" }).getByRole("listitem")).toHaveCount(2);
     expect(droppedCalls(stubs).every((c) => c.within === null)).toBe(true);
   });
@@ -285,7 +346,7 @@ test.describe("Recently deleted filters", () => {
   test("Show more brings the older drops, the ones nearest their purge", async ({ page }) => {
     const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
     const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
-    await open(page, "/w/acme/catalog/~deleted");
+    await open(page, "/w/acme/catalog/__deleted");
     await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
       const next = new URL(route.request().url()).searchParams.get("page_token") === "p2";
       return route.fulfill({
@@ -304,7 +365,7 @@ test.describe("Recently deleted filters", () => {
   test("a failed Show more keeps the rows, and Retry reads only the next page", async ({ page }) => {
     const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
     const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
-    await open(page, "/w/acme/catalog/~deleted");
+    await open(page, "/w/acme/catalog/__deleted");
     const tokens: (string | null)[] = [];
     await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
       const token = new URL(route.request().url()).searchParams.get("page_token");
@@ -331,7 +392,7 @@ test.describe("Recently deleted filters", () => {
   });
 
   test("an unknown kind in the address is ignored", async ({ page }) => {
-    const stubs = await open(page, "/w/acme/catalog/~deleted?kind=tables", {
+    const stubs = await open(page, "/w/acme/catalog/__deleted?kind=tables", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
     });
     await expect(page.getByLabel("Kind")).toHaveValue("");
@@ -339,7 +400,7 @@ test.describe("Recently deleted filters", () => {
   });
 
   test("a dropped schema's tree on its own: 'with it' opens ?within=, Show everything leaves it", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted", {
+    await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
     });
     const within: (string | null)[] = [];
@@ -355,12 +416,28 @@ test.describe("Recently deleted filters", () => {
     await expect(rows.first()).toContainText("main.sales.orders");
     expect(within).toEqual(["sch_sales"]);
     await page.getByRole("link", { name: "Show everything" }).click();
-    await expect(page).toHaveURL(/\/catalog\/~deleted$/);
+    await expect(page).toHaveURL(/\/catalog\/__deleted$/);
     await expect(rows).toHaveCount(2);
   });
 
+  test("a live folder's rows: ?parent= is sent and named; a row whose schema is still deleted has no Undrop", async ({
+    page,
+  }) => {
+    const stubs = await open(page, "/w/acme/catalog/__deleted?parent=sch_sales&name=main.sales", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: ORDERS_ONLY },
+    });
+    await expect(page.getByText("Only what was dropped inside main.sales.")).toBeVisible();
+    const parents = stubs.sent
+      .filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped")
+      .map((s) => new URL(s.request.url()).searchParams.get("parent"));
+    expect(parents).toEqual(["sch_sales"]);
+    const orders = row(page, "main.sales.orders");
+    await expect(orders.getByRole("button", { name: "Undrop" })).toBeDisabled();
+    await expect(orders.getByText("Its schema or catalog is still deleted. Undrop that first.")).toBeVisible();
+  });
+
   test("a name the rows are not under is not shown: the line says one catalog or schema", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted?within=sch_sales&name=prod.finance", {
+    await open(page, "/w/acme/catalog/__deleted?within=sch_sales&name=prod.finance", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: ORDERS_ONLY },
     });
     await expect(page.getByText("Only what was dropped inside one catalog or schema.")).toBeVisible();
@@ -368,13 +445,13 @@ test.describe("Recently deleted filters", () => {
   });
 
   test("nothing matches: says so and offers everything", async ({ page }) => {
-    await open(page, "/w/acme/catalog/~deleted?kind=volume", {
+    await open(page, "/w/acme/catalog/__deleted?kind=volume", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: { retention_days: 7, items: [] } },
     });
     await expect(page.getByText("Nothing deleted matches")).toBeVisible();
     await expect(page.getByRole("link", { name: "Show everything" }).first()).toHaveAttribute(
       "href",
-      "/w/acme/catalog/~deleted",
+      "/w/acme/catalog/__deleted",
     );
   });
 });
@@ -383,7 +460,7 @@ test.describe("Catalog explorer and object pages", () => {
   const ORDER_PAGE = "/w/acme/catalog/main/sales/order";
   const LOOKUP = {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
-      json: { id: "tbl_order", kind: "table", full_name: "main.sales.order" },
+      json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
     },
   };
   const COMMITS = {
@@ -416,7 +493,7 @@ test.describe("Catalog explorer and object pages", () => {
     expect(
       stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order"),
     ).toHaveLength(1);
-    await expect(page.getByRole("tab")).toHaveText(["Columns", "Sample", "Details", "History", "Grants"]);
+    await expect(page.getByRole("tab")).toHaveText(["Columns", "Sample", "Details", "History", "Branches", "Grants"]);
   });
 
   test("Columns: name, type, comment, nulls; a masked column says 'masked for you' and never shows values", async ({
@@ -563,7 +640,7 @@ test.describe("Catalog explorer and object pages", () => {
   });
 
   const lookupOf = (id: string, kind: string, full_name: string) => ({
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: { id, kind, full_name } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: { items: [{ id, kind, full_name }] } },
   });
 
   test("the explorer lists the catalogs the person may use, each a link, and links Recently deleted", async ({
@@ -576,7 +653,7 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(list.getByText("The workspace's own tables.")).toBeVisible();
     await expect(page.getByRole("link", { name: "Recently deleted" })).toHaveAttribute(
       "href",
-      "/w/acme/catalog/~deleted",
+      "/w/acme/catalog/__deleted",
     );
   });
 
@@ -624,13 +701,153 @@ test.describe("Catalog explorer and object pages", () => {
     );
     await expect(page.getByRole("link", { name: "Recently deleted here" })).toHaveAttribute(
       "href",
-      "/w/acme/catalog/~deleted?within=sch_sales&name=main.sales",
+      "/w/acme/catalog/__deleted?parent=sch_sales&name=main.sales",
     );
+  });
+
+  test("a table and a function share a name: the table is shown, the function is a link with ?kind=", async ({
+    page,
+  }) => {
+    const both = {
+      items: [
+        { id: "tbl_order", kind: "table", full_name: "main.sales.order" },
+        { id: "fn_order", kind: "function", full_name: "main.sales.order" },
+      ],
+    };
+    const stubs = await open(page, ORDER_PAGE, {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tables/tbl_order/commits": { json: COMMITS },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: both },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/fn_order": {
+        json: { ...OBJECT_ORDER, id: "fn_order", kind: "function", comment: "Order number of a row." },
+      },
+    });
+    // With `kind=` the server answers only that one.
+    const kinds: (string | null)[] = [];
+    await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup?*kind=*", (route) => {
+      kinds.push(new URL(route.request().url()).searchParams.get("kind"));
+      return route.fulfill({ json: { items: both.items.filter((i) => i.kind === kinds.at(-1)) } });
+    });
+    await expect(page.getByText("One row per order.")).toBeVisible();
+    const other = page.getByRole("link", { name: "function" });
+    await expect(other).toHaveAttribute("href", "?kind=function");
+    await other.click();
+    await expect(page).toHaveURL(`${ORDER_PAGE}?kind=function`);
+    await expect(page.getByText("Order number of a row.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "function" })).toHaveCount(0);
+    expect(kinds).toEqual(["function"]);
+    expect(stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup")).toHaveLength(1);
   });
 
   test("a schema with nothing the person may see says only what is visible is listed", async ({ page }) => {
     await open(page, "/w/acme/catalog/main/ops", lookupOf("sch_ops", "schema", "main.ops"));
     await expect(page.getByText("No objects you can see")).toBeVisible();
+  });
+
+  const memberId = (name: string) => WS_MEMBERS.items.find((mb) => mb.name === name)?.id ?? name;
+  const GRANTS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
+  const EXPLAIN_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain";
+  const MANAGER = { [`POST ${EXPLAIN_API}`]: { json: { allowed: true, chain: [] } } };
+  const sentAt = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
+    stubs.sent.filter((s) => s.method === method && s.path === path);
+
+  test("Grants: who holds which verb and where it comes from; a viewer sees no Grants actions", async ({ page }) => {
+    const stubs = await open(page, `${ORDER_PAGE}?tab=grants`, { ...LOOKUP, [`GET ${GRANTS_API}`]: { json: GRANTS } });
+    const rows = page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(1).getByRole("cell")).toHaveText([
+      "data-eng",
+      "WRITE",
+      "This object",
+      /Dec 31, 2026, 5:00\sPM/,
+    ]);
+    await expect(rows.nth(2).getByRole("cell")).toHaveText([
+      "analytics",
+      "READ",
+      "Inherited from schema/main.ops",
+      "No end",
+    ]);
+    await expect(page.getByText("Owned by Asha Rao.")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Object" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Remove|Grant|Change end/ })).toHaveCount(0);
+    const grants = sentAt(stubs, "GET", GRANTS_API);
+    expect(grants.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual(["table/tbl_order"]);
+    // MANAGE is asked about the caller itself: no principal, so nothing is recorded.
+    expect(sentAt(stubs, "POST", EXPLAIN_API).map((s) => s.request.postDataJSON())).toEqual([
+      { verb: "MANAGE", object: "table/tbl_order" },
+    ]);
+    await expect(page.getByRole("tab", { name: "Grants" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("Grants: a MANAGE question that fails reads as no; the rows still show", async ({ page }) => {
+    await open(page, `${ORDER_PAGE}?tab=grants`, {
+      ...LOOKUP,
+      [`GET ${GRANTS_API}`]: { json: GRANTS },
+      [`POST ${EXPLAIN_API}`]: { status: 500, json: { error: { code: "internal", message: "x", support_id: "s" } } },
+    });
+    await expect(page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row")).toHaveCount(4);
+    await expect(page.getByRole("button", { name: /Remove|Grant|Change end/ })).toHaveCount(0);
+  });
+
+  test("Grants: grant READ to a team, then remove a direct grant after asking", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, { ...LOOKUP, ...MANAGER, [`GET ${GRANTS_API}`]: { json: GRANTS } });
+    await page.getByRole("tab", { name: "Grants" }).click();
+    await expect(page).toHaveURL(/\?tab=grants$/);
+    await page.getByRole("combobox", { name: "Grant to" }).selectOption(memberId("analytics"));
+    await page.getByRole("combobox", { name: "Verb" }).selectOption("READ");
+    await page.getByRole("button", { name: "Grant", exact: true }).click();
+    await expect(page.getByRole("status").getByText("Granted READ to analytics.")).toBeVisible();
+    expect(sentAt(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON())).toEqual([
+      { object: "table/tbl_order", grantee: memberId("analytics"), verbs: ["READ"] },
+    ]);
+
+    await page.getByRole("button", { name: "Remove WRITE from data-eng" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByRole("status").getByText("Removed WRITE from data-eng.")).toBeVisible();
+    expect(sentAt(stubs, "DELETE", GRANTS_API).map((s) => s.request.postDataJSON())).toEqual([
+      { object: "table/tbl_order", grantee: memberId("data-eng"), verbs: ["WRITE"] },
+    ]);
+    // Inherited and role rows are not removed here.
+    await expect(page.getByRole("button", { name: /^Remove (READ|MANAGE)/ })).toHaveCount(0);
+  });
+
+  test("a time-bound grant: the Grants tab shows its end and drops it after", async ({ page }) => {
+    const ends = new Date(Date.parse(NOW) + 5 * 60_000).toISOString();
+    const [first, ...rest] = GRANTS.items;
+    const overrides: Overrides = {
+      ...LOOKUP,
+      ...MANAGER,
+      [`GET ${GRANTS_API}`]: { json: { ...GRANTS, items: [{ ...first, expires_at: ends }, ...rest] } },
+    };
+    await page.clock.install({ time: new Date(NOW) });
+    const stubs = await stubApi(page, overrides);
+    await page.goto(`${ORDER_PAGE}?tab=grants`);
+    await stubs.settled();
+    const rows = page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row");
+    const change = page.getByRole("button", { name: "Change end of WRITE for data-eng" });
+    await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Nov 28, 2026, 5:46\sPM\s*Change end$/);
+    await expect(change).toBeVisible();
+
+    // Past its end by this clock: the row says so and the server is asked; the row stays while the server has it.
+    const before = sentAt(stubs, "GET", GRANTS_API).length;
+    await page.clock.runFor(6 * 60_000);
+    await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Ended Nov 28, 2026, 5:46\sPM\s*$/);
+    await expect(change).toHaveCount(0);
+    await expect.poll(() => sentAt(stubs, "GET", GRANTS_API).length).toBeGreaterThan(before);
+    overrides[`GET ${GRANTS_API}`] = { json: { ...GRANTS, items: rest } };
+    await page.clock.runFor(60_000);
+    await expect(rows).toHaveCount(3);
+    await expect(rows.filter({ hasText: "data-eng" })).toHaveCount(0);
+  });
+
+  test("a schema page lists its grants below its objects, by the schema's id", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/main/sales", {
+      ...lookupOf("sch_sales", "schema", "main.sales"),
+      [`GET ${GRANTS_API}`]: { json: { items: [], warnings: [] } },
+    });
+    await expect(page.getByRole("heading", { name: "Grants", level: 2 })).toBeVisible();
+    await expect(page.getByText("No grants to show on this object.")).toBeVisible();
+    const grants = sentAt(stubs, "GET", GRANTS_API);
+    expect(grants.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual(["schema/sch_sales"]);
   });
 
   const RUN = { id: "st-9", state: "running", compute: "default", submitted_at: NOW };
@@ -716,8 +933,7 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page.getByRole("alert")).toHaveText("The table main.sales.order cannot be found.");
   });
   test.fixme("Details: snapshots and the time-travel period once the catalog API names their fields", () => {});
-  test.fixme("Grants: grant READ to a team; a viewer sees no Grants actions", () => {});
-  test.fixme("schema and catalog pages: grants and storage ", () => {});
+  test.fixme("schema and catalog pages: storage and quotas", () => {});
 });
 
 test.describe("data in", () => {
@@ -744,7 +960,7 @@ test.describe("data in", () => {
   const ABC_SHA = "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=";
   const VOLUME = {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
-      json: { id: VOL, kind: "volume", full_name: "main.raw.landing" },
+      json: { items: [{ id: VOL, kind: "volume", full_name: "main.raw.landing" }] },
     },
     [`GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/${VOL}`]: {
       json: {
@@ -1023,6 +1239,14 @@ test.describe("data in", () => {
     expect(puts).toHaveLength(0);
     expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
   });
+
+  test("a CSV file's row does not lead to Table from a file yet: the server cannot load a file", async ({ page }) => {
+    await openVolume(page);
+    await page.getByRole("button", { name: "incoming/" }).click();
+    await expect(page.getByRole("button", { name: "Download a.csv" })).toBeVisible();
+    await expect(page.locator('a[href*="__new-table"]')).toHaveCount(0);
+  });
+
   /** `read_file` answered with the next of `answers` (the last one again past the list); the paths asked for, as
    * sent (percent-encoded). */
   async function readFiles(page: Page, answers: { status?: number; json: unknown }[]) {
@@ -1088,22 +1312,18 @@ test.describe("data in", () => {
     await expect(page.getByRole("alert")).toHaveText("The server gave a download address the console does not open.");
     await expect(page).toHaveURL(new RegExp(`${VOLUME_PAGE}$`));
   });
-  test.fixme("preview: read_files(...) LIMIT 1000 with inferred types; '12 rows are not dates' is shown", () => {});
-  test.fixme("create the table: the statement shown is the one sent, with an Idempotency-Key; ends on its page", () => {});
-  test.fixme("external Postgres and metric views", () => {});
+  test.fixme("metric views: the page follows the server's shapes", () => {});
 });
 
-test.describe("Home and Usage", () => {
+test.describe("Home", () => {
   test.fixme("Home: first run offers the sample query, upload a file, connect from a laptop (GET …/home)", () => {});
   test.fixme("Home: a returning person sees their last three items and failed runs", () => {});
-  test.fixme("Usage: totals and groups by person, agent, job, compute, day from GET …/usage", () => {});
 });
 
 // The second part (governance, cost and admin pages): `fixme` until the API's shapes are there.
 test.describe("governed access", () => {
   test.fixme("tag a column PII from the table page's Columns tab", () => {});
   test.fixme("a tag-based mask and a row filter: create, then the Columns tab says 'masked for you'", () => {});
-  test.fixme("a time-bound grant: the Grants tab shows its end and drops it after", () => {});
   test.fixme("hidden means absent: an object without USE is not in the tree, the search or a 404 page", () => {});
 });
 
@@ -1111,4 +1331,326 @@ test.describe("cost control", () => {
   test.fixme("a team budget with a webhook: set it, see spend against it, the fired alert listed", () => {});
   test.fixme("cost per team and per query_tag on the Usage page", () => {});
   test.fixme("admin H2 secrets, H3 compute policies (a size refused), H4 notifications, H6 system health", () => {});
+});
+
+test.describe("Table from a file", () => {
+  const PAGE = "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv";
+  const READ =
+    "SELECT * FROM read_files('/Volumes/main/raw/landing/incoming/orders.csv', format => 'csv', header => true, sep => ',', encoding => 'UTF-8') LIMIT 1000";
+  // 50 rows: placed_on is text to the engine, 2 of its values are not dates (rows 4 and 9); amount has cents.
+  const ROWS = Array.from({ length: 50 }, (_, i) => [
+    String(100231 + i),
+    i === 3 ? "unknown" : i === 8 ? "n/a" : `2026-01-${String((i % 28) + 1).padStart(2, "0")}`,
+    `${i + 1}.50`,
+  ]);
+  const RUN = { state: "running", compute: "default", submitted_at: NOW };
+  const API = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-read": {
+      json: { ...RUN, id: "st-read", state: "succeeded", row_count: 50 },
+    },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-read/result": {
+      json: {
+        columns: [
+          { name: "order_id", type: "bigint" },
+          { name: "placed_on", type: "string" },
+          { name: "amount", type: "string" },
+        ],
+        rows: ROWS,
+      },
+    },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-write": {
+      json: { ...RUN, id: "st-write", state: "succeeded" },
+    },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+      json: { items: [{ id: "tbl_orders", kind: "table", full_name: "main.raw.orders" }] },
+    },
+  };
+  /** The page, with `POST statements` answering st-read, then st-write; each request kept. */
+  async function openPage(page: Page, overrides: Overrides = {}) {
+    await page.clock.setFixedTime(new Date(NOW));
+    const stubs = await stubApi(page, { ...API, ...overrides });
+    const runs: Request[] = [];
+    await page.route(
+      (u) => u.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements",
+      (route) => {
+        runs.push(route.request());
+        const id = runs.length === 1 ? "st-read" : "st-write";
+        return route.fulfill({ status: 201, json: { ...RUN, id } });
+      },
+    );
+    await page.route(
+      (u) =>
+        u.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup" &&
+        u.searchParams.get("kind") === "volume" &&
+        u.searchParams.get("name") === "main.raw.landing",
+      async (route) => {
+        stubs.sent.push({
+          method: "GET",
+          path: "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup",
+          request: route.request(),
+        });
+        await route.fulfill({
+          json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
+        });
+      },
+    );
+    await page.goto(PAGE);
+    await stubs.settled();
+    return { stubs, runs };
+  }
+  const typeOf = (page: Page, column: string) => page.getByRole("combobox", { name: `Type of ${column}` });
+  /** U6's axe rules on the step shown (u6.spec.ts covers steps 1 and 2 before a read). */
+  async function axe(page: Page) {
+    const found = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+      .analyze();
+    expect(found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  }
+
+  test("preview: read_files(...) LIMIT 1000 on the person's compute, types proposed, 2 rows that are not dates raised", async ({
+    page,
+  }) => {
+    const { runs } = await openPage(page);
+    await expect(page.getByText("incoming/orders.csv", { exact: true })).toBeVisible();
+    await expect(page.getByText(READ)).toBeVisible();
+    expect(runs).toHaveLength(0);
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await expect(typeOf(page, "placed_on")).toHaveValue("date");
+    expect(runs.map((r) => r.postDataJSON() as unknown)).toEqual([{ text: READ, compute: "default", wait_timeout: 0 }]);
+    await expect(typeOf(page, "order_id")).toHaveValue("bigint");
+    await expect(typeOf(page, "amount")).toHaveValue("decimal(10,2)");
+    const raised = page.getByRole("group", { name: /2 rows in placed_on do not read as date/ });
+    await expect(raised).toContainText('(for example "unknown" in row 4)');
+    await expect(typeOf(page, "placed_on")).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByRole("cell", { name: "unknown does not read as date" })).toBeVisible();
+    await expect(page.getByText("Showing 50 of the 50 rows read.", { exact: false })).toBeVisible();
+    const next = page.getByRole("button", { name: "Next: where it goes" });
+    await axe(page);
+    await expect(next).toBeDisabled();
+    await raised.getByLabel("Stop; I will fix the file").check();
+    await expect(page.getByText("Stopped: fix the file")).toBeVisible();
+    await expect(next).toBeDisabled();
+    await raised.getByLabel("Keep the column date; those 2 become empty").check();
+    await expect(next).toBeEnabled();
+    // A type the values fit needs no choice; another option reads the file again before going on.
+    await typeOf(page, "placed_on").selectOption("string");
+    await expect(raised).toHaveCount(0);
+    await page.getByLabel("First row holds the column names").uncheck();
+    await expect(next).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Read again with these options" })).toBeVisible();
+  });
+
+  test("reading again with other options shows the new columns, not the first read's", async ({ page }) => {
+    const { runs } = await openPage(page, {
+      // The second statement's id in these stubs is st-write.
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-write/result": {
+        json: { columns: [{ name: "only", type: "string" }], rows: [["  "], ["12"], ["13"]] },
+      },
+    });
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await expect(typeOf(page, "order_id")).toBeVisible();
+    await page.getByLabel("Separator").selectOption({ label: "Semicolon" });
+    await page.getByRole("button", { name: "Read again with these options" }).click();
+    await expect(typeOf(page, "only")).toHaveValue("bigint");
+    await expect(typeOf(page, "order_id")).toHaveCount(0);
+    await expect(page.getByRole("group", { name: /1 row in only does not read as bigint/ })).toBeVisible();
+    expect((runs[1]?.postDataJSON() as { text: string }).text).toContain("sep => ';'");
+  });
+
+  const RESULT = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-read/result";
+  /** The read's result in pages: `answer` gets each page token asked for, after it is recorded. */
+  async function resultPages(page: Page, answer: (token: string | null) => { status?: number; json: unknown }) {
+    const tokens: (string | null)[] = [];
+    await page.route(
+      (u) => u.pathname === RESULT,
+      (route) => {
+        const token = new URL(route.request().url()).searchParams.get("page_token");
+        tokens.push(token);
+        return route.fulfill(answer(token));
+      },
+    );
+    return tokens;
+  }
+
+  test("a result page that fails is asked for once, and Retry asks for it again", async ({ page }) => {
+    await openPage(page);
+    const columns = [{ name: "n", type: "string" }];
+    let gone = true;
+    const tokens = await resultPages(page, (token) => {
+      if (token === null) return { json: { columns, rows: [["1"]], next_page_token: "p2" } };
+      if (gone) return { status: 410, json: { error: { code: "gone", message: "The result is no longer kept." } } };
+      return { json: { columns, rows: [["2"]] } };
+    });
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    const failed = page.getByRole("alert").filter({ hasText: "The result is no longer kept." });
+    await expect(failed).toBeVisible();
+    // Long enough for a loop of requests to show.
+    await page.waitForTimeout(500);
+    expect(tokens).toEqual([null, "p2"]);
+    gone = false;
+    await failed.getByRole("button").click();
+    await expect(typeOf(page, "n")).toHaveValue("bigint");
+    expect(tokens).toEqual([null, "p2", "p2"]);
+  });
+
+  test("1,000 rows are enough for the columns although the result goes on", async ({ page }) => {
+    await openPage(page);
+    const rows = Array.from({ length: 1000 }, (_, i) => [String(i)]);
+    const tokens = await resultPages(page, () => ({
+      json: { columns: [{ name: "n", type: "string" }], rows, next_page_token: "p2" },
+    }));
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await expect(typeOf(page, "n")).toHaveValue("bigint");
+    expect(tokens).toEqual([null]);
+  });
+
+  test("another date pattern asks again instead of keeping the old choice", async ({ page }) => {
+    await openPage(page);
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    const empty = page.getByLabel(/Keep the column date; those \d+ become empty/);
+    await empty.check();
+    await page.getByLabel("Dates look like").selectOption("dd/MM/yyyy");
+    await expect(page.getByRole("group", { name: /50 rows in placed_on do not read as date/ })).toBeVisible();
+    await expect(empty).not.toBeChecked();
+    await page.getByLabel("Dates look like").selectOption("yyyy-MM-dd");
+    await expect(page.getByRole("group", { name: /2 rows in placed_on do not read as date/ })).toBeVisible();
+    await expect(empty).not.toBeChecked();
+    await expect(page.getByRole("button", { name: "Next: where it goes" })).toBeDisabled();
+  });
+
+  test("create the table: the statement shown is the one sent, with an Idempotency-Key; ends on its page", async ({
+    page,
+  }) => {
+    const { runs } = await openPage(page);
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await page
+      .getByRole("group", { name: /placed_on/ })
+      .getByLabel("Keep the column date; those 2 become empty")
+      .check();
+    await page.getByRole("button", { name: "Next: where it goes" }).click();
+    await expect(page.getByRole("textbox", { name: "Catalog" })).toHaveValue("main");
+    await expect(page.getByRole("textbox", { name: "Schema" })).toHaveValue("raw");
+    await expect(page.getByRole("textbox", { name: "Table" })).toHaveValue("orders");
+    const shown = [
+      "CREATE TABLE main.raw.orders AS",
+      "SELECT order_id,",
+      "       try_cast(placed_on AS date) AS placed_on,",
+      "       CAST(amount AS decimal(10,2)) AS amount",
+      "FROM read_files('/Volumes/main/raw/landing/incoming/orders.csv', format => 'csv', header => true, sep => ',', encoding => 'UTF-8')",
+    ].join("\n");
+    await expect(page.getByLabel("The statement")).toHaveText(shown);
+    await axe(page);
+    await page.getByLabel("Add the rows to an existing table (columns matched by name)").check();
+    await expect(page.getByLabel("The statement")).toContainText("INSERT INTO main.raw.orders BY NAME");
+    await page.getByLabel("Create a new table").check();
+    await page.getByRole("button", { name: "Create the table" }).click();
+    await expect(page).toHaveURL("/w/acme/catalog/main/raw/orders");
+    expect(runs).toHaveLength(2);
+    expect(runs[1]?.postDataJSON()).toEqual({ text: shown, compute: "default", wait_timeout: 0 });
+    expect(runs[1]?.headers()["idempotency-key"]).toBeTruthy();
+  });
+
+  test("a failed write shows the engine's sentence and stays on the page", async ({ page }) => {
+    await openPage(page, {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-write": {
+        json: {
+          ...RUN,
+          id: "st-write",
+          state: "failed",
+          error: {
+            class: "CAST_INVALID_INPUT",
+            sqlstate: "22018",
+            message: "The value 'soon' cannot be cast to DATE.",
+          },
+        },
+      },
+    });
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await page
+      .getByRole("group", { name: /placed_on/ })
+      .getByLabel("Make the column text")
+      .check();
+    await page.getByRole("button", { name: "Next: where it goes" }).click();
+    await expect(page.getByLabel("The statement")).toContainText("SELECT order_id,\n       placed_on,");
+    await page.getByRole("button", { name: "Create the table" }).click();
+    await expect(page.getByRole("alert")).toHaveText("The value 'soon' cannot be cast to DATE.");
+    await expect(page).toHaveURL(/__new-table/);
+  });
+
+  test("upload a file to a volume, then preview it", async ({ page }) => {
+    const STORE = "http://store.test:9000";
+    await page.route(`${STORE}/**`, async (route) => {
+      const cors = {
+        "access-control-allow-origin": (await route.request().headerValue("origin")) ?? "*",
+        "access-control-allow-methods": "PUT",
+        "access-control-allow-headers": "x-amz-checksum-sha256",
+        "access-control-expose-headers": "ETag",
+      };
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+      return route.fulfill({ status: 200, headers: { ...cors, etag: '"e1"' } });
+    });
+    const FILES = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_landing/files";
+    await page.clock.setFixedTime(new Date(NOW));
+    const stubs = await stubApi(page, {
+      ...API,
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
+      },
+      [`POST ${FILES}:upload`]: {
+        status: 201,
+        json: {
+          handle: "fwh_1",
+          file_id: "fil_1",
+          expires_at: "2026-12-13T08:00:00Z",
+          parts: [{ number: 1, url: `${STORE}/lake/orders.csv?partNumber=1`, headers: [] }],
+        },
+      },
+      [`POST ${FILES}:complete`]: {
+        json: { path: "orders.csv", file_id: "fil_1", size: 3, version: "v1", modified_at: NOW },
+      },
+    });
+    await page.route(
+      (u) => u.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements",
+      (route) => route.fulfill({ status: 201, json: { ...RUN, id: "st-read" } }),
+    );
+    await page.goto("/w/acme/catalog/__new-table");
+    await stubs.settled();
+    await page.getByLabel("Volume", { exact: true }).fill("main.raw.landing");
+    await page
+      .getByLabel("Upload a file", { exact: true })
+      .setInputFiles({ name: "orders.csv", mimeType: "text/csv", buffer: Buffer.from("a,b") });
+    await expect(typeOf(page, "placed_on")).toHaveValue("date");
+    await expect(page).toHaveURL(/\?volume=main\.raw\.landing&path=orders\.csv$/);
+    expect(stubs.sent.filter((s) => s.path === `${FILES}:complete`)).toHaveLength(1);
+    // The volume is looked up as a volume: a table of that name is not an answer.
+    const kinds = stubs.sent
+      .filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup")
+      .map((s) => new URL(s.request.url()).searchParams.get("kind"));
+    expect([...new Set(kinds)]).toEqual(["volume"]);
+  });
+
+  test("a link to a file outside the volume, or to no volume, goes back to step 1 and reads nothing", async ({
+    page,
+  }) => {
+    const { runs } = await openPage(page);
+    await page.goto("/w/acme/catalog/__new-table?volume=main.raw.landing&path=..%2Fother%2Fx.csv");
+    await expect(page.getByRole("alert")).toHaveText(
+      "Name a file inside the volume: a path cannot have . or .. parts.",
+    );
+    await expect(page.getByLabel("Or a file already in the volume")).toHaveValue("../other/x.csv");
+    await page.getByRole("button", { name: "Use this file" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await page.goto("/w/acme/catalog/__new-table?volume=main.raw.orders&path=x.csv");
+    await expect(page.getByRole("alert")).toHaveText("main.raw.orders is not a volume you can use.");
+    expect(runs).toHaveLength(0);
+  });
+
+  test("a name that is not a volume is refused before anything is sent", async ({ page }) => {
+    await openPage(page);
+    await page.goto("/w/acme/catalog/__new-table");
+    await page.getByLabel("Volume", { exact: true }).fill("main.raw.orders");
+    await page.getByLabel("Or a file already in the volume").fill("x.csv");
+    await page.getByRole("button", { name: "Use this file" }).click();
+    await expect(page.getByRole("alert")).toHaveText("main.raw.orders is not a volume you can use.");
+  });
 });

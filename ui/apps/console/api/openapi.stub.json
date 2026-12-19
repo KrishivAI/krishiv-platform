@@ -8042,6 +8042,52 @@
             }
           }
         }
+      },
+      "post": {
+        "operationId": "create_catalog",
+        "summary": "Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateForeignCatalog"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/w/{ws}/catalogs/{cat}/schemas": {
@@ -11220,7 +11266,7 @@
     "/api/v1/w/{ws}/lookup": {
       "get": {
         "operationId": "lookup_name",
-        "summary": "A dotted name to the object's id and kind, with the alias rules; 404 when not visible (X8).",
+        "summary": "Dotted name to the ids and kinds of the securables that have it, with the alias rules; 404 when none is visible (X8). Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11237,7 +11283,16 @@
             "schema": {
               "type": "string"
             },
-            "description": "One to three dotted parts, quoted parts allowed: acme, acme.sales, acme.sales.orders."
+            "description": "One to three dotted parts as SQL writes them: acme, acme.sales, acme.`my table`."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only a securable of this kind (catalog, schema or an object kind); absent, every one of that name."
           }
         ],
         "responses": {
@@ -11589,7 +11644,7 @@
     "/api/v1/w/{ws}/dropped": {
       "get": {
         "operationId": "list_dropped",
-        "summary": "Recently deleted: the soft-deleted securables the caller may undrop (owner or workspace admin), newest drop first, before their purge_after. Draft shapes of the catalog API: not yet in openapi.json.",
+        "summary": "Recently deleted: the soft-deleted securables the caller owns or dropped (all of them for a workspace admin), newest drop first, before their purge_after. Without within, parent and name only the roots of each drop. Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11606,7 +11661,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "catalog, schema, table, view, function, volume, registered_model; absent, all."
+            "description": "catalog, schema, table, view, metric_view, materialized_view, streaming_table, function, volume, registered_model, index; absent, all."
           },
           {
             "name": "within",
@@ -11615,7 +11670,25 @@
             "schema": {
               "type": "string"
             },
-            "description": "A catalog or schema id: only what was dropped inside it."
+            "description": "A dropped schema or catalog id: only the rows that went with its drop, at every level under it."
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A schema or catalog id, live or dropped: only the rows directly in it, however they were dropped."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only rows whose own (last) name part is this, compared as names are, not quoted; newest drop first."
           },
           {
             "name": "page_size",
@@ -12132,7 +12205,7 @@
     "/api/v1/w/{ws}/objects/{id}:purge": {
       "post": {
         "operationId": "purge_object",
-        "summary": "Purges a dropped object now: its rows, grants and (for a managed one) files. Not undoable. 403 neither owner nor workspace admin; 404 not in the trash or not visible. Draft shapes of the catalog API: not yet in openapi.json.",
+        "summary": "Purges a dropped object now: its rows, grants and (for a managed one) files. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -12152,11 +12225,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Purged."
-          },
           "202": {
-            "description": "Held: a folder purge has not emptied it yet; the sweeper finishes it."
+            "description": "Gone from the trash for every reader; the sweeper deletes the files and rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeAnswer"
+                }
+              }
+            }
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -12174,7 +12251,7 @@
     "/api/v1/w/{ws}/schemas/{sch}:purge": {
       "post": {
         "operationId": "purge_schema",
-        "summary": "Purges a dropped schema and the tree dropped with it now. Not undoable. 403 neither owner nor workspace admin; 404 not in the trash or not visible. Draft shapes of the catalog API: not yet in openapi.json.",
+        "summary": "Purges a dropped schema and everything in the trash under it for good, also what was dropped before it. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -12194,11 +12271,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Purged."
-          },
           "202": {
-            "description": "Held: a folder purge has not emptied it yet; the sweeper finishes it."
+            "description": "Gone from the trash for every reader; the sweeper deletes the files and rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeAnswer"
+                }
+              }
+            }
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -12216,7 +12297,7 @@
     "/api/v1/w/{ws}/catalogs/{cat}:purge": {
       "post": {
         "operationId": "purge_catalog",
-        "summary": "Purges a dropped catalog and the tree dropped with it now. Not undoable. 403 neither owner nor workspace admin; 404 not in the trash or not visible. Draft shapes of the catalog API: not yet in openapi.json.",
+        "summary": "Purges a dropped catalog and everything in the trash under it for good, also what was dropped before it. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -12236,11 +12317,691 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Purged."
-          },
           "202": {
-            "description": "Held: a folder purge has not emptied it yet; the sweeper finishes it."
+            "description": "Gone from the trash for every reader; the sweeper deletes the files and rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections": {
+      "get": {
+        "operationId": "list_connections",
+        "summary": "Connections the caller may USE, by name. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_connection",
+        "summary": "Creates a connection; needs CREATE CONNECTION on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateConnection"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}": {
+      "get": {
+        "operationId": "get_connection",
+        "summary": "One connection. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "con",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}:test": {
+      "post": {
+        "operationId": "test_connection",
+        "summary": "Tests it from a compute; a second call answers the test already running. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "con",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/capabilities": {
+      "get": {
+        "operationId": "get_connection_capabilities",
+        "summary": "What the last test found; 404 before the first one. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "con",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionCapabilities"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/sessions": {
+      "get": {
+        "operationId": "list_connection_sessions",
+        "summary": "Who holds sessions on the database; needs MANAGE. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "con",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionSessionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/catalogs/{cat}:refresh": {
+      "post": {
+        "operationId": "refresh_catalog",
+        "summary": "Reads a registered database's schemas and tables again. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cat",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRefresh"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables": {
+      "get": {
+        "operationId": "list_foreign_tables",
+        "summary": "The tables of a registered database, by schema name; 409 not_ready when no compute is there to ask. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cat",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForeignTableList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}": {
+      "get": {
+        "operationId": "get_foreign_table",
+        "summary": "One table of a registered database. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cat",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tbl",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForeignTableDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/branches": {
+      "get": {
+        "operationId": "list_branches",
+        "summary": "Live and discarding branches; a table branch only when the caller sees its table. `table`: the branches that hold that table. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "table",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_branch",
+        "summary": "Creates a branch, metadata only: CREATE BRANCH on the workspace, or SELECT on the one table. 409 KRISHIV_BRANCH_EXISTS or KRISHIV_TOO_MANY_BRANCHES. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBranch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/branches/{branch}": {
+      "get": {
+        "operationId": "get_branch",
+        "summary": "One branch, by id or by the name of a live one. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discard_branch",
+        "summary": "Discards a branch: refused for reads and writes at once, its files removed later. Its creator or a workspace admin. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -12258,6 +13019,493 @@
   },
   "components": {
     "schemas": {
+      "Branch": {
+        "type": "object",
+        "description": "A copy-on-write view of the workspace's managed Iceberg tables, or of one table.",
+        "required": ["id", "name", "scope", "state", "created_by", "created_at", "expires_at", "warehouse"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["workspace", "table"]
+          },
+          "table_id": {
+            "type": ["string", "null"],
+            "description": "The one table, for scope `table`."
+          },
+          "table_name": {
+            "type": ["string", "null"],
+            "description": "That table's full name. Proposed, not yet served."
+          },
+          "state": {
+            "type": "string",
+            "enum": ["live", "discarding"]
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it is discarded by itself; at most 90 days after the create."
+          },
+          "warehouse": {
+            "type": "string",
+            "description": "The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`."
+          }
+        }
+      },
+      "BranchList": {
+        "type": "object",
+        "description": "A page of branches.",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Branch"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "CreateBranch": {
+        "type": "object",
+        "description": "A new branch; 14 days when `expires_at` is absent.",
+        "required": ["name", "scope"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["workspace", "table"]
+          },
+          "table": {
+            "type": "string",
+            "description": "The table's id or full name, for scope `table`."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PurgeAnswer": {
+        "type": "object",
+        "description": "POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": ["id", "kind", "purged_rows", "purged_bytes"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "catalog",
+                  "schema",
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Open value: an unknown kind is kept as text."
+          },
+          "purged_rows": {
+            "type": "integer",
+            "description": "Itself and every row in the trash under it."
+          },
+          "purged_bytes": {
+            "type": "integer",
+            "description": "The stored bytes of the tables among them."
+          }
+        }
+      },
+      "LookupItem": {
+        "type": "object",
+        "required": ["id", "kind", "full_name"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "catalog",
+                  "schema",
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Open value: an unknown kind is kept as text."
+          },
+          "full_name": {
+            "type": "string",
+            "description": "The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled)."
+          }
+        }
+      },
+      "ConnectionOptions": {
+        "type": "object",
+        "description": "A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one.",
+        "required": ["host", "database", "user"],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "database": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "read.max_sessions": {
+            "type": "integer",
+            "description": "1 to 64; 4 by default."
+          },
+          "read.statement_timeout_seconds": {
+            "type": "integer"
+          },
+          "read.max_estimated_rows": {
+            "type": "integer"
+          },
+          "read.replica_host": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "Connection": {
+        "type": "object",
+        "description": "A connection.",
+        "required": ["id", "name", "kind", "options", "secret_ref", "owner", "created_at", "version"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "postgres; open value."
+          },
+          "options": {
+            "$ref": "#/components/schemas/ConnectionOptions"
+          },
+          "secret_ref": {
+            "type": "string",
+            "description": "The secret's name; its value never leaves the server."
+          },
+          "owner": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        }
+      },
+      "ConnectionList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "CreateConnection": {
+        "type": "object",
+        "description": "POST /connections.",
+        "required": ["name", "kind", "options", "secret_ref"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["postgres"]
+          },
+          "options": {
+            "$ref": "#/components/schemas/ConnectionOptions"
+          },
+          "secret_ref": {
+            "type": "string"
+          }
+        }
+      },
+      "Capability": {
+        "type": "object",
+        "description": "One answer of the connection test, with the fix when it is no.",
+        "required": ["ok"],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": ["string", "null"]
+          },
+          "fix": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "ConnectionCapabilities": {
+        "type": "object",
+        "description": "What the last test found; no column value is in it.",
+        "required": ["checked_at", "can_query", "can_replicate", "can_fresh_read", "can_sync", "warnings"],
+        "properties": {
+          "checked_at": {
+            "type": "string"
+          },
+          "checked_on_compute": {
+            "type": ["string", "null"]
+          },
+          "server_version": {
+            "type": ["string", "null"]
+          },
+          "service": {
+            "type": ["string", "null"],
+            "description": "rds, aurora, neon, ...; open value."
+          },
+          "is_replica": {
+            "type": "boolean"
+          },
+          "can_query": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "can_replicate": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "can_fresh_read": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "can_sync": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "identity_by_address": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConnectionSession": {
+        "type": "object",
+        "description": "Sessions one compute holds on the database now.",
+        "required": ["compute", "kind", "slots", "granted_at"],
+        "properties": {
+          "compute": {
+            "type": "string",
+            "description": "The compute's name."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "slots": {
+            "type": "integer"
+          },
+          "granted_at": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectionSessionList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionSession"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "CreateForeignCatalog": {
+        "type": "object",
+        "description": "POST /catalogs for a registered database.",
+        "required": ["name", "kind", "connection", "options"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["foreign"]
+          },
+          "connection": {
+            "type": "string",
+            "description": "The connection's id."
+          },
+          "options": {
+            "type": "object",
+            "required": ["database"],
+            "properties": {
+              "database": {
+                "type": "string"
+              },
+              "schemas": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Only these schemas; all the database user can see when absent."
+              }
+            }
+          }
+        }
+      },
+      "CatalogRefresh": {
+        "type": "object",
+        "description": "The last refresh; `refreshed` is false when one ran less than 10 seconds ago.",
+        "required": ["generation", "refreshed_at", "refreshed"],
+        "properties": {
+          "generation": {
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "type": "string"
+          },
+          "refreshed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ForeignTable": {
+        "type": "object",
+        "description": "A table of a registered database, as the database lists it now.",
+        "required": ["name", "kind"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "table or view; open value."
+          },
+          "comment": {
+            "type": ["string", "null"]
+          },
+          "estimated_rows": {
+            "type": ["integer", "null"],
+            "description": "The database's own estimate."
+          },
+          "has_primary_key": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ForeignTableList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ForeignTable"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "ForeignTableDetail": {
+        "type": "object",
+        "description": "One table with its columns. No column value and no value statistic is in it.",
+        "required": ["name", "kind", "columns"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "table or view; open value."
+          },
+          "comment": {
+            "type": ["string", "null"]
+          },
+          "estimated_rows": {
+            "type": ["integer", "null"],
+            "description": "The database's own estimate."
+          },
+          "has_primary_key": {
+            "type": "boolean"
+          },
+          "last_analyzed_at": {
+            "type": ["string", "null"]
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogColumn"
+            }
+          }
+        }
+      },
       "ObjectPatch": {
         "type": "object",
         "required": [],
@@ -12295,7 +13543,20 @@
       },
       "DroppedObject": {
         "type": "object",
-        "required": ["id", "kind", "name", "dropped_at", "purge_after", "children", "grants", "name_taken"],
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "dropped_at",
+          "purge_after",
+          "children",
+          "grants",
+          "name_taken",
+          "parent_id",
+          "parent_dropped",
+          "purge_rows",
+          "purge_bytes"
+        ],
         "properties": {
           "id": {
             "type": "string"
@@ -12304,7 +13565,23 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
+                "enum": [
+                  "catalog",
+                  "schema",
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
               },
               {
                 "type": "string"
@@ -12314,7 +13591,7 @@
           },
           "name": {
             "type": "string",
-            "description": "The dotted name at the drop."
+            "description": "The dotted name at the drop, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled)."
           },
           "dropped_at": {
             "type": "string",
@@ -12331,9 +13608,17 @@
             "type": "string",
             "description": "RFC 3339, fixed at the drop; UNDROP answers 404 from then on."
           },
+          "parent_id": {
+            "type": ["string", "null"],
+            "description": "The schema of an object, the catalog of a schema; null for a catalog."
+          },
+          "parent_dropped": {
+            "type": "boolean",
+            "description": "That parent is in the trash itself: :undrop answers 409 not_ready until it is undropped."
+          },
           "within": {
             "type": ["string", "null"],
-            "description": "The id of the dropped schema or catalog this went with (CASCADE), so the page groups it under its parent."
+            "description": "The id of the root of the CASCADE this went with (the schema or catalog the drop named); null for a root, for a row dropped alone, and when its parent was dropped later (parent_dropped says that)."
           },
           "children": {
             "type": "integer",
@@ -12346,6 +13631,14 @@
           "name_taken": {
             "type": "boolean",
             "description": "A live object holds the name now; UNDROP needs as_name."
+          },
+          "purge_rows": {
+            "type": "integer",
+            "description": "What :purge would delete: every row in the trash under it, also those dropped before it on their own, and itself."
+          },
+          "purge_bytes": {
+            "type": "integer",
+            "description": "The stored bytes of the tables among them."
           }
         }
       },
@@ -12364,7 +13657,7 @@
           },
           "retention_days": {
             "type": "integer",
-            "description": "The workspace's period (7 in the open edition)."
+            "description": "The trash period in days a drop gets now (7 in the open edition), for the page's text only: each row counts down from its own purge_after."
           }
         }
       },
@@ -12882,6 +14175,14 @@
           "version": {
             "type": "integer",
             "description": "The row's version (ETag, TA4.5)."
+          },
+          "connection": {
+            "type": ["string", "null"],
+            "description": "A foreign catalog's connection id."
+          },
+          "refreshed_at": {
+            "type": ["string", "null"],
+            "description": "When a foreign catalog's lists were last refreshed."
           }
         }
       },
@@ -12943,7 +14244,21 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["table", "view", "function", "volume", "registered_model", "metric_view"]
+                "enum": [
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
               },
               {
                 "type": "string"
@@ -12956,7 +14271,7 @@
           },
           "full_name": {
             "type": "string",
-            "description": "catalog.schema.name"
+            "description": "catalog.schema.name, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled)."
           },
           "owner": {
             "type": "string"
@@ -12982,33 +14297,20 @@
             "items": {
               "$ref": "#/components/schemas/CatalogColumn"
             },
-            "description": "Tables, views and metric views, in GET /objects/{id} only (absent from lists and other kinds). A draft; the tree and the object page's Columns tab read it."
+            "description": "Tables, views, metric views, materialized views and streaming tables, in GET /objects/{id} only (absent from lists and other kinds)."
           }
         }
       },
       "LookupAnswer": {
         "type": "object",
-        "description": "GET /lookup?name= answer. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": ["id", "kind", "full_name"],
+        "description": "GET /lookup?name=&kind= answer: every visible securable of that name, relations (tables and views) first, then by kind; a table and a function may share a name. No visible one is 404, never an empty list. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": ["items"],
         "properties": {
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Open value: an unknown kind is kept as text."
-          },
-          "full_name": {
-            "type": "string",
-            "description": "The dotted name it resolved to (an alias resolved to its target)."
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookupItem"
+            }
           }
         }
       },
@@ -13054,7 +14356,23 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
+                "enum": [
+                  "catalog",
+                  "schema",
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
               },
               {
                 "type": "string"
@@ -13769,6 +15087,11 @@
       "ChainLink": {
         "description": "One link of a decision's chain: the grant, where it sits and how the principal holds it.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends by itself, if it has an end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "held_by": {
             "description": "How it is held: `direct`, `team`, `role`, `owner`; or `missing`.",
             "type": "string"
@@ -13935,6 +15258,11 @@
       "Grant": {
         "description": "One row of an object's grants.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends by itself; absent for one without an end. An inherited row shows its parent's end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "grantee": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The grantee."
@@ -13959,6 +15287,11 @@
         "additionalProperties": false,
         "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
         "properties": {
+          "expires_at": {
+            "description": "For `POST`: when the grant ends, a time in the future. Absent leaves an existing row's end as it is (a new\nrow has none), `null` removes it. Not for `MANAGE`.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
           "grantee": {
             "description": "The grantee's id.",
             "type": "string"

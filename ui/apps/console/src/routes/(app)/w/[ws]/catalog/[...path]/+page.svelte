@@ -2,12 +2,12 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A catalog, schema or object page, `/w/{ws}/catalog/{cat}[/{sch}[/{obj}]]`. The
      address holds names; the page reads the lookup once for the id, then the object (or the catalog or
-     schema) by id. -->
+     schema) by id. A table and a function may share a name: the first (relations come first) is
+     shown, the others are links with `?kind=`. -->
 <script lang="ts">
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { addressName, addressParts, lookupQuery } from "#lib/catalog/objects.ts";
-  import FolderView from "#lib/catalog/FolderView.svelte";
   import ObjectView from "#lib/catalog/ObjectView.svelte";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -18,21 +18,53 @@
   const ws = $derived(page.params.ws ?? "");
   const segments = $derived(addressParts(page.url.pathname));
   const name = $derived(addressName(segments));
-  const lookup = createQuery(() => ({ ...lookupQuery(ws, name ?? ""), enabled: name !== undefined, retry: false }));
+  // No catalog's name starts with "__", so this address is the workspace's branches.
+  const branches = $derived(page.params.path === "__branches");
+  const kind = $derived(page.url.searchParams.get("kind") ?? undefined);
+  const lookup = createQuery(() => ({
+    ...lookupQuery(ws, name ?? "", kind),
+    enabled: name !== undefined && !branches,
+    retry: false,
+  }));
+  const found = $derived(lookup.data?.items[0]);
+  const others = $derived(lookup.data?.items.slice(1) ?? []);
 </script>
 
-<svelte:head><title>{segments.at(-1)} · {ws} · {f.productName()}</title></svelte:head>
-<div class="k-page">
-  <div class="k-page-head"><h1>{lookup.data?.full_name ?? segments.join(".")}</h1></div>
-  {#if name === undefined}
-    <Empty title={m.objectNotFound()} body="" icon="db" />
-  {:else if lookup.isPending}
+<svelte:head><title>{branches ? m.tabBranches() : segments.at(-1)} · {ws} · {f.productName()}</title></svelte:head>
+{#if branches}
+  {#await import("#lib/catalog/BranchesPage.svelte")}
     <Loading />
-  {:else if lookup.isError}
-    <ErrorState read error={lookup.error} title={m.objectNotFound()} onRetry={() => lookup.refetch()} />
-  {:else if lookup.data.kind === "catalog" || lookup.data.kind === "schema"}
-    {#key lookup.data.id}<FolderView {ws} kind={lookup.data.kind} id={lookup.data.id} parts={segments} />{/key}
-  {:else}
-    {#key lookup.data.id}<ObjectView {ws} id={lookup.data.id} />{/key}
-  {/if}
-</div>
+  {:then { default: BranchesPage }}
+    <BranchesPage {ws} />
+  {/await}
+{:else}
+  <div class="k-page">
+    <div class="k-page-head"><h1>{found?.full_name ?? segments.join(".")}</h1></div>
+    {#if others.length > 0}
+      <p>
+        {m.alsoNamed()}
+        {#each others as o (o.id)}
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page, plus its own query string -->
+          <a href={`?kind=${encodeURIComponent(o.kind)}`}>{o.kind}</a>
+        {/each}
+      </p>
+    {/if}
+    {#if name === undefined}
+      <Empty title={m.objectNotFound()} body="" icon="db" />
+    {:else if lookup.isPending}
+      <Loading />
+    {:else if lookup.isError || !found}
+      <ErrorState read error={lookup.error} title={m.objectNotFound()} onRetry={() => lookup.refetch()} />
+    {:else if found.kind === "catalog" || found.kind === "schema"}
+      {@const kind = found.kind}
+      <!-- Its own chunk: a table's page, the one opened most, does not load it. -->
+      {#await import("#lib/catalog/FolderView.svelte")}
+        <Loading />
+      {:then { default: FolderView }}
+        {#key found.id}<FolderView {ws} {kind} id={found.id} parts={segments} />{/key}
+      {/await}
+    {:else}
+      {#key found.id}<ObjectView {ws} id={found.id} />{/key}
+    {/if}
+  </div>
+{/if}
