@@ -127,7 +127,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/raw/landing",
     ready: "main.raw.landing",
     longReady: "main.raw.landing",
-    controls: 21,
+    controls: 27,
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
   },
