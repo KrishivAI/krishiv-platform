@@ -18,12 +18,19 @@ export const TICKET_RENEW_MS = 45_000;
 /** Codes the page tells apart. */
 export const BEING_EDITED = "KRISHIV_NOTEBOOK_BEING_EDITED";
 export const CHANGED = "KRISHIV_NOTEBOOK_CHANGED";
+/** The notebook session ended with its compute: the page opens a new one. */
+export const SESSION_RESTARTED = "KRISHIV_NOTEBOOK_SESSION_RESTARTED";
 /** A clear asked while the cell runs or has messages not yet stored: offered again later. */
 export const CELL_RUNNING = "KRISHIV_NOTEBOOK_CELL_RUNNING";
 
+/** The server sends a general `code` (`conflict`) with the name in `class`; older answers put the name in `code`. */
+export function isNamed(e: unknown, name: string): boolean {
+  return e instanceof ApiError && (e.code === name || e.errorClass === name);
+}
+
 /** The person holding the editing row, from a 409 `KRISHIV_NOTEBOOK_BEING_EDITED`'s `details.holder`. */
 export function holderOf(e: unknown): Holder | undefined {
-  if (!(e instanceof ApiError) || e.code !== BEING_EDITED) return undefined;
+  if (!(e instanceof ApiError) || !isNamed(e, BEING_EDITED)) return undefined;
   const h = (e.body?.details as { holder?: unknown } | undefined)?.holder;
   if (typeof h !== "object" || h === null) return undefined;
   const { id, name } = h as { id?: unknown; name?: unknown };
@@ -32,7 +39,7 @@ export function holderOf(e: unknown): Holder | undefined {
 
 /** A save refused because the file changed since it was read (a stale `If-Match`): "Reload". */
 export function isChanged(e: unknown): boolean {
-  return e instanceof ApiError && (e.code === CHANGED || e.status === 412);
+  return isNamed(e, CHANGED) || (e instanceof ApiError && e.status === 412);
 }
 
 /** What a ticket request answers: the ticket, or (taking over) "ask again after `retryAfterMs`". */
@@ -53,16 +60,17 @@ export async function requestTicket(
 }
 
 /**
- * The relay's read of a notebook, **the console's proposal** until the relay serves it: the
- * file's place and version beside the `.ipynb` as JSON, cells with `outputs: []`, and `stored_outputs` when the file
- * carries outputs the page does not show by default.
+ * The relay's read of a notebook: the file's place and version beside the `.ipynb` as JSON, cells with `outputs: []`,
+ * and `stored_outputs` when the file carries outputs the page does not show by default.
  */
 export type RelayNotebook = {
   file_id: string;
   volume: string;
   path: string;
-  /** Sent back as `If-Match` by the next save. */
-  version_token: string;
+  /** Sent back as `If-Match` by the next save; absent for an earlier version, which nothing may save over. */
+  version_token?: string;
+  /** An earlier version, or a notebook of a newer format than the relay writes. */
+  read_only?: boolean;
   /** The file's size in bytes (the 16 MiB cap is on it). */
   size: number;
   stored_outputs?: boolean;
@@ -113,10 +121,13 @@ export async function openSession(ws: string, file_id: string, compute?: string)
   );
 }
 
-/** Moves the session to another compute: a new Connect session (temporary views and settings are gone). */
-export async function switchCompute(ws: string, s: string, compute: string): Promise<NotebookSession> {
+/** Moves the session to another compute (the kernel's temporary views and settings are gone). */
+export async function switchCompute(ws: string, session: string, compute: string): Promise<NotebookSession> {
   return body(
-    await api.PATCH("/api/v1/w/{ws}/notebook-sessions/{s}", { params: { path: { ws, s } }, body: { compute } }),
+    await api.PATCH("/api/v1/w/{ws}/notebook-sessions/{session}", {
+      params: { path: { ws, session } },
+      body: { compute },
+    }),
   );
 }
 
@@ -130,13 +141,15 @@ export async function releasePresence(ws: string, file: string): Promise<void> {
 }
 
 /** The person's notebook session as it stands now: its kernels and their states (`kernel.state` is not on the stream yet). */
-export async function readSession(ws: string, s: string): Promise<NotebookSession> {
-  return body(await api.GET("/api/v1/w/{ws}/notebook-sessions/{s}", { params: { path: { ws, s } } }));
+export async function readSession(ws: string, session: string): Promise<NotebookSession> {
+  return body(await api.GET("/api/v1/w/{ws}/notebook-sessions/{session}", { params: { path: { ws, session } } }));
 }
 
 /** "Stop kernel": stops it now; outputs and the file are kept. */
-export async function stopKernel(ws: string, s: string, k: string): Promise<void> {
-  await api.POST("/api/v1/w/{ws}/notebook-sessions/{s}/kernels/{k}:stop", { params: { path: { ws, s, k } } });
+export async function stopKernel(ws: string, session: string, kernel: string): Promise<void> {
+  await api.POST("/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop", {
+    params: { path: { ws, session, kernel } },
+  });
 }
 
 /**
@@ -155,19 +168,32 @@ export async function startKernel(s: string, ticket: string): Promise<Kernel> {
 }
 
 /**
- * The caller's stored outputs of the notebook, **the console's proposal** for the answer:
- * per cell the object's order key, the last number it covers, its nbformat outputs and the messages the cap dropped.
+ * One cell of the caller's stored outputs. A Python cell's object names its kernel, its execution's number and the
+ * last message it covers; a SQL cell's has none of these, and a `state`.
  */
 export interface StoredCell {
   cell_id: string;
-  kernel: string;
-  kernel_no: number;
+  /** The kernel's execution, or the SQL cell's statement id. */
   execution: string;
-  exec_no: number;
-  seq: number;
+  kernel?: string;
+  kernel_no?: number;
+  exec_no?: number;
+  seq?: number;
+  source_hash?: string;
+  /** SQL cells only. */
+  state?: "running" | "done";
   outputs: unknown[];
-  lost?: number;
+  lost?: boolean;
+  too_large?: boolean;
+  /** The condition of the next write of a SQL cell's output. */
+  object_version: string;
 }
+
+export type KernelCell = StoredCell & Required<Pick<StoredCell, "kernel_no" | "exec_no" | "seq">>;
+
+/** Whether a stored cell is a kernel's run, not a SQL cell's result. */
+export const isKernelCell = (c: StoredCell): c is KernelCell =>
+  c.state === undefined && c.kernel_no !== undefined && c.exec_no !== undefined && c.seq !== undefined;
 
 export async function readOutputs(file: string, ticket: string, cell?: string): Promise<StoredCell[]> {
   const q = cell === undefined ? "" : `?cell=${encodeURIComponent(cell)}`;
@@ -179,6 +205,48 @@ export async function readOutputs(file: string, ticket: string, cell?: string): 
   );
   const doc = (await res.json()) as { cells?: StoredCell[] };
   return Array.isArray(doc.cells) ? doc.cells : [];
+}
+
+/** What the page stores of a SQL cell's run: once when it starts (`running`, no outputs), once when it ended. */
+export interface SqlOutputWrite {
+  /** The statement's id. */
+  execution: string;
+  source_hash: string;
+  state: "running" | "done";
+  outputs: unknown[];
+  too_large?: boolean;
+}
+
+/** A write whose condition does not hold: the cell's stored object is another one. */
+export const OUTPUT_CHANGED = "KRISHIV_NOTEBOOK_OUTPUT_CHANGED";
+/** One cell's output is past the limit: stored again as `too_large`, without its rows. */
+export const OUTPUT_TOO_LARGE = "KRISHIV_NOTEBOOK_OUTPUT_TOO_LARGE";
+
+/**
+ * Stores a SQL cell's output (a `run` ticket that names no kernel), over the object `version` names, or only where
+ * there is none. Answers the new object's version.
+ */
+export async function writeSqlOutput(
+  file: string,
+  ticket: string,
+  cell: string,
+  output: SqlOutputWrite,
+  version: string | undefined,
+): Promise<string> {
+  const res = await dataPlane(
+    `${relayPath(file)}/outputs?cell=${encodeURIComponent(cell)}`,
+    ticket,
+    {
+      method: "PUT",
+      body: JSON.stringify(output),
+      headers: {
+        "Content-Type": "application/json",
+        ...(version === undefined ? { "If-None-Match": "*" } : { "If-Match": `"${version}"` }),
+      },
+    },
+    { scheme: "Bearer" },
+  );
+  return ((await res.json()) as { object_version: string }).object_version;
 }
 
 /**
@@ -212,11 +280,6 @@ export const FILE_CHANGED = "KRISHIV_FILE_CHANGED";
 /** A version whose bytes are no longer kept (`409`, never `404`). */
 export const VERSION_GONE = "KRISHIV_FILE_VERSION_GONE";
 
-/** The catalog sends `code: "conflict"` with the name in `class`; stubs and older answers put it in `code`. */
-export function isFileError(e: unknown, name: string): boolean {
-  return e instanceof ApiError && (e.code === name || e.errorClass === name);
-}
-
 /**
  * The notebook's kept versions, newest first (the catalog's `list_file_versions`). `next` is the
  * next page's token. Volume and path go as one segment each.
@@ -236,8 +299,8 @@ export async function listVersions(
 }
 
 /**
- * An earlier version's notebook through the relay (**the console's proposal**: `GET /k/notebooks/{file id}?version=`
- * on a `read` ticket, the head read's JSON with `read_only: true`).
+ * An earlier version's notebook through the relay (a `read` ticket): the head read's JSON with `read_only: true` and
+ * no `version_token`.
  */
 export async function readVersion(file: string, ticket: string, version: string): Promise<RelayNotebook> {
   const res = await dataPlane(

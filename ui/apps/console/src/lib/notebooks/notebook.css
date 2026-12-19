@@ -59,6 +59,8 @@
   margin: 0;
   padding: 0;
   display: grid;
+  /* As wide as the page: a wide result scrolls in its own box. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .nb-cell {
@@ -106,6 +108,7 @@
   margin: 0 0 6px;
   font-size: 13px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .nb-status.is-err {
   color: var(--err);

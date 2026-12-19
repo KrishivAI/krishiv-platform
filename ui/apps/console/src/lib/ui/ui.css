@@ -553,6 +553,16 @@ code {
     width: 100%;
   }
 }
+/* The narrowest phones (360 px): the bar's controls keep their size and give up the space between them; tabs stand
+   closer, so a page's tabs stay in one row. */
+@media (max-width: 389px) {
+  .k-top {
+    gap: 0;
+  }
+  .k-tabs .k-tab {
+    padding: 0 6px;
+  }
+}
 @media (min-width: 768px) {
   .k-menu-btn {
     display: none !important;

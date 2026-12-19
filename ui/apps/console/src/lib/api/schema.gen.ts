@@ -1658,7 +1658,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** The caller's session for one notebook: the compute its SQL and Python cells run on and the Connect session they share. Idempotent per person and file: a second call answers the same session. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** The caller's session for one notebook: the compute its SQL and Python cells run on. SQL cells and the kernel share no engine session. Idempotent per person and file: a second call answers the same session. */
     post: operations["create_notebook_session"];
     delete?: never;
     options?: never;
@@ -1666,26 +1666,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/w/{ws}/notebook-sessions/{s}": {
+  "/api/v1/w/{ws}/notebook-sessions/{session}": {
     parameters: {
       query?: never;
       header?: never;
       path?: never;
       cookie?: never;
     };
-    /** The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404; the page reads both the same way. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404; the page reads both the same way. */
     get: operations["get_notebook_session"];
     put?: never;
     post?: never;
-    /** Ends the session and stops its kernels. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** Ends the session and stops its kernels. */
     delete: operations["delete_notebook_session"];
     options?: never;
     head?: never;
-    /** Moves the session to another compute: a new Connect session, so temporary views and settings are gone. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** Moves the session to another compute: temporary views and settings are gone. */
     patch: operations["switch_notebook_compute"];
     trace?: never;
   };
-  "/api/v1/w/{ws}/notebook-sessions/{s}:rotate-connect-session": {
+  "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop": {
     parameters: {
       query?: never;
       header?: never;
@@ -1694,24 +1694,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** After the engine ended the Connect session for being idle: a compare-and-set from `old`, so callers at the same time end with one new id. Not yet served: the notebooks backend's shape as the console proposes it. */
-    post: operations["rotate_connect_session"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/notebook-sessions/{s}/kernels/{k}:stop": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Stops one kernel of the session now; its outputs and the file stay. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** Stops one kernel of the session now; its outputs and the file stay. */
     post: operations["stop_kernel"];
     delete?: never;
     options?: never;
@@ -1728,7 +1711,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. */
     post: operations["create_notebook_ticket"];
     delete?: never;
     options?: never;
@@ -1743,11 +1726,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Who is editing the notebook and since when; no content. 404 without read access to the file. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** Who is editing the notebook and since when; no content. 404 without read access to the file. */
     get: operations["get_notebook_presence"];
     put?: never;
     post?: never;
-    /** Gives up the caller's own editing row. Not yet served: the notebooks backend's shape as the console proposes it. */
+    /** Gives up the caller's own editing row. */
     delete: operations["release_notebook_presence"];
     options?: never;
     head?: never;
@@ -2215,20 +2198,11 @@ export interface components {
     SwitchNotebookCompute: {
       compute: string;
     };
-    RotateConnectSession: {
-      /** @description The Connect session id the engine ended. */
-      old: string;
-    };
-    ConnectSessionId: {
-      connect_session_id: string;
-    };
     NotebookSession: {
       id: string;
       file_id: string;
-      /** @description The compute's name. */
-      compute: string;
-      /** @description SQL cells send it with each statement; Python cells share it. */
-      connect_session_id: string;
+      /** @description The compute's name. Absent when the compute no longer exists. */
+      compute?: string;
       kernels: components["schemas"]["Kernel"][];
       /** Format: date-time */
       created_at: string;
@@ -2267,9 +2241,7 @@ export interface components {
       since: string;
     };
     NotebookTicketRequest: {
-      file_id?: string;
-      /** @description Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`). */
-      git_copy_id?: string;
+      file_id: string;
       /** @enum {string} */
       right: "read" | "edit" | "run";
       /** @description With `run`: the kernel the socket is for (the caller's own). */
@@ -3576,8 +3548,6 @@ export interface components {
         [key: string]: unknown;
       };
       wait_timeout?: number;
-      /** @description A notebook session's Connect session id (`NotebookSession.connect_session_id`): the statement runs in that engine session, beside the notebook's Python cells. Not yet served: the console's proposal. */
-      session_id?: string;
     };
     /** @enum {string} */
     StatementState: "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -9201,7 +9171,7 @@ export interface operations {
         /** @description The workspace's id or its name. */
         ws: string;
         /** @description The notebook session's id. */
-        s: string;
+        session: string;
       };
       cookie?: never;
     };
@@ -9235,7 +9205,7 @@ export interface operations {
         /** @description The workspace's id or its name. */
         ws: string;
         /** @description The notebook session's id. */
-        s: string;
+        session: string;
       };
       cookie?: never;
     };
@@ -9267,7 +9237,7 @@ export interface operations {
         /** @description The workspace's id or its name. */
         ws: string;
         /** @description The notebook session's id. */
-        s: string;
+        session: string;
       };
       cookie?: never;
     };
@@ -9297,44 +9267,6 @@ export interface operations {
       };
     };
   };
-  rotate_connect_session: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description The workspace's id or its name. */
-        ws: string;
-        /** @description The notebook session's id. */
-        s: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["RotateConnectSession"];
-      };
-    };
-    responses: {
-      /** @description The current Connect session. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ConnectSessionId"];
-        };
-      };
-      /** @description The error object. */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
   stop_kernel: {
     parameters: {
       query?: never;
@@ -9343,9 +9275,9 @@ export interface operations {
         /** @description The workspace's id or its name. */
         ws: string;
         /** @description The notebook session's id. */
-        s: string;
+        session: string;
         /** @description The kernel's id. */
-        k: string;
+        kernel: string;
       };
       cookie?: never;
     };

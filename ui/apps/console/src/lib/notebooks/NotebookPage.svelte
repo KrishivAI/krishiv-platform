@@ -4,15 +4,14 @@
      `{file}` is the catalog file id, so a rename keeps the address. The page asks for an `edit` ticket (or `read`
      when someone else is editing or the person may not write), reads the `.ipynb` from the kernel relay with it
      (never the cookie), and renews the ticket every 45 s. Cells are SQL, Python and Markdown on CodeMirror with
-     Jupyter's keys; edits are saved at most every 5 s with the version read as `If-Match`. SQL cells run through
-     the statement API on the notebook session's Connect session, on the compute of the picker. Python cells run on
-     the session's kernel over the relay's socket (piece 2, `#lib/notebooks/pykernel.svelte.ts`); rich outputs and
-     SQL rows past a cell's first page come with piece 3. "Versions" (piece 4) lists the kept versions, opens one
+     Jupyter's keys; edits are saved at most every 5 s with the version read as `If-Match`. Each SQL
+     cell runs as a statement of its own, on the compute of the picker, and the page stores its result on the relay
+     (`#lib/notebooks/sqlstore.ts`). Python cells run on the session's kernel over the relay's socket
+     (`#lib/notebooks/pykernel.svelte.ts`). "Versions" (piece 4) lists the kept versions, opens one
      read-only and restores it as a new head, with the head's token as `if_version`. -->
 <script lang="ts">
   import "#lib/notebooks/notebook.css";
   import { onDestroy, tick, untrack } from "svelte";
-  import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
@@ -21,7 +20,6 @@
   import { price } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { computeSizesQuery, usableComputesQuery } from "#lib/computes/queries.ts";
-  import { durationText } from "#lib/format.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -39,15 +37,19 @@
     clearOutputs,
     downloadWithMyOutputs,
     FILE_CHANGED,
-    isFileError,
+    isNamed,
     readVersion,
     restoreVersion,
     TICKET_RENEW_MS,
     VERSION_GONE,
+    writeSqlOutput,
+    readOutputs,
+    SESSION_RESTARTED,
     type FileVersion,
     type Holder,
     type NotebookSession,
     type RelayNotebook,
+    type StoredCell,
     type TicketRight,
   } from "#lib/notebooks/calls.ts";
   import CellEditor from "#lib/notebooks/CellEditor.svelte";
@@ -70,8 +72,17 @@
     type Notebook,
     type NotebookCell,
   } from "#lib/notebooks/model.ts";
-  import { runSqlCell, SHOWN_ROWS, sqlIo, type SqlRun } from "#lib/notebooks/sqlcell.ts";
-  import { cellText } from "#lib/sql/model.ts";
+  import { followStatement, runSqlCell, sqlIo, startsSessionState, type SqlRun } from "#lib/notebooks/sqlcell.ts";
+  import SqlOutput from "#lib/notebooks/SqlOutput.svelte";
+  import {
+    isNotKept,
+    isSqlCell,
+    outputsOf,
+    SqlStore,
+    storedSql,
+    type StoredRun,
+    type StoreNote,
+  } from "#lib/notebooks/sqlstore.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -112,11 +123,71 @@
   let pendingD = false;
   const cellEls: Record<string, HTMLElement> = {};
   const editors: Record<string, CellEditor> = {};
-  // Each SQL cell's last run and its counter ([n], per page as Jupyter's).
-  let runs = $state<Record<string, SqlRun & { n: number; busy: boolean }>>({});
+  // Each SQL cell's last run: its counter ([n], per page as Jupyter's; none for a run another visit started and this
+  // page follows), the source it ran, and what there is to say about its stored result.
+  type CellRun = SqlRun & {
+    no: number;
+    n?: number;
+    busy: boolean;
+    source?: string;
+    sourceHash?: string;
+    note?: StoreNote | "not-kept";
+  };
+  let runs = $state<Record<string, CellRun>>({});
   let counter = 0;
+  let runNo = 0;
+  // SQL cells' results as the relay stored them, for the cells that did not run on this page.
+  let sqlStored = $state<Record<string, StoredCell>>({});
+  let sqlStore = newSqlStore();
 
-  // The notebook session (SQL cells' Connect session); made once a compute is known.
+  function newSqlStore(): SqlStore {
+    return new SqlStore({
+      read: async (cell) => (await readOutputs(file, ticket, cell))[0],
+      // A fresh `run` ticket each time, without a kernel: a person who may only read has a result of their own too.
+      write: async (cell, output, version) => writeSqlOutput(file, await ticketOf("run"), cell, output, version),
+    });
+  }
+
+  /** The stored results, at the open and on each reconnect: one still `running` is followed to its end. */
+  function onStoredSql(cells: StoredCell[]): void {
+    if (gone) return;
+    sqlStore.saw(cells);
+    const next: Record<string, StoredCell> = {};
+    for (const c of cells.filter(isSqlCell)) {
+      if (runs[c.cell_id]) continue;
+      if (c.state === "running") void followStored(c);
+      else next[c.cell_id] = c;
+    }
+    sqlStored = next;
+  }
+
+  async function followStored(c: StoredCell): Promise<void> {
+    const id = c.cell_id;
+    const no = ++runNo;
+    const of = { no, sourceHash: c.source_hash };
+    runs[id] = { ...of, busy: true };
+    const stopped = () => runs[id]?.no !== no || gone;
+    const r = await followStatement(
+      sqlIo(ws),
+      c.execution,
+      (step) => (runs[id] = { ...step, ...of, busy: true }),
+      stopped,
+    );
+    if (stopped()) return;
+    runs[id] = { ...r, ...of, busy: false, note: isNotKept(r.error) ? "not-kept" : undefined };
+    await storeEnd(id, no, r, sqlStore.resume(c));
+  }
+
+  /** Stores the run's result; a later run of the cell has its own note. */
+  async function storeEnd(id: string, no: number, r: SqlRun, to: StoredRun | undefined): Promise<void> {
+    const outputs = outputsOf(r);
+    if (!outputs || !to) return;
+    const note = await to.end(outputs);
+    const now = runs[id];
+    if (note && now?.no === no) now.note = note;
+  }
+
+  // The notebook session (its kernels and their compute); made once a compute is known.
   let session = $state<NotebookSession>();
   let sessionAsked: string | undefined;
   // The session's Python kernel and its socket; made again with each read of the notebook.
@@ -146,7 +217,7 @@
   let hashes = $state<Record<string, string>>({});
   $effect(() => {
     for (const c of nb?.cells ?? []) {
-      const want = py?.outputs[c.id]?.sourceHash;
+      const want = py?.outputs[c.id]?.sourceHash ?? runs[c.id]?.sourceHash ?? sqlStored[c.id]?.source_hash;
       if (want === undefined) continue;
       const src = c.source;
       void sourceHash(src).then((h) => {
@@ -157,6 +228,12 @@
 
   /** The cell's shown output ran another version of its source: this page's run, or the stored object's hash. */
   function earlier(c: NotebookCell): boolean {
+    if (c.kind === "sql") {
+      const r = runs[c.id];
+      if (r?.source !== undefined) return r.source !== c.source;
+      const ranHash = r ? r.sourceHash : sqlStored[c.id]?.source_hash;
+      return ranHash !== undefined && hashes[c.id] !== undefined && hashes[c.id] !== ranHash;
+    }
     const out = py?.outputs[c.id];
     if (!out || out.items.length === 0) return false;
     const ran = out.execution === undefined ? undefined : py?.ranSource[out.execution];
@@ -164,11 +241,11 @@
     return out.sourceHash !== undefined && hashes[c.id] !== undefined && hashes[c.id] !== out.sourceHash;
   }
 
-  const hasOutput = (id: string) => runs[id] !== undefined || (py?.outputs[id]?.items.length ?? 0) > 0;
+  const hasOutput = (id: string) =>
+    runs[id] !== undefined || sqlStored[id] !== undefined || (py?.outputs[id]?.items.length ?? 0) > 0;
 
   /**
-   * "Clear outputs" of one cell or of all: the relay deletes the caller's stored outputs; a SQL
-   * cell's result lives on this page only. A cell that still runs keeps its output and the page says so.
+   * "Clear outputs" of one cell or of all: the relay deletes the caller's stored outputs. A cell that still runs keeps its output and the page says so.
    */
   async function clearOut(cell?: string): Promise<void> {
     if (!nb) return;
@@ -178,14 +255,16 @@
     try {
       refused = await clearOutputs(file, ticket, cell);
     } catch (e) {
-      if (e instanceof ApiError && e.code === CELL_RUNNING) outputNote = m.clearRunning();
+      if (isNamed(e, CELL_RUNNING)) outputNote = m.clearRunning();
       else if (e instanceof ApiError && e.status === 503) outputNote = m.clearUnavailable();
       else outputNote = m.clearFailed();
       return;
     }
     const done = ids.filter((id) => !refused.includes(id));
     py?.cleared(done);
+    sqlStore.forget(done);
     for (const id of done) {
+      delete sqlStored[id];
       if (runs[id] && !runs[id].busy) delete runs[id];
     }
     if (refused.length > 0) outputNote = m.clearSomeRunning({ count: refused.length });
@@ -232,8 +311,8 @@
       document.getElementById("nb-viewing-h")?.focus();
     } catch (e) {
       if (no !== viewNo) return;
-      versionNote = { text: isFileError(e, VERSION_GONE) ? m.versionGone() : m.viewFailed() };
-      if (isFileError(e, VERSION_GONE)) versionsPanel?.refresh();
+      versionNote = { text: isNamed(e, VERSION_GONE) ? m.versionGone() : m.viewFailed() };
+      if (isNamed(e, VERSION_GONE)) versionsPanel?.refresh();
     }
   }
 
@@ -260,14 +339,16 @@
         versionNote = { text: m.restoreUnsaved() };
         return;
       }
-      await restoreVersion(ws, meta.volume, meta.path, v.version, saver?.token ?? meta.version_token);
+      const token = saver?.token ?? meta.version_token;
+      if (token === undefined) return; // no head to restore over: `editable` hid the button
+      await restoreVersion(ws, meta.volume, meta.path, v.version, token);
       viewing = undefined;
       versionsOpen = false;
       await reload();
       versionNote = { text: m.restored({ time: versionTime(v.committed_at) }) };
     } catch (e) {
-      if (isFileError(e, FILE_CHANGED)) versionNote = { text: m.restoreChanged(), reload: true };
-      else if (isFileError(e, VERSION_GONE)) {
+      if (isNamed(e, FILE_CHANGED)) versionNote = { text: m.restoreChanged(), reload: true };
+      else if (isNamed(e, VERSION_GONE)) {
         versionNote = { text: m.versionGone() };
         versionsPanel?.refresh();
       } else versionNote = { text: m.restoreFailed() };
@@ -303,16 +384,20 @@
       right = r;
       meta = doc;
       py?.dispose();
-      py = new PythonKernel({ ws, file, pageTicket: () => ticket });
+      py = new PythonKernel({ ws, file, pageTicket: () => ticket, onSql: onStoredSql });
+      runs = {};
+      sqlStored = {};
+      sqlStore = newSqlStore();
       void py.showStored();
       void refreshSession();
       loadNo++;
-      runs = {};
       nb = readNotebook(doc.notebook, {
         bytes: doc.size,
         storedOutputs: doc.stored_outputs,
-        readOnly: r === "read",
+        readOnly: r === "read" || doc.read_only === true,
       });
+      // The relay refuses saves of a format newer than it writes, also where the page could read it.
+      if (doc.read_only) nb.readOnly ??= "newer-format";
       loadIds = nb.idsAssigned ? nb.cells.map((c) => c.id) : undefined;
       stored = undefined;
       storedError = false;
@@ -322,7 +407,7 @@
       saveState = { kind: "saved" };
       saver?.dispose();
       saver =
-        r === "edit" && nb.readOnly === undefined
+        r === "edit" && nb.readOnly === undefined && doc.version_token !== undefined
           ? new NotebookSaver({
               write: async (text, token) => {
                 const t = await saveRelayNotebook(file, ticket, text, token);
@@ -349,8 +434,23 @@
     try {
       const s = await readSession(ws, id);
       if (!gone && !moving && session?.id === id) session = s;
+    } catch (e) {
+      if (isNamed(e, SESSION_RESTARTED)) await renewSession(id);
+      // Else the session as known stands; a run attaches to the kernel or starts one.
+    }
+  }
+
+  /** The server ended the session (its compute restarted): the page opens a new one, whose kernel starts at a run. */
+  async function renewSession(old: string): Promise<void> {
+    const c = compute?.name ?? session?.compute;
+    try {
+      const s = await openSession(ws, file, c);
+      if (!gone && session?.id === old) session = s;
     } catch {
-      // The session as known stands; a run attaches to the kernel or starts one.
+      if (session?.id === old) {
+        session = undefined;
+        sessionAsked = undefined;
+      }
     }
   }
 
@@ -393,7 +493,11 @@
         const to = compute.name;
         try {
           session = await switchCompute(ws, session.id, to);
-        } catch {
+        } catch (e) {
+          if (isNamed(e, SESSION_RESTARTED)) {
+            await renewSession(session.id);
+            continue;
+          }
           if (compute?.name !== to) continue;
           moveFailed = { from: session.compute ?? "", to };
           return;
@@ -468,21 +572,35 @@
   /** Runs one cell and answers at its end whether it went well; a cell with nothing to run does. */
   async function execute(c: NotebookCell): Promise<boolean> {
     if ((c.kind !== "sql" && c.kind !== "python") || c.raw || c.source.trim() === "") return true;
-    if (!session || moving) return false;
-    if (c.kind === "python") return (await py?.run(c.id, c.source)) ?? false;
+    if (moving) return false;
+    if (c.kind === "python") return session ? ((await py?.run(c.id, c.source)) ?? false) : false;
+    // The session's compute, so SQL and Python cells run on one (a refused move keeps the old one); SQL needs no
+    // session: it runs where kernels are off too.
+    const on = session?.compute ?? compute?.name;
+    if (on === undefined) return false;
     const n = ++counter;
+    const no = ++runNo;
     const id = c.id;
-    runs[id] = { n, busy: true };
-    const stopped = () => runs[id]?.n !== n || gone;
+    const source = c.source;
+    const of = { no, n, source };
+    delete sqlStored[id];
+    runs[id] = { ...of, busy: true };
+    const stopped = () => runs[id]?.no !== no || gone;
+    const store = sqlStore;
+    let to: Promise<StoredRun> | undefined;
     const r = await runSqlCell(
       sqlIo(ws),
-      // The session's own compute, not the picker's: the two go together.
-      { text: c.source, compute: session.compute ?? compute?.name ?? "", session: session.connect_session_id },
-      (step) => (runs[id] = { ...step, n, busy: true }),
+      { text: source, compute: on },
+      (step) => {
+        runs[id] = { ...step, ...of, busy: true };
+        const execution = step.statement?.id;
+        if (execution !== undefined) to ??= sourceHash(source).then((h) => store.begin(id, execution, h));
+      },
       stopped,
     );
     if (stopped()) return false;
-    runs[id] = { ...r, n, busy: false };
+    runs[id] = { ...r, ...of, busy: false };
+    void to?.then((t) => storeEnd(id, no, r, t));
     return r.statement?.state === "succeeded";
   }
 
@@ -606,15 +724,8 @@
   const kindName = (c: NotebookCell) =>
     c.raw ? m.kindRaw() : c.kind === "sql" ? m.kindSql() : c.kind === "python" ? m.kindPython() : m.kindMarkdown();
 
-  function statusText(r: SqlRun): string {
-    const s = r.statement;
-    if (!s) return m.submitting();
-    if (s.state === "pending") return m.queued({ compute: s.compute });
-    if (s.state === "running") return s.stage ?? m.running();
-    if (s.state === "succeeded") return m.succeeded({ time: durationText(s.elapsed_ms ?? 0, locale()) });
-    if (s.state === "cancelled") return m.cancelled();
-    return m.failed();
-  }
+  /** A cell that can run now: SQL needs a compute, Python the notebook session. */
+  const canRun = (c: NotebookCell) => !moving && (session !== undefined || (c.kind === "sql" && !!compute));
 
   const readOnlyNote = $derived.by(() => {
     if (!nb) return undefined;
@@ -766,7 +877,7 @@
             type="button"
             class="k-btn k-btn--primary"
             onclick={() => void runAll()}
-            disabled={!session || moving || runningAll}
+            disabled={!nb.cells.some(canRun) || moving || runningAll}
           >
             <Icon name="play" small />{m.runAll()}
           </button>
@@ -865,7 +976,7 @@
                     class="k-btn k-btn--ghost k-btn--sm"
                     aria-label={m.runCell()}
                     title={m.runCell()}
-                    disabled={!session || moving || r?.busy || count?.state === "waiting"}
+                    disabled={!canRun(c) || r?.busy || count?.state === "waiting"}
                     onclick={() => void runCell(i, false)}
                   >
                     <Icon name="play" small />
@@ -944,59 +1055,17 @@
                   note={m.storedLabel()}
                 />
               {/if}
-              {#if r}
-                <div class="nb-out" aria-live="polite">
-                  <p class="nb-status" class:is-err={r.statement?.state === "failed" || r.error !== undefined}>
-                    {statusText(r)}{#if r.statement?.error}: {r.statement.error.message}{/if}
-                    {#if r.statement?.query_id}
-                      <a
-                        class="nb-profile"
-                        href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: r.statement.query_id })}
-                        title={m.profileTitle()}
-                      >
-                        {m.profile()}
-                      </a>
-                    {/if}
-                  </p>
-                  {#if r.error !== undefined && r.statement?.state !== "failed"}
-                    <ErrorState plain error={r.error} />
-                  {/if}
-                  {#if r.page}
-                    {@const shown = r.page.rows.slice(0, SHOWN_ROWS)}
-                    {#if shown.length === 0}
-                      <p class="nb-quiet">{m.noRows()}</p>
-                    {:else}
-                      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-                      <div class="k-grid-wrap nb-grid" tabindex="0" role="region" aria-label={m.result({ n: i + 1 })}>
-                        <table class="k-grid">
-                          <thead>
-                            <tr>
-                              {#each r.page.columns as col (col.name)}<th scope="col">{col.name}</th>{/each}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {#each shown as row, ri (ri)}
-                              <tr>
-                                {#each row as v, ci (ci)}
-                                  {@const t = cellText(v)}
-                                  <td class:nb-null={t === null}>{t ?? m.nullValue()}</td>
-                                {/each}
-                              </tr>
-                            {/each}
-                          </tbody>
-                        </table>
-                      </div>
-                      {#if r.page.next_page_token || (r.statement?.row_count ?? 0) > shown.length}
-                        <p class="nb-quiet">
-                          {m.rowsShown({
-                            shown: shown.length.toLocaleString(locale()),
-                            total: (r.statement?.row_count ?? shown.length).toLocaleString(locale()),
-                          })}
-                        </p>
-                      {/if}
-                    {/if}
-                  {/if}
-                </div>
+              {#if c.kind === "sql" && (r || sqlStored[c.id])}
+                {@const kept = sqlStored[c.id]}
+                <SqlOutput
+                  {ws}
+                  run={r}
+                  stored={kept && storedSql(kept)}
+                  label={m.result({ n: i + 1 })}
+                  earlier={earlier(c)}
+                  note={r?.note}
+                  sessionState={r?.statement?.state === "succeeded" && startsSessionState(r.source ?? c.source)}
+                />
               {/if}
             </li>
           {/each}
