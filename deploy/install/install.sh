@@ -466,13 +466,21 @@ else
     put_secret object_store "{\"access_key_id\":\"krishiv\",\"secret_access_key\":\"$mp\"}"
     unset pg mp
     say 'secrets: written (folder mode 0700, not printed)'
-    cat >"$dir/krishiv" <<'KRISHIV_HOST_CLI_EOF'
+    mkdir -p "$dir/bin"
+    chmod 700 "$dir/bin"
+    cat >"$dir/bin/krishiv-host" <<'KRISHIV_HOST_CLI_EOF'
 @@HOST_CLI@@
 KRISHIV_HOST_CLI_EOF
+    chmod 700 "$dir/bin/krishiv-host"
+    # The pointer a 0.1 installation's person knows; removed one release on. Removed first: writing through an
+    # old link would overwrite its target.
+    rm -f "$dir/krishiv"
+    printf '#!/bin/sh\nexec "$(dirname "$0")/bin/krishiv-host" "$@"\n' >"$dir/krishiv"
     chmod 700 "$dir/krishiv"
   else
     mkdir -p "$dir/bin"
     mv -f "$dl/bin/platformd" "$dir/bin/platformd"
+    ln -sf platformd "$dir/bin/krishiv-host"
     ln -sf bin/platformd "$dir/krishiv"
   fi
   say "cli: $dir/krishiv"

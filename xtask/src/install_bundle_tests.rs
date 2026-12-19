@@ -602,14 +602,15 @@ impl Machine {
     fn installed_cli(&self) -> PathBuf {
         let dir = self.dir();
         ok(std::fs::create_dir_all(&dir));
-        ok(std::fs::copy(root().join(HOST_CLI), dir.join("krishiv")));
+        ok(std::fs::create_dir_all(dir.join("bin")));
+        ok(std::fs::copy(root().join(HOST_CLI), dir.join("bin/krishiv-host")));
         ok(std::fs::write(dir.join("compose.yml"), "name: krishiv\n"));
         ok(std::fs::write(
             dir.join(".install.json"),
             "{\"version\":\"0.1.0\",\"form\":\"compose\",\"compose_project\":\"krishiv\"}\n",
         ));
         self.set("ready", "");
-        dir.join("krishiv")
+        dir.join("bin/krishiv-host")
     }
 
     fn cli(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -868,8 +869,11 @@ fn a_fresh_compose_install_starts_inits_without_a_link_and_ends_with_the_json_li
             0o700
         );
     }
-    // The installed host CLI is the template's, byte for byte.
-    assert_eq!(read(&dir.join("krishiv")), read(&root().join(HOST_CLI)));
+    // The installed host CLI is the template's, byte for byte; `<dir>/krishiv` points to it.
+    assert_eq!(read(&dir.join("bin/krishiv-host")), read(&root().join(HOST_CLI)));
+    let pointed = m.run(&dir.join("krishiv"), &["status", "--json"], &[]);
+    assert_eq!(code(&pointed), 0, "{}", stderr(&pointed));
+    assert_eq!(json(stdout(&pointed).trim_end())["ready"], true);
 }
 
 #[test]
