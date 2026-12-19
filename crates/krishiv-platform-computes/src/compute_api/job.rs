@@ -89,27 +89,12 @@ impl ComputeApi {
         .execute(&mut *tx)
         .await
         .map_err(failed)?;
-        let there: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2 AND job_run_id = $3 \
-             AND deleted_at IS NULL",
-        )
-        .bind(run.org_id)
-        .bind(run.workspace_id)
-        .bind(run.run_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(failed)?;
-        if let Some(there) = there {
-            let key = ComputeKey {
-                org_id: run.org_id,
-                workspace_id: run.workspace_id,
-                compute_id: there,
-            };
-            // A stopped one is started, or refused as the gate says.
-            return match start::start_in(&mut tx, &key, AskedStart::Statement, &run.outside).await {
-                Ok(_) => tx.commit().await.map_err(failed).map(|()| Ok(there)),
-                Err(e) => refused(e),
-            };
+        let key = (run.org_id, run.workspace_id, run.run_id);
+        if let Some(started) = start_made_in(&mut tx, key, &run.outside).await? {
+            if started.is_ok() {
+                tx.commit().await.map_err(failed)?;
+            }
+            return Ok(started);
         }
         let live: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM computes WHERE org_id = $1 AND workspace_id = $2 \
@@ -186,6 +171,30 @@ impl ComputeApi {
         record(&mut tx, "compute.create", id, &name).await?;
         tx.commit().await.map_err(failed)?;
         Ok(Ok(id))
+    }
+
+    /// Asks the start of the compute already made for `run_id`; `None` when the run has none. What the run's
+    /// size is offered as now does not matter to a compute that exists.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn start_made_job_compute(
+        &self,
+        org_id: Uuid,
+        workspace_id: Uuid,
+        run_id: Uuid,
+        outside: &Outside,
+    ) -> Result<Option<Started>, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(org_id, workspace_id)
+            .await
+            .map_err(failed)?;
+        let started = start_made_in(&mut tx, (org_id, workspace_id, run_id), outside).await?;
+        if matches!(started, Some(Ok(_))) {
+            tx.commit().await.map_err(failed)?;
+        }
+        Ok(started)
     }
 
     /// The live compute a job names by `name`; a job compute is never one.
@@ -303,6 +312,37 @@ impl ComputeApi {
         remove_in(&mut tx, &key).await.map_err(|e| e.0)?;
         record(&mut tx, "compute.delete", id, &name).await?;
         tx.commit().await.map_err(failed)
+    }
+}
+
+/// Asks the start of the live compute of the run `(organization, workspace, run)`, when it has one: a stopped one
+/// is started, or refused as the gate says. The caller commits a start.
+async fn start_made_in(
+    tx: &mut krishiv_platform_store::TenantTx,
+    (org_id, workspace_id, run_id): (Uuid, Uuid, Uuid),
+    outside: &Outside,
+) -> Result<Option<Started>, ApiError> {
+    let there: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2 AND job_run_id = $3 \
+         AND deleted_at IS NULL",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(run_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(failed)?;
+    let Some(there) = there else {
+        return Ok(None);
+    };
+    let key = ComputeKey {
+        org_id,
+        workspace_id,
+        compute_id: there,
+    };
+    match start::start_in(tx, &key, AskedStart::Statement, outside).await {
+        Ok(_) => Ok(Some(Ok(there))),
+        Err(e) => refused(e).map(Some),
     }
 }
 

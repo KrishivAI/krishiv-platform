@@ -9,6 +9,10 @@
 //! | `job:<size>` | a job compute of that size, made for the run | 1 |
 //! | `auto` | a job compute of the smallest available size | 5 |
 //!
+//! A job compute belongs to the run-as identity, which may then use it. So it is made or started only while that
+//! identity is active and holds `RUN` in the workspace: the run of a person who left, or of a disabled principal,
+//! is refused here. A run whose compute exists keeps it when its size is no longer offered.
+//!
 //! The specification's lines 2 to 4 (a small run on a shared compute) need a run's history and the engine's
 //! resource groups, and are not built: `auto` always takes a job compute, the answer that disturbs nobody.
 //!
@@ -65,6 +69,19 @@ impl JobPlacement {
             Some(size) => (Some(size), NAMED),
             None => (self.smallest(), OWN),
         };
+        if !self.access.runs_in(&caller, run.workspace_id).await? {
+            return Ok(refused(
+                "the run-as identity may not run in this workspace".to_owned(),
+            ));
+        }
+        let outside = self.access.outside(&caller).await?;
+        let made = self
+            .computes
+            .start_made_job_compute(run.org_id, run.workspace_id, run.run_id, &outside)
+            .await?;
+        if let Some(started) = made {
+            return Ok(placement(started, rule, "the run's job compute"));
+        }
         let Some(size) = size.filter(|s| self.computes.rules.sizes.for_new(s).is_ok()) else {
             let holder = size.map_or_else(
                 || "no size is available".to_owned(),
@@ -72,7 +89,6 @@ impl JobPlacement {
             );
             return Ok(refused(holder));
         };
-        let outside = self.access.outside(&caller).await?;
         let started = self
             .computes
             .make_job_compute(&NewJobCompute {
@@ -105,16 +121,24 @@ impl JobPlacement {
         else {
             return Ok(gone());
         };
-        match self
+        let no_run = format!("the run-as identity has no RUN on {name}");
+        let decision = match self
             .access
-            .run(caller, &Recorder::default(), run.workspace_id, compute_id)
+            .may_run(caller, run.workspace_id, compute_id)
             .await?
         {
+            // Recorded when the run starts to wait on it, not at each pass after.
+            RunDecision::Denied { .. } if run.waiting_on.as_ref() != Some(&no_run) => {
+                self.access
+                    .run(caller, &Recorder::default(), run.workspace_id, compute_id)
+                    .await?
+            }
+            decision => decision,
+        };
+        match decision {
             RunDecision::Allowed => {}
             RunDecision::Hidden => return Ok(gone()),
-            RunDecision::Denied { .. } => {
-                return Ok(refused(format!("the run-as identity has no RUN on {name}")));
-            }
+            RunDecision::Denied { .. } => return Ok(refused(no_run)),
         }
         let key = ComputeKey {
             org_id: run.org_id,
@@ -278,6 +302,15 @@ mod tests {
             .bind(owner)
             .execute(&mut *tx)
             .await?;
+            sqlx::query(
+                "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+                 VALUES ($1, $2, $3, 'viewer', $3)",
+            )
+            .bind(org)
+            .bind(ws)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await?;
             tx.commit().await?;
             let rules = ComputeRules {
                 sizes: SizeList::open_default(),
@@ -333,15 +366,32 @@ mod tests {
         }
 
         async fn place(&self, run_as: Uuid, compute: &str) -> Result<Placement, String> {
-            let request = PlacementRequest {
+            self.place_run(&self.request(run_as, compute)).await
+        }
+
+        fn request(&self, run_as: Uuid, compute: &str) -> PlacementRequest {
+            PlacementRequest {
                 org_id: self.org,
                 workspace_id: self.ws,
                 run_id: Uuid::now_v7(),
                 run_as,
                 compute: compute.to_owned(),
-            };
+                waiting_on: None,
+            }
+        }
+
+        async fn denials(&self) -> Result<i64, Box<dyn std::error::Error>> {
+            let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+            let count =
+                sqlx::query_scalar("SELECT count(*) FROM audit_records WHERE outcome = 'denied'")
+                    .fetch_one(&mut *tx)
+                    .await?;
+            Ok(count)
+        }
+
+        async fn place_run(&self, request: &PlacementRequest) -> Result<Placement, String> {
             self.placement
-                .place(&request)
+                .place(request)
                 .await
                 .map_err(|e| format!("{e:?}"))
         }
@@ -413,6 +463,69 @@ mod tests {
                 .map_err(|e| format!("{e:?}"))?
                 .is_empty()
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_run_as_identity_without_rights_or_not_active_gets_no_job_compute() -> TestResult {
+        let w = World::new().await?;
+        let no = wait("the run-as identity may not run in this workspace");
+        assert_eq!(w.place(w.outsider, "auto").await?, no);
+        let run = w.request(w.owner, "job:S");
+        let on = w.place_run(&run).await?;
+        assert!(matches!(on, Placement::On { .. }), "{on:?}");
+        let mut tx = w.db.store.organization(w.org).await?;
+        sqlx::query("UPDATE principals SET state = 'deactivated' WHERE id = $1")
+            .bind(w.owner)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        // Neither a new compute nor the one the run has.
+        assert_eq!(w.place_run(&run).await?, no);
+        assert_eq!(w.place(w.owner, "job:S").await?, no);
+        assert_eq!(
+            w.placement
+                .held()
+                .await
+                .map_err(|e| format!("{e:?}"))?
+                .len(),
+            1
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_run_keeps_the_compute_made_for_it_when_its_size_is_not_offered() -> TestResult {
+        let w = World::new().await?;
+        let mut run = w.request(w.owner, "job:S");
+        let on = w.place_run(&run).await?;
+        run.compute = "job:XXL".to_owned();
+        assert_eq!(w.place_run(&run).await?, on);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_refused_run_is_recorded_when_the_run_starts_to_wait_on_it() -> TestResult {
+        let w = World::new().await?;
+        w.shared("etl", None).await?;
+        let mut run = w.request(w.outsider, "shared:etl");
+        // An organization admin without a workspace role sees the compute and is refused RUN.
+        let mut tx = w.db.store.organization(w.org).await?;
+        sqlx::query(
+            "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, 'org_admin', $2)",
+        )
+        .bind(w.org)
+        .bind(w.outsider)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let first = w.place_run(&run).await?;
+        assert_eq!(first, wait("the run-as identity has no RUN on etl"));
+        assert_eq!(w.denials().await?, 1);
+        run.waiting_on = Some("the run-as identity has no RUN on etl".to_owned());
+        assert_eq!(w.place_run(&run).await?, first);
+        assert_eq!(w.denials().await?, 1);
         Ok(())
     }
 
