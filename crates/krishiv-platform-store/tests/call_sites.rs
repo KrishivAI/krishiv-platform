@@ -294,6 +294,11 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
         "crates/krishiv-platform-sandbox-conformance/src/client.rs",
         "::connect(",
     ),
+    // `docker` asks whether the agent in a sandbox's container accepts a TCP connection yet; no database (NB1-4).
+    (
+        "crates/krishiv-platform-sandbox-docker/src/lib.rs",
+        "::connect(",
+    ),
 ];
 
 /// Rule 1.1.1: module code never sees a pool or opens a connection of its own. Module crates depend on `sqlx` for

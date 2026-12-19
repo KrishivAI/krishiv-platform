@@ -1,0 +1,47 @@
+[package]
+name = "krishiv-platform-sandbox-docker"
+description = "The docker sandbox backend: each sandbox is a container with the agent as its first process, on a Docker network of its own (sandboxes spec 5, layer 3; no store)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The programs of the test image, built beside the tests: the agent and its helper.
+[[example]]
+name = "sandbox-docker-test-agent"
+
+[[example]]
+name = "sandbox-docker-test-files"
+
+[dependencies]
+bollard = { workspace = true }
+jiff = { workspace = true }
+krishiv-platform-backend-common = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-platform-types = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
+serde_json = { workspace = true }
+tar = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tokio-stream = { workspace = true }
+uuid = { workspace = true, features = ["std", "v7"] }
+
+[dev-dependencies]
+krishiv-platform-sandbox-conformance = { workspace = true }
+krishiv-platform-sandboxes = { workspace = true }
+krishiv-sandboxd = { workspace = true }
+p256 = { workspace = true, features = ["alloc", "pem"] }
+rustls = { workspace = true }
+# Only for its `oid` feature, without which p256 cannot sign a certificate.
+sha2 = { workspace = true, features = ["oid"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "time"] }
+tokio-rustls = { workspace = true }
+x509-cert = { workspace = true }
+zeroize = { workspace = true }

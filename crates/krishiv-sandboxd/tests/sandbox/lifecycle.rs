@@ -245,6 +245,28 @@ fn a_passed_deadline_is_recorded() {
 }
 
 #[test]
+fn the_record_goes_to_a_file_of_the_agents_folder() {
+    let mut sandbox = Sandbox::start(|c| {
+        c.end_file = c.home.parent().map(|root| root.join("end"));
+        c.command = Some(SandboxCommand {
+            argv: sh("exit 7"),
+            is_work: true,
+        });
+    });
+    let file = sandbox.path("end");
+    let mut control = sandbox.first_control();
+    control.give_identity();
+    assert_eq!(control.wait_end(), End::Exited(7));
+    let record = std::fs::read(&file).unwrap().try_into().unwrap();
+    assert_eq!(EndRecord::decode(&record).unwrap().end, End::Exited(7));
+    // The deadline passes after that: the record stays the command's.
+    let at_ms = now_ms();
+    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    assert_eq!(sandbox.exit().code(), Some(124));
+    assert_eq!(std::fs::read(&file).unwrap(), record);
+}
+
+#[test]
 fn an_agent_without_the_promised_pipe_does_not_start() {
     let mut sandbox =
         Sandbox::start_with(Stdio::null(), Stdio::inherit(), |c| c.end_on_stdin = true);

@@ -68,6 +68,8 @@ krishiv-platform-dashboards = 3
 krishiv-platform-sandboxes = 3
 # The `local-process` sandbox backend: an agent process per sandbox on this machine; no store.
 krishiv-platform-sandbox-local = 3
+# The `docker` sandbox backend: a container and a Docker network per sandbox; no store.
+krishiv-platform-sandbox-docker = 3
 krishiv-platform-compute-docker = 3
 krishiv-platform-compute-kubernetes = 3
 platformd = 4
@@ -99,8 +101,15 @@ only_in = [
 # `krishiv-operator fetch` only. ruzstd is the pure-Rust zstd; the `zstd` crate (C library) is not allowed.
 [[forbidden]]
 ta = "TA3.8 (a), fetch"
-packages = ["tar", "ruzstd"]
+packages = ["ruzstd"]
 only_in = ["krishiv-operator"]
+
+# The fetch, and the `docker` sandbox backend: the Docker Engine takes and gives a container's files only as a tar
+# archive. The backend writes one with the agent's own folder and reads one file of a fixed length; it unpacks nothing.
+[[forbidden]]
+ta = "TA3.8 (a), tar"
+packages = ["tar"]
+only_in = ["krishiv-operator", "krishiv-platform-sandbox-docker"]
 
 [[forbidden]]
 ta = "TA3.8 (b)"

@@ -309,6 +309,7 @@ impl Inner {
                 .as_ref()
                 .map(|cgroups| cgroups.path(spec.id.as_uuid())),
             end_on_stdin: true,
+            end_file: None,
         }
     }
 }

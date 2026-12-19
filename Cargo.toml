@@ -77,7 +77,7 @@ kube = { version = "5.3.0", default-features = false, features = [
   "runtime",
   "derive",
 ] }
-# `krishiv-operator fetch` only (wall in xtask/layers.toml): exact pins. ruzstd is
+# `krishiv-operator fetch`, and tar also in the `docker` sandbox backend (walls in xtask/layers.toml): exact pins. ruzstd is
 # pure Rust (no C zstd); tar without xattr.
 ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
 tar = { version = "=0.4.47", default-features = false }
@@ -106,6 +106,7 @@ krishiv-platform-projects = { path = "crates/krishiv-platform-projects" }
 krishiv-platform-records = { path = "crates/krishiv-platform-records" }
 krishiv-platform-sandbox-backend = { path = "crates/krishiv-platform-sandbox-backend" }
 krishiv-platform-sandbox-conformance = { path = "crates/krishiv-platform-sandbox-conformance" }
+krishiv-platform-sandbox-docker = { path = "crates/krishiv-platform-sandbox-docker" }
 krishiv-platform-sandbox-local = { path = "crates/krishiv-platform-sandbox-local" }
 krishiv-platform-sandboxes = { path = "crates/krishiv-platform-sandboxes" }
 krishiv-platform-store = { path = "crates/krishiv-platform-store" }
@@ -188,6 +189,7 @@ rustix = { version = "1.1", default-features = false, features = [
   "net",
   "process",
   "stdio",
+  "system",
   "thread",
 ] }
 sha2 = { version = "0.11", default-features = false }
@@ -203,8 +205,9 @@ toml = { version = "0.9", default-features = false, features = ["std", "parse", 
 http = { version = "1.4", default-features = false }
 prost = { version = "0.14.4", default-features = false }
 tonic = { version = "0.14.8", default-features = false }
-# Tests only: the in-process fake engine's streams and service trait.
+# Streams: the docker sandbox backend's answers from the engine, and the in-process fake engine's in tests.
 tokio-stream = { version = "0.1.17", default-features = false }
+# Tests only: the fake engine's service trait.
 tower-service = { version = "0.3.3", default-features = false }
 
 [profile.dev]
