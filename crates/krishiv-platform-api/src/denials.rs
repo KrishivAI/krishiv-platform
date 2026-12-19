@@ -36,8 +36,8 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     ApiError, ComputeId, CredentialId, ErrorCode, HiddenObject, JobId, OidcProviderId, OperationId,
-    OrgId, PersonId, PlatformId, RunId, ServicePrincipalId, SessionId, StatementId, TeamId,
-    TokenId, WorkspaceId,
+    OrgId, PersonId, PlatformId, ProjectDeploymentId, RunId, ServicePrincipalId, SessionId,
+    StatementId, TeamId, TokenId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -51,16 +51,19 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("compute", "compute"),
     ("credential", "credential"),
+    ("deployment", "project_deployment"),
     ("job", "job"),
     ("key", "workspace_setting"),
     ("op", "operation"),
     ("person", "person"),
     ("principal", "principal"),
+    ("project", "project"),
     ("provider", "oidc_provider"),
     ("run", "run"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
+    ("target", "project_target"),
     ("team", "team"),
     ("token", "token"),
     ("ws", "workspace"),
@@ -238,6 +241,8 @@ impl Denials {
             let named = match name.as_str() {
                 "compute" => compute(tx, None, Some(text)).await?,
                 "job" => job(tx, text).await?,
+                "project" => project(tx, text).await?,
+                "target" => target(tx, params, text).await?,
                 "key" => {
                     let of_org = !entry.path.starts_with("/api/v1/w/");
                     let kind = if of_org { "org_setting" } else { *kind };
@@ -324,6 +329,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
     }
     match param {
         "credential" => id::<CredentialId>(text),
+        "deployment" => id::<ProjectDeploymentId>(text),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
         "principal" => id::<PersonId>(text)
@@ -388,6 +394,58 @@ async fn job(tx: &mut TenantTx, text: &str) -> Result<Option<Named>, ApiError> {
         kind: "job",
         id: JobId::from_uuid(id).to_string(),
         name: Some(name),
+    }))
+}
+
+/// The project of the transaction's workspace with this `name`.
+async fn project(tx: &mut TenantTx, name: &str) -> Result<Option<Named>, ApiError> {
+    if name.contains('\0') {
+        return Ok(None);
+    }
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM projects \
+         WHERE workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND name = $1",
+    )
+    .bind(name)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| store_error(StoreError::from(e)))?;
+    Ok(id.map(|id| Named {
+        kind: "project",
+        id: id.to_string(),
+        name: Some(name.to_owned()),
+    }))
+}
+
+/// The shared target `name` of the project that `params` name. A per-person target has a row for each person and none
+/// that the path names, so a record of it names the project.
+async fn target(
+    tx: &mut TenantTx,
+    params: &[(String, String)],
+    name: &str,
+) -> Result<Option<Named>, ApiError> {
+    let Some((_, project)) = params.iter().find(|(param, _)| param == "project") else {
+        return Ok(None);
+    };
+    if name.contains('\0') || project.contains('\0') {
+        return Ok(None);
+    }
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT t.id FROM projects p \
+         JOIN project_target_names n ON (n.org_id, n.workspace_id, n.project_id) = (p.org_id, p.workspace_id, p.id) \
+         JOIN project_targets t ON (t.org_id, t.workspace_id, t.target_name_id) = (n.org_id, n.workspace_id, n.id) \
+         WHERE p.workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+           AND p.name = $1 AND n.name = $2 AND t.person_id IS NULL",
+    )
+    .bind(project)
+    .bind(name)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| store_error(StoreError::from(e)))?;
+    Ok(id.map(|id| Named {
+        kind: "project_target",
+        id: id.to_string(),
+        name: Some(name.to_owned()),
     }))
 }
 

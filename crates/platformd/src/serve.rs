@@ -93,6 +93,8 @@ use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_outbound::Egress;
+use krishiv_platform_projects::room::Limits;
+use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -595,6 +597,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(project_entries());
     entries
 }
 
@@ -855,6 +858,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::clone(&metrics),
     );
     let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    // Projects: their bundles, targets and plans. No kind of object is registered yet, so a plan that declares a
+    // resource is refused.
+    let projects = Projects::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Limits::default(),
+    );
+    let router = mount_projects(router, &projects)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =

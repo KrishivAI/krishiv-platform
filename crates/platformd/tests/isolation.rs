@@ -13,6 +13,11 @@
 //! pre-sign-in routes name no organization, so they are classified and not tested by side, except
 //! `GET /api/v1/auth/methods`, called once with both organizations in the database.
 
+mod deployed;
+
+use deployed::deployed;
+use krishiv_platform_projects::bundles;
+use krishiv_platform_projects::reads::version_text;
 use std::error::Error;
 use std::sync::Arc;
 
@@ -40,9 +45,12 @@ use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope, oidc_provider_routes, own};
 use krishiv_platform_jobs::jobs::Jobs;
+use krishiv_platform_projects::room::Limits;
+use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_store::install::init_identity;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::ProjectDeploymentId;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
     JobId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId, RunId, ServicePrincipalId,
@@ -78,6 +86,9 @@ enum Class {
     /// A job or run read: the other organization's workspace, job and run are absent
     /// ([`the_other_organizations_jobs_and_runs_are_absent`]).
     Jobs,
+    /// A project, target or deployment read: the other organization's is absent
+    /// ([`the_other_organizations_projects_are_absent`]).
+    Projects,
     /// In the table, served by no module yet (its handler is another row's); the reason names the row.
     NotServed(&'static str),
     /// Served by `platformd`'s own router, but not mounted by this suite, so its tenant isolation is not tested
@@ -225,6 +236,23 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/runs/{run}", Class::Jobs),
     ("/api/v1/w/{ws}/runs/{run}/tasks", Class::Jobs),
     ("/api/v1/w/{ws}/runs/{run}/events", Class::Jobs),
+    ("/api/v1/w/{ws}/projects", Class::Projects),
+    (
+        "/api/v1/w/{ws}/projects/{project}/targets/{target}",
+        Class::Projects,
+    ),
+    (
+        "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments",
+        Class::Projects,
+    ),
+    (
+        "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}",
+        Class::Projects,
+    ),
+    (
+        "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle",
+        Class::Projects,
+    ),
 ];
 
 /// The entries this suite's router serves: the modules' own mount lists, kept in step with [`app`] by hand. A
@@ -236,6 +264,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(oidc_provider_routes::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(project_entries());
     entries
 }
 
@@ -513,6 +542,12 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         Arc::new(Metrics::new()),
     );
     let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    let projects = Projects::new(
+        db.store.clone(),
+        Arc::new(RoleCheck::new(db.store.clone())),
+        Limits::default(),
+    );
+    let router = mount_projects(router, &projects)?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
 
@@ -1252,5 +1287,86 @@ async fn the_other_organizations_jobs_and_runs_are_absent() -> TestResult {
         }
     }
     assert_eq!(tested, 9, "the job and run GETs served");
+    Ok(())
+}
+
+/// Each organization has its own project `sales` with a deployment. Every project read answers the caller's own, and
+/// the other organization's workspace and deployment are absent.
+#[tokio::test]
+async fn the_other_organizations_projects_are_absent() -> TestResult {
+    let w = world().await?;
+    let mut made = Vec::new();
+    for s in [&w.a, &w.b] {
+        let at = format!("/api/v1/w/{}/projects/sales", s.ws_id());
+        // A project of each side's own name: a leaked list row would show it.
+        let tar = format!("bundle of {}", s.ws_id());
+        let version = version_text(&bundles::hash(tar.as_bytes()));
+        // `:` in a path's last segment starts an action, so the name has it encoded.
+        let name = version.replace(':', "%3A");
+        let request = Request::put(format!("{at}/bundles/{name}"))
+            .header(header::AUTHORIZATION, format!("Bearer {}", s.token))
+            .header(header::CONTENT_TYPE, "application/x-tar")
+            .body(Body::from(tar))?;
+        let response = w.app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let plan = json!({"bundle": version, "params": {}, "resources": []});
+        let (status, answer) = w
+            .send(
+                s,
+                "POST",
+                &format!("{at}/targets/prod/deployments:plan"),
+                Some(plan),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        made.push(deployed(&w.db, s.org, s.ws, s.admin).await?);
+    }
+    let [a, b] = <[String; 2]>::try_from(made).map_err(|_| "two sides")?;
+    let absent_ws = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
+    let absent = ProjectDeploymentId::from_uuid(Uuid::now_v7()).to_string();
+    let mut tested = 0;
+    for entry in public_gets() {
+        if CLASSES
+            .iter()
+            .find(|(p, _)| *p == entry.path)
+            .map(|(_, c)| *c)
+            != Some(Class::Projects)
+        {
+            continue;
+        }
+        tested += 1;
+        for ((me, other), (mine, theirs)) in w.pairs().into_iter().zip([(&a, &b), (&b, &a)]) {
+            let at = |ws: &str, deployment: &str| {
+                entry
+                    .path
+                    .replace("{ws}", ws)
+                    .replace("{project}", "sales")
+                    .replace("{target}", "prod")
+                    .replace("{deployment}", deployment)
+            };
+            let uri = at(&me.ws_id(), mine);
+            let request = Request::get(&uri)
+                .header(header::AUTHORIZATION, format!("Bearer {}", me.token))
+                .body(Body::empty())?;
+            let response = w.app.clone().oneshot(request).await?;
+            assert_eq!(response.status(), StatusCode::OK, "GET {uri}");
+            let own = to_bytes(response.into_body(), 1 << 20).await?;
+            let own = String::from_utf8_lossy(&own);
+            assert!(!own.contains(theirs.as_str()), "GET {uri}: {own}");
+            let mut hidden = vec![at(&other.ws_id(), theirs)];
+            if entry.path.contains("{deployment}") {
+                hidden.push(at(&me.ws_id(), theirs));
+                hidden.push(at(&me.ws_id(), &absent));
+            }
+            if entry.path.contains("{ws}") {
+                hidden.push(at(&absent_ws, &absent));
+            }
+            for uri in hidden {
+                let (status, answer) = w.send(me, "GET", &uri, None).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "GET {uri}: {answer}");
+            }
+        }
+    }
+    assert_eq!(tested, 5, "the project GETs served");
     Ok(())
 }

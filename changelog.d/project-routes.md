@@ -1,0 +1,2 @@
+- Projects: the project routes are served (upload, plan, suffix and the reads). No kind of object is registered yet, so a plan that declares a resource is refused.
+- A plan's audit records name the request, and a refused plan leaves a `failed` record.

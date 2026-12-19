@@ -8,6 +8,11 @@
 //! Not here: the sign-in routes, which have no caller yet (the identity crate's tests), and the modules `platformd
 //! serve` does not mount yet.
 
+mod deployed;
+
+use deployed::deployed;
+use krishiv_platform_projects::bundles;
+use krishiv_platform_projects::reads::version_text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::net::SocketAddr;
@@ -153,6 +158,15 @@ impl World {
 
     /// The text of a new personal token.
     async fn token(&self, scope: TokenScope) -> Result<String, Box<dyn Error>> {
+        self.limited_token(scope, &[]).await
+    }
+
+    /// The text of a new personal token limited to `workspaces`; to none, if there are none.
+    async fn limited_token(
+        &self,
+        scope: TokenScope,
+        workspaces: &[Uuid],
+    ) -> Result<String, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let made = token::create(
             &mut tx,
@@ -163,7 +177,7 @@ impl World {
                 name: &format!("made {}", Uuid::new_v4()),
                 scope,
                 expiry: Expiry::Longest,
-                workspaces: &[],
+                workspaces,
             },
         )
         .await?
@@ -247,7 +261,7 @@ impl World {
         Ok((status, serde_json::from_str(body).unwrap_or(Value::Null)))
     }
 
-    /// The path of `entry` in the first workspace, `last` for its other parameter.
+    /// The path of `entry` in the first workspace and its project's target, `last` for its other parameter.
     fn path(&self, entry: &RouteEntry, last: &str) -> String {
         let mut out = String::new();
         let mut rest = entry.path;
@@ -258,7 +272,12 @@ impl World {
             if name == "ws" && (tail.starts_with('/') || last.is_empty()) {
                 out.push_str(&WorkspaceId::from_uuid(self.ws).to_string());
             } else {
-                out.push_str(last);
+                // A project and a target are named by the run, as the workspace is.
+                out.push_str(match name {
+                    "project" => "sales",
+                    "target" => "prod",
+                    _ => last,
+                });
             }
             rest = tail;
         }
@@ -286,12 +305,14 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 59;
+const OPERATIONS: usize = 61;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
     let mut w = World::new().await?;
     let reader = w.token(TokenScope::Read).await?;
+    // A read token may read, so an audited read is refused to a token of another workspace instead.
+    let elsewhere = w.limited_token(TokenScope::Read, &[Uuid::new_v4()]).await?;
     let mut wrong = Vec::new();
     let all = operations();
     assert_eq!(all.len(), OPERATIONS);
@@ -301,7 +322,10 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
             .send(
                 entry.method.as_str(),
                 &path,
-                Some(As::Token(&reader)),
+                Some(As::Token(match entry.audit {
+                    Audit::AuditedRead(_) => &elsewhere,
+                    _ => &reader,
+                })),
                 "",
                 &Value::Null,
             )
@@ -437,7 +461,7 @@ const WITHOUT_ALLOWED: [&str; 6] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 11] = [
+const WITHOUT_FAILED: [&str; 12] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
@@ -451,6 +475,8 @@ const WITHOUT_FAILED: [&str; 11] = [
     "delete_my_token",
     // As `approve_device_request`.
     "deny_device_request",
+    // A read: `404` for a deployment that is not there, `410` for files that went; else only an error of ours.
+    "get_project_deployment_bundle",
     // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
     "pause_job",
     "resume_job",
@@ -483,6 +509,37 @@ const DIRECTORY: [&str; 18] = [
     "update_service_principal",
     "update_team",
 ];
+
+/// The project operations. No route deploys yet, so the deployment whose files are downloaded is written as a row.
+async fn projects(run: &mut Run<'_>) -> TestResult {
+    // A bundle is any bytes: here the text of a JSON string, as this client sends every body.
+    let bundle = json!("bundle");
+    let hash = bundles::hash(bundle.to_string().as_bytes());
+    let version = version_text(&hash);
+    let ws = WorkspaceId::from_uuid(run.w.ws);
+    let at = format!("/api/v1/w/{ws}/projects/sales");
+    // `:` in a path's last segment starts an action, so the name has it encoded.
+    let name = version.replace(':', "%3A");
+    let (status, answer) = run
+        .w
+        .send(
+            "PUT",
+            &format!("{at}/bundles/{name}"),
+            Some(run.who),
+            "",
+            &bundle,
+        )
+        .await?;
+    assert_eq!(status, 204, "{answer}");
+    let plan = json!({"bundle": version, "params": {}, "resources": []});
+    run.made("plan_project_deployment", with("", plan)).await?;
+    run.fails("plan_project_deployment", with("", json!({})))
+        .await?;
+    let deployment = deployed(&run.w.db, run.w.org, run.w.ws, run.w.person).await?;
+    run.made("get_project_deployment_bundle", to(&deployment))
+        .await?;
+    Ok(())
+}
 
 /// The job and run operations. No scheduler runs, so a run stays queued until it is cancelled.
 async fn jobs(run: &mut Run<'_>) -> TestResult {
@@ -691,6 +748,7 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.made("install_samples", to("")).await?;
 
     jobs(&mut run).await?;
+    projects(&mut run).await?;
 
     // Last: a deleted workspace takes no other call, and a revoked session makes none.
     run.fails("delete_workspace", stale(&home, Value::Null))

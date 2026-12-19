@@ -40,6 +40,8 @@ use crate::reads::{
 };
 use crate::room::{Full, Hash, Limits};
 use crate::suffix;
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_store::records::audit::{Object, RecordTable};
 
 /// `PUT /api/v1/w/{ws}/projects/{project}/bundles/{version}`. An upload leaves no audit record: it changes nothing
 /// that anyone else can see, and the deployment that uses it has one.
@@ -507,47 +509,80 @@ impl Projects {
         caller: &Caller,
         at: &TargetPath,
         request: PlanRequest,
-    ) -> Result<ProjectPlan, ApiError> {
+        recorder: &Recorder,
+    ) -> Result<ProjectPlan, HttpError> {
         let workspace = workspace_of(&at.ws)?.as_uuid();
         if !(is_name(&at.project) && is_name(&at.target)) {
-            return Err(ApiError::not_found());
+            return Err(HttpError(ApiError::not_found()));
         }
         let sees = self.sees(caller, &at.ws).await?;
-        let mut tx = self.workspace(caller, &at.ws).await?;
-        let suffix: Option<String> =
-            sqlx::query_scalar("SELECT suffix FROM project_suffixes WHERE person_id = $1")
-                .bind(caller.principal_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| store_error(e.into()))?;
+        // A plan that is refused takes back what it made and leaves a `failed` record.
+        let mut attempt = Attempt::begin(self.workspace(caller, &at.ws).await?).await?;
         let maker = Maker {
             sees,
             org: caller.org_id,
             workspace,
             project: &at.project,
             target: &at.target,
+            recorder,
         };
+        let made = self
+            .planned(attempt.tx(), (caller, at, maker), request)
+            .await
+            .map_err(HttpError);
+        let details = [
+            ("project", at.project.as_str()),
+            ("target", at.target.as_str()),
+        ];
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: "project_target",
+                id: None,
+                name: Some(&at.target),
+            },
+            changes: &[],
+            details: &details,
+            compute_id: None,
+        };
+        attempt.end(recorder, &PLAN, &on, made).await
+    }
+
+    /// The plan itself, in the transaction of its [`Attempt`].
+    async fn planned(
+        &self,
+        tx: &mut TenantTx,
+        (caller, at, maker): (&Caller, &TargetPath, Maker<'_>),
+        request: PlanRequest,
+    ) -> Result<ProjectPlan, ApiError> {
+        let workspace = maker.workspace;
+        let suffix: Option<String> =
+            sqlx::query_scalar("SELECT suffix FROM project_suffixes WHERE person_id = $1")
+                .bind(caller.principal_id)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(|e| store_error(e.into()))?;
         let wanted = match plan::read(request, caller.principal_id, suffix.as_deref(), &self.kinds)
         {
             Ok(wanted) => wanted,
-            Err(refused) => return Err(self.all_problems(&mut tx, maker, refused).await),
+            Err(refused) => return Err(self.all_problems(tx, maker, refused).await),
         };
-        if !planned::uploaded(&mut tx, &at.project, caller.principal_id, &wanted.bundle).await? {
+        if !planned::uploaded(tx, &at.project, caller.principal_id, &wanted.bundle).await? {
             return Err(
                 ApiError::gone("You have no upload of this bundle to this project.")
                     .with_class(BUNDLE_GONE, None)
                     .with_hint("Upload it again, then ask for the plan again."),
             );
         }
-        let target = planned::target(&mut tx, maker, wanted.per_person).await?;
-        let held = planned::held(&mut tx, &self.kinds, target.id).await?;
-        let occupied = planned::occupied(&mut tx, &self.kinds, &wanted.declared, &held).await?;
+        let target = planned::target(tx, maker, wanted.per_person).await?;
+        let held = planned::held(tx, &self.kinds, target.id).await?;
+        let occupied = planned::occupied(tx, &self.kinds, &wanted.declared, &held).await?;
         let compared = compare(&wanted.declared, &held, &occupied, false);
         if !compared.occupied.is_empty() {
             return Err(problems_answer(occupied_problems(&compared.occupied)));
         }
         self.may_change(caller, &at.ws, &compared).await?;
-        let base = planned::base(&mut tx, target.current).await?;
+        let base = planned::base(tx, target.current).await?;
         let resolved = bundles::hash(&wanted.resolved);
         let unchanged = base.as_ref().is_some_and(|base| {
             base.done
@@ -569,13 +604,12 @@ impl Projects {
             drift: serde_json::to_value(&compared.drift)
                 .map_err(|_| store_error(plan::odd("a drift list that is not JSON")))?,
         };
-        let expires_at = planned::store(&mut tx, (caller.org_id, workspace), new, self.limits)
+        let expires_at = planned::store(tx, (caller.org_id, workspace), new, self.limits)
             .await
             .map_err(|e| match e {
                 planned::NotStored::Full(full) => self.full(full),
                 planned::NotStored::Refused(e) => e,
             })?;
-        tx.commit().await.map_err(store_error)?;
         let (changes, drift) = plan::answer_lists(&compared);
         Ok(ProjectPlan {
             id: ProjectPlanId::from_uuid(id).to_string(),
@@ -805,12 +839,12 @@ where
         &PLAN,
         move |caller: Option<Extension<Caller>>,
               Path(at): Path<TargetPath>,
+              recorder: Recorder,
               ApiJson(request): ApiJson<PlanRequest>| async move {
             planner
-                .plan(&signed_in(caller)?, &at, request)
+                .plan(&signed_in(caller)?, &at, request, &recorder)
                 .await
                 .map(ApiJson)
-                .map_err(HttpError)
         },
     )?;
     let projects = projects.clone();

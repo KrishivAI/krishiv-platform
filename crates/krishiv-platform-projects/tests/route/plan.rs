@@ -303,9 +303,14 @@ async fn every_member_makes_their_own_row_of_a_per_person_target() -> TestResult
     );
     let mut made = actions(&w).await?;
     made.sort();
+    // The refused plan's `failed` record, then what the second one made.
     assert_eq!(
         made,
-        ["project_target.create", "project_target_name.create"]
+        [
+            "project_target.create",
+            "project_target.create",
+            "project_target_name.create"
+        ]
     );
     // Bob may upload now, and plan to his own row; a shared plan to the same name is refused.
     put(&w, &bob, "sales", &version(b"tar"), b"tar").await?;

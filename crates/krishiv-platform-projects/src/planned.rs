@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::store_error;
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
@@ -69,6 +70,8 @@ pub struct Maker<'a> {
     pub project: &'a str,
     /// The target's name.
     pub target: &'a str,
+    /// The request's, whose support id and token the records of a plan name.
+    pub recorder: &'a Recorder,
 }
 
 /// Locks the project, the name and the caller's row of the target, and makes those that are not there.
@@ -320,6 +323,7 @@ async fn record(
         name: Some(at.target),
     });
     record.details = &details;
+    at.recorder.fill(&mut record);
     write_record(tx, &record)
         .await
         .map(|_| ())
