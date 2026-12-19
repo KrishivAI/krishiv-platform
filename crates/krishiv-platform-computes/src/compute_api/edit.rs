@@ -130,7 +130,8 @@ struct Names {
     mode: bool,
     /// `auto: null`: every bound goes, a later release's too.
     no_bounds: bool,
-    /// `idle_timeout`, `auto`, `mode` or `pinned`: Auto's evidence starts again (`auto_since`).
+    /// `idle_timeout`, `limits`, `auto`, `mode` or `pinned`: Auto's evidence starts again (`auto_since`), so no step
+    /// rests on signals of the setting before.
     reset: bool,
 }
 
@@ -140,6 +141,7 @@ impl Names {
             mode: patch.mode.is_some(),
             no_bounds: matches!(patch.auto, Some(None)),
             reset: patch.idle_timeout.is_some()
+                || patch.limits.is_some()
                 || patch.auto.is_some()
                 || patch.mode.is_some()
                 || patch.pinned.is_some(),

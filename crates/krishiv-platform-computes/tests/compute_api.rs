@@ -3193,6 +3193,95 @@ mod auto_loop {
     }
 
     #[tokio::test]
+    async fn a_change_of_the_limits_starts_the_concurrency_evidence_again() -> TestResult {
+        use krishiv_platform_computes::auto_loop::ConcurrencyStep;
+
+        let w = World::new().await?;
+        krishiv_platform_store::records::partitions::ensure(&w.db.store).await?;
+        let key = auto_compute(&w, "etl", 'k').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        full_with_a_queue(&w, &key, m, now).await?;
+        // A running row whose query ended 10 minutes ago lingers: it counts for nothing (review of #161, P3 3).
+        live(&w, &key, m, "gone", now, 1200, Some(1200)).await?;
+        let mut admin = w.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+             state, started_at, queued_ns, wall_ns, seq, ended_by) \
+             VALUES ($1, $2, $3, 's', 'gone', $4::timestamptz, $5, 'finished', $4::timestamptz - interval '5 seconds', \
+             0, 5000000000, 1, 'engine')",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(key.compute_id.to_string())
+        .bind((now - SignedDuration::from_mins(10)).to_string())
+        .bind(m.to_string())
+        .execute(&mut admin)
+        .await?;
+        // A person's change of another limit starts the evidence again: the window is not yet wholly after it.
+        let uri = format!("{}/etl", w.base());
+        let change = serde_json::json!({ "limits": { "max_queued": 10 } });
+        let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        let (_, _, since) = stored(&w, &key).await?;
+        assert!(!since.starts_with("2026-12-10"), "{since}");
+        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        assert_eq!(
+            loop_
+                .concurrency_step(&key, now, &mut HashMap::new())
+                .await?,
+            ConcurrencyStep::Nothing
+        );
+        // Five minutes after the change, the same signals raise it; the lingering row is not among the queries.
+        w.exec(
+            "UPDATE computes SET auto_since = now() - interval '6 minutes' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.compute_id,
+        )
+        .await?;
+        let step = loop_
+            .concurrency_step(&key, now, &mut HashMap::new())
+            .await?;
+        let ConcurrencyStep::Changed(d) = step else {
+            return Err(format!("{step:?}").into());
+        };
+        assert_eq!((d.from, d.to), (4, 6));
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        assert_eq!(page["items"][0]["signals"]["queries"], 6, "{page}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_housekeeping_raises_concurrency_once_in_force() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'l').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        full_with_a_queue(&w, &key, m, now).await?;
+        let metrics = Arc::new(Metrics::new());
+        let loop_ = AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        )
+        .assume_concurrency_enforced();
+        let mut tx = w.db.store.cross_organization().await?;
+        loop_.run(&mut tx, now).await?;
+        tx.rollback().await?;
+        assert_eq!(concurrency_of(&w).await?, 6);
+        let text = metrics.render();
+        assert!(
+            text.contains(
+                "krishiv_platform_auto_decisions_total{knob=\"concurrency\",reason=\"queue_wait\"} 1"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("reason=\"pending\""), "{text}");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn out_of_memory_aborts_in_two_slices_lower_concurrency() -> TestResult {
         use krishiv_platform_computes::auto_loop::{ConcurrencyStep, Hold};
 

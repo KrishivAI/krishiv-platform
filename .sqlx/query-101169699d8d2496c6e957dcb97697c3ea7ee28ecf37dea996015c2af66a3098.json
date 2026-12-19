@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT backend, limits, mode, auto_bounds, pinned, auto_values FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL",
+  "query": "SELECT backend, limits, mode, auto_bounds, pinned, auto_values, (extract(epoch FROM auto_since) * 1000000)::bigint AS \"since_us!\" FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,12 @@
             "name": "auto_values"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "since_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -83,8 +89,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "a1ab7ba5cb6882d986280f82dfd2ee54628b12dabcb214d0d995a7a5be52307c"
+  "hash": "101169699d8d2496c6e957dcb97697c3ea7ee28ecf37dea996015c2af66a3098"
 }

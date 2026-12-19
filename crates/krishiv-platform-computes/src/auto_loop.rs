@@ -185,10 +185,10 @@ impl AutoSteps {
     async fn computes(
         tx: &mut CrossOrgTx,
         after: Option<ComputeKey>,
-    ) -> Result<Vec<ComputeKey>, StoreError> {
+    ) -> Result<Vec<(ComputeKey, String)>, StoreError> {
         hold(tx, "", "").await?;
         let rows = sqlx::query!(
-            "SELECT org_id, workspace_id, id FROM computes \
+            "SELECT org_id, workspace_id, id, backend FROM computes \
              WHERE mode = 'auto' AND deleted_at IS NULL \
                AND ($1::uuid IS NULL OR (org_id, workspace_id, id) > ($1, $2, $3)) \
              ORDER BY org_id, workspace_id, id LIMIT $4",
@@ -201,10 +201,15 @@ impl AutoSteps {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|r| ComputeKey {
-                org_id: r.org_id,
-                workspace_id: r.workspace_id,
-                compute_id: r.id,
+            .map(|r| {
+                (
+                    ComputeKey {
+                        org_id: r.org_id,
+                        workspace_id: r.workspace_id,
+                        compute_id: r.id,
+                    },
+                    r.backend,
+                )
             })
             .collect())
     }
@@ -216,13 +221,24 @@ impl AutoSteps {
         let after = *self.after.lock().unwrap_or_else(PoisonError::into_inner);
         let batch = Self::computes(tx, after).await?;
         let full = i64::try_from(batch.len()).unwrap_or(i64::MAX) >= BATCH;
-        *self.after.lock().unwrap_or_else(PoisonError::into_inner) =
-            if full { batch.last().copied() } else { None };
-        for key in batch {
+        *self.after.lock().unwrap_or_else(PoisonError::into_inner) = if full {
+            batch.last().map(|(k, _)| *k)
+        } else {
+            None
+        };
+        for (key, backend) in batch {
             match self.step(&key, now).await {
                 Ok(Some(d)) => self.decided(d),
                 Ok(None) => {}
                 Err(e) => self.failed(&key, &e),
+            }
+            // A backend that does not enforce `concurrency` yet: held with no transaction, so the inert half costs the
+            // database nothing per compute and minute (review of #161, P3 2). The step's own gate says the same.
+            if !self.in_force(&backend) {
+                if let Some(m) = &self.metrics {
+                    m.auto_held(Hold::Pending.as_str());
+                }
+                continue;
             }
             match self.concurrency_step(&key, now, &mut windows).await {
                 Ok(ConcurrencyStep::Changed(d)) => self.decided(d),
@@ -289,9 +305,19 @@ impl AutoSteps {
             return Ok(ConcurrencyStep::Nothing);
         }
         let outcome = match self.gate(&mut tx, key).await? {
-            Gate::Open { c, own, bounds } => {
+            Gate::Open {
+                c,
+                own,
+                bounds,
+                since,
+            } => {
                 let last = last_change(&mut tx, key, Knob::Concurrency).await?;
-                if last.is_some_and(|at| now.duration_since(at) < INTERVAL) {
+                // A person's change of the limits, bounds, pin or mode starts the evidence again (`auto_since`): the
+                // window must lie wholly after it, so no step rests on signals of the setting before (review of
+                // #161, P3 1). After Auto's own change the interval is longer than the window.
+                if last.is_some_and(|at| now.duration_since(at) < INTERVAL)
+                    || now.duration_since(since) < auto_concurrency::WINDOW
+                {
                     ConcurrencyStep::Nothing
                 } else {
                     let empty = Window::default();
@@ -332,7 +358,8 @@ impl AutoSteps {
     /// Whether Auto may move the compute's `concurrency` now, and from where.
     async fn gate(&self, tx: &mut TenantTx, key: &ComputeKey) -> Result<Gate, StoreError> {
         let Some(row) = sqlx::query!(
-            "SELECT backend, limits, mode, auto_bounds, pinned, auto_values \
+            "SELECT backend, limits, mode, auto_bounds, pinned, auto_values, \
+                    (extract(epoch FROM auto_since) * 1000000)::bigint AS \"since_us!\" \
              FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL",
             key.org_id,
             key.workspace_id,
@@ -360,6 +387,7 @@ impl AutoSteps {
             c,
             own: own.concurrency,
             bounds: auto.bounds,
+            since: time(row.since_us, "computes.auto_since")?,
         })
     }
 
@@ -448,7 +476,7 @@ impl AutoSteps {
         if last.is_some_and(|at| now.duration_since(at) < INTERVAL) {
             return Ok(None);
         }
-        let reset = time(row.since_us)?;
+        let reset = time(row.since_us, "computes.auto_since")?;
         let since = [Some(reset), last, now.checked_sub(LOOKBACK).ok()]
             .into_iter()
             .flatten()
@@ -504,11 +532,12 @@ enum Gate {
     Nothing,
     /// Auto would move it, but the limit is not in force.
     Pending,
-    /// Auto moves it from `c`, the value in effect.
+    /// Auto moves it from `c`, the value in effect; its evidence starts at `since` (`computes.auto_since`).
     Open {
         c: u32,
         own: Option<u32>,
         bounds: Bounds,
+        since: Timestamp,
     },
 }
 
@@ -550,6 +579,9 @@ async fn workspace_windows(
         .map_err(|e| StoreError::Refused(format!("auto: {now} - window: {e}")))?
         .as_microsecond();
     let to = now.as_microsecond();
+    // `usage`: the engine's own end, no result-cache replay, and a `wall_ns` that is not 0 (a replay's). A null
+    // `wall_ns` is a row with no usage columns (an engine before them): it is a real query, so it counts toward the
+    // five-query minimum and its queue wait, a null spill counting as 0 (review of #161, P3 4).
     let ended = sqlx::query!(
         "SELECT compute_id, session_id, query_id, \
                 (extract(epoch FROM ended_at) * 1000000)::bigint AS \"ended_us!\", \
@@ -568,6 +600,10 @@ async fn workspace_windows(
     )
     .fetch_all(&mut **tx)
     .await?;
+    // Live queries of every current member, a draining one included: while two members overlap (a restart, a
+    // switch) their queries are summed against one limit. One member runs one engine process today, so the sum is
+    // the compute's load; a compute of several engine processes needs this read again (review of #161, P3 5). A
+    // live row whose query already has its history row is left out: it lingers after the end (P3 3).
     let live = sqlx::query!(
         "SELECT l.compute_id, l.session_id, l.query_id, \
                 (extract(epoch FROM l.submitted_at) * 1000000)::bigint AS \"submitted_us!\", \
@@ -579,7 +615,10 @@ async fn workspace_windows(
          WHERE l.org_id = $1 AND l.workspace_id = $2 \
            AND m.state IN ('pending', 'queued', 'starting', 'running', 'draining') \
            AND l.submitted_at IS NOT NULL AND l.submitted_at <= to_timestamp($3::bigint / 1000000.0) \
-           AND (l.state = 'queued' OR (l.state = 'running' AND l.started_at IS NOT NULL))",
+           AND (l.state = 'queued' OR (l.state = 'running' AND l.started_at IS NOT NULL)) \
+           AND NOT EXISTS (SELECT 1 FROM query_history h \
+               WHERE h.org_id = l.org_id AND h.workspace_id = l.workspace_id AND h.query_id = l.query_id \
+                 AND h.session_id = l.session_id AND h.compute_id = l.compute_id)",
         key.org_id,
         key.workspace_id,
         to,
@@ -594,8 +633,11 @@ async fn workspace_windows(
         by_compute.entry(id).or_default().0.push(Ended {
             session_id: r.session_id,
             query_id: r.query_id,
-            ended_at: time(r.ended_us)?,
-            started_at: r.started_us.map(time).transpose()?,
+            ended_at: time(r.ended_us, "query_history.ended_at")?,
+            started_at: r
+                .started_us
+                .map(|us| time(us, "query_history.started_at"))
+                .transpose()?,
             queued_ns: r.queued_ns,
             spill_bytes: r.spill_bytes,
             peak_memory_bytes: r.peak_memory_bytes,
@@ -610,8 +652,11 @@ async fn workspace_windows(
         by_compute.entry(id).or_default().1.push(Live {
             session_id: r.session_id,
             query_id: r.query_id,
-            submitted_at: time(r.submitted_us)?,
-            started_at: r.started_us.map(time).transpose()?,
+            submitted_at: time(r.submitted_us, "query_live.submitted_at")?,
+            started_at: r
+                .started_us
+                .map(|us| time(us, "query_live.started_at"))
+                .transpose()?,
         });
     }
     Ok(by_compute
@@ -620,9 +665,9 @@ async fn workspace_windows(
         .collect())
 }
 
-fn time(us: i64) -> Result<Timestamp, StoreError> {
-    Timestamp::from_microsecond(us)
-        .map_err(|e| StoreError::Refused(format!("computes.auto_since: {e}")))
+/// The time `us` microseconds after the epoch; `what` names the column in the error.
+fn time(us: i64, what: &str) -> Result<Timestamp, StoreError> {
+    Timestamp::from_microsecond(us).map_err(|e| StoreError::Refused(format!("{what}: {e}")))
 }
 
 /// When Auto last changed `knob` of the compute.
@@ -641,7 +686,8 @@ async fn last_change(
     )
     .fetch_one(&mut **tx)
     .await?;
-    us.map(time).transpose()
+    us.map(|us| time(us, "compute_auto_decisions.decided_at"))
+        .transpose()
 }
 
 /// The compute's interval rows that can bear on a stop after `since`: those still open or ended after it.
@@ -671,8 +717,11 @@ async fn intervals(
         .map(|r| {
             Ok(Interval {
                 member_id: r.member_id,
-                started_at: time(r.started_us)?,
-                stopped_at: r.stopped_us.map(time).transpose()?,
+                started_at: time(r.started_us, "compute_intervals.started_at")?,
+                stopped_at: r
+                    .stopped_us
+                    .map(|us| time(us, "compute_intervals.stopped_at"))
+                    .transpose()?,
                 idle_stop: r.idle_stop,
                 person_start: r.person_start,
                 replace_overlap: r.replace_overlap,
