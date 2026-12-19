@@ -1333,6 +1333,34 @@ impl Fenced {
         Ok(idle)
     }
 
+    /// The idle timeout in effect now (the compute's own, or Auto's value within its bounds), read in this
+    /// transaction. Auto writes its value under the claim row's lock, which this transaction holds, so no write of
+    /// Auto's can land between this read and the commit. `None` when the compute has no idle timeout or its row is
+    /// gone.
+    ///
+    /// # Errors
+    /// Stored Auto columns that do not parse, or the database.
+    pub async fn idle_timeout(&mut self) -> Result<Option<SignedDuration>, StoreError> {
+        let k = self.claim.key;
+        let Some(c) = sqlx::query!(
+            "SELECT idle_timeout, mode, auto_bounds, pinned, auto_values \
+             FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?
+        else {
+            return Ok(None);
+        };
+        let auto = Auto::from_columns(&c.mode, &c.auto_bounds, &c.pinned, &c.auto_values)
+            .map_err(|e| StoreError::Refused(format!("computes: {e}")))?;
+        Ok(auto
+            .idle_timeout(c.idle_timeout.and_then(|s| u32::try_from(s).ok()))
+            .map(|s| SignedDuration::from_secs(i64::from(s))))
+    }
+
     /// Records that an observation saw the live member alive and, by `idle`, its idle window (`idle_since`):
     /// only those columns. The generation and `updated_at` are kept (a draining member's `updated_at` is its
     /// drain's start), and the router reads nothing here. `false` when the row is not there or not live.
