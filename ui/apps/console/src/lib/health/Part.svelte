@@ -11,9 +11,12 @@
   import { DEFAULT_FILTERS, filterSearch } from "#lib/queries/model.ts";
   import { countRows, partName, quiet, reasonText, stateView, windowText, type Part } from "./model.ts";
 
-  const FAILED = { ...DEFAULT_FILTERS, person: "everyone", status: "failed" } as const;
+  // `everyone`: the reader may see other people's queries. Without it the Queries page shows only their own.
+  let { part, ws, everyone }: { part: Part; ws: string; everyone: boolean } = $props();
 
-  let { part, ws }: { part: Part; ws: string } = $props();
+  const failed = $derived(
+    filterSearch({ ...DEFAULT_FILTERS, ...(everyone ? { person: "everyone" as const } : {}), status: "failed" }),
+  );
 
   const view = $derived(stateView(part.state));
   const rows = $derived(countRows(part));
@@ -64,10 +67,10 @@
     {#if part.part === "computes"}
       <a class="k-btn" href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.openComputes()}</a>
     {:else if part.part === "queries"}
-      <!-- Everyone's failed queries of the last day; the Queries page falls back to the reader's own without Monitor. -->
+      <!-- The counts are everyone's; without Monitor the link leads to the reader's own list, and says so. -->
       <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() with the query string behind it -->
-      <a class="k-btn" href={resolve("/(app)/w/[ws]/queries", { ws }) + filterSearch(FAILED)}>
-        {m.openFailed()}
+      <a class="k-btn" href={resolve("/(app)/w/[ws]/queries", { ws }) + failed}>
+        {everyone ? m.openFailed() : m.openMyFailed()}
       </a>
     {/if}
   </div>

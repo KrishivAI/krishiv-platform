@@ -14,11 +14,14 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/health.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const health = createQuery(() => healthQuery(ws));
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const everyone = $derived((caps.data?.monitor?.length ?? 0) > 0);
   const data = $derived(health.data);
   const view = $derived(stateView(data?.state ?? ""));
 </script>
@@ -48,7 +51,7 @@
       <p class="muted">{m.noParts()}</p>
     {:else}
       <div class="hl-parts">
-        {#each data.parts as part (part.part)}<PartPanel {part} {ws} />{/each}
+        {#each data.parts as part (part.part)}<PartPanel {part} {ws} {everyone} />{/each}
       </div>
     {/if}
   {:else if health.error}

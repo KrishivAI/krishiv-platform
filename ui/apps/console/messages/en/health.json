@@ -52,5 +52,6 @@
   },
   "openComputes": "Open Computes",
   "openFailed": "Open failed queries",
+  "openMyFailed": "Open my failed queries",
   "stage": "Reading the workspace's health"
 }

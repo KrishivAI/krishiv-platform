@@ -47,6 +47,16 @@ test("each part has its state, its reason, its counts and the way to look closer
   await expect(page).toHaveURL("/w/acme/queries?person=everyone&status=failed");
 });
 
+test("a reader without Monitor is led to their own failed queries, and the link says so", async ({ page }) => {
+  await open(page, {
+    [`GET ${WS}/me/capabilities`]: {
+      json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "monitoring"], monitor: [] },
+    },
+  });
+  await part(page, "Queries").getByRole("link", { name: "Open my failed queries" }).click();
+  await expect(page).toHaveURL("/w/acme/queries?status=failed");
+});
+
 test("a compute that stops shows within a minute, without a press", async ({ page }) => {
   const { all, reads } = await open(page);
   expect(reads()).toBe(1);
