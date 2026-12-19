@@ -2701,6 +2701,23 @@ export interface paths {
     patch: operations["update_dashboard"];
     trace?: never;
   };
+  "/api/v1/w/{ws}/dashboards/{dashboard}/diff": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What changed from one kept version to another, by path; a text of several lines also line by line. */
+    get: operations["diff_dashboard_versions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/dashboards/{dashboard}:run": {
     parameters: {
       query?: never;
@@ -2752,6 +2769,77 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/alerts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's alerts the caller may read, by name, with their states. */
+    get: operations["list_alerts"];
+    put?: never;
+    /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). */
+    post: operations["create_alert"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/alerts/{alert}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One alert with its state. `ETag` is the `version`. */
+    get: operations["get_alert"];
+    put?: never;
+    post?: never;
+    /** Deletes an alert. `If-Match` takes the `version`. */
+    delete: operations["delete_alert"];
+    options?: never;
+    head?: never;
+    /** Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`). */
+    patch: operations["update_alert"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/alerts/{alert}/evaluations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The alert's recent evaluations, newest first. */
+    get: operations["list_alert_evaluations"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/alerts/{alert}:evaluate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`. */
+    post: operations["evaluate_alert"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/saved-queries/{saved_query}": {
     parameters: {
       query?: never;
@@ -2761,6 +2849,23 @@ export interface paths {
     };
     /** One saved query with its current document. `ETag` is the `version`. */
     get: operations["get_saved_query"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One kept version with its document. */
+    get: operations["get_saved_query_version"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2790,6 +2895,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description One change between two versions. */
+    Change: {
+      /** @description The newer version's value; absent where there is none, and for a text with `lines`. */
+      after?: Record<string, never> | null;
+      /**
+       * @description The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in
+       *     how their lines end have no `lines`, and both values.
+       */
+      before?: Record<string, never> | null;
+      /** @description What happened there. */
+      kind: components["schemas"]["ChangeKind"];
+      /** @description The line diff of a text of several lines. */
+      lines?: components["schemas"]["DiffLine"][];
+      /**
+       * @description Where: the field names from the document's root, each after a `/`; an item of a list by its `id` or `name`,
+       *     else by its position from 0 (`/panels/revenue/source/sql`).
+       */
+      path: string;
+    };
+    /** @description What a change did. */
+    ChangeKind: ("added" | "removed" | "changed" | "moved") | string;
     /** @description POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json. */
     PurgeAnswer: {
       id: string;
@@ -3161,6 +3287,8 @@ export interface components {
       /** @description The console's state (`running`, `stopped`, `starting`, ...). */
       state: string;
     };
+    /** @description What happened to a line. */
+    LineKind: ("same" | "added" | "removed") | string;
     /** @description One recent item. */
     RecentItem: {
       /**
@@ -3611,6 +3739,23 @@ export interface components {
       requested_at: string;
       /** Format: date-time */
       expires_at: string;
+    };
+    /** @description One line of a text's diff. Lines far from a change are left out: the numbers show the gap. */
+    DiffLine: {
+      /**
+       * Format: int32
+       * @description Its number in the newer version, from 1.
+       */
+      after?: number | null;
+      /**
+       * Format: int32
+       * @description Its number in the older version, from 1.
+       */
+      before?: number | null;
+      /** @description What happened to it. */
+      kind: components["schemas"]["LineKind"];
+      /** @description The line. */
+      text: string;
     };
     WorkspaceList: {
       items: {
@@ -5709,6 +5854,21 @@ export interface components {
       /** @description `person`, `service` or `agent`. */
       kind: string;
     };
+    /** @description What changed between two kept versions. */
+    ObjectDiff: {
+      /** @description The changes; empty when the documents are equal. */
+      changes: components["schemas"]["Change"][];
+      /**
+       * Format: int64
+       * @description The older side's version number.
+       */
+      from: number;
+      /**
+       * Format: int64
+       * @description The newer side's version number.
+       */
+      to: number;
+    };
     /** @description One panel of a run. A panel that could not start leaves the others alone. */
     PanelRun: {
       /** @description Why it did not start, as an error class. */
@@ -5741,6 +5901,25 @@ export interface components {
        * @description The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
        */
       version: number;
+    };
+    SavedQueryVersion: {
+      /** @description Who saved it. */
+      author: components["schemas"]["ObjectAuthor"];
+      /** @description The document of this version. */
+      document: {
+        [key: string]: unknown;
+      };
+      /** @description The number as text. */
+      id: string;
+      /** @description The note given with the save. */
+      note?: string | null;
+      /**
+       * Format: int64
+       * @description From 1, without gaps.
+       */
+      number: number;
+      /** @description When (RFC 3339). */
+      saved_at: string;
     };
     /** @description `POST …:restore`. */
     RestoreVersion: {
@@ -5936,6 +6115,180 @@ export interface components {
       /** @description A note for the version, at most 500 characters. */
       note?: string | null;
     };
+    /** @description One evaluation of an alert. */
+    AlertEvaluation: {
+      /**
+       * Format: int64
+       * @description The version of the alert that was evaluated.
+       */
+      alert_version: number;
+      /** @description When it ended. */
+      ended_at: string;
+      /** @description The class of a failed evaluation's error. */
+      error_class?: string | null;
+      /** @description The evaluation's id, the list's last order field. */
+      id: string;
+      /**
+       * Format: double
+       * @description The number the threshold was compared with; absent for `any_rows`, no data and an error.
+       */
+      observed?: number | null;
+      /** @description When it started (RFC 3339). */
+      started_at: string;
+      /** @description `ok`, `triggered`, `no_data` or `error`. */
+      state: string;
+      /** @description The statement it ran (`stmt_…`). */
+      statement_id?: string | null;
+    };
+    /** @description An alert with its current document and state. */
+    AlertObject: {
+      /** @description When it was created. */
+      created_at: string;
+      /** @description Who made it. */
+      created_by: components["schemas"]["ObjectAuthor"];
+      /** @description The current document, in the form a create takes. */
+      document: Record<string, never>;
+      /** @description Whether it is evaluated. */
+      enabled: boolean;
+      /** @description `alert_…`. */
+      id: string;
+      /** @description When it was last evaluated. */
+      last_evaluated_at?: string | null;
+      /** @description The name. */
+      name: string;
+      /**
+       * @description Whether the saved query changed or was deleted since: the alert still runs the statement its run-as
+       *     principal saved it with.
+       */
+      query_changed: boolean;
+      /** @description The principal its statement runs as: whoever last saved the document. */
+      run_as: components["schemas"]["ObjectAuthor"];
+      /**
+       * Format: int64
+       * @description The saved query's version that the alert runs.
+       */
+      saved_query_version: number;
+      /** @description `pending` before the first evaluation, then `ok`, `triggered`, `no_data` or `error`. */
+      state: string;
+      /** @description Since when it has that state (RFC 3339). */
+      state_since: string;
+      /** @description When it last changed. */
+      updated_at: string;
+      /**
+       * Format: int64
+       * @description The version, also the `ETag`. An evaluation does not change it.
+       */
+      version: number;
+    };
+    /** @description `POST /alerts`. */
+    CreateAlert: {
+      /** @description The document of version 1. */
+      document: components["schemas"]["Alert"];
+      /** @description `[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's alerts; it does not change. */
+      name: string;
+      /** @description A note for the version, at most 500 characters. */
+      note?: string | null;
+      /**
+       * Format: int64
+       * @description The `version` of the saved query whose statement the caller has seen, which the alert then runs as the caller.
+       *     Another version than the current one: `409`.
+       */
+      saved_query_version: number;
+    };
+    /** @description `PATCH /alerts/{alert}`. */
+    UpdateAlert: {
+      document?: components["schemas"]["Alert"] | null;
+      /**
+       * @description Turns the evaluations on or off. The alert's `version` moves, and no version is kept, since the document is the
+       *     same. Only the run-as principal turns one on: anyone else who may change the alert saves its document, and it
+       *     then runs as them.
+       */
+      enabled?: boolean | null;
+      /** @description A note for the version, at most 500 characters. */
+      note?: string | null;
+      /**
+       * Format: int64
+       * @description Needed with `document`: the `version` of the saved query whose statement the caller has seen. Another version
+       *     than the current one: `409`.
+       */
+      saved_query_version?: number | null;
+    };
+    /** @description An alert definition. */
+    Alert: {
+      /** @description When the alert triggers. */
+      condition: components["schemas"]["Condition"];
+      /** @description The notification destinations, by name. */
+      destinations?: string[];
+      /**
+       * Format: int32
+       * @description Minutes between two evaluations, 1 to 1440.
+       */
+      every_minutes: number;
+      /**
+       * Format: int32
+       * @description How long the condition must hold before the alert triggers, in seconds, 0 to 86400.
+       */
+      for_seconds?: number;
+      /** @description The state when the query returns no row, or no number to compare. */
+      on_no_data?: components["schemas"]["OnNoData"];
+      panel?: components["schemas"]["PanelRef"] | null;
+      /** @description Values of the query's parameters by name, as text; one left out takes its default. */
+      parameters?: {
+        [key: string]: string;
+      };
+      /** @description The saved query, by name. */
+      saved_query: string;
+      /** @description The title the list and a notification show. */
+      title: string;
+      /**
+       * Format: int32
+       * @description The document version, `1`.
+       */
+      version: number;
+    };
+    /** @description When an alert triggers. */
+    Condition:
+      | {
+          /** @enum {string} */
+          type: "any_rows";
+        }
+      | {
+          /** @description The column. */
+          column: string;
+          /** @description The comparison. */
+          operator: components["schemas"]["Operator"];
+          /** @description How the column's values become one number. */
+          reduce: components["schemas"]["Reduce"];
+          /**
+           * Format: double
+           * @description The threshold.
+           */
+          threshold: number;
+          /** @enum {string} */
+          type: "threshold";
+        };
+    /** @description A panel of a dashboard. */
+    PanelRef: {
+      /** @description The dashboard, by name. */
+      dashboard: string;
+      /** @description The panel's `id` in it. */
+      panel: string;
+    };
+    /**
+     * @description How a column's values become the one number a threshold compares.
+     * @enum {string}
+     */
+    Reduce: "first" | "min" | "max" | "sum" | "avg";
+    /**
+     * @description The state of an evaluation that had nothing to compare.
+     * @enum {string}
+     */
+    OnNoData: "no_data" | "ok" | "triggered";
+    /**
+     * @description A comparison with the threshold on the right.
+     * @enum {string}
+     */
+    Operator: "gt" | "gte" | "lt" | "lte" | "eq" | "ne";
   };
   responses: never;
   parameters: never;
@@ -13496,6 +13849,49 @@ export interface operations {
       };
     };
   };
+  diff_dashboard_versions: {
+    parameters: {
+      query: {
+        /** @description The number of the version to start from. */
+        from: string;
+        /** @description The number of the version to compare with; the newest when absent. */
+        to?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        dashboard: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The changes. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ObjectDiff"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   run_dashboard: {
     parameters: {
       query?: never;
@@ -13640,6 +14036,320 @@ export interface operations {
       };
     };
   };
+  list_alerts: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["AlertObject"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_alert: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateAlert"];
+      };
+    };
+    responses: {
+      /** @description The alert. */
+      201: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_alert: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        alert: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The alert. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_alert: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        alert: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_alert: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        alert: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateAlert"];
+      };
+    };
+    responses: {
+      /** @description The alert. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_alert_evaluations: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order started_at, newest first, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        alert: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of evaluations. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["AlertEvaluation"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  evaluate_alert: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        alert: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The evaluation. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AlertEvaluation"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   get_saved_query: {
     parameters: {
       query?: never;
@@ -13665,6 +14375,46 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SavedQueryObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_saved_query_version: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        saved_query: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        number: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The version. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SavedQueryVersion"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

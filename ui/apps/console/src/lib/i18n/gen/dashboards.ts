@@ -82,4 +82,11 @@ export const pointText = (values: { at: string | number; values: string | number
 export const seriesText = (values: { name: string | number; value: string | number }): string => msg("dashboards", "seriesText", "{name} {value}", values);
 export const noValue = (): string => msg("dashboards", "noValue", "No value");
 export const edit = (): string => msg("dashboards", "edit", "Edit");
+export const history = (): string => msg("dashboards", "history", "History");
+export const changedPanels = (): string => msg("dashboards", "changedPanels", "Panels");
+export const changedPanel = (values: { name: string | number }): string => msg("dashboards", "changedPanel", "Panel “{name}”", values);
+export const changedPanelField = (values: { name: string | number; field: string | number }): string => msg("dashboards", "changedPanelField", "Panel “{name}”: {field}", values);
+export const changedFilters = (): string => msg("dashboards", "changedFilters", "Filters");
+export const changedFilter = (values: { name: string | number }): string => msg("dashboards", "changedFilter", "Filter “{name}”", values);
+export const changedFilterField = (values: { name: string | number; field: string | number }): string => msg("dashboards", "changedFilterField", "Filter “{name}”: {field}", values);
 export const newDashboard = (): string => msg("dashboards", "newDashboard", "New dashboard");
