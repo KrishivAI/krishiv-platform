@@ -121,9 +121,12 @@ impl Work for SuspendedSessions {
                 agents.entry(org_id).or_default().insert(agent.to_string());
             }
             let organizations: Vec<Uuid> = agents.keys().copied().collect();
+            // In another order each time: members that do not answer can use up a sweep's time, and what it did not reach
+            // a later one should.
             let members: Vec<MemberOf> = sqlx::query_as(
                 "SELECT org_id, id, address, backend_ref FROM compute_members \
-                 WHERE org_id = ANY($1) AND state IN ('running', 'draining')",
+                 WHERE org_id = ANY($1) AND state IN ('running', 'draining') \
+                 ORDER BY random()",
             )
             .bind(&organizations)
             .fetch_all(&mut **tx)
@@ -156,24 +159,72 @@ impl Work for SuspendedSessions {
     }
 }
 
-/// The removal of what is kept only until an agent's last token has ended, over `store`.
+/// Told why one row could not be removed. The rest of the batch goes on, and the row comes again.
+pub type Held = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// The removal of what is kept only until an agent's last token has ended, over `store`. `held` is told of each row
+/// that could not be removed.
 #[must_use]
-pub fn removal_work(store: &Store) -> Vec<Arc<dyn Work>> {
+pub fn removal_work(store: &Store, held: &Held) -> Vec<Arc<dyn Work>> {
     vec![
         Arc::new(LeftLimits {
             store: store.clone(),
+            held: Arc::clone(held),
         }),
         Arc::new(DrainedAgents {
             store: store.clone(),
+            held: Arc::clone(held),
         }),
     ]
 }
 
 /// Removes an agent's limits in a workspace it left, once its last token for it has ended. Until then a compute may
-/// still start its statements, and they run under these limits.
-#[derive(Debug, Clone)]
+/// still start its statements, and they run under these limits. An agent that was admitted again, or never left, keeps
+/// its limits and only loses the time.
+#[derive(Clone)]
 pub struct LeftLimits {
     store: Store,
+    held: Held,
+}
+
+impl std::fmt::Debug for LeftLimits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LeftLimits").finish_non_exhaustive()
+    }
+}
+
+impl LeftLimits {
+    /// Settles the limits of `agent` in one workspace, whose time is before `before`. Returns the rows it changed.
+    async fn settle(
+        &self,
+        (org_id, workspace_id, agent): (Uuid, Uuid, Uuid),
+        before: i64,
+    ) -> Result<u64, StoreError> {
+        let mut tenant = self.store.workspace(org_id, workspace_id).await?;
+        let mut changed = 0;
+        // An admission since the read made a new row, and a later end moved the time: neither matches here.
+        for sql in [
+            "UPDATE agent_workspace_limits l SET leaves_at = NULL \
+             WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3 \
+               AND leaves_at <= to_timestamp($4::bigint / 1000000.0) \
+               AND EXISTS (SELECT FROM role_bindings r WHERE r.org_id = l.org_id \
+                             AND r.workspace_id = l.workspace_id AND r.principal_id = l.agent_id)",
+            "DELETE FROM agent_workspace_limits \
+             WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3 \
+               AND leaves_at <= to_timestamp($4::bigint / 1000000.0)",
+        ] {
+            changed += sqlx::query(sql)
+                .bind(org_id)
+                .bind(workspace_id)
+                .bind(agent)
+                .bind(before)
+                .execute(&mut *tenant)
+                .await?
+                .rows_affected();
+        }
+        tenant.commit().await?;
+        Ok(changed)
+    }
 }
 
 impl Work for LeftLimits {
@@ -201,22 +252,11 @@ impl Work for LeftLimits {
             .fetch_all(&mut **tx)
             .await?;
             let mut removed = 0;
-            for (org_id, workspace_id, agent) in &left {
-                let mut tenant = self.store.workspace(*org_id, *workspace_id).await?;
-                // An admission since the read clears `leaves_at`: its row stays.
-                removed += sqlx::query(
-                    "DELETE FROM agent_workspace_limits \
-                     WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3 \
-                       AND leaves_at <= to_timestamp($4::bigint / 1000000.0)",
-                )
-                .bind(org_id)
-                .bind(workspace_id)
-                .bind(agent)
-                .bind(past_grace(now))
-                .execute(&mut *tenant)
-                .await?
-                .rows_affected();
-                tenant.commit().await?;
+            for row in &left {
+                match self.settle(*row, past_grace(now)).await {
+                    Ok(changed) => removed += changed,
+                    Err(error) => (self.held)(&format!("limits of agent {}: {error}", row.2)),
+                }
             }
             Ok(more(left.len(), removed))
         })
@@ -225,9 +265,34 @@ impl Work for LeftLimits {
 
 /// Removes a deleted agent's row for good, with its credentials, limits and suspensions, once its last token has ended.
 /// Its principal stays, deactivated: records and other rows name it.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DrainedAgents {
     store: Store,
+    held: Held,
+}
+
+impl std::fmt::Debug for DrainedAgents {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DrainedAgents").finish_non_exhaustive()
+    }
+}
+
+impl DrainedAgents {
+    /// Removes one deleted agent. Returns the rows it removed.
+    async fn take(&self, org_id: Uuid, agent: Uuid) -> Result<u64, StoreError> {
+        let mut tenant = self.store.organization(org_id).await?;
+        // A delete is never undone, so what the read found still holds.
+        let removed = sqlx::query(
+            "DELETE FROM agents WHERE org_id = $1 AND id = $2 AND deleted_at IS NOT NULL",
+        )
+        .bind(org_id)
+        .bind(agent)
+        .execute(&mut *tenant)
+        .await?
+        .rows_affected();
+        tenant.commit().await?;
+        Ok(removed)
+    }
 }
 
 impl Work for DrainedAgents {
@@ -262,17 +327,10 @@ impl Work for DrainedAgents {
             .await?;
             let mut removed = 0;
             for (org_id, agent) in &drained {
-                let mut tenant = self.store.organization(*org_id).await?;
-                // A delete is never undone, so what the read found still holds.
-                removed += sqlx::query(
-                    "DELETE FROM agents WHERE org_id = $1 AND id = $2 AND deleted_at IS NOT NULL",
-                )
-                .bind(org_id)
-                .bind(agent)
-                .execute(&mut *tenant)
-                .await?
-                .rows_affected();
-                tenant.commit().await?;
+                match self.take(*org_id, *agent).await {
+                    Ok(gone) => removed += gone,
+                    Err(error) => (self.held)(&format!("agent {agent}: {error}")),
+                }
             }
             Ok(more(drained.len(), removed))
         })

@@ -718,7 +718,8 @@ async fn transfer(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        let (agent, wrote) = done(agent::transfer(tx, org_id, id, &body.owner).await)?;
+        let (agent, wrote) =
+            done(agent::transfer(tx, org_id, id, context.signed.principal_id, &body.owner).await)?;
         if wrote {
             context
                 .record(
@@ -825,7 +826,8 @@ async fn suspend(
     Ok(stored.into_response())
 }
 
-/// `POST /api/v1/org/agents/{agent}:resume`.
+/// `POST /api/v1/org/agents/{agent}:resume`. A compute accepts the agent's old tokens again until they expire: what it
+/// checks is the token and whether the principal is active.
 async fn resume(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,

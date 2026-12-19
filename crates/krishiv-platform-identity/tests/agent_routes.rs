@@ -23,7 +23,7 @@ use krishiv_platform_identity::agent_routes::{
     self, AGENT_CREDENTIAL_LIMIT, AGENT_NAME_TAKEN, AGENT_NO_OWNER,
 };
 use krishiv_platform_identity::agent_sweep::{
-    EndSessions, EngineMember, SuspendedSessions, removal_work,
+    EndSessions, EngineMember, Held, SuspendedSessions, removal_work,
 };
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
@@ -1503,7 +1503,8 @@ impl World {
 
     /// Both removals at `now`, the limits first, as a deleted agent's row waits for them.
     async fn remove(&self, now: Timestamp) -> TestResult {
-        for work in removal_work(&self.db.store) {
+        let held = Arc::new(|why: &str| assert!(why.is_empty(), "held: {why}")) as Held;
+        for work in removal_work(&self.db.store, &held) {
             self.step(&*work, now).await?;
         }
         Ok(())
@@ -1625,10 +1626,58 @@ async fn the_sweep_asks_every_engine_of_the_organization_until_the_last_token_en
     Ok(())
 }
 
+/// The first end of a token deletes its id, so a later suspension finds none; a compute may still take the token.
+#[tokio::test]
+async fn a_second_end_still_counts_the_tokens_the_first_one_ended() -> TestResult {
+    let w = World::new().await?;
+    let admin = w.token(TokenScope::Write).await?;
+    let sales = w.workspace("sales").await?;
+    let member = w.member(w.org, sales, "running").await?;
+    let paused = w.agent("Paused", person(w.asha)).await?;
+    let moved = w.agent("Moved", person(w.asha)).await?;
+    let gone = w.agent("Gone", person(w.asha)).await?;
+    for agent in [&paused, &moved, &gone] {
+        w.admit(sales, agent).await?;
+        w.mcp_token(sales, agent.id).await?;
+    }
+    for verb in ["suspend", "resume", "suspend"] {
+        let done = w.switch(&admin, &paused, verb, None).await?;
+        assert_eq!(done.status, StatusCode::OK, "{verb}: {}", done.body);
+    }
+    let bo = w.principal("person", "Bo").await?;
+    for agent in [&moved, &gone] {
+        let owner = json!({"owner": person(bo)});
+        let done = w.switch(&admin, agent, "transfer", Some(owner)).await?;
+        assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+        assert_eq!(w.count(Some(sales), TOKENS, agent.id).await?, 0);
+    }
+    let done = w.switch(&admin, &moved, "suspend", None).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let done = w.call(&admin, "DELETE", &gone.uri, None, None).await?;
+    assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.body);
+
+    let asked = Arc::new(Asked::default());
+    let sweep = SuspendedSessions::new(Arc::clone(&asked) as Arc<dyn EndSessions>);
+    let mut agents: Vec<String> = [&paused, &moved, &gone].map(|a| a.id.to_string()).to_vec();
+    agents.sort();
+    for minutes in [6, 63] {
+        w.step(&sweep, after(minutes)?).await?;
+        assert_eq!(asked.take(), [(member, agents.clone())], "{minutes}");
+    }
+    w.step(&sweep, after(66)?).await?;
+    assert!(asked.take().is_empty(), "every token ended");
+
+    // Those still admitted lose the time, not the row; the deleted agent's row goes.
+    w.remove(after(66)?).await?;
+    for (agent, left) in [(&paused, 1), (&moved, 1), (&gone, 0)] {
+        assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, left);
+        assert_eq!(w.count(Some(sales), LEAVING, agent.id).await?, 0);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_agents_limits_go_once_its_last_token_ended_unless_it_is_admitted_again() -> TestResult {
-    const LIMITS: &str =
-        "SELECT count(*) FROM agent_workspace_limits WHERE org_id = $1 AND agent_id = $2";
     let w = World::new().await?;
     let admin = w.token(TokenScope::Write).await?;
     let (sales, ops) = (w.workspace("sales").await?, w.workspace("ops").await?);
@@ -1641,13 +1690,13 @@ async fn an_agents_limits_go_once_its_last_token_ended_unless_it_is_admitted_aga
         assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
         assert_eq!(w.count(Some(ws), LIMITS, agent.id).await?, 1);
     }
-    // Admitted again it starts without limits; these are set after that.
+    // Admitted again it starts without limits, but with the time its last token ends; these are set after that.
     w.admit(ops, &agent).await?;
-    assert_eq!(w.count(Some(ops), LIMITS, agent.id).await?, 0);
+    assert_eq!(w.count(Some(ops), LEAVING, agent.id).await?, 1);
     w.exec(
         Some(ops),
-        "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, set_by) VALUES ($1, $2, $3, $4)",
-        &[w.org, ops, agent.id, w.asha],
+        "UPDATE agent_workspace_limits SET max_concurrent = 2 WHERE org_id = $1 AND agent_id = $2",
+        &[w.org, agent.id],
     )
     .await?;
 
@@ -1655,7 +1704,9 @@ async fn an_agents_limits_go_once_its_last_token_ended_unless_it_is_admitted_aga
     assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, 1);
     w.remove(after(66)?).await?;
     assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, 0);
-    assert_eq!(w.count(Some(ops), LIMITS, agent.id).await?, 1, "admitted");
+    let limited = "SELECT count(*) FROM agent_workspace_limits \
+                   WHERE org_id = $1 AND agent_id = $2 AND max_concurrent = 2 AND leaves_at IS NULL";
+    assert_eq!(w.count(Some(ops), limited, agent.id).await?, 1, "admitted");
     assert_eq!(w.state(&agent).await?, active());
     Ok(())
 }

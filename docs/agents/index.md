@@ -67,7 +67,8 @@ things by filing a [proposal](approvals.md) that a person approves or, later, by
 Suspending an agent is its kill switch. Its owner, anyone in the team that owns it and an organization admin can
 suspend it, with a reason if they like. The platform ends its tokens at once, and it gets no new ones; it keeps its
 credentials, its grants and its workspaces. Resuming it gives it back what it had, except the tokens: it signs in
-again. A call a suspended agent makes is refused with `KRISHIV_AGENT_SUSPENDED`, and its open sessions end within 30
+again. Until an old token would have expired, at most 15 minutes after it was issued, a compute accepts it again once
+the agent is resumed. A call a suspended agent makes is refused with `KRISHIV_AGENT_SUSPENDED`, and its open sessions end within 30
 seconds, with the statements they run.
 
 What an organization admin suspended, only an organization admin resumes. An admin can take over an owner's suspension

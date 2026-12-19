@@ -15,6 +15,9 @@
 //!   then.
 //! - **Leaving.** A compute may hold a token until it expires, so the agent's limits stay with `leaves_at`, and a
 //!   deleted agent's row stays with `deleted_at`, until then. Every read here leaves a deleted agent out.
+//! - **Ended tokens.** A suspension or a transfer deletes the ids of tokens that a compute may still hold. The agent
+//!   can be resumed and suspended again before they end, so `leaves_at` remembers that time for an admitted agent
+//!   too. The sweep clears it there once it has passed.
 //!
 //! **Locks.** The principal's row first, then each workspace's permission version in id order, as in
 //! `principal_state`.
@@ -561,6 +564,7 @@ pub async fn transfer(
     tx: &mut TenantTx,
     org_id: Uuid,
     id: ServicePrincipalId,
+    by: Uuid,
     to: &AgentOwner,
 ) -> Outcome<(Agent, bool)> {
     // The owner's row before the agent's, as a deactivation takes them.
@@ -596,7 +600,7 @@ pub async fn transfer(
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
-        end_tokens(tx, org_id, workspace, id.as_uuid()).await?;
+        end_tokens(tx, org_id, workspace, id.as_uuid(), by).await?;
     }
     set_workspace(tx, &saved).await?;
     Ok(Ok((get(tx, org_id, id).await?.ok_or_else(gone)?, true)))
@@ -630,7 +634,7 @@ async fn suspend(
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
-        ends = ends.max(end_tokens(tx, org_id, workspace, id).await?);
+        ends = ends.max(end_tokens(tx, org_id, workspace, id, by).await?);
     }
     set_workspace(tx, &saved).await?;
     sqlx::query_scalar(concat!(
@@ -888,12 +892,14 @@ pub async fn resume(
 }
 
 /// Deletes the ids of the agent's tokens in `workspace`, the transaction's, so the platform takes none of them.
-/// Returns when the last one ends for a compute that already holds it: now when there is none.
+/// Returns when the last one ends for a compute that already holds it, counting those ended before: now when there is
+/// none. `leaves_at` keeps that time for the next call, in a row `by` set if the agent had none.
 async fn end_tokens(
     conn: &mut PgConnection,
     org_id: Uuid,
     workspace: Uuid,
     agent: Uuid,
+    by: Uuid,
 ) -> Result<String, sqlx::Error> {
     sqlx::query_scalar(concat!(
         "WITH gone AS (DELETE FROM mcp_token_ids \
@@ -901,7 +907,12 @@ async fn end_tokens(
               ends AS (SELECT greatest(clock_timestamp(), max(expires_at), \
                                        (SELECT leaves_at FROM agent_workspace_limits \
                                         WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3)) AS at \
-                       FROM gone) \
+                       FROM gone), \
+              kept AS (INSERT INTO agent_workspace_limits AS l \
+                           (org_id, workspace_id, agent_id, leaves_at, set_by) \
+                       SELECT $1, $2, $3, at, $4 FROM ends WHERE at > clock_timestamp() \
+                       ON CONFLICT (org_id, workspace_id, agent_id) \
+                       DO UPDATE SET leaves_at = excluded.leaves_at) \
          SELECT ",
         time!("at"),
         " FROM ends"
@@ -909,6 +920,7 @@ async fn end_tokens(
     .bind(org_id)
     .bind(workspace)
     .bind(agent)
+    .bind(by)
     .fetch_one(&mut *conn)
     .await
 }
@@ -1270,7 +1282,7 @@ pub async fn remove(
         return Ok(Err(Refused::NotFound));
     };
     lock_roles(tx, org_id, workspace).await?;
-    let ends = end_tokens(tx, org_id, workspace, id.as_uuid()).await?;
+    let ends = end_tokens(tx, org_id, workspace, id.as_uuid(), by).await?;
     if !leave(tx, org_id, workspace, id.as_uuid(), by, &ends).await? {
         return Ok(Err(Refused::NotFound));
     }

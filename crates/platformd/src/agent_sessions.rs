@@ -25,25 +25,21 @@ const MEMBER_TIMEOUT: Duration = Duration::from_secs(5);
 /// Ends sessions through the members' admin services.
 #[derive(Debug)]
 pub struct MemberSessions {
-    /// Whose program certificate the members take; without one this process runs no members.
-    authority: Option<Arc<InstallAuthority>>,
+    /// Whose program certificate the members take.
+    authority: Arc<InstallAuthority>,
     metrics: Arc<Metrics>,
 }
 
 impl MemberSessions {
     /// Over `authority`'s program certificate, counting in `metrics`.
     #[must_use]
-    pub fn new(authority: Option<Arc<InstallAuthority>>, metrics: Arc<Metrics>) -> Self {
+    pub fn new(authority: Arc<InstallAuthority>, metrics: Arc<Metrics>) -> Self {
         Self { authority, metrics }
     }
 
-    async fn end_on(
-        &self,
-        authority: &InstallAuthority,
-        member: &EngineMember,
-        agents: &HashSet<String>,
-    ) -> Result<(), String> {
-        let certificate = authority
+    async fn end_on(&self, member: &EngineMember, agents: &HashSet<String>) -> Result<(), String> {
+        let certificate = self
+            .authority
             .program_certificate()
             .await
             .map_err(|e| e.to_string())?
@@ -97,13 +93,9 @@ impl EndSessions for MemberSessions {
         agents: &'a HashSet<String>,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let Some(authority) = &self.authority else {
-                return;
-            };
-            let outcome =
-                tokio::time::timeout(MEMBER_TIMEOUT, self.end_on(authority, member, agents))
-                    .await
-                    .unwrap_or_else(|_| Err("no answer in time".to_owned()));
+            let outcome = tokio::time::timeout(MEMBER_TIMEOUT, self.end_on(member, agents))
+                .await
+                .unwrap_or_else(|_| Err("no answer in time".to_owned()));
             if let Err(error) = outcome {
                 log(
                     "agent_sessions_not_ended",
