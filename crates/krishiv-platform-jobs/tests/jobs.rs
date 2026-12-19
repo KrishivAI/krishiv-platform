@@ -2670,3 +2670,228 @@ async fn an_event_waits_for_the_admission_lock_then_queues_behind_a_manual_run()
     assert_eq!(started, [json!("job_finished")]);
     Ok(())
 }
+
+/// The same event for `count` files under `path`, written together.
+async fn written_many(
+    f: &Fixture,
+    relay: &mut Relay,
+    volume: Uuid,
+    path: &str,
+    count: usize,
+) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let volume = VolumeId::from_uuid(volume).to_string();
+    for i in 0..count {
+        let event = NewEvent {
+            id: Uuid::now_v7(),
+            kind: "file.written".to_owned(),
+            workspace_id: Some(f.workspace),
+            subject_type: "file".to_owned(),
+            subject_id: Uuid::now_v7(),
+            seq: 1,
+            actor: "{}".to_owned(),
+            data:
+                json!({ "volume_id": volume, "path": format!("{path}/{i}.csv"), "version_seq": 1 })
+                    .to_string(),
+            schema: 1,
+        };
+        outbox::append(&mut tx, &event).await?;
+    }
+    tx.commit().await?;
+    for _ in 0..20 {
+        relay.pass().await?;
+    }
+    Ok(())
+}
+
+/// What the outbox's removal does before it cuts, as if it were `later` from now.
+async fn hold_after(f: &Fixture, later: Duration) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.cross_organization().await?;
+    let now = jiff::Timestamp::now().checked_add(jiff::SignedDuration::try_from(later)?)?;
+    FeedHold.oldest_needed(&mut tx, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn past_the_interval(f: &Fixture) -> Result<(), Box<dyn Error>> {
+    exec(
+        f,
+        "UPDATE runs SET state = CASE state WHEN 'queued' THEN 'succeeded' ELSE state END, \
+         ended_at = now(), queued_at = queued_at - interval '61 seconds'",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_file_behind_more_than_one_batch_of_events_is_read_by_one_pass()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v/in")).await?;
+
+    written_many(&f, &mut relay, volumes.id, "out", 1_100).await?;
+    written(&f, &mut relay, volumes.id, "in/a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FILE_RUNS).await?, [r#"queued ["in/a.csv"]"#]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_right_is_written_down_once() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
+
+    volumes.open.store(false, Ordering::SeqCst);
+    written(&f, &mut relay, volumes.id, "a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    past_the_interval(&f).await?;
+    written(&f, &mut relay, volumes.id, "b.csv").await?;
+    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
+    assert_eq!(texts(&f, FILE_RUNS).await?, ["skipped volume_not_readable"]);
+
+    // Back: the files that arrived meanwhile are gone, the next one starts a run.
+    volumes.open.store(true, Ordering::SeqCst);
+    written(&f, &mut relay, volumes.id, "c.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FILE_RUNS).await?[1], r#"queued ["c.csv"]"#);
+    Ok(())
+}
+
+#[tokio::test]
+async fn files_removed_unread_leave_one_run_and_an_idle_trigger_none() -> Result<(), Box<dyn Error>>
+{
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v/in")).await?;
+    let day = Duration::from_secs(25 * 3600);
+
+    written(&f, &mut relay, volumes.id, "out/a.csv").await?;
+    hold_after(&f, day).await?;
+    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
+    assert!(texts(&f, FILE_RUNS).await?.is_empty());
+
+    written(&f, &mut relay, volumes.id, "in/a.csv").await?;
+    hold_after(&f, day).await?;
+    hold_after(&f, day).await?;
+    file_pass(&f, &volumes).await?;
+    file_pass(&f, &volumes).await?;
+    let runs = texts(&f, FILE_RUNS).await?;
+    assert_eq!(runs, ["skipped events_removed"]);
+    assert_eq!(
+        texts(
+            &f,
+            "SELECT (trigger_ref->>'before' IS NOT NULL)::text FROM runs"
+        )
+        .await?,
+        ["true"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_who_may_read_the_volume_sees_the_paths_of_a_run() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
+    written(&f, &mut relay, volumes.id, "secret-a.csv").await?;
+    file_pass(&f, &volumes).await?;
+    written(&f, &mut relay, volumes.id, "secret-b.csv").await?;
+    file_pass(&f, &volumes).await?;
+
+    let runs = format!("/api/v1/w/{}/runs", f.ws);
+    let run = texts(&f, "SELECT id::text FROM runs").await?;
+    let run = RunId::from_uuid(run.first().ok_or("no run")?.parse()?).to_string();
+    let one = format!("{runs}/{run}");
+
+    let list = send(&owner, "GET", &runs, None, None).await?;
+    let events = send(&owner, "GET", &format!("{one}/events"), None, None).await?;
+    for answer in [&list, &events] {
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let text = answer.body.to_string();
+        assert!(!text.contains("secret"), "{text}");
+        assert!(text.contains("file_count"), "{text}");
+    }
+
+    let read = send(&owner, "GET", &one, None, None).await?;
+    assert_eq!(
+        read.body["trigger_ref"]["files"],
+        json!(["secret-a.csv", "secret-b.csv"]),
+        "{}",
+        read.body
+    );
+
+    volumes.open.store(false, Ordering::SeqCst);
+    let closed = send(&owner, "GET", &one, None, None).await?;
+    assert_eq!(closed.status, StatusCode::OK, "{}", closed.body);
+    assert_eq!(
+        closed.body["trigger_ref"]["file_count"], 2,
+        "{}",
+        closed.body
+    );
+    assert!(
+        !closed.body.to_string().contains("secret"),
+        "{}",
+        closed.body
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_triggers_on_one_folder_keep_their_own_place_when_reordered()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let csv = json!({"kind": "file_arrived", "path": "/Volumes/c/s/v", "glob": "*.csv"});
+    let parquet = json!({"kind": "file_arrived", "path": "/Volumes/c/s/v", "glob": "*.parquet"});
+    let mut job = sql_job("load");
+    job["definition"]["triggers"] = json!([csv, parquet]);
+    let load = created(&owner, &jobs, job.clone()).await?;
+    let rows =
+        "SELECT concat_ws(' ', id, spec->>'glob', feed_position) FROM job_triggers ORDER BY 1";
+    let before = texts(&f, rows).await?;
+
+    job["definition"]["triggers"] = json!([parquet, csv]);
+    let version = load["version"].as_u64().ok_or("no version")?;
+    let change = json!({ "definition": job["definition"] });
+    let patched = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/load"),
+        Some(change),
+        Some(&format!("\"{version}\"")),
+    )
+    .await?;
+    assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+    assert_eq!(texts(&f, rows).await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_longest_file_interval_leaves_a_stop_time_to_read() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut job = on_files("load", "/Volumes/c/s/v");
+    job["definition"]["triggers"][0]["min_interval_seconds"] = json!(43_201);
+    let refused = send(&owner, "POST", &jobs, Some(job.clone()), None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    job["definition"]["triggers"][0]["min_interval_seconds"] = json!(43_200);
+    created(&owner, &jobs, job).await?;
+    Ok(())
+}

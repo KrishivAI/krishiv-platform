@@ -35,7 +35,7 @@ use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, JobId, Page, PageSize, PageToken, PlatformId, RunId, WorkspaceId,
+    ApiError, ErrorCode, JobId, Page, PageSize, PageToken, PlatformId, RunId, VolumeId, WorkspaceId,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -271,6 +271,15 @@ fn optional_time(micros: Option<i64>) -> Result<Option<String>, ApiError> {
     micros.map(time_text).transpose()
 }
 
+/// `trigger_ref` with the number of its files in place of their paths.
+fn numbered(mut referred: crate::api::TriggerRef) -> crate::api::TriggerRef {
+    if !referred.files.is_empty() {
+        referred.file_count = referred.files.len() as u64 + referred.more;
+        referred.files.clear();
+    }
+    referred
+}
+
 /// A run row's API form, and its queue time (micros) for the cursor.
 fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
     let get = |e: sqlx::Error| sql_error(e);
@@ -300,7 +309,9 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         }),
         fire_time: optional_time(r.try_get("fire_us").map_err(get)?)?,
         // What a newer release wrote does not fail the list.
-        trigger_ref: trigger_ref.and_then(|t| serde_json::from_str(&t).ok()),
+        trigger_ref: trigger_ref
+            .and_then(|t| serde_json::from_str::<crate::api::TriggerRef>(&t).ok())
+            .map(numbered),
         parameters: serde_json::from_str(&parameters)
             .map_err(|_| internal("a stored run's parameters do not parse"))?,
         actor: actor.map(|a| principal(a, actor_kind.as_deref(), actor_name)),
@@ -890,8 +901,33 @@ impl Jobs {
             .workspace(caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let found = self.readable_run(&mut tx, &caller, ws, run).await?;
+        let mut found = self.readable_run(&mut tx, &caller, ws, run).await?;
+        let stored: Option<Value> =
+            sqlx::query_scalar("SELECT trigger_ref FROM runs WHERE id = $1")
+                .bind(
+                    found
+                        .id
+                        .parse::<RunId>()
+                        .map_err(|_| internal("a run id does not read"))?
+                        .as_uuid(),
+                )
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(sql_error)?;
         tx.rollback().await.map_err(store_error)?;
+        // The paths, for who may read the volume.
+        let volume = stored
+            .as_ref()
+            .and_then(|s| s["volume"].as_str())
+            .and_then(|v| v.parse::<VolumeId>().ok());
+        if let Some(volume) = volume
+            && self.volumes.may_read(&caller, ws, volume.as_uuid()).await?
+            && let Some(referred) = found.trigger_ref.as_mut()
+        {
+            referred.files = stored
+                .and_then(|s| serde_json::from_value(s["files"].clone()).ok())
+                .unwrap_or_default();
+        }
         Ok(found)
     }
 

@@ -20,6 +20,8 @@ migration `jobs_core`.
   `jobs.rs` resolves the followed job at the save (`upstream_job_id`, never a cycle) and keeps an unchanged trigger's row.
   `file_arrived` reads `file.written` events of the watched volume; `volume_ref` and `volume_prefix` are found at the
   save through `krishiv_platform_api::volumes::VolumeReader` (`platformd`'s `JobVolumes`), asked again at every fire.
+  Reading (`ingest`, into `feed_pending`) is apart from starting. Paths are on a run's own page only, for who may read
+  the volume; lists and timelines give `file_count` (`trigger::without_paths`).
 - `src/trigger.rs`: the Trigger loop's `pass` and `fire` (cross-organization role, one transaction per fire under its
   holder): missed fires, overlap policies, `next_fire_at`. A run that must wait for an active one is `queued` with
   `overlap_outcome = 'queued'`: Dispatch must hold it. Its writes are `GRANT` lines of `jobs_core` and entries of the

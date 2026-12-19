@@ -37,6 +37,8 @@ use crate::scheduler::{self, ACTIVE, Actor, Holder, insert_root_attempts};
 
 /// How late a missed fire still runs.
 pub const CATCHUP: SignedDuration = SignedDuration::from_hours(1);
+/// `runs.skip_reason` of the files whose events were removed before the trigger read them.
+pub(crate) const EVENTS_REMOVED: &str = "events_removed";
 /// Most `skipped` runs one fire writes for missed fires.
 pub const MAX_MISSED_ROWS: usize = 100;
 /// Most missed fires counted: a schedule of every second after a long stop is not walked to its end.
@@ -428,6 +430,21 @@ impl NewRun {
     }
 }
 
+/// `trigger_ref` as a timeline and a list show it: the number of files, not their paths, which only who may read
+/// the volume sees.
+pub(crate) fn without_paths(trigger_ref: &Value) -> Value {
+    let mut shown = trigger_ref.clone();
+    if let Some(fields) = shown.as_object_mut() {
+        fields.remove("volume");
+        if let Some(files) = fields.remove("files") {
+            let named = files.as_array().map_or(0, Vec::len) as u64;
+            let more = fields.get("more").and_then(Value::as_u64).unwrap_or(0);
+            fields.insert("file_count".to_owned(), json!(named + more));
+        }
+    }
+    shown
+}
+
 /// What a fire needs of its job.
 pub(crate) struct JobOf {
     name: String,
@@ -503,7 +520,7 @@ impl JobOf {
         let Some(id) = id else { return Ok(None) };
         let mut detail = json!({ "state": state.as_str(), "trigger_kind": new.kind.as_str() });
         if let Some(events) = &new.trigger_ref {
-            detail["trigger_ref"] = events.clone();
+            detail["trigger_ref"] = without_paths(events);
         }
         if let Some(reason) = new.skip {
             detail["skip_reason"] = json!(reason);

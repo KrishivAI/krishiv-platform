@@ -478,4 +478,19 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (feed_read_at)",
         why: "the Trigger loop: when an event trigger last read",
     },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_pending)",
+        why: "the Trigger loop: the files that wait for a file trigger's run",
+    },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_volume_closed)",
+        why: "the Trigger loop: a lost right to the volume, written down once",
+    },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_lost_before)",
+        why: "the outbox removal's hold: files removed before the trigger read them",
+    },
 ];
