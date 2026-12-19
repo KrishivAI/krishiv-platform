@@ -65,7 +65,10 @@ const PASS: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_secs(5);
 /// The workspaces handled at a time.
 const WORKSPACES_AT_ONCE: usize = 4;
-/// The evaluations under way in one workspace.
+/// The evaluations under way in one workspace. Their statements are looked at together, so a pass can want
+/// [`WORKSPACES_AT_ONCE`] times this many application connections at once, each for [`LOOK`] at most: all 16 of
+/// `platformd`'s pool. Until some are given back, the pass and the requests beside it wait. There is no lower limit
+/// over all workspaces: statements without an answer in one would then hold up the others.
 const PER_WORKSPACE: i64 = 4;
 
 /// The housekeeping work that evaluates the alerts. Register it once in each `platformd` worker.
