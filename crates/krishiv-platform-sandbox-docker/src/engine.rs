@@ -22,6 +22,9 @@ pub enum EngineError {
     /// The engine does not accept the request.
     #[error("refused: {0}")]
     Refused(String),
+    /// A file is larger than the caller takes.
+    #[error("larger than {0} bytes")]
+    TooLarge(usize),
     /// Every address pool of the engine is in use, so it makes no more networks.
     #[error("no address pool is free: {0}")]
     PoolsUsedUp(String),
@@ -232,7 +235,8 @@ pub trait Engine: Send + Sync + 'static {
         archive: Vec<u8>,
     ) -> impl Future<Output = Result<(), EngineError>> + Send;
 
-    /// The tar archive of `path` in a container, or `None` when nothing lies there. More than `limit` bytes is an error.
+    /// The tar archive of `path` in a container, or `None` when nothing lies there. What a sandbox wrote is
+    /// not trusted: after `limit` bytes the reading stops with [`EngineError::TooLarge`].
     fn download(
         &self,
         name: &str,

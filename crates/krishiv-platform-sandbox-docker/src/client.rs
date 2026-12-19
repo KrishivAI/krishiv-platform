@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::path::Path;
+use std::pin::pin;
 
 use bollard::Docker;
 use bollard::container::LogOutput;
@@ -24,7 +25,7 @@ use bollard::query_parameters::{
     UploadToContainerOptionsBuilder,
 };
 use jiff::Timestamp;
-use tokio_stream::StreamExt as _;
+use tokio_stream::{Stream, StreamExt as _};
 
 use crate::engine::{
     ContainerInfo, ContainerMount, ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo,
@@ -292,20 +293,11 @@ impl Engine for BollardEngine {
         let options = DownloadFromContainerOptionsBuilder::new()
             .path(path)
             .build();
-        let mut parts = self.docker.download_from_container(name, Some(options));
-        let mut archive = Vec::new();
-        while let Some(part) = parts.next().await {
-            match part {
-                Ok(part) if archive.len() + part.len() <= limit => archive.extend_from_slice(&part),
-                Ok(_) => {
-                    return Err(EngineError::Refused(format!(
-                        "{path}: larger than {limit} bytes"
-                    )));
-                }
-                Err(e) => return none_when_missing(&e),
-            }
-        }
-        Ok(Some(archive))
+        read_up_to(
+            self.docker.download_from_container(name, Some(options)),
+            limit,
+        )
+        .await
     }
 
     async fn output(&self, name: &str, limit: usize) -> Result<String, EngineError> {
@@ -505,6 +497,25 @@ fn ordered(labels: Option<HashMap<String, String>>) -> BTreeMap<String, String> 
     labels.unwrap_or_default().into_iter().collect()
 }
 
+/// The whole of an answer, or an error as soon as it is larger than `limit` bytes.
+async fn read_up_to(
+    parts: impl Stream<Item = Result<impl AsRef<[u8]>, BollardError>>,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, EngineError> {
+    let mut parts = pin!(parts);
+    let mut whole = Vec::new();
+    while let Some(part) = parts.next().await {
+        match part {
+            Ok(part) if part.as_ref().len() <= limit.saturating_sub(whole.len()) => {
+                whole.extend_from_slice(part.as_ref());
+            }
+            Ok(_) => return Err(EngineError::TooLarge(limit)),
+            Err(e) => return none_when_missing(&e),
+        }
+    }
+    Ok(Some(whole))
+}
+
 fn none_when_missing<T>(e: &BollardError) -> Result<Option<T>, EngineError> {
     match map(e) {
         EngineError::NotFound(_) => Ok(None),
@@ -531,5 +542,33 @@ fn map(e: &BollardError) -> EngineError {
             _ => EngineError::Unavailable(format!("{status_code}: {message}")),
         },
         other => EngineError::Unavailable(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::expect_used, reason = "tests")]
+
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_archive_that_never_ends_is_read_up_to_the_limit() {
+        let taken = Cell::new(0_usize);
+        let endless = std::iter::repeat_with(|| {
+            taken.set(taken.get() + 1);
+            Ok([0_u8; 512])
+        });
+        let read = read_up_to(tokio_stream::iter(endless), 2048).await;
+        assert!(matches!(read, Err(EngineError::TooLarge(2048))), "{read:?}");
+        assert_eq!(taken.get(), 5, "one part past the limit and no more");
+    }
+
+    #[tokio::test]
+    async fn an_answer_of_exactly_the_limit_is_whole() {
+        let parts = tokio_stream::iter([Ok([1_u8; 512]), Ok([2; 512])]);
+        let read = read_up_to(parts, 1024).await.expect("an answer");
+        assert_eq!(read, Some([[1; 512], [2; 512]].concat()));
     }
 }

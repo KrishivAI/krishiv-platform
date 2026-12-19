@@ -212,10 +212,13 @@ impl Engine for Fake {
         &self,
         _: &str,
         path: &str,
-        _: usize,
+        limit: usize,
     ) -> Result<Option<Vec<u8>>, EngineError> {
         assert_eq!(path, "/run/krishiv/agent/end");
-        Ok(self.state().end_file.clone())
+        match self.state().end_file.clone() {
+            Some(file) if file.len() > limit => Err(EngineError::TooLarge(limit)),
+            file => Ok(file),
+        }
     }
 
     async fn output(&self, _: &str, _: usize) -> Result<String, EngineError> {
@@ -658,6 +661,13 @@ async fn the_end_is_the_agents_record_before_the_engines_view() {
         (Some(record), true, 137, End::Exited(7), finished),
         (
             Some(archive(b"short")),
+            true,
+            137,
+            End::OutOfMemory,
+            engine_time,
+        ),
+        (
+            Some(vec![0; 1 << 20]),
             true,
             137,
             End::OutOfMemory,

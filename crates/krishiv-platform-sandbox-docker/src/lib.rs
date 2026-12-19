@@ -10,6 +10,10 @@
 //! Containers have no published port, so `platformd` has to run on the engine's own Linux machine: an engine without
 //! root is refused, and the addresses inside Docker Desktop's virtual machine are not reachable. Images have to be
 //! there already; the backend never pulls.
+//!
+//! Docker enforces the processor, memory and process limits, which is what [`SandboxCaps::limits_enforced`] says.
+//! Nothing enforces the disk size: a sandbox can fill the disk that holds Docker's data. That has to be settled before
+//! an install for several people may choose this backend.
 
 #![forbid(unsafe_code)]
 
@@ -415,9 +419,13 @@ impl<E: Engine> Inner<E> {
         let archive = self
             .engine
             .download(&start::name(id), &path, start::END_ARCHIVE_LIMIT)
-            .await
-            .map_err(|e| engine_error(&e))?;
-        let record = archive.as_deref().and_then(start::end_record);
+            .await;
+        let record = match archive {
+            Ok(archive) => archive.as_deref().and_then(start::end_record),
+            // No record of the agent's is this large, and the sandbox has ended all the same.
+            Err(EngineError::TooLarge(_)) => None,
+            Err(e) => return Err(engine_error(&e)),
+        };
         let (finished_at, end) = match record {
             Some(record) => (
                 Timestamp::from_millisecond(record.at_ms)
