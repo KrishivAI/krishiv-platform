@@ -4,7 +4,7 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
-import { CAPABILITIES_CREATE_COMPUTE, NOW, setupLink, stubApi, type Overrides } from "./stubs";
+import { AUDIT_OVERRIDES, CAPABILITIES_CREATE_COMPUTE, NOW, setupLink, stubApi, type Overrides } from "./stubs";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
@@ -87,6 +87,7 @@ const PAGES: Screen[] = [
   },
   { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
