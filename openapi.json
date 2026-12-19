@@ -5178,8 +5178,21 @@
       "TriggerRef": {
         "description": "What an event trigger's run was started for: the ended runs, or the files. What came while the run had not\nstarted joined it.",
         "properties": {
+          "before": {
+            "description": "The time before which events were removed unread (a `skipped` run with the reason `events_removed`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_count": {
+            "description": "How many files arrived.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "files": {
-            "description": "The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger).",
+            "description": "The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). Only a run's own page\nnames them, to who may read the volume.",
             "items": {
               "type": "string"
             },

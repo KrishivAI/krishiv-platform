@@ -23,7 +23,9 @@ pub const MAX_TRIGGERS: usize = 10;
 /// The least `min_interval_seconds` of a file trigger, and its default.
 pub const MIN_INTERVAL_SECONDS: u32 = 60;
 /// The most: the events a trigger has not read are kept for a day.
-pub const MAX_INTERVAL_SECONDS: u32 = 86_400;
+/// Half of what the outbox keeps an event, so a stop as long as the rest loses nothing.
+pub const MAX_INTERVAL_SECONDS: u32 =
+    (krishiv_platform_store::outbox::KEEP_AT_MOST.as_secs() / 2) as u32;
 /// Longest `glob`.
 pub const MAX_GLOB_CHARS: usize = 256;
 /// Failed scheduled runs in a row that pause a job whose definition names no number.

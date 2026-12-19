@@ -7,3 +7,9 @@ SET lock_timeout = '5s';
 -- inside it, both found when the trigger is saved, so a rename of the volume does not break it. No foreign key:
 -- a volume that is gone leaves the trigger, which then never fires.
 ALTER TABLE job_triggers ADD COLUMN volume_ref text, ADD COLUMN volume_prefix text;
+
+-- `feed_pending`: the files read and not yet given to a run. `feed_volume_closed`: the volume's loss was written down.
+-- `feed_lost_before`: events up to this time were removed before the trigger read them.
+ALTER TABLE job_triggers ADD COLUMN feed_pending jsonb, ADD COLUMN feed_volume_closed boolean NOT NULL DEFAULT false,
+    ADD COLUMN feed_lost_before timestamptz;
+GRANT UPDATE (feed_pending, feed_volume_closed, feed_lost_before) ON job_triggers TO krishiv_platform_xorg;

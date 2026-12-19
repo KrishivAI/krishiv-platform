@@ -238,7 +238,7 @@ pub fn job_entries() -> Vec<&'static RouteEntry> {
 pub struct Jobs {
     pub(crate) store: Store,
     holds: Arc<dyn HoldsCheck>,
-    volumes: Arc<dyn VolumeReader>,
+    pub(crate) volumes: Arc<dyn VolumeReader>,
     pub(crate) metrics: Arc<Metrics>,
 }
 
@@ -672,6 +672,9 @@ type Followed = (
     String,
     Option<String>,
     Option<String>,
+    Option<Value>,
+    bool,
+    Option<String>,
 );
 
 /// What a `file_arrived` trigger watches: the volume (`vol_…`) and the folder inside it.
@@ -904,32 +907,49 @@ impl Jobs {
         Ok(found)
     }
 
-    /// What `definition`'s `file_arrived` triggers watch, in the order of its triggers (`None` for the other kinds).
-    /// The caller reads each volume, at every save. A path that the saved triggers have already keeps its volume, also
-    /// after the volume is renamed.
+    /// What `definition`'s `file_arrived` triggers watch, in the order of its triggers: `None` for the other kinds and
+    /// for a volume that is not there or the caller may not read. The caller reads each volume, at every save; a path
+    /// that the saved triggers of `job` have already keeps its volume, also after the volume is renamed.
+    ///
+    /// Before the save's transaction: the volumes open their own, and many saves that each hold one connection while
+    /// they wait for a second would wait for each other.
     async fn watched(
         &self,
-        tx: &mut TenantTx,
         caller: &Caller,
         ws: Uuid,
-        job: Uuid,
+        job: Option<&str>,
         definition: &JobDefinition,
     ) -> Result<Vec<Option<Watched>>, ApiError> {
-        let saved: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT spec->>'path', volume_ref, volume_prefix FROM job_triggers \
-             WHERE job_id = $1 AND volume_ref IS NOT NULL",
-        )
-        .bind(job)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(sql_error)?;
+        let is_files = |t: &TriggerDefinition| matches!(t, TriggerDefinition::FileArrived { .. });
+        if !definition.triggers.iter().any(is_files) {
+            return Ok(definition.triggers.iter().map(|_| None).collect());
+        }
+        let mut saved: Vec<(String, String, String)> = Vec::new();
+        if let Some(job) = job {
+            let mut tx = self
+                .store
+                .workspace(caller.org_id, ws)
+                .await
+                .map_err(store_error)?;
+            if let Some(row) = Self::find(&mut tx, job, false).await? {
+                saved = sqlx::query_as(
+                    "SELECT spec->>'path', volume_ref, volume_prefix FROM job_triggers \
+                     WHERE job_id = $1 AND volume_ref IS NOT NULL",
+                )
+                .bind(row.id)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(sql_error)?;
+            }
+            tx.rollback().await.map_err(store_error)?;
+        }
         let mut found = Vec::with_capacity(definition.triggers.len());
-        for (i, trigger) in definition.triggers.iter().enumerate() {
+        for trigger in &definition.triggers {
             let TriggerDefinition::FileArrived { path, .. } = trigger else {
                 found.push(None);
                 continue;
             };
-            let watched = match saved.iter().find(|(text, ..)| text == path) {
+            found.push(match saved.iter().find(|(text, ..)| text == path) {
                 Some((_, volume, prefix)) => {
                     let id = volume
                         .parse::<VolumeId>()
@@ -944,20 +964,7 @@ impl Jobs {
                     .resolve(caller, ws, path)
                     .await?
                     .map(|v| (VolumeId::from_uuid(v.volume_id).to_string(), v.prefix)),
-            };
-            // One answer for a volume that is not there and one the caller may not read.
-            let Some(watched) = watched else {
-                let field = FieldProblem {
-                    field: format!("/definition/triggers/{i}/path"),
-                    problem: "names a volume of this workspace that you can read".to_owned(),
-                };
-                return Err(ApiError::invalid_fields(
-                    "The job's definition cannot be saved.",
-                    vec![field],
-                )
-                .with_class(KRISHIV_JOB_DEFINITION_INVALID, None));
-            };
-            found.push(Some(watched));
+            });
         }
         Ok(found)
     }
@@ -971,11 +978,26 @@ impl Jobs {
         caller: &Caller,
         ws: Uuid,
         job: Uuid,
-        definition: &JobDefinition,
+        (definition, watched): (&JobDefinition, Vec<Option<Watched>>),
         paused: bool,
     ) -> Result<(), ApiError> {
+        // One answer for a volume that is not there and one the caller may not read.
+        let unwatched =
+            definition.triggers.iter().zip(&watched).position(|(t, w)| {
+                matches!(t, TriggerDefinition::FileArrived { .. }) && w.is_none()
+            });
+        if let Some(i) = unwatched {
+            let field = FieldProblem {
+                field: format!("/definition/triggers/{i}/path"),
+                problem: "names a volume of this workspace that you can read".to_owned(),
+            };
+            return Err(ApiError::invalid_fields(
+                "The job's definition cannot be saved.",
+                vec![field],
+            )
+            .with_class(KRISHIV_JOB_DEFINITION_INVALID, None));
+        }
         let upstreams = self.upstreams(tx, caller, ws, job, definition).await?;
-        let watched = self.watched(tx, caller, ws, job, definition).await?;
         // The Trigger's lock order: a fire that runs now ends first, and its place is read after it.
         sqlx::query("SELECT 1 FROM job_triggers WHERE job_id = $1 ORDER BY id FOR UPDATE")
             .bind(job)
@@ -984,7 +1006,8 @@ impl Jobs {
             .map_err(sql_error)?;
         let mut followed: Vec<Followed> = sqlx::query_as(
             "DELETE FROM job_triggers WHERE job_id = $1 \
-             RETURNING id, upstream_job_id, feed_position, spec, feed_read_at::text, volume_ref, volume_prefix",
+             RETURNING id, upstream_job_id, feed_position, spec, feed_read_at::text, volume_ref, volume_prefix, \
+                       feed_pending, feed_volume_closed, feed_lost_before::text",
         )
         .bind(job)
         .fetch_all(&mut **tx)
@@ -994,14 +1017,19 @@ impl Jobs {
         let now = database_now(tx).await?;
         for ((trigger, upstream), watched) in definition.triggers.iter().zip(upstreams).zip(watched)
         {
+            let spec = serde_json::to_value(trigger)
+                .map_err(|_| internal("a trigger does not serialize"))?;
+            let same = |f: &Followed| {
+                upstream.is_some_and(|u| f.1 == Some(u))
+                    || watched
+                        .as_ref()
+                        .is_some_and(|(v, p)| f.5.as_ref() == Some(v) && f.6.as_ref() == Some(p))
+            };
+            // The same spec first: of two triggers on one folder each keeps its own place.
             let kept = followed
                 .iter()
-                .position(|(_, f, _, _, _, volume, prefix)| {
-                    upstream.is_some_and(|u| *f == Some(u))
-                        || watched.as_ref().is_some_and(|(v, p)| {
-                            volume.as_ref() == Some(v) && prefix.as_ref() == Some(p)
-                        })
-                })
+                .position(|f| same(f) && f.3 == spec)
+                .or_else(|| followed.iter().position(same))
                 .map(|at| followed.remove(at));
             let reads_events = upstream.is_some() || watched.is_some();
             let position = match &kept {
@@ -1014,23 +1042,22 @@ impl Jobs {
             } else {
                 next_fire(trigger, now)?
             };
-            let spec = serde_json::to_value(trigger)
-                .map_err(|_| internal("a trigger does not serialize"))?;
             // With other states than before, what ended until now was not waited for, so it is not missed either.
-            let read_at = kept
-                .as_ref()
-                .filter(|(_, _, _, before, ..)| *before == spec)
-                .map(|(_, _, _, _, at, ..)| at.as_str());
+            let read_at = kept.as_ref().filter(|f| f.3 == spec).map(|f| f.4.as_str());
+            // What waits for a run stays with the trigger, unless it stops reading.
+            let waiting = kept.as_ref().filter(|_| position.is_some());
             sqlx::query(
                 "INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, enabled, created_by, \
                                            next_fire_at, upstream_job_id, feed_position, feed_read_at, \
-                                           volume_ref, volume_prefix) \
+                                           volume_ref, volume_prefix, feed_pending, feed_volume_closed, \
+                                           feed_lost_before) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9::bigint), $10, $11, \
-                         coalesce($12::text::timestamptz, clock_timestamp()), $13, $14)",
+                         coalesce($12::text::timestamptz, clock_timestamp()), $13, $14, $15, $16, \
+                         $17::text::timestamptz)",
             )
             .bind(caller.org_id)
             .bind(ws)
-            .bind(kept.as_ref().map_or_else(Uuid::now_v7, |(id, ..)| *id))
+            .bind(kept.as_ref().map_or_else(Uuid::now_v7, |f| f.0))
             .bind(job)
             .bind(trigger.kind())
             .bind(spec)
@@ -1042,6 +1069,9 @@ impl Jobs {
             .bind(read_at)
             .bind(watched.as_ref().map(|(volume, _)| volume))
             .bind(watched.as_ref().map(|(_, prefix)| prefix))
+            .bind(waiting.and_then(|f| f.7.as_ref()))
+            .bind(waiting.is_some_and(|f| f.8))
+            .bind(waiting.and_then(|f| f.9.as_deref()))
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -1081,7 +1111,8 @@ impl Jobs {
             };
             sqlx::query(
                 "UPDATE job_triggers SET enabled = $2, next_fire_at = to_timestamp($3::bigint), \
-                                         feed_position = $4, feed_read_at = clock_timestamp(), updated_at = now() \
+                                         feed_position = $4, feed_read_at = clock_timestamp(), updated_at = now(), \
+                                         feed_pending = NULL, feed_volume_closed = false, feed_lost_before = NULL \
                  WHERE id = $1",
             )
             .bind(id)
@@ -1109,6 +1140,7 @@ impl Jobs {
         if let Some(run_as) = &body.run_as {
             names_caller(&caller, run_as)?;
         }
+        let watched = self.watched(&caller, ws, None, &body.definition).await?;
         let tx = self
             .store
             .workspace(caller.org_id, ws)
@@ -1116,7 +1148,13 @@ impl Jobs {
             .map_err(store_error)?;
         let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
         let made = self
-            .create_in(attempt.tx(), &by, ws, (&body, &key), reservation.as_ref())
+            .create_in(
+                attempt.tx(),
+                &by,
+                ws,
+                (&body, &key, watched),
+                reservation.as_ref(),
+            )
             .await;
         let object = Object {
             kind: "job",
@@ -1133,7 +1171,7 @@ impl Jobs {
         tx: &mut TenantTx,
         by: &By,
         ws: Uuid,
-        (body, key): (&CreateJob, &str),
+        (body, key, watched): (&CreateJob, &str, Vec<Option<Watched>>),
         reservation: Option<&idempotency::Reservation>,
     ) -> Result<StoredAnswer, ApiError> {
         let caller = &by.caller;
@@ -1177,7 +1215,7 @@ impl Jobs {
         .await
         .map_err(|e| taken(e, &body.name))?;
         Self::insert_version(tx, caller, ws, id, version, 1, &body.definition).await?;
-        self.set_triggers(tx, caller, ws, id, &body.definition, false)
+        self.set_triggers(tx, caller, ws, id, (&body.definition, watched), false)
             .await?;
         let job_text = JobId::from_uuid(id).to_string();
         let row = Self::find(tx, &job_text, false)
@@ -1324,6 +1362,10 @@ impl Jobs {
         if let Some(definition) = &patch.definition {
             checked_definition(definition)?;
         }
+        let watched = match &patch.definition {
+            Some(definition) => self.watched(&caller, ws, Some(job), definition).await?,
+            None => Vec::new(),
+        };
         let mut tx = self
             .store
             .workspace(caller.org_id, ws)
@@ -1338,7 +1380,7 @@ impl Jobs {
                 ws,
                 job,
                 if_match,
-                (&patch, key.as_deref()),
+                (&patch, key.as_deref(), watched),
             )
             .await;
         by.end(attempt, &PATCH_JOB, target.object(), made).await
@@ -1352,7 +1394,7 @@ impl Jobs {
         ws: Uuid,
         job: &str,
         if_match: &IfMatch,
-        (patch, key): (&PatchJob, Option<&str>),
+        (patch, key, watched): (&PatchJob, Option<&str>, Vec<Option<Watched>>),
     ) -> Result<Job, ApiError> {
         let caller = &by.caller;
         let row = self.readable(tx, caller, ws, job, true).await?;
@@ -1409,7 +1451,7 @@ impl Jobs {
                 .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
-            self.set_triggers(tx, caller, ws, row.id, definition, row.paused)
+            self.set_triggers(tx, caller, ws, row.id, (definition, watched), row.paused)
                 .await?;
         }
         sqlx::query("UPDATE jobs SET version = version + 1, updated_at = now() WHERE id = $1")

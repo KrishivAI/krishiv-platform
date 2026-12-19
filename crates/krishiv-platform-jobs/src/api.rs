@@ -201,15 +201,30 @@ pub struct Run {
     pub ended_at: Option<String>,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
 /// What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
 /// started joined it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct TriggerRef {
     /// `run_…`, at most 100, in the order they ended.
     pub runs: Vec<String>,
-    /// The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger).
+    /// The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). Only a run's own page
+    /// names them, to who may read the volume.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// How many files arrived.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub file_count: u64,
+    /// The time before which events were removed unread (a `skipped` run with the reason `events_removed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
     /// How many more runs or files there were.
     pub more: u64,
 }

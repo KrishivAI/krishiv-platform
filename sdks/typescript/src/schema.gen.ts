@@ -3599,7 +3599,17 @@ export interface components {
          *     started joined it.
          */
         TriggerRef: {
-            /** @description The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). */
+            /** @description The time before which events were removed unread (a `skipped` run with the reason `events_removed`). */
+            before?: string | null;
+            /**
+             * Format: int64
+             * @description How many files arrived.
+             */
+            file_count?: number;
+            /**
+             * @description The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). Only a run's own page
+             *     names them, to who may read the volume.
+             */
             files?: string[];
             /**
              * Format: int64

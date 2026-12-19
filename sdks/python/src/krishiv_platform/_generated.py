@@ -1142,6 +1142,8 @@ class TriggerRef(TypedDict):
     """What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
     started joined it."""
 
+    before: NotRequired[Union[str, None]]
+    file_count: NotRequired[int]
     files: NotRequired[list[str]]
     more: Required[int]
     runs: Required[list[str]]
