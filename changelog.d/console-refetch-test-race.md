@@ -1,0 +1,1 @@
+- Internal: the console tests that check that a list is read again after a change wait for that read.

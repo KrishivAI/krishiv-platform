@@ -257,19 +257,20 @@
     display: flex;
     gap: var(--space-2);
   }
+  /* Six tabs fit one row of a 360 px phone with smaller words and less padding. Longer words (another language) still
+     wrap rather than scroll out of sight. */
   @media (max-width: 767px) {
     .o-tabs {
       flex-wrap: wrap;
+      gap: 0;
+    }
+    .o-tabs .k-tab {
+      padding: 0 4px;
+      font-size: 12px;
     }
   }
   .o-panel {
     margin-top: var(--space-4);
-  }
-  /* Five tabs do not fit a phone: they wrap to a second row instead of scrolling out of sight (as a compute's). */
-  @media (max-width: 767px) {
-    .o-tabs {
-      flex-wrap: wrap;
-    }
   }
   .o-masked {
     margin-left: var(--space-2);
