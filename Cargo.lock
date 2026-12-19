@@ -2493,12 +2493,17 @@ dependencies = [
 name = "krishiv-platform-compute-kubernetes"
 version = "0.1.0"
 dependencies = [
+ "http",
  "k8s-openapi",
  "krishiv-platform-compute-backend",
+ "krishiv-platform-compute-conformance",
  "kube",
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
  "uuid",
 ]
 
@@ -3678,6 +3683,7 @@ dependencies = [
  "krishiv-platform-access",
  "krishiv-platform-api",
  "krishiv-platform-catalog",
+ "krishiv-platform-compute-kubernetes",
  "krishiv-platform-computes",
  "krishiv-platform-engine-client",
  "krishiv-platform-ext",
