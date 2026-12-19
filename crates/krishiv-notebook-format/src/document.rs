@@ -188,6 +188,9 @@ impl Document {
 
     /// The file to save: nbformat 4.5 (or the later minor version the file had), with no outputs.
     ///
+    /// Fields this crate does not know are kept, but their numbers go through 64 bits: a whole number beyond that becomes
+    /// a floating-point one, and the last digit of a floating-point number can change.
+    ///
     /// # Errors
     /// [`FormatError::ReadOnly`], [`FormatError::NoCellIds`], or [`FormatError::TooLarge`] for the bytes it would have.
     pub fn to_saved(&self) -> Result<Vec<u8>, FormatError> {
