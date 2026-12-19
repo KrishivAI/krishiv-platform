@@ -39,6 +39,7 @@ fn control_requests() -> Result<Vec<ControlRequest>, Failure> {
         ControlRequest::SetDeadline(SetDeadline { at_ms: 1 }),
         ControlRequest::Stop(Stop { grace_ms: 10_000 }),
         ControlRequest::Status,
+        ControlRequest::Values,
     ])
 }
 
@@ -50,6 +51,7 @@ fn control_replies() -> Vec<ControlReply> {
             code: RefusalCode::NotReady,
             message: "no identity yet".into(),
         }),
+        ControlReply::Values(Bytes(br#"{"rows":12}"#.to_vec())),
     ];
     for end in [
         None,
@@ -233,6 +235,11 @@ fn the_wire_form_is_pinned() -> Result<(), Failure> {
         r#"{"exited":3}"#
     );
     assert_eq!(encode(&DataRequest::End)?, [0, 0, 0, 1, 0x46]);
+    assert_eq!(encode(&ControlRequest::Values)?, [0, 0, 0, 1, 0x06]);
+    assert_eq!(
+        encode(&ControlReply::Values(Bytes(b"{}".to_vec())))?,
+        [0, 0, 0, 3, 0x24, b'{', b'}']
+    );
     Ok(())
 }
 
@@ -284,8 +291,13 @@ fn a_newer_side_can_add_a_field_or_a_refusal_code() -> Result<(), Failure> {
 
 #[test]
 fn a_secret_or_content_is_never_printed() -> Result<(), Failure> {
-    let shown = format!("{:?} {:?}", control_requests()?, data_requests());
-    for hidden in ["first", "later", "header.body", "print(1)"] {
+    let shown = format!(
+        "{:?} {:?} {:?}",
+        control_requests()?,
+        control_replies(),
+        data_requests()
+    );
+    for hidden in ["first", "later", "header.body", "print(1)", "rows"] {
         assert!(!shown.contains(hidden), "{hidden} in {shown}");
     }
     // A malformed payload that holds a token: the error names the place only.

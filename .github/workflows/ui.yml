@@ -6,7 +6,7 @@
 # `ui`); the Playwright run (policy, U6 page gates, screenshots) in the pinned Playwright image, with no network, in
 # jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `full`: the merge queue, push to main,
 # nightly and a pull request labelled `run-full-ci`; `e2e-timing` on a schedule and a push to main only. vps2 only for
-# this repository's own branches; a fork's pull request runs on a GitHub-hosted runner. No concurrency group of its
+# a push to main and nightly; a pull request and the merge queue run on GitHub-hosted runners. No concurrency group of its
 # own: ci.yml's governs the run that calls this one.
 name: ui
 
@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   ui:
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     defaults:
       run:
@@ -75,7 +75,7 @@ jobs:
     # stubs, so the order is free.
     needs: ui
     if: inputs.full
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -124,7 +124,7 @@ jobs:
     needs: e2e
     # Timing on a loaded queue runner is noise: a schedule (nightly) and a push to main only.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     defaults:
       run:
