@@ -10,6 +10,8 @@
 //! **Not here yet:** registering in an external catalog, where every snapshot of the registered metadata passes
 //! step 5's check, manifests included, before the row is written. It needs external tables (a location inside
 //! an external location), which nothing creates yet; until then such a catalog answers `501`.
+//! A history cannot be registered in parts, so that check needs its own read bound and message, not a commit's
+//! (`CommitLimits::max_read`, "commit fewer snapshots or files at a time").
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
@@ -19,7 +21,8 @@ use axum::response::Response;
 use crate::iceberg::address::namespace_from_path;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
-use crate::iceberg::routes::{Call, Caught, IcebergState, body, caller, open, path};
+use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, body, caller, open, path};
+use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::RegisterTableRequest;
 use crate::names::{Name, NameLevel};
 
@@ -30,8 +33,9 @@ pub(crate) async fn register_table(
     names: Result<Path<(String, String)>, PathRejection>,
     request: Result<Json<RegisterTableRequest>, JsonRejection>,
 ) -> Response {
-    let result = register(&state, caught, names, request).await;
-    state.answer_as(&support_id.to_string(), result)
+    let support_id = support_id.to_string();
+    let result = register(&state, caught, names, request, &support_id).await;
+    state.answer_as(&support_id, result)
 }
 
 async fn register(
@@ -39,6 +43,7 @@ async fn register(
     caught: Caught,
     names: Result<Path<(String, String)>, PathRejection>,
     request: Result<Json<RegisterTableRequest>, JsonRejection>,
+    support_id: &str,
 ) -> Result<Response, IcebergError> {
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace) = path(names)?;
@@ -48,14 +53,21 @@ async fn register(
         return Err(IcebergError::ReadOnlyCatalog);
     }
     let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
-    scope.require(
+    if let Err(no) = scope.require(
         Verb::Create(Kind::Table),
         Object::Schema {
             catalog: &scope.catalog,
             schema: &schema,
         },
         "registering a table here",
-    )?;
+    ) {
+        let asked = Asked {
+            act: Act::RegisterTable,
+            verb: Verb::Create(Kind::Table),
+            subject: Subject::schema(&scope.catalog, &schema),
+        };
+        return Err(scope.refused(state, support_id, &asked, no).await);
+    }
     Name::new(NameLevel::Object, &request.name)?;
     if scope.catalog.kind == "managed" {
         return Err(IcebergError::RegisterNotAllowed);

@@ -61,6 +61,8 @@ krishiv-platform-projects = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3
+# The sandbox manager: rows, leases, the loop, the orphan sweep.
+krishiv-platform-sandboxes = 3
 krishiv-platform-compute-docker = 3
 krishiv-platform-compute-kubernetes = 3
 platformd = 4
