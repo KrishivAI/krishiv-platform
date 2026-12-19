@@ -27,6 +27,7 @@ use axum::Extension;
 use axum::extract::{Path, RawQuery};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::{Changed, Recorder};
+use krishiv_platform_api::idempotency::IdempotentRequest;
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError, RouteEntry, page,
@@ -46,8 +47,8 @@ use super::refusal::Refusal;
 use super::trash_gate::{Need, Step, TrashGate, TrashRights};
 use super::trash_routes::{LOCK_WAIT, failure, id_of, internal};
 use super::wire::{
-    CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch, SchemaItem,
-    SecurableKind, dotted,
+    CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch, RenameRequest,
+    SchemaCreate, SchemaItem, SecurableKind, dotted,
 };
 use super::{columns, routes};
 use crate::Name;
@@ -57,6 +58,9 @@ use crate::iceberg::commit::route::{Commits, stored};
 use crate::iceberg::routes::log_cause;
 use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
+use crate::trash::Trash;
+
+mod writes;
 
 /// The rows one round of a list reads.
 const ROUND_ROWS: usize = 1_000;
@@ -74,6 +78,7 @@ pub struct BrowseRoutes {
     gate: Arc<dyn TrashGate>,
     files: Arc<dyn Commits>,
     clock: Arc<dyn Clock>,
+    trash: Trash,
 }
 
 impl std::fmt::Debug for BrowseRoutes {
@@ -294,7 +299,7 @@ fn json(text: &str) -> Result<Value, ApiError> {
 }
 
 /// The level of a securable.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Level {
     Catalog,
     Schema,
@@ -413,7 +418,14 @@ impl BrowseRoutes {
             gate,
             files,
             clock: Arc::new(SystemClock),
+            trash: Trash::default(),
         }
+    }
+
+    /// The same routes, dropping by `trash`'s rules and hooks.
+    #[must_use]
+    pub fn with_trash(self, trash: Trash) -> Self {
+        Self { trash, ..self }
     }
 
     /// The same routes on `clock`.
@@ -1167,10 +1179,19 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::OBJECT_PATCH,
         &routes::LOOKUP,
         &routes::TABLE_COMMITS,
+        &routes::CATALOG_PATCH,
+        &routes::CATALOG_DELETE,
+        &routes::SCHEMA_CREATE,
+        &routes::SCHEMA_PATCH,
+        &routes::SCHEMA_DELETE,
+        &routes::OBJECT_DELETE,
+        &routes::OBJECT_RENAME,
     ]
 }
 
-/// Mounts the reads of live securables, the lookup, a table's commits and `PATCH` of an object on `router`.
+/// Mounts the reads of live securables, the lookup, a table's commits and the writes of live securables
+/// ([`writes`]) on `router`. The router needs the access check and, for the requests' keys, the idempotency
+/// middleware.
 ///
 /// # Errors
 /// [`MountError`] as [`ApiRouter::mount`].
@@ -1182,7 +1203,8 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let router = mount_lists(router, browse)?;
-    mount_items(router, browse)
+    let router = mount_items(router, browse)?;
+    mount_writes(router, browse)
 }
 
 type Who = Option<Extension<Caller>>;
@@ -1325,6 +1347,168 @@ where
                 answer.map(axum::Json).map_err(unrecorded)
             },
         )
+}
+
+/// `DELETE`'s query.
+#[derive(Debug, Deserialize)]
+struct DropQuery {
+    #[serde(default)]
+    cascade: Option<bool>,
+}
+
+fn mount_writes<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let mut router = router;
+    for (entry, level) in [
+        (&routes::CATALOG_DELETE, Level::Catalog),
+        (&routes::SCHEMA_DELETE, Level::Schema),
+        (&routes::OBJECT_DELETE, Level::Object),
+    ] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  ApiQuery(q): ApiQuery<DropQuery>,
+                  if_match: IfMatch,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = browse
+                        .drop(&write, level, q.cascade.unwrap_or(false), &if_match)
+                        .await;
+                    browse
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?;
+    }
+    for (entry, level) in [
+        (&routes::CATALOG_PATCH, Level::Catalog),
+        (&routes::SCHEMA_PATCH, Level::Schema),
+    ] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  if_match: IfMatch,
+                  ApiJson(body): ApiJson<ObjectPatch>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: None,
+                    };
+                    let row = browse.comment(&write, level, body, &if_match).await;
+                    let row = browse
+                        .answered(row, &caller, workspace, id, &recorder)
+                        .await?;
+                    let version = row.version;
+                    Ok(match level {
+                        Level::Catalog => tagged(version, row.catalog().map_err(HttpError)?),
+                        Level::Schema | Level::Object => {
+                            tagged(version, row.schema().map_err(HttpError)?)
+                        }
+                    })
+                })
+                .await
+            },
+        )?;
+    }
+    let (create, rename) = (browse.clone(), browse.clone());
+    router
+        .mount(
+            &routes::SCHEMA_CREATE,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<SchemaCreate>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry: &routes::SCHEMA_CREATE,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = create.create_schema(&write, body).await;
+                    create
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?
+        .mount(
+            &routes::OBJECT_RENAME,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  if_match: IfMatch,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<RenameRequest>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry: &routes::OBJECT_RENAME,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = rename.rename(&write, body, &if_match).await;
+                    rename
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )
+}
+
+/// Runs a write's body as a task of its own, so a client that goes away does not cut it short.
+async fn apart<F>(body: F) -> Result<Response, HttpError>
+where
+    F: std::future::Future<Output = Result<Response, HttpError>> + Send + 'static,
+{
+    tokio::spawn(body).await.map_err(|e| {
+        HttpError(internal(Cause::new(if e.is_panic() {
+            "a catalog write panicked"
+        } else {
+            "a catalog write was cancelled"
+        })))
+    })?
 }
 
 #[cfg(test)]
