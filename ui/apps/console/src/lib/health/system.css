@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The System health page: a table of parts whose cells hold several lines. `.hl-system` in front of the table's own
+   classes, so these rules win whatever order the two stylesheets load in. */
+.k-page .hl-system td {
+  height: auto;
+  white-space: normal;
+  vertical-align: top;
+  padding-block: 10px;
+}
+.k-page .hl-system td p {
+  margin: 4px 0 0;
+}
+.hl-system .hl-figures {
+  margin: 0;
+}
+.hl-system .hl-figures > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.hl-system .hl-figures dt {
+  color: var(--muted);
+}
+.hl-system .hl-figures dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.hl-system code,
+.hl-unreachable code {
+  overflow-wrap: anywhere;
+}
+.hl-facts {
+  margin-top: var(--space-4);
+}
+.hl-facts .muted {
+  margin: 12px 0 0;
+}
+.hl-unreachable dl {
+  margin: 12px 0 0;
+}
+.hl-unreachable dd {
+  margin: 2px 0 12px;
+}
+/* On a phone a row is a card: long text reads from the left, under its label. */
+@media (max-width: 767px) {
+  .k-page .hl-system td:not(.lead) {
+    display: block;
+    text-align: start;
+  }
+  .k-page .hl-system td:not(.lead)::before {
+    display: block;
+    margin-bottom: 4px;
+  }
+}

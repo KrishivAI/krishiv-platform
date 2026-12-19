@@ -11605,6 +11605,56 @@
         }
       }
     },
+    "/api/v1/org/system/health": {
+      "get": {
+        "operationId": "get_system_health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHealthBody"
+                }
+              }
+            },
+            "description": "The install's health, at most 10 seconds old.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/org/audit/{record}": {
       "get": {
         "operationId": "get_org_audit_record",
@@ -16757,6 +16807,10 @@
             },
             "type": "object"
           },
+          "fix": {
+            "description": "What to do about it, when it is not `ok` (system health only): a setting, a command or a log word to look\nfor, never a value.",
+            "type": ["string", "null"]
+          },
           "part": {
             "description": "The part's name (`computes`, `queries`).",
             "type": "string"
@@ -16799,7 +16853,28 @@
       "PartReason": {
         "anyOf": [
           {
-            "enum": ["timeout", "error", "diagnosis_behind", "failures", "compute_failed"],
+            "enum": [
+              "timeout",
+              "error",
+              "diagnosis_behind",
+              "failures",
+              "compute_failed",
+              "pool_full",
+              "slow",
+              "migrations_behind",
+              "binary_too_old",
+              "not_configured",
+              "not_writable",
+              "not_a_folder",
+              "replaced",
+              "full",
+              "not_installed",
+              "renewal_due",
+              "expired",
+              "not_running",
+              "low",
+              "very_low"
+            ],
             "type": "string"
           },
           {
@@ -16823,6 +16898,56 @@
           }
         },
         "required": ["error_class", "count"],
+        "type": "object"
+      },
+      "SystemHealthBody": {
+        "description": "The answer of `GET /api/v1/org/system/health`.",
+        "properties": {
+          "checked_at": {
+            "description": "When the parts were read (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "parts": {
+            "description": "The parts, in the order `platformd` registers them.",
+            "items": {
+              "$ref": "#/components/schemas/PartReport"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HealthState",
+            "description": "The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is."
+          },
+          "version": {
+            "$ref": "#/components/schemas/VersionFacts",
+            "description": "The version."
+          }
+        },
+        "required": ["state", "checked_at", "parts", "version"],
+        "type": "object"
+      },
+      "VersionFacts": {
+        "description": "The install's version: facts, no state (the open edition has no update check).",
+        "properties": {
+          "oldest_release": {
+            "description": "The oldest release the schema serves; absent when the database part did not read it.",
+            "type": ["string", "null"]
+          },
+          "platform": {
+            "description": "This `platformd`'s package version.",
+            "type": "string"
+          },
+          "release": {
+            "description": "This binary's release (`<major>.<minor>`).",
+            "type": "string"
+          },
+          "schema_release": {
+            "description": "The release whose migrations made the schema; absent when the database part did not read it.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["platform", "release"],
         "type": "object"
       }
     }

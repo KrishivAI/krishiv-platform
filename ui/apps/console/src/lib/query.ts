@@ -122,6 +122,7 @@ export const keys = {
   serviceTokens: (id: string) => ["org", "token", id] as const,
   // `oidc_provider` and `setting`: the subject types of `oidc_provider.*` and `setting.update`.
   providers: () => ["org", "oidc_provider", "list"] as const,
+  systemHealth: () => ["org", "system", "health"] as const,
   orgSettings: () => ["org", "setting", "list"] as const,
   workspace: (ws: string) => ["w", ws] as const,
   // The access page's keys: members, the roles bound to them, and grants by object.

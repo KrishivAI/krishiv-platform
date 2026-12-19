@@ -17,6 +17,7 @@ export const ORG_MENU: readonly MenuEntry[] = [
   { id: "workspaces", icon: "layers", path: "/workspaces", group: "admin" },
   { id: "settings", icon: "sliders", path: "/settings", group: "admin" },
   { id: "audit", icon: "audit", path: "/audit", group: "admin" },
+  { id: "system", icon: "pulse", path: "/system", group: "admin" },
 ];
 
 const LABELS: Record<string, () => string> = {
@@ -27,6 +28,7 @@ const LABELS: Record<string, () => string> = {
   workspaces: m.workspaces,
   settings: m.settings,
   audit: m.audit,
+  system: m.system,
 };
 
 /** The text of an entry of `ORG_MENU`. */

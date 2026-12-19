@@ -2270,6 +2270,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/org/system/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read. */
+    get: operations["get_system_health"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/audit/{record}": {
     parameters: {
       query?: never;
@@ -4663,6 +4680,11 @@ export interface components {
       counts?: {
         [key: string]: number;
       };
+      /**
+       * @description What to do about it, when it is not `ok` (system health only): a setting, a command or a log word to look
+       *     for, never a value.
+       */
+      fix?: string | null;
       /** @description The part's name (`computes`, `queries`). */
       part: string;
       /**
@@ -4679,7 +4701,30 @@ export interface components {
       window?: string | null;
     };
     /** @description Why a part is in its state (a closed list; adding one is an API change). */
-    PartReason: ("timeout" | "error" | "diagnosis_behind" | "failures" | "compute_failed") | string;
+    PartReason:
+      | (
+          | "timeout"
+          | "error"
+          | "diagnosis_behind"
+          | "failures"
+          | "compute_failed"
+          | "pool_full"
+          | "slow"
+          | "migrations_behind"
+          | "binary_too_old"
+          | "not_configured"
+          | "not_writable"
+          | "not_a_folder"
+          | "replaced"
+          | "full"
+          | "not_installed"
+          | "renewal_due"
+          | "expired"
+          | "not_running"
+          | "low"
+          | "very_low"
+        )
+      | string;
     /** @description An error class and how many failed queries had it. */
     FailureCount: {
       /**
@@ -4689,6 +4734,31 @@ export interface components {
       count: number;
       /** @description The engine's error class. */
       error_class: string;
+    };
+    /** @description The answer of `GET /api/v1/org/system/health`. */
+    SystemHealthBody: {
+      /**
+       * Format: date-time
+       * @description When the parts were read (RFC 3339).
+       */
+      checked_at: string;
+      /** @description The parts, in the order `platformd` registers them. */
+      parts: components["schemas"]["PartReport"][];
+      /** @description The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is. */
+      state: components["schemas"]["HealthState"];
+      /** @description The version. */
+      version: components["schemas"]["VersionFacts"];
+    };
+    /** @description The install's version: facts, no state (the open edition has no update check). */
+    VersionFacts: {
+      /** @description The oldest release the schema serves; absent when the database part did not read it. */
+      oldest_release?: string | null;
+      /** @description This `platformd`'s package version. */
+      platform: string;
+      /** @description This binary's release (`<major>.<minor>`). */
+      release: string;
+      /** @description The release whose migrations made the schema; absent when the database part did not read it. */
+      schema_release?: string | null;
     };
   };
   responses: never;
@@ -11155,6 +11225,39 @@ export interface operations {
             /** @description The token for the next page; absent on the last. */
             next_page_token?: components["schemas"]["PageToken"];
           };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_system_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The install's health, at most 10 seconds old. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SystemHealthBody"];
         };
       };
       /** @description An error: `code` is what a program branches on. */
