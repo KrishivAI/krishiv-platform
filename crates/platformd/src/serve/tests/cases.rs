@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Unit tests of the parent module.
+//! Unit tests of `serve.rs`.
 
-use super::*;
+use super::super::*;
 
 #[test]
 fn rp_id_is_the_lower_case_host_without_port_or_path() {

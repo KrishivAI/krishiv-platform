@@ -1443,4 +1443,6 @@ fn log_step_failure(failure: &StepFailure) {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    mod cases;
+}
