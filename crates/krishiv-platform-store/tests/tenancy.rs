@@ -289,7 +289,9 @@ const IDENTITY_ORG_ROWS: &str = "\
     INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ({org}, {p}, 'org_admin', {p}); \
     INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
     VALUES ({org}, sha256('i'), 'invite', {p}, {p}, now() + interval '7 days'); \
-    INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step')";
+    INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step'); \
+    INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus')";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
@@ -552,6 +554,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("project_deployment_resources", "org_id", "attempts = 1"),
     ("managed_objects", "org_id", "applied = '{}'"),
     ("webhook_endpoints", "org_id", "version = 2"),
+    ("org_quotas", "org_id", "version = 2"),
     ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),

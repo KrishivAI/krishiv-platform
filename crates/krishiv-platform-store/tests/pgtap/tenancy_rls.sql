@@ -15,7 +15,8 @@
 -- test `no_setting_sees_and_writes_nothing_on_a_fresh_and_a_reused_connection`.
 --
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
--- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
+-- select-only `owner_read` on the six tables the partition drop reads, AU-T8, and on `computes` for
+-- `org_running_vcpus()`; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
 -- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression), and
 -- the position role reads
@@ -339,6 +340,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('invitations', 'org_id', 'organization',
          'INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) VALUES ({org}, sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''reset'', ''00000000-0000-4000-8000-0000000000c2'', ''00000000-0000-4000-8000-0000000000c1'', now())',
          'expires_at = now()', false, NULL, false, NULL),
+        ('org_quotas', 'org_id', 'organization',
+         'INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) VALUES ({org}, gen_random_uuid(), ''other'', 1, ''vcpus'')',
+         'version = 2', false, NULL, false, NULL),
         ('org_settings', 'org_id', 'organization',
          'INSERT INTO org_settings (org_id, key, value) VALUES ({org}, ''other'', ''x'')',
          'value = ''renamed''', false, NULL, false, NULL),
@@ -654,6 +658,8 @@ BEGIN
     SELECT tap_tests.id(o), sha256(convert_to('i' || o, 'UTF8')), 'invite', tap_tests.id('p' || o),
            tap_tests.id('p' || o), now() + interval '7 days'
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO org_quotas (org_id, id, quota, limit_value, unit)
+    SELECT tap_tests.id(o), gen_random_uuid(), 'compute_vcpus', 8, 'vcpus' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_settings (org_id, key, value)
     SELECT tap_tests.id(o), 'sign_in.methods', 'password_and_second_step' FROM unnest(ARRAY['a', 'b']) AS o;
     -- The agents module: per organization an agent `ga`, `gb` with a credential and a suspension, per workspace its
@@ -884,7 +890,7 @@ DECLARE
     own_write text;
     -- The tables the migration owner reads for the partition drop (AU-T8; the testkit's `OWNER_READ`): one more
     -- policy, the owner's select-only `owner_read`.
-    owner_read constant boolean := tbl = ANY (ARRAY['legal_holds', 'org_audit_exports', 'org_retention_settings',
+    owner_read constant boolean := tbl = ANY (ARRAY['computes', 'legal_holds', 'org_audit_exports', 'org_retention_settings',
                                                     'organizations', 'retention_settings', 'system_exports']);
     no_write text := CASE WHEN positioned THEN 'error 42501' ELSE 'rows 0' END;
     -- The table `query_history_rewrite()` writes (AU-T2; the testkit's `OWNER_POLICIES`): the owner's three.

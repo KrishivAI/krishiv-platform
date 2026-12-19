@@ -33,6 +33,7 @@ use crate::admission::Admission;
 use crate::claims::{self, CHANNEL, ComputeKey, StartCause};
 use crate::compute_state::{DesiredState, StopReason};
 use crate::operations::{self, OperationKind};
+use crate::quota;
 use crate::refusal::{
     GateRefusal, RefusalCauses, StartPath, WorkloadCheck, start_gate, start_refusal,
 };
@@ -143,6 +144,9 @@ pub enum AskError {
     /// The queue of starts is full (K2.2): the system's refusal, not a cause of the compute's.
     #[error("the queue of compute starts is full ({})", .0.as_str())]
     Full(Full),
+    /// The organization's vCPU limit is reached ([`crate::quota`]).
+    #[error("the organization's vCPU quota is full")]
+    Quota(crate::quota::Over),
     /// The database.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -429,6 +433,9 @@ pub async fn start_in(
     user_wait_hold(&mut *tx, key, asked).await?;
     if pass.clear_stop_reason {
         causes.stop_reason = None;
+    }
+    if row.desired != DesiredState::Running {
+        quota::admit_vcpus(&mut *tx, key, None).await?;
     }
     let done = if row.desired == DesiredState::Running {
         Asked::CauseLeft
@@ -774,6 +781,8 @@ pub async fn ask_resize(
         start_gate(&causes_of(outside, &row), StartPath::ManualStart, workload)
             .map_err(AskError::Refused)?;
     }
+    // Also a stopped compute whose start is queued; one that does not count is let through.
+    quota::admit_vcpus(&mut tx, key, Some(size)).await?;
     sqlx::query!(
         "UPDATE computes SET size = $4, generation = generation + 1, updated_at = now() \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3",

@@ -479,6 +479,7 @@ impl Failure for crate::start::AskError {
             Self::Full(full) => {
                 Cause::new("the queue of compute starts is full: ").words(full.as_str())
             }
+            Self::Quota(_) => Cause::new("the organization's vCPU quota is full"),
             Self::Store(e) => store_cause(e),
         }
     }
