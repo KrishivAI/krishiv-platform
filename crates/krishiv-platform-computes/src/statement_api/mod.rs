@@ -44,6 +44,7 @@ mod refusals;
 mod rows;
 mod run;
 mod session_mode;
+mod starts;
 mod wire;
 
 use std::sync::Arc;
@@ -84,6 +85,7 @@ pub use session_mode::{
     NOT_BY_NAME, NOT_BY_NAME_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE,
     STATEMENT_GROUPS, WRITE_GROUPS, groups,
 };
+pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
     StatementFailure, StatementPosition, WireState,

@@ -29,4 +29,4 @@ pub use client::{
     EngineError, ErrorKept, Ids, NO_PATHS, OperationState, READ_ONLY, Release, SessionMode,
     TlsMaterial,
 };
-pub use params::{ParamType, ParamValue, Parameters};
+pub use params::{ParamType, ParamValue, Parameters, SqlProto, TypeProto, ValueProto};

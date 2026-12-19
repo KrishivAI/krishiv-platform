@@ -52,7 +52,8 @@ pub struct Target {
     pub session_id: Uuid,
     /// The engine operation id `platformd` chose.
     pub operation_id: Uuid,
-    /// What the session may do, as the row keeps it: every call of a session names the same.
+    /// What the session may do, as the row keeps it: every call of a session names the same. A statement started as one
+    /// that only reads has [`SessionMode::Read`], whatever its owner may.
     pub mode: SessionMode,
     /// The engine's handle from the submit's answer, when it gave one.
     pub engine_handle: Option<String>,

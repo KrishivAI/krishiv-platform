@@ -50,7 +50,7 @@ impl WriteCondition {
 }
 
 /// The version in one strong tag.
-fn version(tag: &str) -> Result<String, ConditionError> {
+pub(crate) fn version(tag: &str) -> Result<String, ConditionError> {
     tag.trim()
         .strip_prefix('"')
         .and_then(|t| t.strip_suffix('"'))

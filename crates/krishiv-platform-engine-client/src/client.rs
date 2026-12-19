@@ -9,7 +9,7 @@
 //! ([`CallError::NotReadOnly`]), and a plan is sent only after an answer to a call that carries none has.
 
 use crate::codec::ProstCodec;
-use crate::params::Parameters;
+use crate::params::{Parameters, SqlProto};
 use std::time::Duration;
 
 use http::uri::PathAndQuery;
