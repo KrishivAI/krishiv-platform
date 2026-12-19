@@ -888,3 +888,43 @@ fn the_celesto_guard_sends_forks_away_and_falls_back_to_the_same_repo_guard() {
     assert_eq!(guarded.len(), 11);
     assert!(workflow_lint(".github/workflows/ci.yml", ci).is_empty());
 }
+
+/// A push to main runs the light jobs only: the merge queue ran the whole gate on the same commit.
+#[test]
+fn a_push_to_main_starts_neither_the_rust_nor_the_ui_jobs() {
+    let ci = include_str!("../../.github/workflows/ci.yml");
+    let not_on_push = "${{ github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}";
+    for output in ["full", "heavy"] {
+        let line = format!("      {output}: {not_on_push}\n");
+        assert!(ci.contains(&line), "{output}");
+    }
+    let push = ci
+        .split_once("elif [ \"$EVENT\" = push ]; then")
+        .and_then(|(_, rest)| rest.split_once("else"))
+        .map(|(branch, _)| branch)
+        .unwrap();
+    assert!(push.contains("rust=false\\nui=false\\n"), "{push}");
+    // Every job that a push must not start asks one of those outputs.
+    for job in [
+        "rust",
+        "rust-docs",
+        "openapi",
+        "generated",
+        "machete",
+        "semgrep",
+        "osv",
+        "ui",
+    ] {
+        let body = ci.split_once(&format!("\n  {job}:\n")).unwrap().1;
+        let condition = body
+            .lines()
+            .find_map(|l| l.strip_prefix("    if: "))
+            .unwrap();
+        assert!(
+            ["rust", "ui", "heavy"]
+                .iter()
+                .any(|o| condition.contains(&format!("needs.changes.outputs.{o} == 'true'"))),
+            "{job}: {condition}"
+        );
+    }
+}
