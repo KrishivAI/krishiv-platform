@@ -1150,7 +1150,11 @@ pub async fn waiting_for_start(
     let gate = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
         Ok(gate) => gate,
         Err(
-            AskError::Refused(_) | AskError::NotFound | AskError::NotRunning | AskError::Full(_),
+            AskError::Refused(_)
+            | AskError::NotFound
+            | AskError::NotRunning
+            | AskError::Full(_)
+            | AskError::Quota(_),
         ) => Gate::Closed,
         Err(AskError::Store(e)) => return Err(e),
     };

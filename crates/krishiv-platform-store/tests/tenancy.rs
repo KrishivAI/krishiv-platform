@@ -340,7 +340,9 @@ const IDENTITY_ORG_ROWS: &str = "\
                SELECT {org}, gen_random_uuid(), id, {ws}, {p}, 'http://127.0.0.1/cb', \
                       'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', sha256('c'), now() + interval '1 minute' \
                FROM c RETURNING id) \
-    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s";
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s; \
+    INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus')";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
@@ -700,6 +702,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("notebook_presence", "org_id", "generation = 1"),
     ("notebook_snapshots", "org_id", "object = 'renamed'"),
     ("webhook_endpoints", "org_id", "version = 2"),
+    ("org_quotas", "org_id", "version = 2"),
     ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),

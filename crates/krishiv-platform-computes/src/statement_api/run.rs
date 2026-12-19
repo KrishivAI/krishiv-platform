@@ -23,6 +23,7 @@ use super::{
     caller, internal, invalid, store_internal, wait, workspace,
 };
 use crate::claims::ComputeKey;
+use crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
 use crate::refusal::GateRefusal;
 use crate::start::{AskError, AskedStart, Outside};
 use crate::statements::{
@@ -244,6 +245,28 @@ pub(super) async fn begin(
                 .map_err(store_internal)?;
                 if ended {
                     return Err(HttpError(gate_error(refusal)));
+                }
+            }
+            Err(AskError::Quota(over)) => {
+                // As a refusal of the gate: only a row that names no member was never submitted.
+                let end = End::Failed {
+                    class: KRISHIV_COMPUTE_QUOTA_EXCEEDED.to_owned(),
+                    error: Some(ErrorDetail::Platform(
+                        "the organization's vCPU quota is full: it did not run and is safe to run again",
+                    )),
+                };
+                let ended = statements::end_pending(
+                    &api.store,
+                    &owner,
+                    row.id,
+                    &end,
+                    now,
+                    Unsubmitted::Only,
+                )
+                .await
+                .map_err(store_internal)?;
+                if ended {
+                    return Err(HttpError(over.error()));
                 }
             }
             Err(AskError::NotFound) => {
