@@ -3699,12 +3699,14 @@ dependencies = [
  "krishiv-platform-types",
  "rustix",
  "rustls",
+ "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "tonic",
  "tower",
+ "utoipa",
  "uuid",
 ]
 

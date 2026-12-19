@@ -305,6 +305,8 @@ ids! {
     TableId => "tbl", "table";
     /// A volume (`catalog.md` section 3.1).
     VolumeId => "vol", "volume";
+    /// A webhook endpoint (`api.md` section 8a).
+    WebhookId => "whk", "webhook";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
