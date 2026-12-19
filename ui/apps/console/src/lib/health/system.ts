@@ -109,6 +109,5 @@ export function fixPieces(fix: string): { text: string; code: boolean }[] {
   return parts.map((text, i) => ({ text, code: i % 2 === 1 })).filter((p) => p.text !== "");
 }
 
-/** What shows the same parts when the server cannot answer: run on the machine itself. */
-export const STATUS_COMPOSE = "docker compose exec platformd platformd status --json --form compose";
-export const STATUS_BINARY = "platformd status --json --form binary";
+/** Says whether the install is ready, and the cause on standard error: run in the install folder on the machine itself. */
+export const STATUS_COMMAND = "docker compose exec platformd platformd status --json --form compose";

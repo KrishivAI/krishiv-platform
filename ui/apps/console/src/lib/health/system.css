@@ -36,12 +36,6 @@
 .hl-facts .muted {
   margin: 12px 0 0;
 }
-.hl-unreachable dl {
-  margin: 12px 0 0;
-}
-.hl-unreachable dd {
-  margin: 2px 0 12px;
-}
 /* On a phone a row is a card: long text reads from the left, under its label. */
 @media (max-width: 767px) {
   .k-page .hl-system td:not(.lead) {

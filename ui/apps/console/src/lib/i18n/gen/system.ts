@@ -55,6 +55,4 @@ export const versionOldest = (): string => msg("system", "versionOldest", "Oldes
 export const versionNotRead = (): string => msg("system", "versionNotRead", "Could not be read");
 export const versionNote = (): string => msg("system", "versionNote", "This page does not look for updates.");
 export const unreachableTitle = (): string => msg("system", "unreachableTitle", "Krishiv cannot reach its database");
-export const unreachableBody = (): string => msg("system", "unreachableBody", "No part can be checked until it can. On the machine that runs Krishiv, this command shows the state of each part:");
-export const unreachableCompose = (): string => msg("system", "unreachableCompose", "With Docker Compose");
-export const unreachableBinary = (): string => msg("system", "unreachableBinary", "With the program itself");
+export const unreachableBody = (): string => msg("system", "unreachableBody", "No part can be checked until it can. On the machine that runs Krishiv, in the install folder, this command says whether the install is ready, and prints the cause when the database cannot be read:");

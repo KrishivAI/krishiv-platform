@@ -12,7 +12,7 @@
   import { badgeClass } from "#lib/computes/model.ts";
   import { clock, overallText, stateView } from "#lib/health/model.ts";
   import { systemHealthQuery } from "#lib/health/queries.ts";
-  import { figures, fixPieces, STATUS_BINARY, STATUS_COMPOSE, systemPart, systemReason } from "#lib/health/system.ts";
+  import { figures, fixPieces, STATUS_COMMAND, systemPart, systemReason } from "#lib/health/system.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as h from "#lib/i18n/gen/health.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -127,12 +127,7 @@
     <ErrorState read title={m.unreachableTitle()} error={health.error} onRetry={() => void health.refetch()} />
     <div class="hl-unreachable hl-facts">
       <p>{m.unreachableBody()}</p>
-      <dl>
-        <dt>{m.unreachableCompose()}</dt>
-        <dd><code>{STATUS_COMPOSE}</code></dd>
-        <dt>{m.unreachableBinary()}</dt>
-        <dd><code>{STATUS_BINARY}</code></dd>
-      </dl>
+      <p><code>{STATUS_COMMAND}</code></p>
     </div>
   {:else if health.error}
     <ErrorState read error={health.error} onRetry={() => void health.refetch()} />

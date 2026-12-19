@@ -48,7 +48,5 @@
   "versionNotRead": "Could not be read",
   "versionNote": "This page does not look for updates.",
   "unreachableTitle": "Krishiv cannot reach its database",
-  "unreachableBody": "No part can be checked until it can. On the machine that runs Krishiv, this command shows the state of each part:",
-  "unreachableCompose": "With Docker Compose",
-  "unreachableBinary": "With the program itself"
+  "unreachableBody": "No part can be checked until it can. On the machine that runs Krishiv, in the install folder, this command says whether the install is ready, and prints the cause when the database cannot be read:"
 }

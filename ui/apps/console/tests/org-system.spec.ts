@@ -67,7 +67,10 @@ test("without the database no part is shown, only the command to run on the mach
   await page.clock.runFor(60_000);
   await expect(page.getByText("Krishiv cannot reach its database")).toBeVisible();
   await expect(page.getByText("stub-1")).toBeVisible();
-  await expect(page.getByText("platformd status --json --form compose")).toBeVisible();
+  await expect(
+    page.getByText("in the install folder, this command says whether the install is ready, and prints the cause"),
+  ).toBeVisible();
+  await expect(page.getByText("docker compose exec platformd platformd status --json --form compose")).toBeVisible();
   await expect(page.locator(".hl-overall")).toHaveCount(0);
   await expect(page.getByRole("table")).toHaveCount(0);
   delete all[READ];
