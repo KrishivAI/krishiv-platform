@@ -50,6 +50,8 @@ pub const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 const REMOVED: i64 = 5_000;
 /// Computes stepped per fenced housekeeping transaction: the steps run while that transaction waits, so a batch stays
 /// well inside its idle limit (the 30 s lease) even when every step waits out [`LOCK_WAIT`] (review of #158, P3 4).
+/// A step can wait for two locks (the claim row, then the compute in its `UPDATE`), so a batch waits at most about
+/// 20 s.
 pub const BATCH: i64 = 10;
 /// How long a step waits for a lock (the claim row, the compute) before it fails and the next compute goes on.
 const LOCK_WAIT: &str = "1s";
@@ -59,7 +61,7 @@ const LOCK_WAIT: &str = "1s";
 pub struct Decision {
     /// The knob.
     pub knob: Knob,
-    /// The value in effect before (for an install-maximum repair, Auto's stored value).
+    /// The value in effect before, also for an install-maximum repair (Auto's stored value is in `signals`).
     pub from: u32,
     /// Auto's new value.
     pub to: u32,
@@ -233,7 +235,8 @@ impl AutoSteps {
                 Err(e) => self.failed(&key, &e),
             }
             // A backend that does not enforce `concurrency` yet: held with no transaction, so the inert half costs the
-            // database nothing per compute and minute (review of #161, P3 2). The step's own gate says the same.
+            // database nothing per compute and minute (review of #161, P3 2). Every automatic compute is counted here,
+            // also one with `concurrency` pinned or no limit set, which the step itself would leave alone.
             if !self.in_force(&backend) {
                 if let Some(m) = &self.metrics {
                     m.auto_held(Hold::Pending.as_str());

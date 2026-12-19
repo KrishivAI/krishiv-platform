@@ -202,7 +202,8 @@ pub static AUTO_HELD: MetricDef = MetricDef {
     kind: MetricKind::Counter,
     labels: &[Label::Reason],
     help: "`concurrency` changes this process's Auto loop held, one per compute and step. `reason` is `pending` (the \
-           limit is not in force yet, so a change would have no effect), `spill` or `oom` (the window agreed with a \
+           limit is not in force yet, so a change would have no effect; counted for every automatic compute, also one \
+           with `concurrency` pinned or no limit set), `spill` or `oom` (the window agreed with a \
            raise, but a query spilled or was aborted out of memory). A held change writes no decision.",
 };
 
