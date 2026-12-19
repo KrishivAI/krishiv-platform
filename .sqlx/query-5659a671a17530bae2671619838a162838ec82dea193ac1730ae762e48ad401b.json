@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, operation_id, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, (extract(epoch FROM expires_at) * 1000000)::bigint AS \"expires_us!\" FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4",
+  "query": "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, (extract(epoch FROM expires_at) * 1000000)::bigint AS \"expires_us!\" FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4",
   "describe": {
     "columns": [
       {
@@ -115,6 +115,17 @@
       },
       {
         "ordinal": 10,
+        "name": "writes",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "console_statements",
+            "name": "writes"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
         "name": "engine_handle",
         "type_info": "Text",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "page_cursor",
         "type_info": "Text",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "result_types",
         "type_info": "Jsonb",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "request_hash",
         "type_info": "Bytea",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "state",
         "type_info": "Text",
         "origin": {
@@ -169,7 +180,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "error_class",
         "type_info": "Text",
         "origin": {
@@ -180,7 +191,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "error",
         "type_info": "Jsonb",
         "origin": {
@@ -191,25 +202,25 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "created_us!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "submitted_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "finished_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "expires_us!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -234,6 +245,7 @@
       true,
       false,
       false,
+      false,
       true,
       true,
       true,
@@ -247,5 +259,5 @@
       null
     ]
   },
-  "hash": "56e5d13ad44a3d2b187d6e33e37222fa255083ea238d9b981db441fde86f83b2"
+  "hash": "5659a671a17530bae2671619838a162838ec82dea193ac1730ae762e48ad401b"
 }

@@ -10,14 +10,14 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, Caller, HttpError};
-use krishiv_platform_engine_client::Parameters;
+use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::engine::{CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
 use super::params;
-use super::read::{console_row, follow, reattach, refusal_text, release};
+use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::{
     Caught, DEFAULT_RUN_WAIT_SECONDS, RunDecision, RunRequest, StatementApi, StatementBody, body,
     caller, internal, invalid, store_internal, wait, workspace,
@@ -84,6 +84,8 @@ pub(super) struct Allowed {
     pub(super) owner: Owner,
     /// The start gate's outside causes.
     outside: Outside,
+    /// The caller's statements may write.
+    may_write: bool,
 }
 
 /// The compute `name` of the workspace, once the caller's `RUN` on it is decided.
@@ -102,13 +104,13 @@ pub(super) async fn allowed(
     else {
         return Err(HttpError(ApiError::not_found()));
     };
-    match api
+    let may_write = match api
         .access
         .run(caller, recorder, workspace_id, id)
         .await
         .map_err(HttpError)?
     {
-        RunDecision::Allowed => {}
+        RunDecision::Allowed { may_write } => may_write,
         RunDecision::Hidden => {
             return Err(HttpError(ApiError::hidden_object(HiddenObject {
                 kind: ComputeId::KIND.name,
@@ -122,7 +124,7 @@ pub(super) async fn allowed(
                 chain,
             )));
         }
-    }
+    };
     let outside = api.access.outside(caller).await.map_err(HttpError)?;
     let owner = Owner {
         org_id: caller.org_id,
@@ -135,6 +137,7 @@ pub(super) async fn allowed(
         name,
         owner,
         outside,
+        may_write,
     })
 }
 
@@ -152,7 +155,7 @@ pub(super) struct NewRun {
     pub(super) schema: Option<String>,
     /// The text's parameters, checked.
     pub(super) parameters: Parameters,
-    /// Whether it may only read.
+    /// Whether it only reads, whatever its owner may: its session is then never one that writes.
     pub(super) only_reads: bool,
 }
 
@@ -209,7 +212,7 @@ pub(super) async fn begin(
                     catalog: run.catalog,
                     schema: run.schema,
                     parameters: run.parameters,
-                    only_reads: run.only_reads,
+                    may_write: allowed.may_write && !run.only_reads,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -350,11 +353,13 @@ struct Task {
     compute: ComputeKey,
     outside: Outside,
     row: Statement,
+    /// The owner's statements may write (the decision of this request), and this one was not started as one that
+    /// only reads.
+    may_write: bool,
     text: String,
     catalog: Option<String>,
     schema: Option<String>,
     parameters: Parameters,
-    only_reads: bool,
 }
 
 impl Task {
@@ -373,8 +378,22 @@ impl Task {
             match statements::waiting_for_start(&self.api.store, &self.compute, &self.outside).await
             {
                 Ok(Waiting::Serving { member_id, address }) => {
-                    self.submit(member_id, address).await;
-                    return;
+                    let mut target = Target {
+                        member_id,
+                        address,
+                        principal: self.owner.principal,
+                        session_id: self.row.session_id,
+                        operation_id: self.row.operation_id,
+                        mode: SessionMode::Read,
+                        engine_handle: self.row.engine_handle.clone(),
+                    };
+                    if let Some(mode) = self.mode(&target).await {
+                        target.mode = mode;
+                        self.submit(target).await;
+                        return;
+                    }
+                    // Nothing was recorded or sent: ask again, the member may be replaced meanwhile.
+                    tokio::time::sleep(self.api.start_poll).await;
                 }
                 Ok(Waiting::Off) => {
                     let _ =
@@ -396,27 +415,54 @@ impl Task {
         }
     }
 
-    /// Records the member, then submits under the row's ids.
-    async fn submit(self, member_id: Uuid, address: String) {
+    /// What the statement's session may do on `target`'s member: it writes when the owner's statements may and the
+    /// member takes such sessions, else it only reads (so a read runs on every engine, and a write is refused with the
+    /// reason). `None`: the member gave no answer.
+    async fn mode(&self, target: &Target) -> Option<SessionMode> {
+        if !self.may_write {
+            return Some(SessionMode::Read);
+        }
+        let asked = tokio::time::timeout(PROGRESS_SLACK, self.api.engine.takes_writes(target));
+        Some(if asked.await.ok()?.ok()? {
+            SessionMode::Write
+        } else {
+            SessionMode::Read
+        })
+    }
+
+    /// Records the member with the session's mode, then submits under the row's ids.
+    async fn submit(self, mut target: Target) {
         let api = &self.api;
         let owner = &self.owner;
         let id = self.row.id;
-        match statements::submitting(&api.store, owner, id, member_id, api.clock.now()).await {
-            Ok(Submitting::Recorded | Submitting::Same) => {}
-            Ok(Submitting::Other(stored)) => {
+        let member_id = target.member_id;
+        let now = api.clock.now();
+        match statements::submitting(&api.store, owner, id, member_id, target.mode, now).await {
+            Ok(Submitting::Recorded) => {}
+            // It may have been sent, and may have written: a second send could write the same rows again.
+            Ok(Submitting::Same(SessionMode::Write)) => {
+                let row = Statement {
+                    mode: SessionMode::Write,
+                    ..self.row.clone()
+                };
+                reattach(api, owner, &row, member_id, Sent::Maybe).await;
+                return;
+            }
+            Ok(Submitting::Same(stored)) => target.mode = stored,
+            Ok(Submitting::Other(stored, mode)) => {
                 // A row's member is written once: follow the operation where it went.
-                reattach(api, owner, &self.row, stored).await;
+                let row = Statement {
+                    mode,
+                    ..self.row.clone()
+                };
+                reattach(api, owner, &row, stored, Sent::Maybe).await;
                 return;
             }
             Ok(Submitting::Closed) | Err(_) => return,
         }
-        let target = Target {
-            member_id,
-            address,
-            principal: owner.principal,
-            session_id: self.row.session_id,
-            operation_id: self.row.operation_id,
-            engine_handle: self.row.engine_handle.clone(),
+        let row = Statement {
+            mode: target.mode,
+            ..self.row.clone()
         };
         let submission = Submission {
             target,
@@ -424,7 +470,6 @@ impl Task {
             catalog: self.catalog,
             schema: self.schema,
             parameters: self.parameters,
-            only_reads: self.only_reads,
         };
         // Not bounded: this task outlives its request, and an answer later than [`SUBMIT_CALL`] (an analysis against a
         // slow catalog) still says how the row goes on. A row that moved on meanwhile is guarded below.
@@ -461,7 +506,7 @@ impl Task {
                 }
             }
             Ok(Submitted::Known) => {
-                reattach(api, owner, &self.row, member_id).await;
+                reattach(api, owner, &row, member_id, Sent::Known).await;
             }
             Ok(Submitted::Abandoned) => {
                 let end = End::Failed {
