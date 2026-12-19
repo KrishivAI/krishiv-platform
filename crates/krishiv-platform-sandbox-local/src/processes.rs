@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Finding a sandbox's own programs by their arguments, and ending them.
+//! Finding a sandbox's processes, and ending them.
 //!
 //! A `platformd` that is killed between a start and the record of it leaves a program that no record names. Its
-//! arguments name the sandbox's directory, so it is found there.
+//! arguments name the sandbox's directory, so it is found there. User code is found by a variable that it inherits.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -24,6 +24,22 @@ const PAUSE: Duration = Duration::from_millis(20);
 ///
 /// A program that has ended has no arguments any more, also before its parent has collected it.
 pub(crate) fn find(uid: u32, first: &OsStr, second: &OsStr) -> io::Result<Vec<Program>> {
+    search(uid, "cmdline", |line| {
+        has_pair(line, first.as_bytes(), second.as_bytes())
+    })
+}
+
+/// The running processes of user `uid` that were started with the variable `name` set to `value`, or with a variable
+/// whose name only ends in `name`: the agent's `enter` step holds the user code's variables under longer names.
+///
+/// What cannot be read is not found: a process can drop the variable for those it starts, and can close its own.
+pub(crate) fn find_marked(uid: u32, name: &str, value: &OsStr) -> io::Result<Vec<Program>> {
+    let mark = [name.as_bytes(), b"=", value.as_bytes()].concat();
+    search(uid, "environ", |variables| has_mark(variables, &mark))
+}
+
+/// The running processes of user `uid` whose `/proc/<pid>/<file>` is as `fits` wants it.
+fn search(uid: u32, file: &str, fits: impl Fn(&[u8]) -> bool) -> io::Result<Vec<Program>> {
     let mut found = Vec::new();
     for entry in fs::read_dir("/proc")? {
         let name = entry?.file_name();
@@ -35,10 +51,10 @@ pub(crate) fn find(uid: u32, first: &OsStr, second: &OsStr) -> io::Result<Vec<Pr
             continue;
         };
         // A process that ends while it is looked at is no error.
-        let Ok(line) = fs::read(format!("/proc/{pid}/cmdline")) else {
+        let Ok(content) = fs::read(format!("/proc/{pid}/{file}")) else {
             continue;
         };
-        if has_pair(&line, first.as_bytes(), second.as_bytes()) && runs_as(pid, uid) {
+        if fits(&content) && runs_as(pid, uid) {
             found.push(Program { pid, ticks });
         }
     }
@@ -50,6 +66,11 @@ fn has_pair(line: &[u8], first: &[u8], second: &[u8]) -> bool {
     let args: Vec<&[u8]> = line.split(|b| *b == 0).collect();
     args.windows(2)
         .any(|pair| matches!(pair, [a, b] if *a == first && *b == second))
+}
+
+/// Whether one of the NUL-separated `variables` ends in `mark`, a name with its value.
+fn has_mark(variables: &[u8], mark: &[u8]) -> bool {
+    variables.split(|b| *b == 0).any(|v| v.ends_with(mark))
 }
 
 /// Whether process `pid` runs as user `uid`. The owner of `/proc/<pid>` does not say it: that is root for the agent,
@@ -155,6 +176,37 @@ mod tests {
         assert!(wait_gone(&found, Duration::from_secs(5)));
         assert!(find(uid, OsStr::new("run"), &mark).unwrap().is_empty());
         child.wait().unwrap();
+    }
+
+    #[test]
+    fn a_process_is_found_by_the_variable_it_inherited() {
+        let dir = tempfile::tempdir().unwrap();
+        let uid = rustix::process::getuid().as_raw();
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "read x"])
+            .env("LONGER_MARK", dir.path())
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let found = find_marked(uid, "MARK", dir.path().as_os_str()).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        for program in &found {
+            signal(*program, Signal::KILL).unwrap();
+        }
+        assert!(wait_gone(&found, Duration::from_secs(5)));
+        assert!(
+            find_marked(uid, "MARK", dir.path().as_os_str())
+                .unwrap()
+                .is_empty()
+        );
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn a_mark_is_a_whole_value() {
+        assert!(has_mark(b"A=1\0MARK=/a/b\0", b"MARK=/a/b"));
+        assert!(!has_mark(b"MARK=/a/b/c\0", b"MARK=/a/b"));
+        assert!(!has_mark(b"", b"MARK=/a/b"));
     }
 
     #[test]

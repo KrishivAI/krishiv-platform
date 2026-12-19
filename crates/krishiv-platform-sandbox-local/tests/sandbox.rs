@@ -215,6 +215,10 @@ impl Harness for Local {
             local_user: None,
         }
     }
+
+    async fn runs(&self, word: &str) -> io::Result<bool> {
+        Ok(runs(word))
+    }
 }
 
 macro_rules! conformance {
@@ -238,7 +242,7 @@ macro_rules! conformance {
     };
 }
 
-conformance! { lifecycle commands files task_end large_values deadline survival confinement }
+conformance! { lifecycle commands files task_end large_values deadline no_leftovers survival confinement }
 
 /// The backend claims no more than it does.
 #[tokio::test]
@@ -376,27 +380,40 @@ async fn a_sandbox_with_a_broken_record_is_removed() -> Result {
     Ok(())
 }
 
-/// An agent that is killed ends its sandbox: it is not started again, and with a cgroup nothing it started is left
-/// after the destroy.
+/// An agent that is killed ends its sandbox: it is not started again, and nothing it started is left once the
+/// sandbox is seen as ended.
 #[tokio::test]
 async fn a_killed_agent_ends_the_sandbox() -> Result {
-    let Some(cgroup) = TestCgroup::new("a_killed_agent_ends_the_sandbox")? else {
-        return Ok(());
-    };
-    let local = Local::new(Some(cgroup))?;
+    killed_agent(None).await
+}
+
+#[tokio::test]
+async fn a_killed_agent_ends_the_sandbox_in_a_cgroup() -> Result {
+    match TestCgroup::new("a_killed_agent_ends_the_sandbox_in_a_cgroup")? {
+        Some(cgroup) => killed_agent(Some(cgroup)).await,
+        None => Ok(()),
+    }
+}
+
+async fn killed_agent(cgroup: Option<TestCgroup>) -> Result {
+    let local = Local::new(cgroup)?;
     let backend = local.backend()?;
     // An argument no other process has.
-    let word = format!("6{}", fresh().as_u128() % 1_000_000_000);
+    let word = format!("6{:09}", fresh().as_u128() % 1_000_000_000);
+    let other = format!("{word}1");
     let spec = SandboxSpec {
         env: BTreeMap::from([("WORD".to_owned(), word.clone())]),
-        ..local.task("setsid sleep \"$WORD\" & exec sleep \"$WORD\"")
+        ..local.task("setsid sleep \"${WORD}1\" & exec sleep \"$WORD\"")
     };
     let result = async {
         let r = backend.create(&spec).await?;
         suite::claim(&local, &r.channel, &spec).await?;
-        assert!(wait(|| runs(&word)), "the command did not start");
+        let started = wait(|| runs(&word) && runs(&other));
+        assert!(started, "the command did not start");
         kill_process(local.agent(spec.id)?, Signal::KILL)?;
         ended(&backend, &r).await?;
+        let left = runs(&word) || runs(&other);
+        assert!(!left, "a process of the ended sandbox is left");
         assert_eq!(backend.create(&spec).await?, r);
         assert_eq!(backend.observe(&r).await?.state, ObservedState::Ended);
         Ok(())
@@ -404,7 +421,6 @@ async fn a_killed_agent_ends_the_sandbox() -> Result {
     let result: Result = result.await;
     backend.destroy_id(spec.id).await?;
     result?;
-    assert!(!runs(&word), "a process of the sandbox is left");
     assert!(!local.dir(spec.id).exists());
     Ok(())
 }

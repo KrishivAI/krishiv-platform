@@ -11,6 +11,7 @@
 //! - [`files`]: the file operations, and links that lead where user code may not go.
 //! - [`task_end`] and [`large_values`]: a task's end and its values, also when nobody watched.
 //! - [`deadline`]: the hard limit holds without `platformd`.
+//! - [`no_leftovers`]: destroy ends all user code, also what left the command's session and ignores `SIGTERM`.
 //! - [`survival`]: a sandbox outlives `platformd` and is found again.
 //! - [`confinement`]: what user code cannot reach. What depends on the isolation class is asserted only for a
 //!   backend that claims more than [`Isolation::None`].
@@ -68,6 +69,10 @@ pub trait Harness: Sync {
 
     /// A session with a new id that this backend can run, with a hard limit far enough away for a slow test.
     fn spec(&self) -> SandboxSpec;
+
+    /// Whether a process that has `word` as one of its arguments runs where the sandboxes run. It must see them from
+    /// outside, so that it also finds what a destroyed sandbox left.
+    fn runs(&self, word: &str) -> impl Future<Output = io::Result<bool>> + Send;
 }
 
 /// Why a backend does not conform.
@@ -614,6 +619,63 @@ async fn survival_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Confor
         )
         .await?;
     Ok(())
+}
+
+/// A destroy ends all user code: the command, and a process in a session of its own, when both ignore `SIGTERM`.
+///
+/// # Errors
+///
+/// [`ConformanceFailure`]: the first step that went wrong.
+pub async fn no_leftovers<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
+    let mut spec = task(
+        h,
+        "trap '' TERM; setsid sleep \"${WORD}1\" & exec sleep \"${WORD}2\"",
+    );
+    // A number of seconds that no other process has as an argument.
+    let word = format!("7{:09}", spec.id.as_uuid().as_u128() % 1_000_000_000);
+    spec.env.insert("WORD".to_owned(), word.clone());
+    let result = no_leftovers_of(h, &spec, &word).await;
+    cleaned(h, &[spec.id], result).await
+}
+
+async fn no_leftovers_of<H: Harness>(
+    h: &H,
+    spec: &SandboxSpec,
+    word: &str,
+) -> Result<(), ConformanceFailure> {
+    let words = [format!("{word}1"), format!("{word}2")];
+    let backend = call("open", h.open().await)?;
+    let r = call("create", backend.create(spec).await)?;
+    Agent::new(h, &r.channel, spec).claim("claim").await?;
+    let step = "start of the command";
+    let until = Instant::now() + LIMIT;
+    for word in &words {
+        while !seen(h, step, word).await? {
+            check(step, Instant::now() < until, || {
+                format!("no process with the argument {word} runs in time")
+            })?;
+            sleep(PAUSE).await;
+        }
+    }
+    call("destroy", backend.destroy(&r).await)?;
+    for word in &words {
+        let step = "user code after destroy";
+        let left = seen(h, step, word).await?;
+        check(step, !left, || {
+            format!("the process with the argument {word} still runs")
+        })?;
+    }
+    Ok(())
+}
+
+async fn seen<H: Harness>(
+    h: &H,
+    step: &'static str,
+    word: &str,
+) -> Result<bool, ConformanceFailure> {
+    h.runs(word)
+        .await
+        .map_err(|e| wrong(step, format!("the processes cannot be looked at: {e}")))
 }
 
 /// User code has no terminal and no descriptor but its own three. On a backend that claims an isolation class it

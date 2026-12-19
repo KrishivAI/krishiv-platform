@@ -75,6 +75,10 @@ const READABLE: [&str; 27] = [
     "/etc/timezone",
 ];
 
+/// The variable that names the sandbox's directory to its user code. Without a cgroup, user code that outlived its
+/// agent is found by it.
+pub(crate) const DIR_VARIABLE: &str = "KRISHIV_SANDBOX_DIR";
+
 /// Whether the spec lets the sandbox open network sockets.
 pub(crate) fn has_network(spec: &SandboxSpec) -> bool {
     !matches!(spec.egress, Egress::DenyAll)
@@ -266,6 +270,7 @@ impl Inner {
         // `/tmp` is closed to the sandbox: it belongs to everybody on this machine.
         env.entry("TMPDIR".to_owned())
             .or_insert_with(|| place.tmp().display().to_string());
+        env.insert(DIR_VARIABLE.to_owned(), place.dir().display().to_string());
         let mut read: Vec<PathBuf> = READABLE.iter().map(PathBuf::from).collect();
         read.push(self.config.helper.clone());
         read.extend(self.config.runtimes.iter().cloned());

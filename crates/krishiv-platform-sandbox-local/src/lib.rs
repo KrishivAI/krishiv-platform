@@ -9,6 +9,10 @@
 //!   Without one nothing enforces them, and [`SandboxCaps::limits_enforced`] says so. Nothing enforces the disk size.
 //! - **Life.** A sandbox keeps running when `platformd` stops. Everything the backend must know afterwards is in the
 //!   sandbox's directory, `<root>/<id>`; a new `platformd` on the same root carries on from there.
+//! - **What outlives it.** The agent ends all user code before it ends itself. If the agent is killed, the sandbox's
+//!   cgroup ends the rest. Without a cgroup the rest is found by a variable that all user code inherits, so code that
+//!   removed this variable, hid its variables or starts processes faster than they are found can be left running,
+//!   although the sandbox counts as ended or destroyed. An install that cannot accept this gives a cgroup.
 //! - **Its end.** The agent tells the log writer how the user code ended, and the writer keeps it at the end of the
 //!   log ring, with the time. So the end is known also when nobody was there to see it.
 //!
@@ -27,7 +31,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use krishiv_platform_backend_common::cgroup::{Cgroups, Names};
@@ -45,7 +49,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::place::Place;
-use crate::processes::{find, signal, wait_gone, wait_until};
+use crate::processes::{find, find_marked, signal, wait_gone, wait_until};
 use crate::record::{Process, Program, Record};
 
 /// This backend's name.
@@ -59,9 +63,10 @@ const CGROUP_NAMES: Names = Names {
 };
 /// The longest path a Unix socket can have.
 const SOCKET_PATH_MAX: usize = 107;
-/// How long the processes of a cgroup may take to be gone after they were killed.
+/// How long the processes of a sandbox may take to be gone after they were killed.
 const KILL_LIMIT: Duration = Duration::from_secs(5);
-/// How long an agent that was asked to stop may take. It gives user code 5 seconds.
+/// How long an agent that was asked to stop may take. It gives user code 5 seconds, and can need longer to end all of
+/// it; what is left when its time is up is ended like that of an agent that was killed.
 const STOP_LIMIT: Duration = Duration::from_secs(8);
 /// How long the log writer may take to write what is left once the sandbox has ended.
 const DRAIN_LIMIT: Duration = Duration::from_secs(5);
@@ -395,7 +400,7 @@ impl Inner {
         let place = self.place(id);
         let agents = self.find(OsStr::new(start::RUN_ARG), &place.agent_config())?;
         if self.cgroups.is_none() {
-            // Nothing holds the user code together but the agent, so the agent gets the time to end it.
+            // Nothing holds the user code together as well as the agent does, so the agent gets the time to end it.
             self.signal_all(&agents, Signal::TERM)?;
             wait_gone(&agents, STOP_LIMIT);
         }
@@ -414,11 +419,32 @@ impl Inner {
         tree::remove_tree(place.dir()).map_err(|e| start::at(place.dir(), &e))
     }
 
-    /// Ends every process in the sandbox's cgroup.
+    /// Ends the user code that the agent left: every process in the sandbox's cgroup or, without one, every process
+    /// with the sandbox's variable. The agent is gone, so nothing else starts any.
     fn kill_group(&self, id: SandboxId) -> Result<(), SandboxError> {
         match &self.cgroups {
             Some(cgroups) => emptied(cgroups, id),
-            None => Ok(()),
+            None => self.kill_marked(id),
+        }
+    }
+
+    fn kill_marked(&self, id: SandboxId) -> Result<(), SandboxError> {
+        let place = self.place(id);
+        let until = Instant::now() + KILL_LIMIT;
+        // Again until none is found: one may have started another while it was looked for.
+        loop {
+            let left = find_marked(self.uid, start::DIR_VARIABLE, place.dir().as_os_str())
+                .map_err(|e| start::at(Path::new("/proc"), &e))?;
+            if left.is_empty() {
+                return Ok(());
+            }
+            self.signal_all(&left, Signal::KILL)?;
+            let gone = wait_gone(&left, until.saturating_duration_since(Instant::now()));
+            if !gone || Instant::now() >= until {
+                return Err(unavailable(
+                    "the sandbox's user code did not end in time".to_owned(),
+                ));
+            }
         }
     }
 
