@@ -1,0 +1,82 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* Compare runs: the two pickers side by side, and a cell that holds run A's and run B's value, one under the other. */
+.jc-pick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.jc-pick .k-select {
+  width: 100%;
+}
+@media (max-width: 767px) {
+  .jc-pick {
+    grid-template-columns: 1fr;
+  }
+}
+.jc-section {
+  margin-top: var(--space-4);
+}
+.jc-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+/* As a heading that is a child of its section (queries.css). */
+.jc-section-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 16px;
+}
+.jc-rule {
+  margin: var(--space-2) 0 0;
+}
+/* In a column of "Same" and "Changed", only the underline says that one is a link. */
+.k-grid .jc-code a {
+  text-decoration: underline;
+}
+.jc-pair {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  margin: 0;
+  text-align: left;
+}
+.jc-pair dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.jc-pair dd {
+  margin: 0;
+}
+.jc-value {
+  overflow-wrap: anywhere;
+}
+/* A row that differs says "Changed" as well, so the tint is not the only sign. */
+.k-grid tr.jc-changed > td {
+  background: var(--warn-bg);
+}
+@media (max-width: 767px) {
+  /* A card is tinted whole, to its edge. */
+  .k-grid tr.jc-changed {
+    background: var(--warn-bg);
+  }
+  .k-grid tr.jc-changed > td {
+    background: none;
+  }
+}
+.jc-change {
+  margin-bottom: var(--space-3);
+}
+.jc-change h3 {
+  font-size: 14px;
+  margin: 0 0 6px;
+}
+.k-diff .gap {
+  color: var(--muted);
+}

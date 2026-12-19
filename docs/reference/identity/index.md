@@ -30,7 +30,8 @@ admin cannot be deactivated or lose the role (`409 last_admin`).
 | Routes | What they do |
 |---|---|
 | `/api/v1/org/people`, `/api/v1/org/people/{person}` | List, add (as `pending`, with an invitation shown once), read and rename people. |
-| `POST /api/v1/org/people/{person}:deactivate`, `:reactivate`, `:reset-credentials` | Deactivate, reactivate, or make a person enrol again. |
+| `POST /api/v1/org/people/{person}:deactivate`, `:reactivate` | Deactivate or reactivate a person. |
+| `POST /api/v1/org/people/{person}:reset-credentials` | Make a person enrol again. Not served yet: it waits for the route that accepts the code. |
 | `POST /api/v1/org/people/{person}/sessions:revoke-all` | Sign a person out everywhere. |
 | `/api/v1/org/teams`, `/api/v1/org/teams/{team}/members` | Teams and their members. |
 | `/api/v1/org/service-principals`, `.../{service_principal}/tokens` | Service principals and their tokens. |
@@ -109,6 +110,19 @@ exactly. The console origin is `KRISHIV_CONSOLE_URL` as the server reads it, wit
 (never `//api`); you need not edit the variable.
 The console must be served over `https` (or at `localhost`): on a plain `http` address a browser drops
 the `__Host-krishiv_oidc` cookie, and the callback sends the person back to the sign-in page to start again.
+
+`platformd serve` reaches a provider over `https` only, and only at a public address unless you name its host.
+Three optional variables set this up:
+
+| Variable | Meaning |
+|---|---|
+| `KRISHIV_EGRESS_PRIVATE_HOSTS` | Host names, separated by commas, that may be at a private address: a provider on your company network. |
+| `KRISHIV_EGRESS_CELL_RANGES` | CIDR ranges, separated by commas, that are refused for every host, also a named one. Set it to the networks Krishiv itself runs on. |
+| `KRISHIV_PLATFORM_OIDC_SECRETS_DIR` | The directory a `file:NAME` client secret is read from, as `<directory>/<organization id>/<NAME>`. `serve` does not start when it is set and is not a directory. |
+
+The provider's certificate must come from a public certificate authority. A certificate signed by your company's
+own authority is refused and sign-in fails, also for a host in `KRISHIV_EGRESS_PRIVATE_HOSTS`. There is no setting
+to add an authority.
 
 ## The CLI
 

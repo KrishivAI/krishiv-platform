@@ -15,18 +15,23 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use krishiv_platform_computes::backend::MemberId;
+use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, Progress, StatementEngine, Submission, Submitted, Target,
 };
 use krishiv_platform_engine_client::{CERTIFICATE_NAME, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, ENGINE_ROLE, Issued, MemberTrust, ProgramCertificate,
+    Authority, CLIENT_CA_PATH, ISSUER_LIFE, Issued, LOCK_WAIT, MemberTrust, ProgramCertificate,
     ROLE_STATEMENTS,
 };
-use platformd::program_engine::{member_server_name, tls_source};
+use platformd::program_engine::tls_source;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// How a raw connection ended, and the certificates the server presented (DER).
+type Handshake = (Option<rustls::Error>, Vec<Vec<u8>>);
 
 const MEMBER: &str = "member-1";
 const LONG: Duration = Duration::from_secs(20);
@@ -135,12 +140,12 @@ fn engine(authority: &Authority, cert: &Issued) -> ConnectEngine {
 }
 
 /// A raw TLS connection presenting `cert`: `None` when the server sent its first bytes (HTTP/2 settings) after the
-/// handshake, else the TLS error it ended with.
+/// handshake, else the TLS error it ended with; with it, the certificates the server presented.
 fn handshake(
     authority: &Authority,
     cert: &Issued,
     address: SocketAddr,
-) -> Result<Option<rustls::Error>, Box<dyn Error>> {
+) -> Result<Handshake, Box<dyn Error>> {
     use rustls::pki_types::pem::PemObject as _;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
     use std::io::Read as _;
@@ -165,14 +170,22 @@ fn handshake(
     let mut stream = rustls::StreamOwned::new(connection, socket);
     stream.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")?;
     let mut first = [0_u8; 9];
-    match stream.read(&mut first) {
-        Ok(n) if n > 0 => Ok(None),
+    let read = stream.read(&mut first);
+    let shown = stream
+        .conn
+        .peer_certificates()
+        .unwrap_or_default()
+        .iter()
+        .map(|der| der.to_vec())
+        .collect();
+    match read {
+        Ok(n) if n > 0 => Ok((None, shown)),
         Ok(_) => Err("the server closed the connection without an alert".into()),
         Err(e) => match e
             .into_inner()
             .map(|inner| inner.downcast::<rustls::Error>())
         {
-            Some(Ok(tls)) => Ok(Some(*tls)),
+            Some(Ok(tls)) => Ok((Some(*tls), shown)),
             Some(Err(other)) => Err(other),
             None => Err("an I/O error without a TLS cause".into()),
         },
@@ -201,10 +214,9 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
 {
     let now = SystemTime::now();
     let authority = Authority::create("install-test", now)?;
-    assert_eq!(ENGINE_ROLE, "operator");
     let server = start(&authority, MEMBER, now).await?;
 
-    // The program certificate is the engine's operator and acts for the statement's owner.
+    // The program certificate is a client the engine knows and acts for the statement's owner.
     let program = engine(&authority, &authority.issue_program(ROLE_STATEMENTS, now)?);
     // `assert_true` fails the statement unless it runs as its owner (result pages are not wired over Connect yet).
     let mut s = submission(&server, "");
@@ -244,8 +256,8 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
     // certificate, on the same raw connection, gets the server's first bytes.
     let program = authority.issue_program(ROLE_STATEMENTS, now)?;
     let member = authority.issue_member_server(MEMBER, now)?;
-    assert_eq!(handshake(&authority, &program, server.address)?, None);
-    let alert = handshake(&authority, &member, server.address)?;
+    assert_eq!(handshake(&authority, &program, server.address)?.0, None);
+    let (alert, _) = handshake(&authority, &member, server.address)?;
     // A certificate refusal (the engine answers `unsupported_certificate`: serverAuth only, not under its anchor).
     assert!(
         matches!(
@@ -268,7 +280,7 @@ async fn serve_s_material_runs_a_statement_on_the_member_it_names_and_no_other()
     let authority = Arc::new(Authority::create("install-test", now)?);
     let member = Uuid::new_v4();
     // The member's certificate names it as the start path does (`m-<member uuid>`).
-    let server = start(&authority, &member_server_name(member), now).await?;
+    let server = start(&authority, &server_name(MemberId(member)), now).await?;
     let certificate = Arc::new(ProgramCertificate::new(
         Arc::clone(&authority),
         ROLE_STATEMENTS,
@@ -310,6 +322,109 @@ async fn serve_s_material_runs_a_statement_on_the_member_it_names_and_no_other()
         Submitted::Accepted {
             engine_handle: None
         }
+    );
+    Ok(())
+}
+
+/// Runs `text` in the session of `target` to its end.
+async fn run(engine: &ConnectEngine, target: &Target, text: &str) -> TestResult {
+    let mut target = target.clone();
+    target.operation_id = Uuid::new_v4();
+    let submission = Submission {
+        target,
+        text: text.to_owned(),
+        catalog: None,
+        schema: None,
+    };
+    let answer = engine.submit(&submission).await?;
+    if !matches!(answer, Submitted::Accepted { .. }) {
+        return Err(format!("{text}: {answer:?}").into());
+    }
+    let end = engine.progress(&submission.target, LONG).await?;
+    if matches!(end, Progress::Succeeded { .. }) {
+        Ok(())
+    } else {
+        Err(format!("{text}: {end:?}").into())
+    }
+}
+
+/// A renewal while a member runs (HQ1-2c): the member not yet rewritten takes the renewed program leaf; after its
+/// files are rewritten and it gets `SIGHUP`, as the compute pass and the `local` backend do, it serves the renewed
+/// chain, its open session goes on and it still takes a leaf issued before the renewal.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn a_running_member_takes_renewed_certificates_and_keeps_its_session() -> TestResult {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject as _;
+    let now = SystemTime::now();
+    let keys = std::env::temp_dir().join(format!("krishiv-real-renewal-{}", Uuid::new_v4()));
+    let made = now - ISSUER_LIFE + Duration::from_secs(10 * 24 * 3600);
+    let (old, _) = Authority::load_or_create(&keys, "install-test", made)?;
+    let server = start(&old, MEMBER, now).await?;
+    let old_leaf = old.issue_program(ROLE_STATEMENTS, now)?;
+    let open = engine(&old, &old_leaf);
+    let session = submission(&server, "").target;
+    run(&open, &session, "SELECT 'before the renewal' AS mark").await?;
+
+    let (renewed, did) =
+        Authority::renew(&keys, "install-test", &old.root_sha256()?, now, LOCK_WAIT)?;
+    std::fs::remove_dir_all(&keys)?;
+    assert!(did.is_some());
+    let new_leaf = renewed.issue_program(ROLE_STATEMENTS, now)?;
+    let (refused, before) = handshake(&old, &new_leaf, server.address)?;
+    assert_eq!(refused, None, "the old anchor takes the new leaf");
+
+    let member = renewed.issue_member_server(MEMBER, now)?;
+    let replace = |name: &str, text: &str| -> std::io::Result<()> {
+        // A rename, as the backend does it; the mode is set before the key is in the file.
+        let temp = server.dir.join(format!("{name}.new"));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?
+            .write_all(text.as_bytes())?;
+        std::fs::rename(&temp, server.dir.join(name))
+    };
+    replace("member.pem", &member.chain_pem)?;
+    replace("member.key", &member.key_pem)?;
+    replace(
+        "client-ca.pem",
+        &renewed.member_trust(ROLE_STATEMENTS)?.program_ca_pem,
+    )?;
+    let hup = Command::new("kill")
+        .args(["-HUP", &server.child.id().to_string()])
+        .status()?;
+    assert!(hup.success());
+
+    let chain: Vec<Vec<u8>> = CertificateDer::pem_slice_iter(member.chain_pem.as_bytes())
+        .map(|der| der.map(|der| der.to_vec()))
+        .collect::<Result<_, _>>()?;
+    assert_ne!(before, chain);
+    let mut shown = before;
+    for _ in 0..100 {
+        shown = handshake(&old, &new_leaf, server.address)?.1;
+        if shown == chain {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(shown == chain, "the member serves the renewed chain");
+    assert_eq!(handshake(&old, &old_leaf, server.address)?.0, None);
+    // A read-only session keeps no view to find again. The engine gives each session it makes an id of its own, and
+    // `system.queries` shows a person all of theirs, the running one too: one id means it is still the first session.
+    let one_session = "SELECT assert_true(count(DISTINCT session_id) = 1 \
+         AND count_if(query_text = 'SELECT \\'before the renewal\\' AS mark') = 1) FROM system.queries";
+    run(&open, &session, one_session).await?;
+    run(&engine(&renewed, &new_leaf), &session, one_session).await?;
+    // The check can fail: the same person's second session has another id.
+    let mut second = session.clone();
+    second.session_id = Uuid::new_v4();
+    let seen = run(&engine(&renewed, &new_leaf), &second, one_session).await;
+    assert!(
+        seen.as_ref()
+            .is_err_and(|e| e.to_string().contains("USER_RAISED_EXCEPTION")),
+        "a second session is not told from the first: {seen:?}"
     );
     Ok(())
 }

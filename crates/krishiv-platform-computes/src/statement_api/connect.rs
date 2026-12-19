@@ -114,8 +114,8 @@ pub const ENGINE_NOT_READ_ONLY: &str = "KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY";
 
 /// What an [`ENGINE_NOT_READ_ONLY`] refusal says.
 pub const ENGINE_NOT_READ_ONLY_MESSAGE: &str = "The compute's engine version does not support read-only sessions, \
-     which every statement needs, so the statement was refused. A workspace admin can move the compute to a newer \
-     engine version.";
+     which every statement needs, so the statement was refused. Whoever runs this Krishiv installation must upgrade \
+     its engine.";
 
 /// Where the TLS material for a member comes from: asked at each call with the member's id, so renewed material is
 /// presented and the member's own server name is checked (`TlsMaterial::domain`). An error is the call's
@@ -515,7 +515,9 @@ impl ConnectEngine {
                     // Its position is in the `USE`, a text the caller never sent.
                     (failure.start, failure.stop) = (None, None);
                     match failure.class.as_str() {
-                        "KRISHIV_UNSUPPORTED_FEATURE" => {
+                        "KRISHIV_UNSUPPORTED_FEATURE"
+                            if submission.catalog.is_some() && submission.schema.is_some() =>
+                        {
                             POSITION_MESSAGE.clone_into(&mut failure.message);
                         }
                         READ_ONLY => {

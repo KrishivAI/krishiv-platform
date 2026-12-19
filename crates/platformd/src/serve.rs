@@ -2,7 +2,9 @@
 // Copyright 2026 Krishiv AI
 //! `platformd serve`: the store checks, the public and ops listeners and the housekeeping loop of one process.
 //!
-//! **Start order** ([`start`]): [`Store::verify`] (each pool's role, never a superuser or `BYPASSRLS` one), then
+//! **Start order** ([`start`]): the OIDC client ([`oidc_client`]: a set
+//! [`krishiv_platform_identity::secret_ref::SECRETS_DIR`] must be a directory), then
+//! [`Store::verify`] (each pool's role, never a superuser or `BYPASSRLS` one), then
 //! the schema's compatibility row ([`migrate::schema_compat`]: this binary's [`RELEASE`] must be one the schema
 //! admits), then [`partitions::ensure`] on the housekeeping role's connection, then the install authority is
 //! read or made ([`AUTHORITY_DIR`], optional; [`crate::install_authority`]), then both routers are built, then
@@ -64,6 +66,7 @@ use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::console::{Console, ConsoleError};
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
@@ -89,8 +92,11 @@ use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::credential::passkey::Party;
+use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
+use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
+use krishiv_platform_outbound::Egress;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -105,6 +111,8 @@ use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
+use krishiv_platform_catalog::api::browse::mount_browse;
+use krishiv_platform_catalog::api::trash_routes::mount_trash;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
@@ -279,6 +287,19 @@ pub enum ServeError {
     /// The install authority could not be made or read ([`AUTHORITY_DIR`]); the start stops (never a new one).
     #[error("{0}")]
     Authority(#[from] AuthorityError),
+    /// The install authority is due for a renewal and this machine's clock is too far from the database's to sign it;
+    /// nothing was written.
+    #[error(
+        "this machine's clock is {} s from the database's; correct the one that is wrong",
+        .off.as_secs()
+    )]
+    AuthorityClock {
+        /// How far apart the two are.
+        off: Duration,
+    },
+    /// The install authority was renewed, but the renewal's record could not be written.
+    #[error("the certificates are renewed, their record is not written: {0}")]
+    AuthorityRecord(Box<ServeError>),
     /// The directory holds another authority than the install recorded.
     #[error("{}: {}: root {found}, recorded {recorded}", crate::install_authority::MISMATCH, dir.display())]
     AuthorityMismatch {
@@ -343,6 +364,11 @@ pub struct ServeConfig {
     pub storage_root: Option<StorageRoot>,
     /// The sample bundle's folder ([`SAMPLES_DIR`]); `None`: no bundle.
     pub samples_dir: Option<PathBuf>,
+    /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
+    /// private hosts); empty: globally routable addresses only.
+    pub egress: Egress,
+    /// Where the OIDC client reads a provider's client secret ([`EnvOrFile::from_vars`]).
+    pub oidc_secrets: EnvOrFile,
 }
 
 impl fmt::Debug for ServeConfig {
@@ -426,6 +452,8 @@ impl ServeConfig {
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
+            egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
+            oidc_secrets: EnvOrFile::from_vars(&var),
         })
     }
 }
@@ -565,11 +593,16 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(krishiv_platform_identity::routes::entries());
     entries.extend(krishiv_platform_identity::own::entries());
+    entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
+    entries.extend(krishiv_platform_identity::service_principal_routes::entries());
+    entries.extend(krishiv_platform_identity::team_routes::entries());
+    entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
+    entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries
@@ -645,8 +678,32 @@ impl fmt::Debug for Started {
     }
 }
 
-/// Checks the store, ensures the records partitions, builds both routers and binds both addresses, in that
-/// order (see the module documentation). It binds the addresses as given: the listener rule is checked in
+/// The OIDC client the sign-in routes reach a provider with (TA1.10 through TA1.20's outbound client): `https`
+/// only, under `config`'s egress policy, client secrets from its secret source.
+///
+/// # Errors
+/// [`ServeError::Config`] when the client's TLS configuration cannot be built, or when the secrets directory
+/// ([`krishiv_platform_identity::secret_ref::SECRETS_DIR`]) is set and is not a directory (found at start, not at
+/// the first sign-in).
+pub fn oidc_client(
+    config: &ServeConfig,
+    clock: Arc<dyn Clock>,
+) -> Result<OutboundOidcClient, ServeError> {
+    if let Some(dir) = config.oidc_secrets.files_dir()
+        && !dir.is_dir()
+    {
+        return Err(ServeError::Config(format!(
+            "{}: `{}` is not a directory",
+            krishiv_platform_identity::secret_ref::SECRETS_DIR,
+            dir.display()
+        )));
+    }
+    OutboundOidcClient::for_install(config.egress.clone(), config.oidc_secrets.clone(), clock)
+        .map_err(|e| ServeError::Config(format!("the OIDC client: {e}")))
+}
+
+/// Builds the OIDC client, checks the store, ensures the records partitions, builds both routers and binds both
+/// addresses, in that order (see the module documentation). It binds the addresses as given: the listener rule is checked in
 /// [`ServeConfig::from_vars`], not here.
 ///
 /// # Errors
@@ -656,6 +713,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
     }
+    // Before the store is written to: a wrong secrets directory stops the start with nothing changed.
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let oidc = Arc::new(oidc_client(config, Arc::clone(&clock))?);
     let store = Store::connect_lazy(&StoreConfig {
         app: config.app.clone(),
         cross_org: config.cross_org.clone(),
@@ -675,19 +735,31 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let made = step("the records partition ensure", partitions::ensure(&store)).await?;
     log("records_partitions", &format!("made {made}"));
-    let authority = config
-        .authority_dir
-        .as_ref()
-        .map(|dir| Arc::new(InstallAuthority::new(store.clone(), dir.clone())));
+    // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
+    let metrics = Arc::new(Metrics::new());
+    let authority = config.authority_dir.as_ref().map(|dir| {
+        Arc::new(InstallAuthority::new(
+            store.clone(),
+            dir.clone(),
+            Arc::clone(&metrics),
+        ))
+    });
     if let Some(authority) = &authority {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
-        let _ = authority.program_certificate().await?;
+        match authority.program_certificate().await {
+            Ok(_) => {}
+            // Only a running `serve` renews, so this one starts and renews the certificates (ended, or signed by a
+            // clock that was ahead) as it begins to serve; the compute loop reads the authority after that.
+            Err(ServeError::Authority(e)) if e.is_renewable_issuer() => {
+                log("install_authority", &format!("{e}; it is renewed now"));
+                authority.ask_renewal();
+            }
+            Err(e) => return Err(e),
+        }
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
     let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
 
-    // One registry: the public, ops and program-internal frames count into it, `/metrics` renders it.
-    let metrics = Arc::new(Metrics::new());
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
         store: store.clone(),
@@ -708,7 +780,6 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         volume_files::leave_out(&mut entries);
     }
     let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
     // which the housekeeping loop's runner ends (see `Started::run`).
     let operations = Operations::new(store.clone()).listen().await;
@@ -727,7 +798,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
-    .with_origin(config.console_url.as_str());
+    .with_origin(config.console_url.as_str())
+    // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
+    .with_owned_kinds(
+        krishiv_platform_catalog::OWNED_KINDS
+            .iter()
+            .chain(krishiv_platform_computes::OWNED_KINDS)
+            .copied(),
+    );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
     let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
@@ -737,6 +815,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             auth
         }
     };
+    let auth = auth.with_oidc(oidc);
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -750,11 +829,22 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             authenticate,
         ))
         .access(Arc::new(PublicCheck::new(&store)))
+        .denials(
+            Denials::new(store.clone(), Arc::clone(&clock)).settings(
+                krishiv_platform_tenancy::settings::KEYS
+                    .iter()
+                    .map(|(key, ..)| *key),
+            ),
+        )
         .idempotency(Idempotency::new(store.clone(), clock))
         .mount_version()?
         .mount_audit_actions()?;
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
+    let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
+    let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
+    let router = krishiv_platform_identity::team_routes::mount(router)?;
+    let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_tenancy::mount(router)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
@@ -813,6 +903,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
                 (Arc::new(mounts::NoCommits), Arc::new(mounts::NoBundle))
             }
         };
+    let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     // An install a stopped `platformd` left `installing` ends `failed` before the route is served (one process in
     // phase 1, so no run of another process is cut short).
@@ -829,6 +920,8 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let router = mount_samples(router, &samples)?;
+    let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
+    let router = mount_browse(router, &browse)?;
     let (router, copies) = match volumes {
         Some(volumes) => {
             log("volumes", &format!("files on {volumes}"));
@@ -1069,6 +1162,10 @@ impl Started {
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(runner) as _])
+            .chain([Arc::new(crate::trash::trash_purge(|held| {
+                log("trash_purge_held", held)
+            })) as _])
+            .chain(self.authority.as_ref().map(|a| a.renewal_work()))
             .chain(self.extra_work)
         {
             loop_.register(work)?;
@@ -1171,6 +1268,17 @@ impl Started {
                 tokio::join!(passes, copying);
             }
         });
+        // The install authority's renewals, asked for by the housekeeping work, stop with it.
+        let mut renewals = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let authority = self.authority.clone();
+            async move {
+                match authority {
+                    Some(authority) => authority.keep(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
         // Members of this machine reach the listener at its bound (loopback) address.
         let compute_internal_url = compute_internal_addr.map(|addr| format!("http://{addr}"));
         // The compute loop stops with the housekeeping loop, at the first stage (a pass has no bound either).
@@ -1270,6 +1378,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut renewals).await {
+            log("install_authority_renewal_failed", &e.to_string());
         }
 
         // The first real error, else the early end itself.
@@ -1801,6 +1912,95 @@ mod tests {
         );
         assert!(bad.is_err_and(|m| m.starts_with(CONTAINER_PUBLISHED_ON_LOOPBACK)));
         assert!(name.is_err_and(|m| m.starts_with(&format!("{LISTEN_NOT_IP}: {LISTEN_PUBLIC}:"))));
+        Ok(())
+    }
+
+    /// The config `from_vars` reads with the four URL files at a dummy URL, both listeners and `extra`.
+    fn config_with(
+        extra: &[(&str, &str)],
+    ) -> Result<Result<ServeConfig, ServeError>, Box<dyn std::error::Error>> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        // A test-only scratch directory, created exclusively (0700, failing on an existing name); it holds a
+        // dummy URL that is never connected to.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!(
+            "platformd-serve-egress-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let url = dir.join("url");
+        let read = std::fs::write(&url, "postgres://u:p@127.0.0.1:5432/db\n").map(|()| {
+            let url = url.display().to_string();
+            ServeConfig::from_vars(|name| match name {
+                APP_URL_FILE | XORG_URL_FILE | POSITION_URL_FILE | HOUSEKEEPING_URL_FILE => {
+                    Some(url.clone())
+                }
+                LISTEN_PUBLIC | LISTEN_OPS => Some("127.0.0.1:0".to_owned()),
+                _ => extra
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, v)| (*v).to_owned()),
+            })
+        });
+        std::fs::remove_dir_all(&dir)?;
+        Ok(read?)
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_routes_get_the_outbound_oidc_client()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use krishiv_platform_identity::oidc_sign_in::{OidcClient as _, OidcClientError};
+        use krishiv_platform_outbound::{EGRESS_CELL_RANGES, EGRESS_PRIVATE_HOSTS};
+
+        let unset = config_with(&[])??;
+        assert_eq!(unset.egress, Egress::default());
+        let config = config_with(&[
+            (EGRESS_CELL_RANGES, "10.20.0.0/16"),
+            (EGRESS_PRIVATE_HOSTS, "IdP.Corp.Example"),
+        ])??;
+        assert_eq!(config.egress.allow_private_hosts, ["idp.corp.example"]);
+        let bad = config_with(&[(EGRESS_CELL_RANGES, "10.20.0.0")])?;
+        assert!(
+            matches!(&bad, Err(ServeError::Config(text)) if text.contains(EGRESS_CELL_RANGES)),
+            "{bad:?}"
+        );
+
+        // The served client judges the address (a refusal, before any connection); the state's default
+        // `NoOidcClient` would answer "cannot be reached" for every issuer instead.
+        let client = oidc_client(&config, Arc::new(SystemClock))?;
+        for issuer in [
+            "https://127.0.0.1",
+            "https://10.20.0.5",
+            "http://idp.corp.example",
+        ] {
+            let answer = client.authorization_endpoint(issuer).await;
+            assert!(
+                matches!(answer, Err(OidcClientError::Refused(_))),
+                "{issuer}: {answer:?}"
+            );
+        }
+
+        // A secrets directory that does not exist is refused at start, naming the variable.
+        use krishiv_platform_identity::secret_ref::SECRETS_DIR;
+        let missing = config_with(&[(SECRETS_DIR, "/nonexistent/krishiv-oidc-secrets")])??;
+        let refused = oidc_client(&missing, Arc::new(SystemClock));
+        assert!(
+            matches!(&refused, Err(ServeError::Config(text)) if text.contains(SECRETS_DIR)),
+            "{:?}",
+            refused.as_ref().err()
+        );
+        // `start` says so before it reaches the store, which nothing answers for here.
+        let started = start(&missing).await;
+        assert!(
+            matches!(&started, Err(ServeError::Config(text)) if text.contains(SECRETS_DIR)),
+            "{:?}",
+            started.as_ref().err()
+        );
+        let present = config_with(&[(SECRETS_DIR, "/")])??;
+        assert!(oidc_client(&present, Arc::new(SystemClock)).is_ok());
         Ok(())
     }
 }

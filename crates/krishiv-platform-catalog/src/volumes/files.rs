@@ -160,7 +160,7 @@ macro_rules! list_sql {
 /// [`list`]'s question when no path ends the list: the volume, the first path, the most rows.
 const LIST: &str = list_sql!("");
 
-/// [`list`]'s question under a prefix: as [`LIST`], then the path the list ends before. A statement of its own, not
+/// [`list`]'s question under a prefix: as `LIST`, then the path the list ends before. A statement of its own, not
 /// an `OR` on a null: in a plan for any values, Postgres makes such an `OR` a filter, and a page reads on past the
 /// prefix. Here both bounds are the index's (`volume_files_list_idx`) in every plan.
 pub const LIST_BELOW: &str = list_sql!(" AND f.path COLLATE \"C\" < $4");

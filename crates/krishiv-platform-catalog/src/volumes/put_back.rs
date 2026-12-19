@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The writes that put a lost Git operation's files back, and a `take` (catalog.md section 5.4.5, CT-T15g): the
-//! catalog's [`GitPutBack`].
+//! The writes that put a lost Git operation's files back, and a `take`: the catalog's [`GitPutBack`].
 //!
 //! Each runs in **two steps**. The first, outside any transaction of the Git module's, cuts the handle, makes the
 //! copy inside the store and reads the path; an outside write or delete it finds is adopted and makes the write a

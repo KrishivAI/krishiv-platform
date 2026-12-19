@@ -40,11 +40,16 @@ open ── approved ── applying ── applied
   └── expired     (after 24 hours, the workspace's approval_expiry_seconds)
 ```
 
+An approved proposal that nothing could start within an hour also expires.
+
 Only an open proposal can be approved; a second approver gets `KRISHIV_PROPOSAL_NOT_APPROVABLE` with its current
 state. An expired proposal cannot be applied (`KRISHIV_PROPOSAL_EXPIRED`). A `diff` whose file changed since the
 agent read it is refused with `KRISHIV_PROPOSAL_STALE`.
 
 ## Deciding
+
+Read the operation and its arguments, not only the summary: the agent wrote the summary, and the platform derived the
+operation, the object and the right it needs.
 
 ```sh
 krishiv approvals list
@@ -56,6 +61,7 @@ krishiv approvals reject <id>
 | Routes | What they do |
 |---|---|
 | `GET /api/v1/w/{ws}/proposals` | The proposals you may see. |
+| `GET /api/v1/w/{ws}/proposals/{p}` | One proposal with what it would do, in full. |
 | `POST /api/v1/w/{ws}/proposals/{p}:accept`, `:reject` | Decide. `:accept` takes an `Idempotency-Key`; a change that takes longer than 10 seconds answers `202` with an operation. |
 | `POST /api/v1/w/{ws}/proposals/{p}:withdraw` | The agent takes its proposal back. |
 

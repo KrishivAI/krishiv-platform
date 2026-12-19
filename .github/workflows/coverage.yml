@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# The full coverage run of main: every test of the workspace, the slow database
+# and compute binaries included, under cargo-llvm-cov and nextest, with this run's own Postgres and MinIO (the
+# `test-services` action `ci.yml`'s `rust` job also uses). It reports; it fails no pull request. The lcov file and a
+# per-file summary are artifacts, and the lcov file goes to Codecov (informational, `codecov.yml`).
+# Its own workflow, not a job of nightly.yml: nightly.yml calls ci.yml, whose jobs do not collect coverage, and an
+# instrumented build must not share the PR gate's target folder (a different RUSTFLAGS would rebuild it every night).
+# It runs on vps2 from main only (a dispatch on another branch is refused: it would put that branch's numbers on main's
+# baseline), at a time inside the 18:00-06:00 UTC window, after nightly.yml's 19:17 run.
+name: coverage
+
+on:
+  schedule:
+    - cron: "47 21 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# Keyed by commit and never cancelled: a run for one commit does not replace another's.
+concurrency:
+  group: coverage-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  coverage:
+    if: github.repository == 'KrishivAI/krishiv-platform' && github.ref == 'refs/heads/main'
+    runs-on: ["self-hosted", "vps2"]
+    # This job builds and runs third-party code on our runner, so it holds neither an OIDC token nor write access:
+    # the `report` job does the upload and the issue.
+    permissions:
+      contents: read
+    timeout-minutes: 120
+    env:
+      # Coverage reads the instrumentation's own sections, not DWARF or symbols (as the engine's coverage run does).
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SQLX_OFFLINE: "true"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # An instrumented build of its own, off the PR gate's target folder, and removed with the job's temp folder.
+      # `.github/actions/setup` sets CARGO_TARGET_DIR per runner; cargo-llvm-cov builds under this one instead.
+      # Set here: a job's `env` has no `runner` context.
+      - name: instrumented target folder
+        run: echo "CARGO_LLVM_COV_TARGET_DIR=$RUNNER_TEMP/llvm-cov-target" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup
+      - name: cargo-llvm-cov and its llvm tools
+        run: |
+          rustup component add llvm-tools-preview
+          # Pinned as sqlx-cli is in ci.yml (`cargo install --locked` at an exact version): a newer release is a PR.
+          # renovate: datasource=crate depName=cargo-llvm-cov
+          v=0.9.4
+          [ "$(cargo llvm-cov --version 2>/dev/null)" = "cargo-llvm-cov $v" ] || cargo install cargo-llvm-cov --version "$v" --locked --force
+          cargo nextest --version
+      - uses: ./.github/actions/test-services
+      - name: test template
+        # As in ci.yml: made before the timed run, by one test of the testkit.
+        run: >-
+          cargo llvm-cov nextest --no-report --workspace --all-features --locked --no-tests=fail
+          -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
+      - name: docker backend's test image
+        timeout-minutes: 10
+        run: docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+      # `--ci` profile: a test over 60 seconds fails, as in the gate (instrumented code is slower: a test that fails
+      # only here is reported by the failure issue, not loosened).
+      - name: tests
+        run: >-
+          cargo llvm-cov nextest --no-report --workspace --all-features --locked --profile ci --no-tests=fail
+          -E 'not binary_id(krishiv-platform-computes::local)'
+      - name: cgroup-form tests
+        run: >-
+          .github/scripts/with-test-cgroup.sh
+          cargo llvm-cov nextest --no-report --workspace --all-features --locked --profile ci --no-tests=fail
+          -E 'binary_id(krishiv-platform-computes::local)'
+      # What the report leaves out, each with its reason: tests and test support (they are not the product), the
+      # xtask (repository tooling, run by its own tests), generated protobuf code and the example and bench folders.
+      - name: Report
+        run: |
+          mkdir -p target/coverage
+          ignore='(/tests/|/benches/|/examples/|/xtask/|krishiv-platform-testkit/|\.pb\.rs$|_tests\.rs$)'
+          cargo llvm-cov report --lcov --output-path target/coverage/lcov.info --ignore-filename-regex "$ignore"
+          cargo llvm-cov report --json --summary-only --output-path target/coverage/summary.json --ignore-filename-regex "$ignore"
+          {
+            echo '### Line coverage by file group'
+            echo
+            echo '```text'
+            cargo llvm-cov report --summary-only --ignore-filename-regex "$ignore" | tail -n 40
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: coverage-report
+          path: |
+            target/coverage/summary.json
+            target/coverage/lcov.info
+          retention-days: 30
+      - name: remove the Postgres container and its image
+        if: always()
+        run: |
+          if [ -n "${PG_CONTAINER:-}" ]; then docker rm -f "$PG_CONTAINER" >/dev/null 2>&1 || true; fi
+          if [ -n "${PG_IMAGE:-}" ]; then docker image rm "$PG_IMAGE" >/dev/null 2>&1 || true; fi
+      - name: remove the MinIO container
+        if: always()
+        run: if [ -n "${MINIO_CONTAINER:-}" ]; then docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true; fi
+
+  # Codecov and the failure issue, on a hosted runner: it downloads the lcov file and runs no code of the workspace.
+  report:
+    needs: coverage
+    if: always() && needs.coverage.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Codecov OIDC upload (no secret)
+      issues: write # the failure issue of a scheduled run
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.coverage.result == 'success'
+        with:
+          name: coverage-report
+          path: target/coverage
+      # Informational: a missing Codecov app on the repository fails no run (the Codecov app has to be added to the repository).
+      - name: Upload to Codecov (informational)
+        if: needs.coverage.result == 'success'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: target/coverage/lcov.info
+          flags: rust,nightly
+          use_oidc: true
+          fail_ci_if_error: false
+      # A scheduled run that did not succeed (a run past its time limit ends cancelled): one open issue, a comment per
+      # further failure.
+      - name: Open or update the failure issue
+        if: always() && needs.coverage.result != 'success' && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="coverage run failed on main"
+          body="The scheduled coverage run of main failed at $GITHUB_SHA: $RUN_URL"
+          n=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
