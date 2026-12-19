@@ -82,7 +82,9 @@
         <h1>{title}</h1>
         <p class="sub">
           {d.compute ? m.runsOn({ compute: d.compute }) : m.runsOnDefault()}
-          {isMe(object.data.created_by, me.data?.id) ? m.ownedByYou() : m.ownedBy({ owner: object.data.created_by.id })}
+          {isMe(object.data.created_by, me.data?.id)
+            ? m.ownedByYou()
+            : m.ownedBy({ owner: object.data.created_by.name })}
           {#if run.data && !run.isPlaceholderData}
             {m.updatedAt({ time: startedText(new Date(run.dataUpdatedAt).toISOString(), now, locale()) })}
           {/if}

@@ -24,7 +24,7 @@ test("the menu opens the list, and the list a dashboard", async ({ page }) => {
   await page.getByRole("navigation").getByRole("link", { name: "Dashboards" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Dashboards" })).toBeVisible();
   const rows = page.getByRole("region", { name: "List of dashboards" }).locator("tbody tr");
-  await expect(rows).toHaveText([/^Sales\s*asha/, /^Nightly load\s*You/]);
+  await expect(rows).toHaveText([/^Sales\s*Meera Shah/, /^Nightly load\s*You/]);
   await rows.getByRole("link", { name: "Sales" }).click();
   await expect(page).toHaveURL(SALES_PAGE);
   await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();

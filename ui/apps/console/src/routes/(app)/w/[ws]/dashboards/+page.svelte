@@ -72,7 +72,7 @@
                   {d.title || d.name}
                 </a>
               </td>
-              <td data-label={m.colOwner()}>{isMe(d.created_by, me.data?.id) ? m.you() : d.created_by.id}</td>
+              <td data-label={m.colOwner()}>{isMe(d.created_by, me.data?.id) ? m.you() : d.created_by.name}</td>
               <td data-label={m.colUpdated()}>{startedText(d.updated_at, now, locale())}</td>
             </tr>
           {/each}
