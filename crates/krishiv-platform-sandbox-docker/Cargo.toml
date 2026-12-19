@@ -11,25 +11,31 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# The programs of the test image, built beside the tests: the agent and its helper.
+# The programs of the test image, built beside the tests: the agent, its helper and the egress proxy.
 [[example]]
 name = "sandbox-docker-test-agent"
 
 [[example]]
 name = "sandbox-docker-test-files"
 
+[[example]]
+name = "sandbox-docker-test-proxy"
+
 [dependencies]
 bollard = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-backend-common = { workspace = true }
+krishiv-platform-egress = { workspace = true }
 krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-platform-types = { workspace = true }
 krishiv-sandbox-protocol = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tar = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 tokio-stream = { workspace = true }
+tracing = { workspace = true }
 uuid = { workspace = true, features = ["std", "v7"] }
 
 [dev-dependencies]
@@ -41,7 +47,7 @@ rustls = { workspace = true }
 # Only for its `oid` feature, without which p256 cannot sign a certificate.
 sha2 = { workspace = true, features = ["oid"] }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "test-util", "time"] }
 tokio-rustls = { workspace = true }
 x509-cert = { workspace = true }
 zeroize = { workspace = true }
