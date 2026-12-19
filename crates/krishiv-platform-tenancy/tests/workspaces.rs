@@ -1396,13 +1396,20 @@ async fn a_create_and_a_restore_that_race_never_leave_a_live_name_held_for_anoth
         ),
         f.try_create("alpha"),
         async {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
-                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
-            )
-            .fetch_one(&mut *other)
-            .await?;
+            // Until both are seen waiting; the bound only ends a run where one of them never comes.
+            let mut waiting: i64 = 0;
+            for _ in 0..600 {
+                waiting = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                     AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+                )
+                .fetch_one(&mut *other)
+                .await?;
+                if waiting == 2 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
             other.commit().await?;
             Ok::<_, Box<dyn Error>>(waiting)
         }
