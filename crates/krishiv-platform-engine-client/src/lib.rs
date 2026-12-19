@@ -13,7 +13,8 @@
 //! (`xtask/layers.toml`). `krishiv-platform-computes` implements its `StatementEngine` over it.
 //!
 //! [`admin`] is the compute manager's client of the same member's admin service (`krishiv.admin.v1` on the admin
-//! port): the readiness probe's `GetReadiness` and `GetVersion` and the idle stop's `ListQueries`.
+//! port): the readiness probe's `GetReadiness` and `GetVersion`, the idle stop's `ListQueries` and the agent
+//! sweeper's `ListSessions` and `KillSession`.
 
 pub mod admin;
 pub mod client;

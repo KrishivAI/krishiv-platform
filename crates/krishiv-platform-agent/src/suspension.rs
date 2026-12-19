@@ -27,6 +27,17 @@ pub enum Standing {
     OrgAdmin,
 }
 
+impl Standing {
+    /// The word the API, the database and the audit record use.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::OrgAdmin => "org_admin",
+        }
+    }
+}
+
 /// Why an agent stays suspended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ResumeRefused {

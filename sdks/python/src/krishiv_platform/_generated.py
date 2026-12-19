@@ -31,6 +31,7 @@ class Agent(TypedDict):
     software: NotRequired[str]
     state: Required["AgentState"]
     suspended_as: NotRequired["Standing"]
+    suspension_reason: NotRequired[str]
     tokens_end_at: NotRequired[str]
     version: Required[int]
 
@@ -995,6 +996,12 @@ class StatementsCapability(TypedDict):
     reason: NotRequired[Union["StatementsUnavailable", None]]
 
 
+class SuspendAgent(TypedDict):
+    """`POST /org/agents/{agent}:suspend`."""
+
+    reason: NotRequired[str]
+
+
 class Team(TypedDict):
     """A team."""
 
@@ -1333,6 +1340,7 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "SupportId",
+    "SuspendAgent",
     "Team",
     "TeamId",
     "TeamRef",
@@ -1454,6 +1462,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
+    "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
@@ -1469,6 +1478,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
+    "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),

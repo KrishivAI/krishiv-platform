@@ -357,6 +357,8 @@ pub struct Deactivated {
     pub changed: bool,
     /// What moved to the new owner; `None` without `reassign_to`.
     pub moved: Option<Moved>,
+    /// The agents that were suspended because nobody answers for them now.
+    pub suspended_agents: Vec<ServicePrincipalId>,
 }
 
 /// The objects a [`deactivate`] moved.
@@ -480,7 +482,8 @@ async fn not_member(
 /// `deactivated` and `principal_state::announce` tells the decision cache, all in `tx`. With `reassign_to`, every
 /// live object of `kinds` the person owns moves to that principal first; a target who is not a member of an owning
 /// workspace refuses the whole call ([`Refused::ReassignNotMember`]) and nothing moves. A person who is deactivated
-/// already is not changed again, but a `reassign_to` still moves what they own. `actor` is who did it.
+/// already is not changed again, but a `reassign_to` still moves what they own. `actor` is who did it. The agents
+/// nobody answers for then are suspended (`agent::person_left`); reactivating the person does not resume them.
 ///
 /// With a `reassign_to` that parses, the person's row and the new owner's are held `FOR NO KEY UPDATE` first, in
 /// id order in one statement, so two crossed reassigns (X to Y, Y to X) queue instead of deadlocking: the second
@@ -557,15 +560,18 @@ pub async fn deactivate(
             })
         }
     };
+    let mut suspended_agents = Vec::new();
     if changed {
         crate::invitation::void(tx, org_id, id).await?;
         set_state(tx, org_id, id, "deactivated").await?;
         principal_state::announce(tx, org_id, id, actor, Change::Deactivated).await?;
+        suspended_agents = crate::agent::person_left(tx, org_id, id, actor).await?;
     }
     Ok(Ok(Deactivated {
         name,
         changed,
         moved,
+        suspended_agents,
     }))
 }
 

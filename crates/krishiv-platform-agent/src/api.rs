@@ -260,10 +260,11 @@ pub struct TransferAgent {
 }
 
 /// `POST /org/agents/{agent}:suspend`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SuspendAgent {
-    /// Why; on the agent's page and in the audit record.
+    /// Why; on the agent's page and in the audit record. One line of at most 500 characters.
+    #[schema(nullable = false)]
     pub reason: Option<String>,
 }
 
@@ -288,6 +289,10 @@ pub struct Agent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub suspended_as: Option<Standing>,
+    /// Of a suspended agent: why, when a reason was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub suspension_reason: Option<String>,
     /// Of a suspended agent: when the last token it holds ends. Until then a compute may still take it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = String, format = DateTime, nullable = false)]

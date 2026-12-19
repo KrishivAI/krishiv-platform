@@ -7,6 +7,8 @@
 //!   owning team) and an organization admin read and change one and hold its credentials. The route's access rule is
 //!   "any principal of the organization", since who owns an agent is in its row: the handler reads that in the
 //!   transaction of the change, and everyone else gets the `404` of an agent that does not exist.
+//! - **Suspending.** The same people suspend and resume one. What an organization admin suspended, only an
+//!   organization admin resumes; an agent nobody answers for is transferred first.
 //! - **A workspace's admin** admits an agent, as a viewer, and takes it out.
 //! - **A credential** is made from a console session only, and its secret is in that answer only.
 //! - **An agent is no service principal here.** Its id has the same prefix; each module's statements name their kind.
@@ -16,15 +18,15 @@ use std::net::SocketAddr;
 use axum::Extension;
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{FromRef, Path, RawQuery, State};
+use axum::extract::{FromRef, FromRequest as _, Path, RawQuery, Request, State};
 use axum::http::header::IF_MATCH;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_agent::api::{
     AdmitAgent, Agent, AgentCredential, ChangeAgent, CreateAgent, CreateCredential, NewCredential,
-    TransferAgent,
+    SuspendAgent, TransferAgent,
 };
-use krishiv_platform_agent::suspension::Standing;
+use krishiv_platform_agent::suspension::{ResumeRefused, Standing};
 use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
@@ -44,6 +46,7 @@ use uuid::Uuid;
 use crate::agent::{self, Failure, MAX_LIVE_CREDENTIALS, Outcome, Refused};
 use crate::authn::Signed;
 use crate::common::{ORG_ADMIN, ORG_USE, WS_ADMIN, WS_USE};
+use crate::oidc_sign_in::bodiless;
 use crate::own::{
     Context, ListQuery, Paging, asked_name, credential_failure, may_change, next_token, open,
     paging, session_required, signed,
@@ -54,6 +57,8 @@ use crate::routes::{AuthApi, commit, internal, store_failure};
 pub const AGENT_NAME_TAKEN: &str = "KRISHIV_AGENT_NAME_TAKEN";
 /// The class of `409` when the agent has two live credentials.
 pub const AGENT_CREDENTIAL_LIMIT: &str = "KRISHIV_AGENT_CREDENTIAL_LIMIT";
+/// The class of `409` when the agent's owner is deactivated, or a team with no active member.
+pub const AGENT_NO_OWNER: &str = "KRISHIV_AGENT_NO_OWNER";
 
 const BY_NAME: &[&str] = &["name", "id"];
 const DELETED: &[Answer] = &[Answer::empty(204, "Deleted.")];
@@ -154,6 +159,40 @@ pub static AGENT_TRANSFER: RouteEntry = RouteEntry::new(
               suspended agent stays suspended; the owner it has already is answered as it is, with nothing ended and \
               no record.",
     request: Some(schema::<TransferAgent>),
+    answers: &[Answer::json(200, "The agent.", schema::<Agent>)],
+});
+
+/// `POST /api/v1/org/agents/{agent}:suspend`.
+pub static AGENT_SUSPEND: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/org/agents/{agent}:suspend",
+    ORG_USE,
+    Audit::Action("agent.suspend"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "suspend_agent",
+    summary: "Stops an agent, for its owner and the organization's admins: it can no longer sign in, and its tokens \
+              end. The body is optional. An agent already suspended is answered as it is, unless an admin takes \
+              over its owner's suspension.",
+    request: Some(schema::<SuspendAgent>),
+    answers: &[Answer::json(200, "The agent.", schema::<Agent>)],
+});
+
+/// `POST /api/v1/org/agents/{agent}:resume`.
+pub static AGENT_RESUME: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/org/agents/{agent}:resume",
+    ORG_USE,
+    Audit::Action("agent.resume"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "resume_agent",
+    summary: "Lets a suspended agent sign in again. What an organization admin suspended, only an admin resumes; \
+              an agent whose owner is deactivated, or is a team with no active member, is transferred first. An \
+              active agent is answered as it is, with no record.",
+    request: None,
     answers: &[Answer::json(200, "The agent.", schema::<Agent>)],
 });
 
@@ -263,6 +302,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &AGENT_UPDATE,
         &AGENT_DELETE,
         &AGENT_TRANSFER,
+        &AGENT_SUSPEND,
+        &AGENT_RESUME,
         &AGENT_CREDENTIALS,
         &AGENT_CREDENTIAL_CREATE,
         &AGENT_CREDENTIAL_DELETE,
@@ -289,6 +330,8 @@ where
         .mount(&AGENT_UPDATE, update)?
         .mount(&AGENT_DELETE, delete)?
         .mount(&AGENT_TRANSFER, transfer)?
+        .mount(&AGENT_SUSPEND, suspend)?
+        .mount(&AGENT_RESUME, resume)?
         .mount(&AGENT_CREDENTIALS, list_credentials)?
         .mount(&AGENT_CREDENTIAL_CREATE, create_credential)?
         .mount(&AGENT_CREDENTIAL_DELETE, delete_credential)?
@@ -381,6 +424,24 @@ fn refusal(refused: Refused) -> HttpError {
         )
         .with_class(AGENT_CREDENTIAL_LIMIT, None)
         .with_hint("Delete the credential that is no longer used, then make the new one."),
+        Refused::Resume(refused) => match refused {
+            ResumeRefused::ByAdmin => {
+                ApiError::new(ErrorCode::PermissionDenied, sentence(&refused.to_string()))
+            }
+            ResumeRefused::NoOwner => {
+                ApiError::new(ErrorCode::Conflict, sentence(&refused.to_string()))
+                    .with_class(AGENT_NO_OWNER, None)
+                    .with_hint("Transfer the agent to another owner first.")
+            }
+        },
+    })
+}
+
+/// An error's text as a sentence of an answer: a capital first and a period last.
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        format!("{}{}.", first.to_uppercase(), chars.as_str())
     })
 }
 
@@ -657,7 +718,8 @@ async fn transfer(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        let (agent, wrote) = done(agent::transfer(tx, org_id, id, &body.owner).await)?;
+        let (agent, wrote) =
+            done(agent::transfer(tx, org_id, id, context.signed.principal_id, &body.owner).await)?;
         if wrote {
             context
                 .record(
@@ -683,6 +745,137 @@ async fn transfer(
         .end(
             attempt,
             &AGENT_TRANSFER,
+            object(&id.to_string(), None),
+            &[],
+            made,
+        )
+        .await?;
+    Ok(stored.into_response())
+}
+
+/// `POST /api/v1/org/agents/{agent}:suspend`. The body is optional.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a part of the request that axum extracts"
+)]
+async fn suspend(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Peer,
+    path: Result<Path<String>, PathRejection>,
+    IdempotentRequest(reservation): IdempotentRequest,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    may_change(&context.signed)?;
+    let id = agent_id(path)?;
+    let body = if bodiless(&headers) {
+        SuspendAgent::default()
+    } else {
+        let ApiJson(body) = ApiJson::<SuspendAgent>::from_request(request, &()).await?;
+        body
+    };
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let standing = standing(tx, &context.signed, id).await?;
+        let (agent, wrote) = done(
+            agent::suspend_on_request(
+                tx,
+                context.signed.org_id,
+                id,
+                context.signed.principal_id,
+                standing,
+                body.reason.as_deref(),
+            )
+            .await,
+        )?;
+        if wrote {
+            let mut details = vec![("suspended_as", standing.as_str())];
+            if let Some(reason) = agent.suspension_reason.as_deref() {
+                details.push(("reason", reason));
+            }
+            context
+                .record(
+                    tx,
+                    &AGENT_SUSPEND,
+                    object(&id.to_string(), Some(&agent.name)),
+                    &details,
+                )
+                .await?;
+        }
+        let tag = tag(&agent)?;
+        let stored = StoredAnswer::new(StatusCode::OK, body_of(&agent)?).etag(tag.text());
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok::<_, HttpError>(stored)
+    }
+    .await;
+    let stored = context
+        .end(
+            attempt,
+            &AGENT_SUSPEND,
+            object(&id.to_string(), None),
+            &[],
+            made,
+        )
+        .await?;
+    Ok(stored.into_response())
+}
+
+/// `POST /api/v1/org/agents/{agent}:resume`. A compute accepts the agent's old tokens again until they expire: what it
+/// checks is the token and whether the principal is active.
+async fn resume(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Peer,
+    path: Result<Path<String>, PathRejection>,
+    IdempotentRequest(reservation): IdempotentRequest,
+    headers: HeaderMap,
+) -> Result<Response, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    may_change(&context.signed)?;
+    let id = agent_id(path)?;
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let standing = standing(tx, &context.signed, id).await?;
+        let (agent, wrote) = done(
+            agent::resume(
+                tx,
+                context.signed.org_id,
+                id,
+                context.signed.principal_id,
+                standing,
+            )
+            .await,
+        )?;
+        if wrote {
+            context
+                .record(
+                    tx,
+                    &AGENT_RESUME,
+                    object(&id.to_string(), Some(&agent.name)),
+                    &[("resumed_as", standing.as_str())],
+                )
+                .await?;
+        }
+        let tag = tag(&agent)?;
+        let stored = StoredAnswer::new(StatusCode::OK, body_of(&agent)?).etag(tag.text());
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok::<_, HttpError>(stored)
+    }
+    .await;
+    let stored = context
+        .end(
+            attempt,
+            &AGENT_RESUME,
             object(&id.to_string(), None),
             &[],
             made,

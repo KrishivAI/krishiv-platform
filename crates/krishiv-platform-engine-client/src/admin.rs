@@ -1,26 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The member's admin service (`krishiv.admin.v1`, gRPC on the engine's admin port), for the compute manager: the
-//! readiness probe's two calls (`GetReadiness`, `/readyz`'s answer; `GetVersion`) and the idle stop's
-//! `ListQueries`. The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program
-//! certificate presented, the member's server certificate checked under the install root and the member's own
-//! name). No act-as metadata: the program certificate calls as itself.
+//! readiness probe's two calls (`GetReadiness`, `/readyz`'s answer; `GetVersion`), the idle stop's `ListQueries`,
+//! and the agent sweeper's `ListSessions` and `KillSession`. The channel and its TLS are the statement path's
+//! ([`TlsMaterial`]: `platformd`'s program certificate presented, the member's server certificate checked under the
+//! install root and the member's own name). No act-as metadata: the program certificate calls as itself.
 
 use http::uri::PathAndQuery;
 use tonic::client::Grpc;
 use tonic::transport::Channel;
 
+use krishiv_platform_types::log::Cause;
+
 use crate::client::{CallError, MAX_RESPONSE, TlsMaterial, endpoint, no_value};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    GetReadinessRequest, GetReadinessResponse, GetVersionRequest, GetVersionResponse,
-    ListQueriesRequest, ListQueriesResponse, MEMBER_ID_REVISION,
+    AdminSession, GetReadinessRequest, GetReadinessResponse, GetVersionRequest, GetVersionResponse,
+    KillSessionRequest, KillSessionResponse, ListQueriesRequest, ListQueriesResponse,
+    ListSessionsRequest, ListSessionsResponse, MEMBER_ID_REVISION,
 };
 
 const SERVICE: &str = "/krishiv.admin.v1.AdminService/";
 
 /// The page size of `ListQueries`: one query is enough to say the member is busy.
 const BUSY_PAGE: i32 = 1;
+
+/// The page size of `ListSessions`, the most the engine gives.
+const SESSIONS_PAGE: i32 = 1_000;
+
+/// What the engine answers for a session it does not hold.
+const NO_SESSION: &str = "INVALID_HANDLE.SESSION_NOT_FOUND";
+
+/// The state of a session that can still run statements.
+const OPEN: &str = "open";
 
 /// What `GetVersion` says of the member.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,5 +130,62 @@ impl AdminClient {
             )
             .await?;
         Ok(!answer.queries.is_empty())
+    }
+
+    /// `ListSessions`, every page: the open sessions of everybody the engine serves.
+    ///
+    /// # Errors
+    /// The engine's refusal of a call, or no answer. A page token that comes back unchanged ends the list with
+    /// [`CallError::NoAnswer`], because the rest of it cannot be read.
+    pub async fn open_sessions(&self) -> Result<Vec<AdminSession>, CallError> {
+        let mut open = Vec::new();
+        let mut page_token = String::new();
+        loop {
+            let page: ListSessionsResponse = self
+                .unary(
+                    "ListSessions",
+                    ListSessionsRequest {
+                        page_size: SESSIONS_PAGE,
+                        page_token: page_token.clone(),
+                    },
+                )
+                .await?;
+            open.extend(page.sessions.into_iter().filter(|s| s.state == OPEN));
+            if page.next_page_token.is_empty() {
+                return Ok(open);
+            }
+            if page.next_page_token == page_token {
+                return Err(CallError::NoAnswer(Cause::new(
+                    "ListSessions repeated its page token",
+                )));
+            }
+            page_token = page.next_page_token;
+        }
+    }
+
+    /// `KillSession`: ends the session and cancels its queries. Whether it was there to end; `request_id` names the
+    /// call in the engine's records.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn kill_session(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<bool, CallError> {
+        let answer: Result<KillSessionResponse, CallError> = self
+            .unary(
+                "KillSession",
+                KillSessionRequest {
+                    session_id: session_id.to_owned(),
+                    request_id: request_id.to_owned(),
+                },
+            )
+            .await;
+        match answer {
+            Ok(_) => Ok(true),
+            Err(CallError::Engine(e)) if e.is(NO_SESSION) => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 }

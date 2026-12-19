@@ -39,9 +39,12 @@ use krishiv_platform_api::{
 use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, Page, PlatformId as _, TeamId};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FieldProblem, Page, PlatformId as _, ServicePrincipalId, TeamId,
+};
 use serde_json::{Map, Value};
 
+use crate::agent;
 use crate::authn::Signed;
 use crate::org::{self, Member, Named, NewMember, Team};
 use crate::own::{Context, ListQuery, Paging, may_change, next_token, open, paging, signed};
@@ -387,7 +390,7 @@ async fn list_members(
     }))
 }
 
-/// The record of a member change of the team `id`, read again in `tx` for its name.
+/// The record of a member change of the team `id`, read again in `tx` for its name, with the agents it suspended.
 async fn record_member(
     context: &Context,
     tx: &mut TenantTx,
@@ -395,19 +398,21 @@ async fn record_member(
     org_id: uuid::Uuid,
     id: TeamId,
     member: &Member,
+    suspended: &[ServicePrincipalId],
 ) -> Result<(), HttpError> {
     let team = team::row(tx, org_id, id)
         .await
         .map_err(|e| store_failure(&StoreError::from(e)))?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    record(
-        context,
-        tx,
-        entry,
-        &team,
-        &[("principal", member.id.as_str())],
-    )
-    .await
+    let agents = agent::suspended_details(suspended);
+    let mut details = vec![("principal", member.id.as_str())];
+    if let Some((count, ids)) = &agents {
+        details.extend([
+            ("suspended_count", count.as_str()),
+            ("suspended_agents", ids.as_str()),
+        ]);
+    }
+    record(context, tx, entry, &team, &details).await
 }
 
 /// `POST /api/v1/org/teams/{team}/members`: adds a person or a service principal; its answer is stored under the
@@ -435,7 +440,16 @@ async fn add_member(
         .await
         .map_err(|e| store_failure(&e))?
         .map_err(refusal)?;
-    record_member(&context, &mut tx, &org::TEAM_MEMBER_ADD, org_id, id, &added).await?;
+    record_member(
+        &context,
+        &mut tx,
+        &org::TEAM_MEMBER_ADD,
+        org_id,
+        id,
+        &added,
+        &[],
+    )
+    .await?;
     let location = format!("/api/v1/org/teams/{id}/members/{}", added.id);
     let body = serde_json::to_value(&added)
         .map_err(|_| internal("the team member cannot be written as JSON"))?;
@@ -460,10 +474,11 @@ async fn remove_member(
     let (id, principal) = member_path(path)?;
     let org_id = context.signed.org_id;
     let mut tx = open(&api, org_id).await?;
-    let removed = team::remove_member(&mut tx, org_id, id, &principal, context.signed.principal_id)
-        .await
-        .map_err(|e| store_failure(&e))?
-        .map_err(refusal)?;
+    let (removed, suspended) =
+        team::remove_member(&mut tx, org_id, id, &principal, context.signed.principal_id)
+            .await
+            .map_err(|e| store_failure(&e))?
+            .map_err(refusal)?;
     record_member(
         &context,
         &mut tx,
@@ -471,6 +486,7 @@ async fn remove_member(
         org_id,
         id,
         &removed,
+        &suspended,
     )
     .await?;
     commit(tx).await?;

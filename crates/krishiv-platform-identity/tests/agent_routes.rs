@@ -6,28 +6,35 @@
 //! access decision is the access crate's: here a check that lets the organization's first person do everything and
 //! anyone else only what needs `use`. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderValue, Request, StatusCode, header};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Idempotency};
 use krishiv_platform_api::{
     ApiRouter, CSRF_HEADER, Caller, FrameConfig, Listener, RouteEntry, RouteTable,
 };
-use krishiv_platform_identity::agent_routes::{self, AGENT_CREDENTIAL_LIMIT, AGENT_NAME_TAKEN};
+use krishiv_platform_identity::agent_routes::{
+    self, AGENT_CREDENTIAL_LIMIT, AGENT_NAME_TAKEN, AGENT_NO_OWNER,
+};
+use krishiv_platform_identity::agent_sweep::{
+    EndSessions, EngineMember, Held, SuspendedSessions, removal_work,
+};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
-use krishiv_platform_identity::{service_principal_routes, team_routes};
+use krishiv_platform_identity::{people_routes, service_principal_routes, team_routes};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::owned::OwnedKind;
+use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
     ApiError, ErrorCode, PersonId, PlatformId as _, ServicePrincipalId, TeamId, WorkspaceId,
@@ -116,6 +123,7 @@ impl World {
                 agent_routes::entries(),
                 service_principal_routes::entries(),
                 team_routes::entries(),
+                people_routes::entries(),
             ]
             .concat(),
         )
@@ -128,10 +136,8 @@ impl World {
                 api.clone(),
                 authenticate,
             ));
-        let app = team_routes::mount(service_principal_routes::mount(agent_routes::mount(
-            router,
-        )?)?)?
-        .finish(
+        let router = service_principal_routes::mount(agent_routes::mount(router)?)?;
+        let app = people_routes::mount(team_routes::mount(router)?)?.finish(
             api,
             FrameConfig {
                 allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
@@ -359,6 +365,11 @@ impl World {
         .await?;
         tx.rollback().await?;
         Ok(rows)
+    }
+
+    /// A person of the organization, active; its id.
+    async fn person(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        self.principal("person", name).await
     }
 
     /// A principal of `kind` (`principals.kind`) named `name`; its id.
@@ -1183,5 +1194,556 @@ async fn agents_are_listed_by_name_in_pages() -> TestResult {
         assert_eq!(names(&last), ["cedar"], "{base}");
         assert!(last.body.get("next_page_token").is_none_or(Value::is_null));
     }
+    Ok(())
+}
+
+impl World {
+    /// `agent`'s `:suspend` or `:resume`, by the holder of `by`.
+    async fn switch(
+        &self,
+        by: &str,
+        agent: &Made,
+        verb: &str,
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let uri = format!("{}:{verb}", agent.uri);
+        self.call(by, "POST", &uri, None, body).await
+    }
+
+    /// `(state, suspended_as)` of `agent`, as an admin reads them.
+    async fn state(&self, agent: &Made) -> Result<(String, Option<String>), Box<dyn Error>> {
+        let t = self.token(TokenScope::Read).await?;
+        let read = self.call(&t, "GET", &agent.uri, None, None).await?;
+        let state = read.body["state"].as_str().ok_or("a state")?.to_owned();
+        Ok((state, read.body["suspended_as"].as_str().map(str::to_owned)))
+    }
+
+    /// `members` join `team`.
+    async fn join(&self, team: Uuid, members: &[Uuid]) -> TestResult {
+        for member in members {
+            self.exec(
+                None,
+                "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)",
+                &[self.org, team, *member],
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Asha deactivates or reactivates the person `id` (`verb`).
+    async fn turn(&self, id: Uuid, verb: &str) -> TestResult {
+        let t = self.token(TokenScope::Write).await?;
+        let uri = format!("/api/v1/org/people/{}:{verb}", PersonId::from_uuid(id));
+        let done = self.call(&t, "POST", &uri, None, Some(json!({}))).await?;
+        assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+        Ok(())
+    }
+}
+
+fn suspended(standing: &str) -> (String, Option<String>) {
+    ("suspended".to_owned(), Some(standing.to_owned()))
+}
+
+fn active() -> (String, Option<String>) {
+    ("active".to_owned(), None)
+}
+
+#[tokio::test]
+async fn its_owner_suspends_an_agent_and_resumes_it_without_its_old_tokens() -> TestResult {
+    let w = World::new().await?;
+    let zoe = w.person("Zoe").await?;
+    let ws = w.workspace("sales").await?;
+    let agent = w.agent("Support", person(zoe)).await?;
+    w.admit(ws, &agent).await?;
+    w.mcp_token(ws, agent.id).await?;
+    let hers = w.session(zoe).await?;
+
+    let reason = json!({"reason": " It asks too much "});
+    let off = w.switch(&hers, &agent, "suspend", Some(reason)).await?;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+    assert_eq!(off.body["state"], "suspended");
+    assert_eq!(off.body["suspended_as"], "owner");
+    assert_eq!(off.body["suspension_reason"], "It asks too much");
+    assert!(off.body["tokens_end_at"].is_string(), "{}", off.body);
+    assert_eq!(w.count(Some(ws), TOKENS, agent.id).await?, 0);
+    assert_eq!(
+        w.count(Some(ws), ROLES, agent.id).await?,
+        1,
+        "still admitted"
+    );
+
+    // Again, with no body: answered as it is.
+    let again = w.switch(&hers, &agent, "suspend", None).await?;
+    assert_eq!((again.status, &again.etag), (StatusCode::OK, &off.etag));
+    assert_eq!(
+        w.details("agent.suspend").await?,
+        [json!({"suspended_as": "owner", "reason": "It asks too much"})]
+    );
+
+    let on = w.switch(&hers, &agent, "resume", None).await?;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    assert_eq!(on.body["state"], "active");
+    assert!(on.body.get("suspended_as").is_none_or(Value::is_null));
+    assert_eq!(
+        w.count(Some(ws), TOKENS, agent.id).await?,
+        0,
+        "they stay ended"
+    );
+    let same = w.switch(&hers, &agent, "resume", None).await?;
+    assert_eq!((same.status, &same.etag), (StatusCode::OK, &on.etag));
+    assert_eq!(
+        w.details("agent.resume").await?,
+        [json!({"resumed_as": "owner"})]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_an_admin_suspended_its_owner_does_not_resume() -> TestResult {
+    let w = World::new().await?;
+    let zoe = w.person("Zoe").await?;
+    let agent = w.agent("Support", person(zoe)).await?;
+    let hers = w.session(zoe).await?;
+    let admin = w.token(TokenScope::Write).await?;
+
+    w.switch(&hers, &agent, "suspend", Some(json!({"reason": "Mine"})))
+        .await?;
+    let taken = w.switch(&admin, &agent, "suspend", None).await?;
+    assert_eq!(taken.body["suspended_as"], "org_admin", "{}", taken.body);
+    assert_eq!(taken.body["suspension_reason"], "Mine", "none was given");
+    // The owner's own request gives the admin's suspension no weaker holder.
+    w.switch(&hers, &agent, "suspend", None).await?;
+    assert_eq!(w.state(&agent).await?, suspended("org_admin"));
+
+    let refused = w.switch(&hers, &agent, "resume", None).await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(w.state(&agent).await?, suspended("org_admin"));
+    let on = w.switch(&admin, &agent, "resume", None).await?;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    assert_eq!(w.state(&agent).await?, active());
+    assert_eq!(w.details("agent.suspend").await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_who_answers_for_an_agent_suspends_it_and_a_reason_is_one_short_line() -> TestResult {
+    let w = World::new().await?;
+    let zoe = w.person("Zoe").await?;
+    let kim = w.person("Kim").await?;
+    let agent = w.agent("Support", person(zoe)).await?;
+    let stranger = w.session(kim).await?;
+    for verb in ["suspend", "resume"] {
+        let hidden = w.switch(&stranger, &agent, verb, None).await?;
+        assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{verb}");
+    }
+    let hers = w.session(zoe).await?;
+    for reason in ["a\nb".to_owned(), "x".repeat(501)] {
+        let body = json!({"reason": reason});
+        let refused = w.switch(&hers, &agent, "suspend", Some(body)).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert_eq!(field(&refused), Some("reason"));
+    }
+    assert_eq!(w.state(&agent).await?, active());
+    let longest = json!({"reason": "é".repeat(500)});
+    let off = w.switch(&hers, &agent, "suspend", Some(longest)).await?;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deactivated_owners_agents_stop_until_they_are_transferred() -> TestResult {
+    let w = World::new().await?;
+    let (zoe, sam) = (w.person("Zoe").await?, w.person("Sam").await?);
+    let (alone, shared) = (
+        w.principal("team", "Alone").await?,
+        w.principal("team", "Shared").await?,
+    );
+    w.join(alone, &[zoe]).await?;
+    w.join(shared, &[zoe, sam]).await?;
+    let hers = w.agent("Hers", person(zoe)).await?;
+    let of_alone = w.agent("Alone's", team(alone)).await?;
+    let of_shared = w.agent("Shared's", team(shared)).await?;
+    let sams = w.agent("Sam's", person(sam)).await?;
+    let ws = w.workspace("sales").await?;
+    w.admit(ws, &hers).await?;
+    w.mcp_token(ws, hers.id).await?;
+
+    w.turn(zoe, "deactivate").await?;
+    assert_eq!(w.state(&hers).await?, suspended("owner"));
+    assert_eq!(w.state(&of_alone).await?, suspended("owner"));
+    assert_eq!(w.state(&of_shared).await?, active(), "Sam answers for it");
+    assert_eq!(w.state(&sams).await?, active());
+    assert_eq!(w.count(Some(ws), TOKENS, hers.id).await?, 0);
+    let details = w.details("person.deactivate").await?;
+    assert_eq!(details[0]["suspended_count"], "2", "{details:?}");
+    assert_eq!(
+        details[0]["suspended_agents"],
+        format!("{},{}", hers.wire, of_alone.wire)
+    );
+
+    // Not even an admin resumes one that nobody answers for.
+    let admin = w.token(TokenScope::Write).await?;
+    for agent in [&hers, &of_alone] {
+        let refused = w.switch(&admin, agent, "resume", None).await?;
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+        assert_eq!(class(&refused), Some(AGENT_NO_OWNER));
+    }
+    let uri = format!("{}:transfer", hers.uri);
+    let moved = w
+        .call(
+            &admin,
+            "POST",
+            &uri,
+            None,
+            Some(json!({"owner": person(sam)})),
+        )
+        .await?;
+    assert_eq!(moved.body["state"], "suspended", "{}", moved.body);
+    let his = w.session(sam).await?;
+    let on = w.switch(&his, &hers, "resume", None).await?;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+
+    // Her return resumes nothing, but somebody can. She has signed in before: without a credential she would be
+    // pending, and nobody would answer for the team's agent.
+    w.exec(
+        None,
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         VALUES ($1, gen_random_uuid(), $2, 'password', 'x')",
+        &[w.org, zoe],
+    )
+    .await?;
+    w.turn(zoe, "reactivate").await?;
+    assert_eq!(w.state(&of_alone).await?, suspended("owner"));
+    let on = w.switch(&admin, &of_alone, "resume", None).await?;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_teams_agents_stop_when_its_last_active_member_leaves() -> TestResult {
+    let w = World::new().await?;
+    let (zoe, sam) = (w.person("Zoe").await?, w.person("Sam").await?);
+    let data = w.principal("team", "Data").await?;
+    w.join(data, &[zoe, sam]).await?;
+    let agent = w.agent("Reports", team(data)).await?;
+    let admin = w.token(TokenScope::Write).await?;
+    let member = |id| {
+        format!(
+            "/api/v1/org/teams/{}/members/{}",
+            TeamId::from_uuid(data),
+            PersonId::from_uuid(id)
+        )
+    };
+    let left = w.call(&admin, "DELETE", &member(zoe), None, None).await?;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
+    assert_eq!(w.state(&agent).await?, active());
+    let left = w.call(&admin, "DELETE", &member(sam), None, None).await?;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
+    assert_eq!(w.state(&agent).await?, suspended("owner"));
+    let refused = w.switch(&admin, &agent, "resume", None).await?;
+    assert_eq!(class(&refused), Some(AGENT_NO_OWNER));
+    w.join(data, &[zoe]).await?;
+    let hers = w.session(zoe).await?;
+    let on = w.switch(&hers, &agent, "resume", None).await?;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    Ok(())
+}
+
+/// Records what the sweep asks instead of calling an engine.
+#[derive(Default)]
+struct Asked(std::sync::Mutex<Vec<(Uuid, Vec<String>)>>);
+
+impl EndSessions for Asked {
+    fn end<'a>(
+        &'a self,
+        member: &'a EngineMember,
+        agents: &'a HashSet<String>,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            assert_eq!(member.address.as_deref(), Some("127.0.0.1:15003"));
+            let mut agents: Vec<String> = agents.iter().cloned().collect();
+            agents.sort();
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((member.id, agents));
+        })
+    }
+}
+
+impl Asked {
+    /// What was asked since the last call, by member.
+    fn take(&self) -> Vec<(Uuid, Vec<String>)> {
+        let mut asked = std::mem::take(
+            &mut *self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        asked.sort();
+        asked
+    }
+}
+
+/// `minutes` from now, as the housekeeping loop's clock reads it.
+fn after(minutes: i64) -> Result<Timestamp, Box<dyn Error>> {
+    Ok(Timestamp::now().checked_add(SignedDuration::from_mins(minutes))?)
+}
+
+impl World {
+    /// One step of `work` at `now`.
+    async fn step(&self, work: &dyn Work, now: Timestamp) -> TestResult {
+        let mut tx = self.db.store.cross_organization().await?;
+        let step = work.run(&mut tx, now).await?;
+        tx.commit().await?;
+        assert_eq!(step, Step::Done, "{}", work.name());
+        Ok(())
+    }
+
+    /// Both removals at `now`, the limits first, as a deleted agent's row waits for them.
+    async fn remove(&self, now: Timestamp) -> TestResult {
+        let held = Arc::new(|why: &str| assert!(why.is_empty(), "held: {why}")) as Held;
+        for work in removal_work(&self.db.store, &held) {
+            self.step(&*work, now).await?;
+        }
+        Ok(())
+    }
+
+    /// A member in `state` of a compute of its own in `ws` of `org`; its id.
+    async fn member(&self, org: Uuid, ws: Uuid, state: &str) -> Result<Uuid, Box<dyn Error>> {
+        let (compute, id) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = self.db.store.workspace(org, ws).await?;
+        sqlx::query(
+            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+                                   backend, spark_version, owner_principal, created_by) \
+             VALUES ($1, $2, $3, $4, $4, $5, 'shared', 'small', 'sql', 'local', '4.1', $6, $6)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(compute)
+        .bind(compute.to_string())
+        .bind(label(compute))
+        .bind(self.asha)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+                                          accepts_new, address) \
+             VALUES ($1, $2, $3, $4, 'small', $5, 'start', $5 = 'running', '127.0.0.1:15003')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(id)
+        .bind(compute)
+        .bind(state)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// Another organization with one workspace; their ids.
+    async fn elsewhere(&self) -> Result<(Uuid, Uuid), Box<dyn Error>> {
+        let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
+        let label = format!("l{}", ws.simple());
+        let mut conn = self.db.connect_admin().await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(org)
+            .execute(&mut conn)
+            .await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('eu-1', $1)")
+            .bind(&label)
+            .execute(&mut conn)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'w', 'w', $3, 'eu-1')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(&label)
+        .execute(&mut conn)
+        .await?;
+        Ok((org, ws))
+    }
+}
+
+/// An endpoint label of `id`'s own: 26 letters.
+fn label(id: Uuid) -> String {
+    id.simple()
+        .to_string()
+        .chars()
+        .rev()
+        .take(26)
+        .map(|c| char::from(b'a' + u8::try_from(c.to_digit(16).unwrap_or(0)).unwrap_or(0)))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_sweep_asks_every_engine_of_the_organization_until_the_last_token_ended() -> TestResult
+{
+    let w = World::new().await?;
+    let admin = w.token(TokenScope::Write).await?;
+    let (sales, ops) = (w.workspace("sales").await?, w.workspace("ops").await?);
+    let support = w.agent("Support", person(w.asha)).await?;
+    let reports = w.agent("Reports", person(w.asha)).await?;
+    for agent in [&support, &reports] {
+        w.admit(sales, agent).await?;
+        w.mcp_token(sales, agent.id).await?;
+    }
+    let mut members = [
+        w.member(w.org, sales, "running").await?,
+        w.member(w.org, ops, "draining").await?,
+    ];
+    members.sort();
+    w.member(w.org, sales, "starting").await?;
+    let (other, theirs) = w.elsewhere().await?;
+    w.member(other, theirs, "running").await?;
+
+    let asked = Arc::new(Asked::default());
+    let sweep = SuspendedSessions::new(Arc::clone(&asked) as Arc<dyn EndSessions>);
+    let each = |agents: &[&Made]| -> Vec<(Uuid, Vec<String>)> {
+        let mut agents: Vec<String> = agents.iter().map(|a| a.id.to_string()).collect();
+        agents.sort();
+        members.iter().map(|m| (*m, agents.clone())).collect()
+    };
+    w.step(&sweep, after(0)?).await?;
+    assert!(asked.take().is_empty(), "nobody is suspended");
+
+    w.switch(&admin, &support, "suspend", None).await?;
+    let gone = w.call(&admin, "DELETE", &reports.uri, None, None).await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    w.step(&sweep, after(0)?).await?;
+    assert_eq!(asked.take(), each(&[&support, &reports]));
+
+    w.switch(&admin, &support, "resume", None).await?;
+    // The last token ends in an hour, and a compute's clock may be behind.
+    w.step(&sweep, after(63)?).await?;
+    assert_eq!(asked.take(), each(&[&reports]));
+    w.step(&sweep, after(66)?).await?;
+    assert!(asked.take().is_empty(), "every token ended");
+    Ok(())
+}
+
+/// The first end of a token deletes its id, so a later suspension finds none; a compute may still take the token.
+#[tokio::test]
+async fn a_second_end_still_counts_the_tokens_the_first_one_ended() -> TestResult {
+    let w = World::new().await?;
+    let admin = w.token(TokenScope::Write).await?;
+    let sales = w.workspace("sales").await?;
+    let member = w.member(w.org, sales, "running").await?;
+    let paused = w.agent("Paused", person(w.asha)).await?;
+    let moved = w.agent("Moved", person(w.asha)).await?;
+    let gone = w.agent("Gone", person(w.asha)).await?;
+    for agent in [&paused, &moved, &gone] {
+        w.admit(sales, agent).await?;
+        w.mcp_token(sales, agent.id).await?;
+    }
+    for verb in ["suspend", "resume", "suspend"] {
+        let done = w.switch(&admin, &paused, verb, None).await?;
+        assert_eq!(done.status, StatusCode::OK, "{verb}: {}", done.body);
+    }
+    let bo = w.principal("person", "Bo").await?;
+    for agent in [&moved, &gone] {
+        let owner = json!({"owner": person(bo)});
+        let done = w.switch(&admin, agent, "transfer", Some(owner)).await?;
+        assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+        assert_eq!(w.count(Some(sales), TOKENS, agent.id).await?, 0);
+    }
+    let done = w.switch(&admin, &moved, "suspend", None).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let done = w.call(&admin, "DELETE", &gone.uri, None, None).await?;
+    assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.body);
+
+    let asked = Arc::new(Asked::default());
+    let sweep = SuspendedSessions::new(Arc::clone(&asked) as Arc<dyn EndSessions>);
+    let mut agents: Vec<String> = [&paused, &moved, &gone].map(|a| a.id.to_string()).to_vec();
+    agents.sort();
+    for minutes in [6, 63] {
+        w.step(&sweep, after(minutes)?).await?;
+        assert_eq!(asked.take(), [(member, agents.clone())], "{minutes}");
+    }
+    w.step(&sweep, after(66)?).await?;
+    assert!(asked.take().is_empty(), "every token ended");
+
+    // Those still admitted lose the time, not the row; the deleted agent's row goes.
+    w.remove(after(66)?).await?;
+    for (agent, left) in [(&paused, 1), (&moved, 1), (&gone, 0)] {
+        assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, left);
+        assert_eq!(w.count(Some(sales), LEAVING, agent.id).await?, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agents_limits_go_once_its_last_token_ended_unless_it_is_admitted_again() -> TestResult {
+    let w = World::new().await?;
+    let admin = w.token(TokenScope::Write).await?;
+    let (sales, ops) = (w.workspace("sales").await?, w.workspace("ops").await?);
+    let agent = w.agent("Support", person(w.asha)).await?;
+    for ws in [sales, ops] {
+        w.admit(ws, &agent).await?;
+        w.mcp_token(ws, agent.id).await?;
+        let uri = format!("{}/{}", in_ws(ws), agent.wire);
+        let left = w.call(&admin, "DELETE", &uri, None, None).await?;
+        assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
+        assert_eq!(w.count(Some(ws), LIMITS, agent.id).await?, 1);
+    }
+    // Admitted again it starts without limits, but with the time its last token ends; these are set after that.
+    w.admit(ops, &agent).await?;
+    assert_eq!(w.count(Some(ops), LEAVING, agent.id).await?, 1);
+    w.exec(
+        Some(ops),
+        "UPDATE agent_workspace_limits SET max_concurrent = 2 WHERE org_id = $1 AND agent_id = $2",
+        &[w.org, agent.id],
+    )
+    .await?;
+
+    w.remove(after(63)?).await?;
+    assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, 1);
+    w.remove(after(66)?).await?;
+    assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, 0);
+    let limited = "SELECT count(*) FROM agent_workspace_limits \
+                   WHERE org_id = $1 AND agent_id = $2 AND max_concurrent = 2 AND leaves_at IS NULL";
+    assert_eq!(w.count(Some(ops), limited, agent.id).await?, 1, "admitted");
+    assert_eq!(w.state(&agent).await?, active());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_agents_rows_go_once_its_last_token_ended_and_its_principal_stays() -> TestResult
+{
+    const AGENTS: &str = "SELECT count(*) FROM agents WHERE org_id = $1 AND id = $2";
+    const CREDENTIALS: &str =
+        "SELECT count(*) FROM agent_credentials WHERE org_id = $1 AND agent_id = $2";
+    const SUSPENSIONS: &str =
+        "SELECT count(*) FROM agent_suspensions WHERE org_id = $1 AND agent_id = $2";
+    const PRINCIPAL: &str = "SELECT count(*) FROM principals WHERE org_id = $1 AND id = $2";
+    let w = World::new().await?;
+    let admin = w.session(w.asha).await?;
+    let sales = w.workspace("sales").await?;
+    let agent = w.agent("Support", person(w.asha)).await?;
+    let kept = w.agent("Reports", person(w.asha)).await?;
+    let credentials = format!("{}/credentials", agent.uri);
+    let made = w
+        .call(&admin, "POST", &credentials, None, Some(json!({})))
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    w.admit(sales, &agent).await?;
+    w.mcp_token(sales, agent.id).await?;
+    let gone = w.call(&admin, "DELETE", &agent.uri, None, None).await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+
+    w.remove(after(63)?).await?;
+    for sql in [AGENTS, CREDENTIALS, SUSPENSIONS] {
+        assert_eq!(w.count(None, sql, agent.id).await?, 1, "{sql}");
+    }
+    w.remove(after(66)?).await?;
+    for sql in [AGENTS, CREDENTIALS, SUSPENSIONS] {
+        assert_eq!(w.count(None, sql, agent.id).await?, 0, "{sql}");
+    }
+    assert_eq!(w.count(None, PRINCIPAL, agent.id).await?, 1);
+    assert_eq!(w.count(None, AGENTS, kept.id).await?, 1);
     Ok(())
 }

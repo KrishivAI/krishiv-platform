@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -137,12 +138,22 @@ pub static INSTALL_AUTHORITY_NOT_AFTER: MetricDef = MetricDef {
            epoch. Renewal starts 30 days before; past it no compute member starts.",
 };
 
+/// Engine sessions ended because their agent is suspended.
+pub static AGENT_SESSIONS_ENDED: MetricDef = MetricDef {
+    name: "krishiv_platform_agents_sessions_ended_after_suspend_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Engine sessions the platform ended because the agent they ran as, or for, is suspended or removed. \
+           Sessions opened with a token from before the suspension; such tokens last 15 minutes at most.",
+};
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
     &HTTP_REQUEST_DURATION,
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
+    &AGENT_SESSIONS_ENDED,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -167,6 +178,7 @@ type Requests = BTreeMap<String, BTreeMap<MethodCode, Distribution>>;
 pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
+    agent_sessions_ended: AtomicU64,
 }
 
 /// The install authority's series.
@@ -201,6 +213,12 @@ impl Metrics {
     /// Sets when the install authority's certificates end, in seconds since the epoch.
     pub fn install_authority_not_after(&self, unix_seconds: u64) {
         self.authority().not_after = Some(unix_seconds);
+    }
+
+    /// Counts engine sessions ended because their agent is suspended.
+    pub fn agent_sessions_ended(&self, sessions: u64) {
+        self.agent_sessions_ended
+            .fetch_add(sessions, Ordering::Relaxed);
     }
 
     /// Counts one answered request: its route template, method and code, and how long it took.
@@ -243,6 +261,12 @@ impl Metrics {
             let def = &INSTALL_AUTHORITY_NOT_AFTER;
             header(&mut out, def);
             let _ = writeln!(out, "{} {end}", def.name);
+        }
+        let ended = self.agent_sessions_ended.load(Ordering::Relaxed);
+        if ended > 0 {
+            let def = &AGENT_SESSIONS_ENDED;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {ended}", def.name);
         }
         out
     }
@@ -487,6 +511,22 @@ mod tests {
             "krishiv_platform_install_authority_renewal_failures_total{result=\"io\"} 2",
             "# TYPE krishiv_platform_install_authority_issuers_not_after_seconds gauge",
             "krishiv_platform_install_authority_issuers_not_after_seconds 1800000000",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_ended_agent_sessions_render_once_one_was_ended() {
+        let metrics = Metrics::new();
+        metrics.agent_sessions_ended(0);
+        assert_eq!(metrics.render(), "");
+        metrics.agent_sessions_ended(2);
+        metrics.agent_sessions_ended(1);
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_agents_sessions_ended_after_suspend_total counter",
+            "krishiv_platform_agents_sessions_ended_after_suspend_total 3",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }

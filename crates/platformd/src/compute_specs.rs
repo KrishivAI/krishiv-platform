@@ -28,7 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use krishiv_platform_computes::backend::{
-    BackendError, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken, TrustMaterial,
+    BackendError, BackendRef, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken,
+    TrustMaterial,
 };
 use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
@@ -326,17 +327,16 @@ pub fn program_tls(
     })
 }
 
-/// The member's admin address: its host (from `address`) and `local`'s `admin_port`.
-fn admin_address(member: &MemberRow) -> Result<SocketAddr, BackendError> {
-    let host = member
-        .address
-        .as_deref()
+/// A member's admin address: its host (from `address`) and `local`'s `admin_port` (in its backend reference).
+pub(crate) fn admin_address(
+    address: Option<&str>,
+    backend_ref: Option<&BackendRef>,
+) -> Result<SocketAddr, BackendError> {
+    let host = address
         .and_then(|a| a.parse::<SocketAddr>().ok())
         .ok_or_else(|| unavailable("the member has no address"))?
         .ip();
-    let port = member
-        .backend_ref
-        .as_ref()
+    let port = backend_ref
         .and_then(|r| r.get("admin_port"))
         .and_then(Value::as_u64)
         .and_then(|p| u16::try_from(p).ok())
@@ -401,8 +401,11 @@ impl Specs for PlatformSpecs {
         member: &MemberRow,
     ) -> Result<Activity, BackendError> {
         let tls = self.member_tls(MemberId(member.id))?;
-        let client = AdminClient::connect_lazy(&admin_address(member)?.to_string(), Some(&tls))
-            .map_err(unavailable)?;
+        let client = AdminClient::connect_lazy(
+            &admin_address(member.address.as_deref(), member.backend_ref.as_ref())?.to_string(),
+            Some(&tls),
+        )
+        .map_err(unavailable)?;
         if client.busy().await.map_err(unavailable)? {
             Ok(Activity::Busy)
         } else {

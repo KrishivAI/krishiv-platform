@@ -86,6 +86,7 @@ use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
+use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::credential::passkey::Party;
@@ -104,6 +105,7 @@ use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
+use crate::agent_sessions::MemberSessions;
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
@@ -751,6 +753,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
     let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
+    // Without an install authority this process runs no members, so there are no sessions to end.
+    let agent_sweep = authority.as_ref().map(|authority| {
+        let sessions = MemberSessions::new(Arc::clone(authority), Arc::clone(&metrics));
+        Arc::new(SuspendedSessions::new(Arc::new(sessions))) as Arc<dyn Work>
+    });
 
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
@@ -982,7 +989,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         ops_router,
         public_router,
         ready,
-        extra_work: Vec::new(),
+        extra_work: agent_sweep.into_iter().collect(),
         authority,
         engine,
         computes: config.computes.clone(),
@@ -1127,6 +1134,10 @@ impl Started {
                 log("trash_purge_held", held)
             })) as _])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
+            .chain(removal_work(
+                &self.store,
+                &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
+            ))
             .chain(self.extra_work)
         {
             loop_.register(work)?;

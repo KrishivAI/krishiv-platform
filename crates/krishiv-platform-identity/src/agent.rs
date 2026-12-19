@@ -15,6 +15,9 @@
 //!   then.
 //! - **Leaving.** A compute may hold a token until it expires, so the agent's limits stay with `leaves_at`, and a
 //!   deleted agent's row stays with `deleted_at`, until then. Every read here leaves a deleted agent out.
+//! - **Ended tokens.** A suspension or a transfer deletes the ids of tokens that a compute may still hold. The agent
+//!   can be resumed and suspended again before they end, so `leaves_at` remembers that time for an admitted agent
+//!   too. The sweep clears it there once it has passed.
 //!
 //! **Locks.** The principal's row first, then each workspace's permission version in id order, as in
 //! `principal_state`.
@@ -24,7 +27,7 @@ use krishiv_platform_agent::api::{
     Agent, AgentCredential, AgentOwner, AgentOwnerKind, AgentState, ChangeAgent, CreateAgent,
     NewCredential,
 };
-use krishiv_platform_agent::suspension::{Standing, held_by};
+use krishiv_platform_agent::suspension::{ResumeRefused, Standing, held_by, may_resume};
 use krishiv_platform_api::IfMatch;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::{StoreError, TenantTx};
@@ -45,6 +48,8 @@ pub const MAX_LIVE_CREDENTIALS: i64 = 2;
 pub const MAX_PURPOSE_CHARS: usize = 500;
 /// Characters in the stated software, at most.
 pub const MAX_SOFTWARE_CHARS: usize = 200;
+/// The longest reason of a suspension, in characters.
+pub const MAX_REASON_CHARS: usize = 500;
 /// A credential's longest life in days when `token.max_days` is not set: shorter than a service token's, since
 /// replacing one needs no break.
 pub const DEFAULT_MAX_DAYS: i32 = 90;
@@ -66,6 +71,9 @@ pub enum Refused {
     /// Two credentials live already.
     #[error("the agent has {MAX_LIVE_CREDENTIALS} live credentials")]
     TooManyCredentials,
+    /// The suspension stays: an organization admin's, or of an agent nobody answers for.
+    #[error(transparent)]
+    Resume(#[from] ResumeRefused),
     /// A field is not valid: its name and the problem.
     #[error("{field}: {problem}")]
     Invalid {
@@ -114,6 +122,7 @@ struct Row {
     software: Option<String>,
     state: String,
     suspended_as: Option<String>,
+    suspension_reason: Option<String>,
     tokens_end_at: Option<String>,
     created_at: String,
     version: i64,
@@ -144,7 +153,7 @@ macro_rules! agents {
     () => {
         concat!(
             "SELECT a.id, p.name, a.owner_id, o.kind AS owner_kind, o.name AS owner_name, a.purpose, a.software, \
-                    p.state, s.suspended_as, ",
+                    p.state, s.suspended_as, s.reason AS suspension_reason, ",
             time!("s.tokens_end_at"),
             " AS tokens_end_at, ",
             time!("a.created_at"),
@@ -182,13 +191,6 @@ fn standing_of(word: &str) -> Standing {
     }
 }
 
-fn standing_word(standing: Standing) -> &'static str {
-    match standing {
-        Standing::Owner => "owner",
-        Standing::OrgAdmin => "org_admin",
-    }
-}
-
 fn agent(row: Row) -> Result<Agent, StoreError> {
     let owner = if row.owner_kind == "team" {
         PrincipalRef {
@@ -216,6 +218,7 @@ fn agent(row: Row) -> Result<Agent, StoreError> {
             AgentState::Active
         },
         suspended_as: row.suspended_as.as_deref().map(standing_of),
+        suspension_reason: row.suspension_reason,
         tokens_end_at: row.tokens_end_at.as_deref().map(at).transpose()?,
         created_at: at(&row.created_at)?,
         version: row.version,
@@ -396,18 +399,25 @@ fn line(field: &'static str, text: &str, max: usize) -> Result<String, Refused> 
     Ok(text.to_owned())
 }
 
-/// The stated software; an empty one is none.
-fn software(text: Option<&str>) -> Result<Option<String>, Refused> {
+/// One line that may be left out; an empty one is none.
+fn optional_line(
+    field: &'static str,
+    text: Option<&str>,
+    max: usize,
+) -> Result<Option<String>, Refused> {
     match text {
-        Some(text) if !text.trim().is_empty() => {
-            line("software", text, MAX_SOFTWARE_CHARS).map(Some)
-        }
+        Some(text) if !text.trim().is_empty() => line(field, text, max).map(Some),
         _ => Ok(None),
     }
 }
 
-/// The owner's id: an active person or a team of the organization, its row kept from deletion until the transaction
-/// ends.
+/// The stated software; an empty one is none.
+fn software(text: Option<&str>) -> Result<Option<String>, Refused> {
+    optional_line("software", text, MAX_SOFTWARE_CHARS)
+}
+
+/// The owner's id: an active person or a team of the organization. Its row is kept as it is until the transaction
+/// ends, so a person who is deactivated meanwhile is seen here, or their deactivation sees this agent.
 async fn owner(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -554,12 +564,15 @@ pub async fn transfer(
     tx: &mut TenantTx,
     org_id: Uuid,
     id: ServicePrincipalId,
+    by: Uuid,
     to: &AgentOwner,
 ) -> Outcome<(Agent, bool)> {
+    // The owner's row before the agent's, as a deactivation takes them.
+    let owner = owner(tx, org_id, to).await?;
     let Some(current) = locked(tx, org_id, id).await? else {
         return Ok(Err(Refused::NotFound));
     };
-    let owner_id = match owner(tx, org_id, to).await? {
+    let owner_id = match owner {
         Ok(id) => id,
         Err(refused) => return Ok(Err(refused)),
     };
@@ -587,7 +600,7 @@ pub async fn transfer(
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
-        end_tokens(tx, org_id, workspace, id.as_uuid()).await?;
+        end_tokens(tx, org_id, workspace, id.as_uuid(), by).await?;
     }
     set_workspace(tx, &saved).await?;
     Ok(Ok((get(tx, org_id, id).await?.ok_or_else(gone)?, true)))
@@ -595,14 +608,14 @@ pub async fn transfer(
 
 /// Suspends the agent, whose row the caller has locked and read as `current`: its principal is deactivated, the ids
 /// of its tokens are deleted in every workspace, and the open suspension is made, or taken over by the stronger
-/// [`Standing`]. Returns when the last of its tokens ends.
-pub(crate) async fn suspend(
+/// [`Standing`]. A later reason replaces an earlier one; none keeps it. Returns when the last of its tokens ends.
+async fn suspend(
     tx: &mut TenantTx,
     org_id: Uuid,
     current: &Agent,
     by: Uuid,
     standing: Standing,
-    cause: &str,
+    (cause, reason): (&str, Option<&str>),
 ) -> Result<String, StoreError> {
     let id = current.id.as_uuid();
     if current.state == AgentState::Active {
@@ -621,15 +634,18 @@ pub(crate) async fn suspend(
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
-        ends = ends.max(end_tokens(tx, org_id, workspace, id).await?);
+        ends = ends.max(end_tokens(tx, org_id, workspace, id, by).await?);
     }
     set_workspace(tx, &saved).await?;
     sqlx::query_scalar(concat!(
         "INSERT INTO agent_suspensions AS s \
-             (org_id, id, agent_id, cause, suspended_as, suspended_by, tokens_end_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz) \
+             (org_id, id, agent_id, cause, suspended_as, suspended_by, tokens_end_at, reason) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz, $8) \
          ON CONFLICT (org_id, agent_id) WHERE resumed_at IS NULL \
          DO UPDATE SET suspended_as = excluded.suspended_as, \
+                       suspended_by = CASE WHEN excluded.suspended_as = s.suspended_as THEN s.suspended_by \
+                                           ELSE excluded.suspended_by END, \
+                       reason = coalesce(excluded.reason, s.reason), \
                        tokens_end_at = greatest(s.tokens_end_at, excluded.tokens_end_at) \
          RETURNING ",
         time!("tokens_end_at")
@@ -638,21 +654,252 @@ pub(crate) async fn suspend(
     .bind(Uuid::new_v4())
     .bind(id)
     .bind(cause)
-    .bind(standing_word(held_by(current.suspended_as, standing)))
+    .bind(held_by(current.suspended_as, standing).as_str())
     .bind(by)
     .bind(&ends)
+    .bind(reason)
     .fetch_one(&mut **tx)
     .await
     .map_err(StoreError::from)
 }
 
+/// Raises the agent's version and reads it again.
+async fn changed(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: ServicePrincipalId,
+) -> Result<Agent, StoreError> {
+    sqlx::query(
+        "UPDATE agents SET updated_at = now(), version = version + 1 WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org_id)
+    .bind(id.as_uuid())
+    .execute(&mut *conn)
+    .await?;
+    get(conn, org_id, id).await?.ok_or_else(gone)
+}
+
+/// Suspends the agent on request. The second value is whether a row was written: an agent that is suspended already
+/// stays as it is, unless an organization admin takes over its owner's suspension.
+///
+/// # Errors
+/// The database.
+pub async fn suspend_on_request(
+    tx: &mut TenantTx,
+    org_id: Uuid,
+    id: ServicePrincipalId,
+    by: Uuid,
+    standing: Standing,
+    reason: Option<&str>,
+) -> Outcome<(Agent, bool)> {
+    let reason = match optional_line("reason", reason, MAX_REASON_CHARS) {
+        Ok(reason) => reason,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    let Some(current) = locked(tx, org_id, id).await? else {
+        return Ok(Err(Refused::NotFound));
+    };
+    if current.state == AgentState::Suspended
+        && held_by(current.suspended_as, standing) == current.suspended_as.unwrap_or(standing)
+    {
+        return Ok(Ok((current, false)));
+    }
+    suspend(
+        tx,
+        org_id,
+        &current,
+        by,
+        standing,
+        ("request", reason.as_deref()),
+    )
+    .await?;
+    Ok(Ok((changed(tx, org_id, id).await?, true)))
+}
+
+/// Suspends the active agents of `owners` because nobody answers for them now (`cause`), in id order, and returns
+/// them. An agent that is suspended already stays as it is. The caller holds the owners' rows, so none of them gets
+/// another agent before the transaction ends.
+async fn owners_left(
+    tx: &mut TenantTx,
+    org_id: Uuid,
+    owners: &[Uuid],
+    by: Uuid,
+    cause: &str,
+) -> Result<Vec<ServicePrincipalId>, StoreError> {
+    let owned: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM agents WHERE org_id = $1 AND owner_id = ANY($2) AND deleted_at IS NULL ORDER BY id",
+    )
+    .bind(org_id)
+    .bind(owners)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut suspended = Vec::new();
+    for id in owned.into_iter().map(ServicePrincipalId::from_uuid) {
+        // Read again under its lock: it may have been transferred, suspended or deleted since.
+        let Some(current) = locked(tx, org_id, id).await? else {
+            continue;
+        };
+        if current.state != AgentState::Active || !owned_by(tx, org_id, id, owners).await? {
+            continue;
+        }
+        suspend(tx, org_id, &current, by, Standing::Owner, (cause, None)).await?;
+        changed(tx, org_id, id).await?;
+        suspended.push(id);
+    }
+    Ok(suspended)
+}
+
+async fn owned_by(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: ServicePrincipalId,
+    owners: &[Uuid],
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE org_id = $1 AND id = $2 AND owner_id = ANY($3))",
+    )
+    .bind(org_id)
+    .bind(id.as_uuid())
+    .bind(owners)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Suspends the agents nobody answers for once the person `id` is deactivated: their own, and those of their teams
+/// that have no other active person. The caller holds the person's row and has set their state. The teams' rows are
+/// held from here, so two people who leave a team at once do not each count the other.
+pub(crate) async fn person_left(
+    tx: &mut TenantTx,
+    org_id: Uuid,
+    id: Uuid,
+    by: Uuid,
+) -> Result<Vec<ServicePrincipalId>, StoreError> {
+    let teams: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM principals WHERE org_id = $1 AND kind = 'team' \
+         AND id IN (SELECT team_id FROM team_members WHERE org_id = $1 AND principal_id = $2) \
+         ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut suspended = owners_left(tx, org_id, &[id], by, "owner_deactivated").await?;
+    suspended.extend(teams_left(tx, org_id, &teams, by).await?);
+    Ok(suspended)
+}
+
+/// Suspends the agents of those of `teams` that have no active person in them. The caller holds the teams' rows.
+pub(crate) async fn teams_left(
+    tx: &mut TenantTx,
+    org_id: Uuid,
+    teams: &[Uuid],
+    by: Uuid,
+) -> Result<Vec<ServicePrincipalId>, StoreError> {
+    let empty: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT t.id FROM unnest($2::uuid[]) AS t(id) WHERE NOT EXISTS ( \
+             SELECT 1 FROM team_members m \
+             JOIN principals p ON p.org_id = m.org_id AND p.id = m.principal_id \
+             WHERE m.org_id = $1 AND m.team_id = t.id AND p.kind = 'person' AND p.state = 'active') \
+         ORDER BY t.id",
+    )
+    .bind(org_id)
+    .bind(teams)
+    .fetch_all(&mut **tx)
+    .await?;
+    if empty.is_empty() {
+        return Ok(Vec::new());
+    }
+    owners_left(tx, org_id, &empty, by, "team_empty").await
+}
+
+/// The most agents the record of a change that suspended them names; `suspended_count` has them all.
+const SUSPENDED_NAMED: usize = 100;
+
+/// The count and the first ids of the agents a change suspended, for its record; `None` when it suspended none.
+pub(crate) fn suspended_details(agents: &[ServicePrincipalId]) -> Option<(String, String)> {
+    let ids: Vec<String> = agents
+        .iter()
+        .take(SUSPENDED_NAMED)
+        .map(ToString::to_string)
+        .collect();
+    (!ids.is_empty()).then(|| (agents.len().to_string(), ids.join(",")))
+}
+
+/// Whether somebody answers for the agent: its owner is an active person, or a team with an active person in it. The
+/// owner's row is kept as it is until the transaction ends.
+async fn owner_answers(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: ServicePrincipalId,
+) -> Result<bool, StoreError> {
+    let answers: Option<bool> = sqlx::query_scalar(
+        "SELECT CASE WHEN o.kind = 'person' THEN o.state = 'active' ELSE EXISTS ( \
+                    SELECT 1 FROM team_members m \
+                    JOIN principals p ON p.org_id = m.org_id AND p.id = m.principal_id \
+                    WHERE m.org_id = o.org_id AND m.team_id = o.id AND p.kind = 'person' AND p.state = 'active') END \
+         FROM principals o \
+         WHERE o.org_id = $1 AND o.id = (SELECT owner_id FROM agents WHERE org_id = $1 AND id = $2) FOR SHARE OF o",
+    )
+    .bind(org_id)
+    .bind(id.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(answers.unwrap_or(false))
+}
+
+/// Ends the agent's suspension, as `standing`. The second value is whether a row was written: an active agent stays as
+/// it is. The tokens it had before stay ended.
+///
+/// # Errors
+/// The database.
+pub async fn resume(
+    tx: &mut TenantTx,
+    org_id: Uuid,
+    id: ServicePrincipalId,
+    by: Uuid,
+    standing: Standing,
+) -> Outcome<(Agent, bool)> {
+    // The owner's row before the agent's, as a deactivation takes them; read again below, under both locks.
+    owner_answers(tx, org_id, id).await?;
+    let Some(current) = locked(tx, org_id, id).await? else {
+        return Ok(Err(Refused::NotFound));
+    };
+    if current.state == AgentState::Active {
+        return Ok(Ok((current, false)));
+    }
+    let held = current.suspended_as.unwrap_or(Standing::OrgAdmin);
+    if let Err(refused) = may_resume(held, standing, owner_answers(tx, org_id, id).await?) {
+        return Ok(Err(refused.into()));
+    }
+    sqlx::query(
+        "UPDATE agent_suspensions SET resumed_at = now(), resumed_by = $3 \
+         WHERE org_id = $1 AND agent_id = $2 AND resumed_at IS NULL",
+    )
+    .bind(org_id)
+    .bind(id.as_uuid())
+    .bind(by)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE principals SET state = 'active', version = version + 1 WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org_id)
+    .bind(id.as_uuid())
+    .execute(&mut **tx)
+    .await?;
+    principal_state::announce(tx, org_id, id.as_uuid(), by, Change::Reactivated).await?;
+    Ok(Ok((changed(tx, org_id, id).await?, true)))
+}
+
 /// Deletes the ids of the agent's tokens in `workspace`, the transaction's, so the platform takes none of them.
-/// Returns when the last one ends for a compute that already holds it: now when there is none.
+/// Returns when the last one ends for a compute that already holds it, counting those ended before: now when there is
+/// none. `leaves_at` keeps that time for the next call, in a row `by` set if the agent had none.
 async fn end_tokens(
     conn: &mut PgConnection,
     org_id: Uuid,
     workspace: Uuid,
     agent: Uuid,
+    by: Uuid,
 ) -> Result<String, sqlx::Error> {
     sqlx::query_scalar(concat!(
         "WITH gone AS (DELETE FROM mcp_token_ids \
@@ -660,7 +907,12 @@ async fn end_tokens(
               ends AS (SELECT greatest(clock_timestamp(), max(expires_at), \
                                        (SELECT leaves_at FROM agent_workspace_limits \
                                         WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3)) AS at \
-                       FROM gone) \
+                       FROM gone), \
+              kept AS (INSERT INTO agent_workspace_limits AS l \
+                           (org_id, workspace_id, agent_id, leaves_at, set_by) \
+                       SELECT $1, $2, $3, at, $4 FROM ends WHERE at > clock_timestamp() \
+                       ON CONFLICT (org_id, workspace_id, agent_id) \
+                       DO UPDATE SET leaves_at = excluded.leaves_at) \
          SELECT ",
         time!("at"),
         " FROM ends"
@@ -668,6 +920,7 @@ async fn end_tokens(
     .bind(org_id)
     .bind(workspace)
     .bind(agent)
+    .bind(by)
     .fetch_one(&mut *conn)
     .await
 }
@@ -729,7 +982,15 @@ pub async fn delete(
     if current.state == AgentState::Suspended {
         principal_state::raise_versions(tx, org_id).await?;
     }
-    let ends = suspend(tx, org_id, &current, by, Standing::OrgAdmin, "request").await?;
+    let ends = suspend(
+        tx,
+        org_id,
+        &current,
+        by,
+        Standing::OrgAdmin,
+        ("request", None),
+    )
+    .await?;
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
@@ -1021,7 +1282,7 @@ pub async fn remove(
         return Ok(Err(Refused::NotFound));
     };
     lock_roles(tx, org_id, workspace).await?;
-    let ends = end_tokens(tx, org_id, workspace, id.as_uuid()).await?;
+    let ends = end_tokens(tx, org_id, workspace, id.as_uuid(), by).await?;
     if !leave(tx, org_id, workspace, id.as_uuid(), by, &ends).await? {
         return Ok(Err(Refused::NotFound));
     }

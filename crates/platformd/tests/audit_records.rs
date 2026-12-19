@@ -288,7 +288,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 66;
+const OPERATIONS: usize = 68;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -639,6 +639,11 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.made("admit_agent", with("", json!({"agent": agent})))
         .await?;
     run.made("remove_agent", to(&agent)).await?;
+    let why = json!({"reason": "It asks too much"});
+    run.made("suspend_agent", with(&agent, why)).await?;
+    run.made("resume_agent", to(&agent)).await?;
+    let too_long = json!({"reason": "x".repeat(501)});
+    run.fails("suspend_agent", with(&agent, too_long)).await?;
     let team = Uuid::now_v7();
     let mut admin = run.w.db.connect_admin().await?;
     sqlx::query(
@@ -653,6 +658,9 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     // No person has the team's id.
     let nobody = json!({"owner": {"kind": "person", "id": PersonId::from_uuid(team).to_string()}});
     run.fails("transfer_agent", with(&agent, nobody)).await?;
+    // The team has no members, so nobody answers for the agent.
+    run.made("suspend_agent", with(&agent, json!({}))).await?;
+    run.fails("resume_agent", to(&agent)).await?;
     run.fails("delete_agent", stale(&agent, Value::Null))
         .await?;
     run.made("delete_agent", to(&agent)).await?;

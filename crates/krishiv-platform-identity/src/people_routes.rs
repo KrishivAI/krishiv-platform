@@ -50,6 +50,7 @@ use krishiv_platform_types::{
 };
 use uuid::Uuid;
 
+use crate::agent;
 use crate::auth::InvitationPurpose;
 use crate::authn::Signed;
 use crate::invitation;
@@ -568,7 +569,7 @@ async fn revoke_all(
 /// is JSON (`{}` without a new owner). The caller themself is `400 deactivate_self`, the last active organization
 /// admin `409 last_admin`. A person deactivated already is answered as they are with no record, unless objects
 /// moved. One record (`person.deactivate`) names the new owner, how many objects moved and the first
-/// [`MOVED_NAMED`] of them.
+/// [`MOVED_NAMED`] of them, and the agents that were suspended because nobody answers for them now.
 async fn deactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
@@ -635,7 +636,7 @@ async fn deactivate(
             (Some(owner), objects)
         });
         let count = moved.map_or(0, |m| m.objects.len()).to_string();
-        let details: Vec<(&str, &str)> = match owner.as_deref() {
+        let mut details: Vec<(&str, &str)> = match owner.as_deref() {
             Some(owner) => vec![
                 ("reassigned_to", owner),
                 ("moved_count", count.as_str()),
@@ -643,6 +644,13 @@ async fn deactivate(
             ],
             None => Vec::new(),
         };
+        let agents = agent::suspended_details(&done.suspended_agents);
+        if let Some((count, ids)) = &agents {
+            details.extend([
+                ("suspended_count", count.as_str()),
+                ("suspended_agents", ids.as_str()),
+            ]);
+        }
         record(
             &context,
             &mut tx,
