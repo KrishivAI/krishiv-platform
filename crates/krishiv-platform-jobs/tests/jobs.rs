@@ -1222,6 +1222,13 @@ async fn pause_and_resume_turn_the_triggers_off_and_on() -> Result<(), Box<dyn E
     assert_eq!(resumed.body["paused"], false);
     assert_eq!(resumed.body["version"], 4);
     assert!(enabled(&f).await?);
+    let stamped: bool = {
+        let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+        sqlx::query_scalar("SELECT resumed_at IS NOT NULL FROM jobs")
+            .fetch_one(&mut *tx)
+            .await?
+    };
+    assert!(stamped, "the resume starts the count of failed runs again");
     let missing = send(&owner, "POST", &format!("{jobs}/nope:pause"), None, None).await?;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     Ok(())

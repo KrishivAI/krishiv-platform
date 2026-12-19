@@ -20,6 +20,8 @@ pub const MAX_TASKS: usize = 100;
 pub const MAX_RETRIES: u32 = 10;
 /// Most triggers of one job.
 pub const MAX_TRIGGERS: usize = 10;
+/// Failed scheduled runs in a row that pause a job whose definition names no number.
+pub const PAUSE_AFTER_FAILURES: u32 = 5;
 
 /// One job version's definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +41,10 @@ pub struct JobDefinition {
     /// `auto` (the default), `shared:<name>` or `job:<size>`.
     #[serde(default = "auto")]
     pub compute: String,
+    /// The job pauses itself after this many failed scheduled runs in a row: [`PAUSE_AFTER_FAILURES`] when absent,
+    /// never when 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_after_failures: Option<u32>,
 }
 
 fn auto() -> String {
@@ -366,6 +372,7 @@ mod tests {
             parameters: BTreeMap::new(),
             timeout_seconds: None,
             compute: auto(),
+            pause_after_failures: None,
         }
     }
 

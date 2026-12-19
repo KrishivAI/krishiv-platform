@@ -620,7 +620,9 @@ impl Jobs {
         }
         if row.paused != paused {
             sqlx::query(
-                "UPDATE jobs SET paused = $2, version = version + 1, updated_at = now() WHERE id = $1",
+                "UPDATE jobs SET paused = $2, version = version + 1, updated_at = now(), \
+                                 resumed_at = CASE WHEN $2 THEN resumed_at ELSE now() END \
+                 WHERE id = $1",
             )
             .bind(row.id)
             .bind(paused)

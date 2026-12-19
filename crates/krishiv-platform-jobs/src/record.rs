@@ -122,6 +122,30 @@ impl By {
     }
 }
 
+/// Writes the record of the pause of the job `id`, named `name`, after `failures` failed runs in a row.
+pub(crate) async fn auto_paused(
+    tx: &mut CrossOrgTx,
+    id: Uuid,
+    name: &str,
+    failures: &str,
+) -> Result<(), StoreError> {
+    let id = JobId::from_uuid(id).to_string();
+    let details = [("actor", "scheduler"), ("consecutive_failures", failures)];
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        "job.pause",
+        Outcome::Allowed,
+    );
+    record.object = Some(Object {
+        kind: "job",
+        id: Some(&id),
+        name: Some(name),
+    });
+    record.details = &details;
+    write_held_record(tx, &record).await.map(drop)
+}
+
 /// Writes the record of the run `run` that the trigger `key` started of the job named `name`.
 pub(crate) async fn fired(
     tx: &mut CrossOrgTx,

@@ -672,6 +672,18 @@ pub struct XorgColumnGrant {
 /// The cross-organization role's column writes on tenant tables, exactly (with [`XORG_GRANTS`]).
 pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
     XorgColumnGrant {
+        table: "jobs",
+        privilege: "UPDATE",
+        columns: &["paused", "version", "updated_at"],
+        why: "the Sweeper's pause of a job whose schedule keeps failing (CG-2)",
+    },
+    XorgColumnGrant {
+        table: "job_triggers",
+        privilege: "UPDATE",
+        columns: &["enabled", "updated_at"],
+        why: "the Sweeper's pause of a job whose schedule keeps failing (CG-2)",
+    },
+    XorgColumnGrant {
         table: "runs",
         privilege: "UPDATE",
         columns: &[

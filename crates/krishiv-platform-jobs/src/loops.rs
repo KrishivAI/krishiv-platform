@@ -100,6 +100,8 @@ pub enum Report<'a> {
     Panicked(&'a AttemptKey, &'a JoinError),
     /// The Sweeper's pass over the runs past their timeout.
     Sweeper(&'a sweeper::Pass),
+    /// The Sweeper's pass over the failing schedules.
+    Paused(&'a sweeper::Pauses),
     /// The closes still owed were not read; the next pass reads them again.
     Owed(&'a StoreError),
     /// A confirmed close was not recorded; the next pass closes the session again.
@@ -396,6 +398,7 @@ impl Loops {
                 _ = tick.tick() => {}
             }
             (self.observe)(Report::Sweeper(&sweeper.time_out().await));
+            (self.observe)(Report::Paused(&sweeper.pause_failing().await));
             // After the timeouts, so the sessions of the runs it ended are closed in the same pass.
             tokio::select! {
                 biased;

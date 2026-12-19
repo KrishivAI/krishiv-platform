@@ -200,3 +200,133 @@ async fn the_session_of_a_held_back_retry_is_the_reapers_until_the_run_times_out
     assert_eq!(owed.len(), 1, "{owed:?}");
     Ok(())
 }
+
+const JOB: &str =
+    "SELECT concat_ws(' ', paused, version, (SELECT bool_or(enabled) FROM job_triggers)) FROM jobs";
+
+/// The job of `run` with a schedule, its first run gone.
+async fn scheduled() -> Result<(TestDb, Workspace), Box<dyn Error>> {
+    let (db, w) = run(json!([sql("a")])).await?;
+    exec(&db, w, "DELETE FROM runs").await?;
+    exec(
+        &db,
+        w,
+        "INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, created_by, next_fire_at) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 'cron', '{}', created_by, now() + interval '1 day' \
+         FROM jobs",
+    )
+    .await?;
+    Ok((db, w))
+}
+
+/// One run of the job's current version that ended `ago` minutes ago.
+async fn ran(db: &TestDb, w: Workspace, state: &str, kind: &str, ago: i32) -> TestResult {
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                           run_as_principal, ended_at) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, name, current_version_id, $1, $2, run_as_principal, \
+                now() - make_interval(mins => $3) FROM jobs",
+    )
+    .bind(state)
+    .bind(kind)
+    .bind(ago)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn paused_count(db: &TestDb) -> Result<usize, Box<dyn Error>> {
+    let done = sweeper(db).pause_failing().await;
+    if done.search_failed.is_some() || !done.failed.is_empty() {
+        return Err(format!("{done:?}").into());
+    }
+    Ok(done.paused.len())
+}
+
+#[tokio::test]
+async fn five_failed_scheduled_runs_in_a_row_pause_the_job_once() -> TestResult {
+    let (db, w) = scheduled().await?;
+    for ago in [50, 40, 30, 20] {
+        ran(&db, w, "failed", "cron", ago).await?;
+    }
+    // Neither a manual failure, a cancel nor a skip is one of them, and none ends the row.
+    ran(&db, w, "failed", "manual", 15).await?;
+    ran(&db, w, "cancelled", "cron", 14).await?;
+    ran(&db, w, "skipped", "cron", 13).await?;
+    assert_eq!(paused_count(&db).await?, 0, "four");
+    ran(&db, w, "timed_out", "cron", 10).await?;
+    assert_eq!(paused_count(&db).await?, 1);
+    assert_eq!(texts(&db, w, JOB).await?, ["t 2 f"]);
+    assert_eq!(
+        texts(
+            &db,
+            w,
+            "SELECT concat_ws(' ', type, seq, data->>'consecutive_failures', actor->>'system') FROM outbox"
+        )
+        .await?,
+        ["job.paused 2 5 jobs.sweeper"]
+    );
+    assert_eq!(
+        texts(
+            &db,
+            w,
+            "SELECT concat_ws(' ', action, outcome, details->>'consecutive_failures') FROM audit_records"
+        )
+        .await?,
+        ["job.pause allowed 5"]
+    );
+    assert_eq!(paused_count(&db).await?, 0, "already paused");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_success_a_resume_a_new_version_and_the_job_s_own_number_are_counted_from() -> TestResult
+{
+    let (db, w) = scheduled().await?;
+    exec(
+        &db,
+        w,
+        "UPDATE job_versions SET definition = definition || '{\"pause_after_failures\": 2}'",
+    )
+    .await?;
+    ran(&db, w, "failed", "cron", 30).await?;
+    // Any run that succeeds ends the row.
+    ran(&db, w, "succeeded", "manual", 20).await?;
+    ran(&db, w, "failed", "cron", 10).await?;
+    assert_eq!(paused_count(&db).await?, 0, "one since the success");
+    ran(&db, w, "failed", "cron", 9).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE jobs SET resumed_at = now() - interval '5 minutes'",
+    )
+    .await?;
+    assert_eq!(paused_count(&db).await?, 0, "both before the resume");
+    ran(&db, w, "failed", "cron", 2).await?;
+    ran(&db, w, "failed", "cron", 1).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE job_versions SET definition = definition || '{\"pause_after_failures\": 0}'",
+    )
+    .await?;
+    assert_eq!(paused_count(&db).await?, 0, "0 never pauses");
+    exec(
+        &db,
+        w,
+        "UPDATE job_versions SET definition = definition || '{\"pause_after_failures\": 2}'",
+    )
+    .await?;
+    exec(&db, w, "UPDATE runs SET job_version_id = gen_random_uuid()").await?;
+    assert_eq!(paused_count(&db).await?, 0, "another version's runs");
+    exec(
+        &db,
+        w,
+        "UPDATE runs SET job_version_id = (SELECT current_version_id FROM jobs)",
+    )
+    .await?;
+    assert_eq!(paused_count(&db).await?, 1);
+    Ok(())
+}
