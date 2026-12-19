@@ -2457,6 +2457,7 @@ dependencies = [
 name = "krishiv-platform-compute-kubernetes"
 version = "0.1.0"
 dependencies = [
+ "http",
  "k8s-openapi",
  "krishiv-platform-compute-backend",
  "krishiv-platform-compute-conformance",
@@ -2466,6 +2467,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
  "uuid",
 ]
 
