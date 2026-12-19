@@ -11,7 +11,6 @@ CREATE TABLE flags (
     org_id uuid NOT NULL REFERENCES organizations (id),
     key text NOT NULL CHECK (key ~ '^[a-z0-9_.]{3,64}$'),
     description text CHECK (char_length(description) <= 500),
-    kind text NOT NULL CHECK (kind IN ('bool', 'variant')),
     default_value jsonb CHECK (jsonb_typeof(default_value) IN ('boolean', 'string')),
     state text NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'archived')),
     owner_id uuid NOT NULL,

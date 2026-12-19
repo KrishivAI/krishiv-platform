@@ -63,7 +63,7 @@ async fn a_write_names_the_version_it_saw() -> TestResult {
     let (org, ws) = organization(&db, "a").await?;
     let by = Uuid::new_v4();
     let on = FlagChange {
-        default_value: Some(ON),
+        default_value: Some(Some(ON)),
         ..FlagChange::default()
     };
     let mut tx = db.store.organization(org).await?;
@@ -80,18 +80,32 @@ async fn a_write_names_the_version_it_saw() -> TestResult {
         Some(2)
     );
 
-    let first = flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &OFF, None, by, 0).await?;
-    assert_eq!(first, Some(1));
-    let again = flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &ON, None, by, 0).await?;
+    let first = flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &OFF, None, by, None)
+        .await?
+        .ok_or("no rule was made")?;
+    assert_eq!(first.version, 1);
+    let again = flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &ON, None, by, None).await?;
     assert_eq!(again, None);
-    let moved = flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &ON, None, by, 1).await?;
-    assert_eq!(moved, Some(2));
-    assert!(!flags::remove_rule(&mut tx, org, EDITOR.key, Some(ws), 1).await?);
-    assert!(flags::remove_rule(&mut tx, org, EDITOR.key, Some(ws), 2).await?);
+    let moved = flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &ON, None, by, Some(first))
+        .await?
+        .ok_or("the rule did not move")?;
+    assert_eq!((moved.id, moved.version), (first.id, 2));
+    assert!(!flags::remove_rule(&mut tx, org, EDITOR.key, Some(ws), first).await?);
+    assert!(flags::remove_rule(&mut tx, org, EDITOR.key, Some(ws), moved).await?);
     assert!(flags::rules(&mut tx, Some(EDITOR.key)).await?.is_empty());
 
+    // A rule made after a removal is at version 1 again, and is not the one read before.
+    let next = flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &OFF, None, by, None)
+        .await?
+        .ok_or("no rule was made again")?;
+    assert_eq!(next.version, 1);
+    let stale =
+        flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &ON, None, by, Some(first)).await?;
+    assert_eq!(stale, None);
+    assert!(!flags::remove_rule(&mut tx, org, EDITOR.key, Some(ws), first).await?);
+
     let wrong = FlagValue::Variant("yes".to_owned());
-    let refused = flags::set_rule(&mut tx, org, &EDITOR, None, &wrong, None, by, 0).await;
+    let refused = flags::set_rule(&mut tx, org, &EDITOR, None, &wrong, None, by, None).await;
     assert!(matches!(refused, Err(StoreError::Refused(_))));
     Ok(())
 }
@@ -107,8 +121,8 @@ async fn the_workspace_rule_wins_until_it_expires() -> TestResult {
     assert_eq!(value(&db, org, ws, now).await?, OFF);
 
     let mut tx = db.store.organization(org).await?;
-    flags::set_rule(&mut tx, org, &EDITOR, None, &OFF, None, by, 0).await?;
-    flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &ON, Some(later), by, 0).await?;
+    flags::set_rule(&mut tx, org, &EDITOR, None, &OFF, None, by, None).await?;
+    flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &ON, Some(later), by, None).await?;
     tx.commit().await?;
     assert_eq!(value(&db, org, ws, now).await?, ON);
     assert_eq!(value(&db, org, ws, later).await?, OFF);
@@ -129,5 +143,41 @@ async fn the_workspace_rule_wins_until_it_expires() -> TestResult {
     );
     tx.commit().await?;
     assert_eq!(value(&db, org, ws, now).await?, OFF);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_override_is_taken_back_and_an_undeclared_flag_removed() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, ws) = organization(&db, "a").await?;
+    let by = Uuid::new_v4();
+    let set = FlagChange {
+        description: Some(Some("Ours.".to_owned())),
+        default_value: Some(Some(ON)),
+        ..FlagChange::default()
+    };
+    let clear = FlagChange {
+        description: Some(None),
+        default_value: Some(None),
+        ..FlagChange::default()
+    };
+    let mut tx = db.store.organization(org).await?;
+    flags::change(&mut tx, org, &EDITOR, &set, by, 0).await?;
+    // A change that names neither field leaves both.
+    flags::change(&mut tx, org, &EDITOR, &FlagChange::default(), by, 1).await?;
+    let row = flags::stored(&mut tx).await?;
+    assert_eq!(row[0].description.as_deref(), Some("Ours."));
+    assert_eq!(row[0].default_value, Some(ON));
+    flags::change(&mut tx, org, &EDITOR, &clear, by, 2).await?;
+    let row = flags::stored(&mut tx).await?;
+    assert_eq!((&row[0].description, &row[0].default_value), (&None, &None));
+    flags::set_rule(&mut tx, org, &EDITOR, Some(ws), &ON, None, by, None).await?;
+
+    let declared = flags::remove_flag(&mut tx, org, &[EDITOR], EDITOR.key, 3).await;
+    assert!(matches!(declared, Err(StoreError::Refused(_))));
+    assert!(!flags::remove_flag(&mut tx, org, &[], EDITOR.key, 2).await?);
+    assert!(flags::remove_flag(&mut tx, org, &[], EDITOR.key, 3).await?);
+    assert!(flags::stored(&mut tx).await?.is_empty());
+    assert!(flags::rules(&mut tx, None).await?.is_empty());
     Ok(())
 }

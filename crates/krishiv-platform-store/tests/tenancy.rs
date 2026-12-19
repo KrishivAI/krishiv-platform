@@ -285,7 +285,7 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
-    INSERT INTO flags (org_id, key, kind, owner_id) VALUES ({org}, 'console.x', 'bool', {p}); \
+    INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, 'console.x', {p}); \
     INSERT INTO flag_rules (org_id, flag_key, value) VALUES ({org}, 'console.x', 'true'); \
     INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, gen_random_uuid(), 'team', 'x', 'MANAGE', '', {p}, {p}); \

@@ -4,12 +4,13 @@
 //! workspace or to the organization (`flag_rules`). A flag nobody changed has no row, and is at version 0.
 //!
 //! Every function runs in the caller's [`TenantTx`], so row security bounds it to the organization. A write names
-//! the version it was made against and does nothing when the row has moved on.
+//! the version it was made against and does nothing when the row has moved on. A rule is named by its id too: one
+//! made after a removal starts at version 1 again, and is not the rule somebody read before.
 
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
-use krishiv_platform_types::flags::{Flag, FlagKind, FlagValue};
+use krishiv_platform_types::flags::{Flag, FlagValue};
 use uuid::Uuid;
 
 use crate::{StoreError, TenantTx};
@@ -40,6 +41,15 @@ pub struct Rule {
     pub value: FlagValue,
     /// From when it no longer applies.
     pub expires_at: Option<Timestamp>,
+    /// Its id and version.
+    pub revision: RuleRevision,
+}
+
+/// A rule as somebody read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuleRevision {
+    /// The rule's id, new for a rule made after a removal.
+    pub id: Uuid,
     /// Raised by every change of the rule.
     pub version: i64,
 }
@@ -47,19 +57,12 @@ pub struct Rule {
 /// What a change sets on a flag; `None` leaves a field as it is.
 #[derive(Debug, Clone, Default)]
 pub struct FlagChange {
-    /// The description.
-    pub description: Option<String>,
-    /// The organization's default.
-    pub default_value: Option<FlagValue>,
+    /// The organization's description; `Some(None)` takes it back.
+    pub description: Option<Option<String>>,
+    /// The organization's default; `Some(None)` takes it back, and the declared default applies.
+    pub default_value: Option<Option<FlagValue>>,
     /// Archived or active.
     pub archived: Option<bool>,
-}
-
-fn kind_word(kind: FlagKind) -> &'static str {
-    match kind {
-        FlagKind::Bool { .. } => "bool",
-        FlagKind::Variant { .. } => "variant",
-    }
 }
 
 fn text_of(value: &FlagValue) -> Result<String, StoreError> {
@@ -105,7 +108,7 @@ pub async fn stored(tx: &mut TenantTx) -> Result<Vec<StoredFlag>, StoreError> {
 /// The database refused the read.
 pub async fn rules(tx: &mut TenantTx, key: Option<&str>) -> Result<Vec<Rule>, StoreError> {
     let rows = sqlx::query!(
-        r#"SELECT flag_key, workspace_id, value::text AS "value!",
+        r#"SELECT id, flag_key, workspace_id, value::text AS "value!",
                   (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_us, version
            FROM flag_rules WHERE $1::text IS NULL OR flag_key = $1
            ORDER BY flag_key, workspace_id NULLS FIRST"#,
@@ -120,7 +123,10 @@ pub async fn rules(tx: &mut TenantTx, key: Option<&str>) -> Result<Vec<Rule>, St
                 workspace_id: r.workspace_id,
                 value: value_of(&r.value)?,
                 expires_at: r.expires_us.map(time_of).transpose()?,
-                version: r.version,
+                revision: RuleRevision {
+                    id: r.id,
+                    version: r.version,
+                },
             })
         })
         .collect()
@@ -129,11 +135,10 @@ pub async fn rules(tx: &mut TenantTx, key: Option<&str>) -> Result<Vec<Rule>, St
 /// Makes the flag's row if it has none, at version 1.
 async fn ensure(tx: &mut TenantTx, org: Uuid, flag: &Flag, by: Uuid) -> Result<bool, StoreError> {
     let made = sqlx::query!(
-        "INSERT INTO flags (org_id, key, kind, owner_id) VALUES ($1, $2, $3, $4) \
+        "INSERT INTO flags (org_id, key, owner_id) VALUES ($1, $2, $3) \
          ON CONFLICT (org_id, key) DO NOTHING",
         org,
         flag.key,
-        kind_word(flag.kind),
         by,
     )
     .execute(&mut **tx)
@@ -154,7 +159,7 @@ pub async fn change(
     by: Uuid,
     version: i64,
 ) -> Result<Option<i64>, StoreError> {
-    if let Some(value) = &change.default_value
+    if let Some(Some(value)) = &change.default_value
         && !flag.accepts(value)
     {
         return Err(StoreError::Refused(format!(
@@ -165,21 +170,28 @@ pub async fn change(
     let made = ensure(tx, org, flag, by).await?;
     // A row just made stands for "version 0".
     let expected = if made { version + 1 } else { version };
-    let default_value = change.default_value.as_ref().map(text_of).transpose()?;
+    let default_value = change
+        .default_value
+        .as_ref()
+        .and_then(Option::as_ref)
+        .map(text_of)
+        .transpose()?;
     let state = change
         .archived
         .map(|a| if a { "archived" } else { "active" });
     let new = sqlx::query_scalar!(
-        r#"UPDATE flags SET description = coalesce($3, description),
-                  default_value = coalesce($4::text::jsonb, default_value),
-                  state = coalesce($5, state),
-                  version = CASE WHEN $6 THEN version ELSE version + 1 END,
+        r#"UPDATE flags SET description = CASE WHEN $3 THEN $4 ELSE description END,
+                  default_value = CASE WHEN $5 THEN $6::text::jsonb ELSE default_value END,
+                  state = coalesce($7, state),
+                  version = CASE WHEN $8 THEN version ELSE version + 1 END,
                   updated_at = now()
-           WHERE org_id = $1 AND key = $2 AND version = $7
+           WHERE org_id = $1 AND key = $2 AND version = $9
            RETURNING version"#,
         org,
         flag.key,
-        change.description.as_deref(),
+        change.description.is_some(),
+        change.description.as_ref().and_then(|d| d.as_deref()),
+        change.default_value.is_some(),
         default_value.as_deref(),
         state,
         made,
@@ -190,8 +202,9 @@ pub async fn change(
     Ok(new)
 }
 
-/// Sets the rule of `workspace` (`None`: the organization), made against `version` (0 for no rule). The new
-/// version, or `None` when the rule is at another version: the caller's transaction must then be rolled back.
+/// Sets the rule of `workspace` (`None`: the organization), made against the rule `seen` (`None` for no rule). The
+/// rule's new revision, or `None` when the rule is not that one any more: the caller's transaction must then be
+/// rolled back.
 ///
 /// # Errors
 /// The database refused the write, or the value is not one the flag holds.
@@ -207,8 +220,8 @@ pub async fn set_rule(
     value: &FlagValue,
     expires_at: Option<Timestamp>,
     by: Uuid,
-    version: i64,
-) -> Result<Option<i64>, StoreError> {
+    seen: Option<RuleRevision>,
+) -> Result<Option<RuleRevision>, StoreError> {
     if !flag.accepts(value) {
         return Err(StoreError::Refused(format!(
             "not a value of flag {}",
@@ -218,41 +231,51 @@ pub async fn set_rule(
     ensure(tx, org, flag, by).await?;
     let value = text_of(value)?;
     let expires = expires_at.map(Timestamp::as_microsecond);
-    let new = if version == 0 {
-        sqlx::query_scalar!(
-            "INSERT INTO flag_rules (org_id, flag_key, workspace_id, value, expires_at) \
-             VALUES ($1, $2, $3, $4::text::jsonb, \
-                     timestamptz 'epoch' + $5::bigint * interval '1 microsecond') \
-             ON CONFLICT (org_id, flag_key, workspace_id) DO NOTHING RETURNING version",
-            org,
-            flag.key,
-            workspace,
-            value,
-            expires,
-        )
-        .fetch_optional(&mut **tx)
-        .await?
-    } else {
-        sqlx::query_scalar!(
+    let new = if let Some(seen) = seen {
+        sqlx::query!(
             "UPDATE flag_rules SET value = $4::text::jsonb, \
                     expires_at = timestamptz 'epoch' + $5::bigint * interval '1 microsecond', \
                     version = version + 1 \
-             WHERE org_id = $1 AND flag_key = $2 AND workspace_id IS NOT DISTINCT FROM $3 AND version = $6 \
-             RETURNING version",
+             WHERE org_id = $1 AND flag_key = $2 AND workspace_id IS NOT DISTINCT FROM $3 \
+                   AND id = $6 AND version = $7 \
+             RETURNING id, version",
             org,
             flag.key,
             workspace,
             value,
             expires,
-            version,
+            seen.id,
+            seen.version,
         )
         .fetch_optional(&mut **tx)
         .await?
+        .map(|r| RuleRevision {
+            id: r.id,
+            version: r.version,
+        })
+    } else {
+        sqlx::query!(
+            "INSERT INTO flag_rules (org_id, flag_key, workspace_id, value, expires_at) \
+             VALUES ($1, $2, $3, $4::text::jsonb, \
+                     timestamptz 'epoch' + $5::bigint * interval '1 microsecond') \
+             ON CONFLICT (org_id, flag_key, workspace_id) DO NOTHING RETURNING id, version",
+            org,
+            flag.key,
+            workspace,
+            value,
+            expires,
+        )
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(|r| RuleRevision {
+            id: r.id,
+            version: r.version,
+        })
     };
     Ok(new)
 }
 
-/// Removes the rule of `workspace` (`None`: the organization) at `version`; whether there was one at it.
+/// Removes the rule `seen` of `workspace` (`None`: the organization); whether it was still there.
 ///
 /// # Errors
 /// The database refused the write.
@@ -261,14 +284,43 @@ pub async fn remove_rule(
     org: Uuid,
     key: &str,
     workspace: Option<Uuid>,
-    version: i64,
+    seen: RuleRevision,
 ) -> Result<bool, StoreError> {
     let removed = sqlx::query!(
         "DELETE FROM flag_rules WHERE org_id = $1 AND flag_key = $2 \
-         AND workspace_id IS NOT DISTINCT FROM $3 AND version = $4",
+         AND workspace_id IS NOT DISTINCT FROM $3 AND id = $4 AND version = $5",
         org,
         key,
         workspace,
+        seen.id,
+        seen.version,
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(removed.rows_affected() == 1)
+}
+
+/// Removes the row and the rules of a flag `registry` no longer declares, at `version`; whether it was at it. A key
+/// declared again later then starts from its declaration.
+///
+/// # Errors
+/// The flag is still declared, or the database refused the write.
+pub async fn remove_flag(
+    tx: &mut TenantTx,
+    org: Uuid,
+    registry: &[Flag],
+    key: &str,
+    version: i64,
+) -> Result<bool, StoreError> {
+    if registry.iter().any(|flag| flag.key == key) {
+        return Err(StoreError::Refused(format!(
+            "flag {key} is declared: archive it instead"
+        )));
+    }
+    let removed = sqlx::query!(
+        "DELETE FROM flags WHERE org_id = $1 AND key = $2 AND version = $3",
+        org,
+        key,
         version,
     )
     .execute(&mut **tx)

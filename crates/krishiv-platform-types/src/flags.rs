@@ -48,6 +48,10 @@ pub struct Flag {
 }
 
 /// The flags of this build.
+///
+/// A flag is never read inside an authorization decision: `flags.manage` must not be a way to open what a role
+/// closes. A flag that opens a surface is declared off; one declared `default: true` has a comment at its
+/// declaration that says why.
 pub const REGISTRY: &[Flag] = &[];
 
 impl Flag {
@@ -106,6 +110,51 @@ mod tests {
 
     fn v(s: &str) -> FlagValue {
         FlagValue::Variant(s.to_owned())
+    }
+
+    #[test]
+    fn every_declared_flag_is_one_the_tables_take() {
+        for (i, flag) in REGISTRY.iter().enumerate() {
+            let key = flag.key;
+            assert!((3..=64).contains(&key.len()), "{key}");
+            assert!(
+                key.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.".contains(&b)),
+                "{key}"
+            );
+            assert!(REGISTRY.iter().skip(i + 1).all(|f| f.key != key), "{key}");
+            assert!(flag.description.chars().count() <= 500, "{key}");
+            assert!(flag.accepts(&flag.default_value()), "{key}");
+        }
+    }
+
+    /// The sources under `dir` that name the flags' modules.
+    fn readers(dir: &std::path::Path, found: &mut Vec<String>) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                readers(&path, found)?;
+            } else {
+                let text = std::fs::read_to_string(&path)?;
+                if text
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .any(|word| word == "flags")
+                {
+                    found.push(path.display().to_string());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn no_authorization_decision_reads_a_flag() -> std::io::Result<()> {
+        let access =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../krishiv-platform-access/src");
+        let mut found = Vec::new();
+        readers(&access, &mut found)?;
+        assert_eq!(found, Vec::<String>::new());
+        Ok(())
     }
 
     #[test]
