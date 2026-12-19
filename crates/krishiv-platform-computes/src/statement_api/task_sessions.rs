@@ -4,6 +4,8 @@
 //!
 //! - **One session, never another.** `open` answers the engine's own id of the session. Every later call names it, so it
 //!   reaches that session or none: after a close or a restart the engine refuses the call and runs nothing.
+//! - **The run-as identity is asked at each open.** One that was deactivated, or lost `RUN` on the compute, since the
+//!   run was placed gets no session ([`RUN_AS_NOT_ALLOWED`]).
 //! - **A statement is sent once.** `run` sends it only when the caller does not say [`TaskStatement::follow`], and only
 //!   after the member answered a call that carries no statement. From then on it only reattaches, however often the
 //!   connection breaks.
@@ -18,8 +20,11 @@
 //! The session has the mode [`SessionMode::Write`]: it names every table, and the engine checks each with the grants of the
 //! principal it acts as.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use krishiv_platform_api::Caller;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::task_session::{
     EngineAnswer, EngineSession, OpenAnswer, SessionFuture, TaskSession, TaskSessions,
     TaskStatement,
@@ -37,12 +42,20 @@ use super::definite::wrote_nothing;
 use super::session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, NOT_BY_NAME, groups,
 };
+use super::{RunDecision, StatementAccess};
 use crate::claims::ComputeKey;
 use crate::member::{MemberState, StateReason};
 use crate::statements::serving_member;
 
 /// The class of a query whose compute ended while it ran.
 pub const TASK_COMPUTE_GONE: &str = "KRISHIV_JOB_COMPUTE_GONE";
+
+/// The class of an open whose run-as identity may not run statements on the compute (any more).
+pub const RUN_AS_NOT_ALLOWED: &str = "KRISHIV_JOB_RUN_AS_NOT_ALLOWED";
+
+/// What [`RUN_AS_NOT_ALLOWED`] says. A compute the identity does not see is not told apart from one it may not run on.
+const RUN_AS_NOT_ALLOWED_MESSAGE: &str =
+    "The identity the job runs as is not active, or may not run statements on this compute.";
 
 /// Before the engine's message when a query's result could not be read. The query itself may have succeeded.
 const RESULT_UNREAD: &str = "The query was started, but its result could not be read.";
@@ -59,10 +72,17 @@ const AGAIN: Duration = Duration::from_secs(1);
 const MESSAGE_MAX: usize = 2000;
 
 /// The engine sessions of SQL tasks, over the clients of a [`ConnectEngine`].
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ConnectSessions {
     store: Store,
     engine: ConnectEngine,
+    access: Arc<dyn StatementAccess>,
+}
+
+impl std::fmt::Debug for ConnectSessions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectSessions").finish_non_exhaustive()
+    }
 }
 
 /// Where a member is.
@@ -188,10 +208,14 @@ fn not_confirmed() -> (String, String) {
 }
 
 impl ConnectSessions {
-    /// Over the clients of `engine`.
+    /// Over the clients of `engine`; `access` decides whether a run-as identity may have a session.
     #[must_use]
-    pub fn new(store: Store, engine: ConnectEngine) -> Self {
-        Self { store, engine }
+    pub fn new(store: Store, engine: ConnectEngine, access: Arc<dyn StatementAccess>) -> Self {
+        Self {
+            store,
+            engine,
+            access,
+        }
     }
 
     /// The newest member that takes sessions. `Ended`: the compute is gone or is not asked to run.
@@ -453,6 +477,26 @@ impl ConnectSessions {
         let Ok(client) = self.engine.client_of(member_id, &address) else {
             return OpenAnswer::NoAnswer;
         };
+        let caller = Caller {
+            org_id: session.org_id,
+            principal_id: session.run_as,
+        };
+        let (workspace, compute) = (session.workspace_id, session.compute_id);
+        let decision = self
+            .access
+            .run(&caller, &Recorder::default(), workspace, compute)
+            .await;
+        match decision {
+            Ok(RunDecision::Allowed { .. }) => {}
+            Ok(RunDecision::Hidden | RunDecision::Denied { .. }) => {
+                return OpenAnswer::Failed {
+                    class: RUN_AS_NOT_ALLOWED.to_owned(),
+                    message: RUN_AS_NOT_ALLOWED_MESSAGE.to_owned(),
+                };
+            }
+            // No decision is no permission.
+            Err(_) => return OpenAnswer::NoAnswer,
+        }
         let (id, run_as) = (session.session_id.to_string(), session.run_as.to_string());
         // `Config` and the mode's check name no operation that exists.
         let ids = ids(&id, &id, &run_as, None);

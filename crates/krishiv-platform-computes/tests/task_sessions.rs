@@ -5,29 +5,81 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use krishiv_platform_api::Caller;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::task_session::{
     EngineAnswer, EngineSession, OpenAnswer, TaskSession, TaskSessions as _, TaskStatement,
 };
+use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    ConnectEngine, ConnectSessions, ENGINE_NOT_READ_ONLY, KEEP_EVERY, TASK_COMPUTE_GONE,
+    ConnectEngine, ConnectSessions, ENGINE_NOT_READ_ONLY, KEEP_EVERY, RUN_AS_NOT_ALLOWED,
+    RunDecision, StatementAccess, TASK_COMPUTE_GONE,
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::proto::{OPERATION_STATE_CANCELLED, OPERATION_STATE_RUNNING};
 use krishiv_platform_engine_client::{ParamValue, Parameters, SqlProto as _};
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const INSERT: &str = "INSERT INTO t SELECT 1";
 
+/// The answer to every `RUN` question, and what was asked.
+struct Access(Mutex<AccessState>);
+
+struct AccessState {
+    answer: Result<RunDecision, ApiError>,
+    asked: Vec<(Uuid, Uuid, Uuid, Uuid)>,
+}
+
+impl Access {
+    fn answer(&self, answer: Result<RunDecision, ApiError>) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).answer = answer;
+    }
+
+    fn asked(&self) -> Vec<(Uuid, Uuid, Uuid, Uuid)> {
+        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.asked.clone()
+    }
+}
+
+impl StatementAccess for Access {
+    fn name_key(&self, name: &str) -> String {
+        name.to_lowercase()
+    }
+
+    fn run<'a>(
+        &'a self,
+        caller: &'a Caller,
+        _recorder: &'a Recorder,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .asked
+            .push((caller.org_id, caller.principal_id, workspace_id, compute_id));
+        let answer = state.answer.clone();
+        Box::pin(async move { answer })
+    }
+
+    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(async { Err(ApiError::new(ErrorCode::Unavailable, "down")) })
+    }
+}
+
 /// A running compute with one member, the fake engine.
 struct Lab {
     db: TestDb,
     fake: Fake,
     sessions: ConnectSessions,
+    access: Arc<Access>,
     session: TaskSession,
     member: Uuid,
 }
@@ -84,8 +136,17 @@ impl Lab {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        let access = Arc::new(Access(Mutex::new(AccessState {
+            answer: Ok(RunDecision::Allowed { may_write: true }),
+            asked: Vec::new(),
+        })));
         Ok(Self {
-            sessions: ConnectSessions::new(db.store.clone(), ConnectEngine::plain(KEEP_EVERY)),
+            sessions: ConnectSessions::new(
+                db.store.clone(),
+                ConnectEngine::plain(KEEP_EVERY),
+                access.clone(),
+            ),
+            access,
             session: TaskSession {
                 org_id: org,
                 workspace_id: ws,
@@ -354,6 +415,59 @@ async fn an_open_waits_for_a_member_and_ends_with_a_stopped_compute() -> TestRes
         .await?;
     assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::Gone);
     assert!(lab.sessions.close(&lab.session).await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_open_asks_for_the_run_as_identity_each_time() -> TestResult {
+    let lab = Lab::open().await?;
+    let s = &lab.session;
+    let question = (s.org_id, s.run_as, s.workspace_id, s.compute_id);
+    assert_eq!(lab.access.asked(), [question]);
+    // Deactivated, or without `RUN`, since the run was placed. An open that another copy repeats asks too.
+    let denied = RunDecision::Denied {
+        chain: serde_json::json!([]),
+    };
+    for refused in [RunDecision::Hidden, denied] {
+        lab.access.answer(Ok(refused));
+        match lab.sessions.open(s).await {
+            OpenAnswer::Failed { class, message } => {
+                assert_eq!(class, RUN_AS_NOT_ALLOWED);
+                assert!(!message.contains(&s.run_as.to_string()));
+            }
+            other => return Err(format!("{other:?}").into()),
+        }
+    }
+    lab.access
+        .answer(Err(ApiError::new(ErrorCode::Unavailable, "down")));
+    assert_eq!(lab.sessions.open(s).await, OpenAnswer::NoAnswer);
+    assert_eq!(lab.access.asked(), [question; 4]);
+    assert!(lab.sent().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_identity_reaches_no_engine() -> TestResult {
+    let lab = Lab::new().await?;
+    lab.access.answer(Ok(RunDecision::Hidden));
+    let answer = lab.sessions.open(&lab.session).await;
+    assert!(matches!(answer, OpenAnswer::Failed { .. }), "{answer:?}");
+    // Nothing is open under the id, so a run finds none.
+    let mut session = lab.session.clone();
+    session.engine = Some(EngineSession {
+        server_id: "s".to_owned(),
+        member_id: lab.member,
+    });
+    let parameters = BTreeMap::new();
+    let statement = TaskStatement {
+        query_id: "q1",
+        sql: INSERT,
+        parameters: &parameters,
+        follow: false,
+    };
+    let answer = lab.sessions.run(&session, statement).await;
+    assert_ne!(answer, EngineAnswer::Done);
+    assert!(lab.sent().is_empty());
     Ok(())
 }
 
