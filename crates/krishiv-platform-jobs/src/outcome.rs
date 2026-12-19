@@ -107,13 +107,16 @@ impl LockedRun {
 /// Locks the run, before any of its attempts; `None` when it is gone.
 pub(crate) async fn lock_run<T: HeldTx>(
     tx: &mut T,
+    holder: &Holder,
     id: Uuid,
 ) -> Result<Option<LockedRun>, StoreError> {
     let row = sqlx::query(
         "SELECT state, cancel_requested_at IS NOT NULL AS cancel, job_version_id, repair_pass, repair_set \
-         FROM runs WHERE id = $1 FOR UPDATE",
+         FROM runs WHERE org_id = $2 AND workspace_id = $3 AND id = $1 FOR UPDATE",
     )
     .bind(id)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(row) = row else { return Ok(None) };
@@ -172,9 +175,9 @@ pub(crate) async fn write<T: HeldTx>(
     kind: TaskKind,
     end: &End,
 ) -> Result<Written, StoreError> {
-    let definition = definition(tx, run.version).await?;
+    let definition = definition(tx, holder, run.version).await?;
     let over = run.state.is_some_and(RunState::is_final);
-    let (failed, lost) = earlier(tx, key).await?;
+    let (failed, lost) = earlier(tx, holder, key).await?;
     let next = match definition
         .as_ref()
         .and_then(|d| d.tasks.iter().find(|t| t.key == key.task_key))
@@ -197,7 +200,8 @@ pub(crate) async fn write<T: HeldTx>(
     sqlx::query(
         "UPDATE task_attempts SET state = $5, error_class = $6, error_message = $7, ended_at = now(), \
                                   lease_expires_at = NULL \
-         WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4",
+         WHERE org_id = $8 AND workspace_id = $9 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+           AND attempt = $4",
     )
     .bind(key.run_id)
     .bind(&key.task_key)
@@ -206,6 +210,8 @@ pub(crate) async fn write<T: HeldTx>(
     .bind(state.as_str())
     .bind(failure.map(|f| f.class.as_str()))
     .bind(failure.map(|f| f.message.as_str()))
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .execute(&mut **tx)
     .await?;
     let mut detail = attempt_detail(key, state);
@@ -239,7 +245,7 @@ async fn run_level<T: HeldTx>(
     run: &LockedRun,
     definition: Option<&JobDefinition>,
 ) -> Result<Option<RunEnd>, StoreError> {
-    let mut last = last_attempts(tx, run.id).await?;
+    let mut last = last_attempts(tx, holder, run.id).await?;
     if run.cancel {
         cancel_unstarted(tx, holder, actor, run, &mut last).await?;
     } else if let Some(definition) = definition {
@@ -304,7 +310,7 @@ pub(crate) async fn reopen<T: HeldTx>(
     run: LockedRun,
     with: &Reopen<'_>,
 ) -> Result<Option<u32>, StoreError> {
-    let last = last_attempts(tx, run.id).await?;
+    let last = last_attempts(tx, holder, run.id).await?;
     let set = repair_set(with.definition, with.tasks, &last);
     let run = LockedRun {
         id: run.id,
@@ -330,7 +336,7 @@ pub(crate) async fn reopen<T: HeldTx>(
                          compute_rule = NULL, job_version_id = $3, \
                          first_run_as = coalesce(first_run_as, run_as_principal), run_as_principal = $4, \
                          parameters = $5, repair_pass = $6, repair_set = $7 \
-         WHERE id = $1",
+         WHERE org_id = $8 AND workspace_id = $9 AND id = $1",
     )
     .bind(run.id)
     .bind(RunState::Queued.as_str())
@@ -339,6 +345,8 @@ pub(crate) async fn reopen<T: HeldTx>(
     .bind(with.parameters)
     .bind(stored(run.pass))
     .bind(&run.set)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .execute(&mut **tx)
     .await?;
     let detail = json!({ "state": RunState::Queued.as_str(), "repair_pass": run.pass });
@@ -392,7 +400,7 @@ pub(crate) async fn cancel<T: HeldTx>(
     actor: Actor,
     id: Uuid,
 ) -> Result<(bool, Option<RunEnd>), StoreError> {
-    let Some(mut run) = lock_run(tx, id).await? else {
+    let Some(mut run) = lock_run(tx, holder, id).await? else {
         return Ok((false, None));
     };
     if run.state.is_some_and(RunState::is_final) {
@@ -400,8 +408,10 @@ pub(crate) async fn cancel<T: HeldTx>(
     }
     let first = !run.cancel;
     if first {
-        sqlx::query("UPDATE runs SET cancel_requested_at = now() WHERE id = $1")
+        sqlx::query("UPDATE runs SET cancel_requested_at = now() WHERE org_id = $2 AND workspace_id = $3 AND id = $1")
             .bind(id)
+            .bind(holder.org_id)
+            .bind(holder.workspace_id)
             .execute(&mut **tx)
             .await?;
         run.cancel = true;
@@ -422,23 +432,26 @@ pub(crate) async fn time_out<T: HeldTx>(
     id: Uuid,
     class: &str,
 ) -> Result<Option<RunEnd>, StoreError> {
-    let Some(run) = lock_run(tx, id).await? else {
+    let Some(run) = lock_run(tx, holder, id).await? else {
         return Ok(None);
     };
     if run.cancel || run.state != Some(RunState::Running) {
         return Ok(None);
     }
-    let Some(seconds) = definition(tx, run.version)
+    let Some(seconds) = definition(tx, holder, run.version)
         .await?
         .and_then(|d| d.timeout_seconds)
     else {
         return Ok(None);
     };
     let passed: Option<bool> = sqlx::query_scalar(
-        "SELECT started_at + make_interval(secs => $2) < clock_timestamp() FROM runs WHERE id = $1",
+        "SELECT started_at + make_interval(secs => $2) < clock_timestamp() FROM runs \
+         WHERE org_id = $3 AND workspace_id = $4 AND id = $1",
     )
     .bind(id)
     .bind(f64::from(seconds))
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_one(&mut **tx)
     .await?;
     if passed != Some(true) {
@@ -450,11 +463,13 @@ pub(crate) async fn time_out<T: HeldTx>(
              error_class = CASE state WHEN 'running' THEN $2 END, \
              error_message = CASE state WHEN 'running' THEN 'the run ran longer than its timeout' END, \
              wait_reason = NULL, ended_at = now(), lease_expires_at = NULL \
-         WHERE run_id = $1 AND state IN ('pending', 'waiting', 'running') \
+         WHERE org_id = $3 AND workspace_id = $4 AND run_id = $1 AND state IN ('pending', 'waiting', 'running') \
          RETURNING task_key, repair_pass, attempt, state = 'timed_out' AS ran",
     )
     .bind(id)
     .bind(class)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_all(&mut **tx)
     .await?;
     for row in rows {
@@ -482,12 +497,14 @@ pub(crate) async fn time_out<T: HeldTx>(
 /// retry is not claimed before. Not fenced: a close is the same whoever saw it, and a repeat changes nothing.
 pub(crate) async fn session_closed<T: HeldTx>(
     tx: &mut T,
+    holder: &Holder,
     key: &AttemptKey,
     session: Option<Uuid>,
 ) -> Result<(), StoreError> {
     let closed = sqlx::query(
         "UPDATE task_attempts SET session_closed_at = now() \
-         WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 AND engine_session_id = $5 \
+         WHERE org_id = $6 AND workspace_id = $7 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+           AND attempt = $4 AND engine_session_id = $5 \
            AND session_closed_at IS NULL AND state NOT IN ('pending', 'waiting', 'running')",
     )
     .bind(key.run_id)
@@ -495,6 +512,8 @@ pub(crate) async fn session_closed<T: HeldTx>(
     .bind(stored(key.repair_pass))
     .bind(stored(key.attempt))
     .bind(session)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .execute(&mut **tx)
     .await?;
     if closed.rows_affected() > 0 {
@@ -520,10 +539,10 @@ pub(crate) async fn end_deleted<T: HeldTx>(
     actor: Actor,
     id: Uuid,
 ) -> Result<Option<RunEnd>, StoreError> {
-    let Some(run) = lock_run(tx, id).await? else {
+    let Some(run) = lock_run(tx, holder, id).await? else {
         return Ok(None);
     };
-    let mut last = last_attempts(tx, id).await?;
+    let mut last = last_attempts(tx, holder, id).await?;
     cancel_unstarted(tx, holder, actor, &run, &mut last).await?;
     let over = run.state.is_some_and(RunState::is_final);
     if over || last.values().any(|l| !l.is_final()) {
@@ -601,13 +620,17 @@ fn first_state(run_if: RunIf, ups: &[AttemptState]) -> AttemptState {
 /// The definition of a job version; `None` when the job was deleted.
 pub(crate) async fn definition<T: HeldTx>(
     tx: &mut T,
+    holder: &Holder,
     version: Uuid,
 ) -> Result<Option<JobDefinition>, StoreError> {
-    let stored: Option<Value> =
-        sqlx::query_scalar("SELECT definition FROM job_versions WHERE id = $1")
-            .bind(version)
-            .fetch_optional(&mut **tx)
-            .await?;
+    let stored: Option<Value> = sqlx::query_scalar(
+        "SELECT definition FROM job_versions WHERE org_id = $2 AND workspace_id = $3 AND id = $1",
+    )
+    .bind(version)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_optional(&mut **tx)
+    .await?;
     stored
         .map(serde_json::from_value)
         .transpose()
@@ -615,16 +638,23 @@ pub(crate) async fn definition<T: HeldTx>(
 }
 
 /// The task's earlier attempts: those that used a retry (in this pass) and those `lost` (in the run).
-async fn earlier<T: HeldTx>(tx: &mut T, key: &AttemptKey) -> Result<(u32, u32), StoreError> {
+async fn earlier<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    key: &AttemptKey,
+) -> Result<(u32, u32), StoreError> {
     let row = sqlx::query(
         "SELECT count(*) FILTER (WHERE repair_pass = $3 AND state IN ('failed', 'timed_out'))::int AS failed, \
                 count(*) FILTER (WHERE state = 'lost')::int AS lost \
-         FROM task_attempts WHERE run_id = $1 AND task_key = $2 AND (repair_pass, attempt) < ($3, $4)",
+         FROM task_attempts WHERE org_id = $5 AND workspace_id = $6 AND run_id = $1 AND task_key = $2 \
+           AND (repair_pass, attempt) < ($3, $4)",
     )
     .bind(key.run_id)
     .bind(&key.task_key)
     .bind(stored(key.repair_pass))
     .bind(stored(key.attempt))
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_one(&mut **tx)
     .await?;
     Ok((
@@ -635,13 +665,17 @@ async fn earlier<T: HeldTx>(tx: &mut T, key: &AttemptKey) -> Result<(u32, u32), 
 
 async fn last_attempts<T: HeldTx>(
     tx: &mut T,
+    holder: &Holder,
     run: Uuid,
 ) -> Result<HashMap<String, Last>, StoreError> {
     let rows = sqlx::query(
-        "SELECT DISTINCT ON (task_key) task_key, repair_pass, state FROM task_attempts WHERE run_id = $1 \
+        "SELECT DISTINCT ON (task_key) task_key, repair_pass, state FROM task_attempts \
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 \
          ORDER BY task_key, repair_pass DESC, attempt DESC",
     )
     .bind(run)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_all(&mut **tx)
     .await?;
     let mut last = HashMap::with_capacity(rows.len());
@@ -668,9 +702,12 @@ async fn cancel_unstarted<T: HeldTx>(
 ) -> Result<(), StoreError> {
     let rows = sqlx::query(
         "UPDATE task_attempts SET state = 'cancelled', wait_reason = NULL, ended_at = now() \
-         WHERE run_id = $1 AND state = 'pending' RETURNING task_key, repair_pass, attempt",
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 AND state = 'pending' \
+         RETURNING task_key, repair_pass, attempt",
     )
     .bind(run.id)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_all(&mut **tx)
     .await?;
     for row in rows {
@@ -736,12 +773,15 @@ async fn set_run<T: HeldTx>(
 ) -> Result<Option<RunEnd>, StoreError> {
     let row = sqlx::query(
         "UPDATE runs SET state = $2, wait_reason = NULL, wait_holder = NULL, \
-                         ended_at = CASE WHEN $3 THEN now() END WHERE id = $1 \
+                         ended_at = CASE WHEN $3 THEN now() END \
+         WHERE org_id = $4 AND workspace_id = $5 AND id = $1 \
          RETURNING trigger_kind, extract(epoch FROM ended_at - started_at)::float8 AS ran",
     )
     .bind(run)
     .bind(state.as_str())
     .bind(state.is_final())
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_one(&mut **tx)
     .await?;
     let mut detail = json!({ "state": state.as_str() });

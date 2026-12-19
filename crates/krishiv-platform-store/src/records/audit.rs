@@ -393,12 +393,12 @@ pub async fn write_cross_org_record(
     write(tx, record).await
 }
 
-/// Writes `record` in the cross-organization role's transaction, for the holder whose settings that transaction has
-/// already: a background loop that acts under one organization's and workspace's settings. The record commits or rolls
-/// back with the caller's transaction.
+/// Writes a record of either table in the cross-organization role's transaction, for a loop that has already set the
+/// holder whose rows it writes (`krishiv.org_id` and, for a [`RecordTable::Workspace`] record,
+/// `krishiv.workspace_id`). It sets neither itself, so a record never moves a transaction to another holder.
 ///
 /// # Errors
-/// As [`write_record`]; a [`RecordTable::Workspace`] record needs a workspace in the settings.
+/// As [`write_record`]; [`StoreError::Refused`] also when no holder is set, or no workspace for a workspace's record.
 pub async fn write_held_record(
     tx: &mut CrossOrgTx,
     record: &AuditRecord<'_>,

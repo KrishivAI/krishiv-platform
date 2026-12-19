@@ -466,6 +466,10 @@ frames! {
     empty {
         /// Ask for [`ControlReply::Status`].
         Status = 0x05,
+        /// Ask for the values the task left, once it has ended. Answered with [`ControlReply::Values`]; refused with
+        /// [`RefusalCode::NotReady`] while it runs, [`RefusalCode::NotFound`] when it left none and
+        /// [`RefusalCode::TooLarge`] when they are over [`MAX_VALUES`](crate::MAX_VALUES).
+        Values = 0x06,
     }
 }
 
@@ -480,7 +484,10 @@ frames! {
         /// The request was not done.
         Refused(Refusal) = 0x22,
     }
-    bytes {}
+    bytes {
+        /// The values the task left, as it wrote them: user content, not checked by the agent.
+        Values = 0x24,
+    }
     empty {
         /// The request was done.
         Done = 0x23,

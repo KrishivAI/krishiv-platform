@@ -224,10 +224,14 @@ pub async fn fire(
     // The job's fire lock, then the trigger itself. Neither waits, so two copies cannot wait for each other.
     let locked: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM job_triggers \
-         WHERE id = (SELECT id FROM job_triggers WHERE job_id = $1 ORDER BY id LIMIT 1) \
+         WHERE org_id = $2 AND workspace_id = $3 \
+           AND id = (SELECT id FROM job_triggers WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 \
+                     ORDER BY id LIMIT 1) \
          FOR UPDATE SKIP LOCKED",
     )
     .bind(key.job_id)
+    .bind(key.org_id)
+    .bind(key.workspace_id)
     .fetch_optional(&mut *tx)
     .await?;
     if locked.is_none() {
@@ -236,11 +240,13 @@ pub async fn fire(
     }
     let Some(row) = sqlx::query(
         "SELECT spec, (extract(epoch FROM next_fire_at) * 1000000)::bigint AS at_us FROM job_triggers \
-         WHERE id = $1 AND enabled AND kind = 'cron' AND next_fire_at <= to_timestamp($2::bigint / 1000000.0) \
+         WHERE org_id = $3 AND workspace_id = $4 AND id = $1 AND enabled AND kind = 'cron' AND next_fire_at <= to_timestamp($2::bigint / 1000000.0) \
          FOR UPDATE SKIP LOCKED",
     )
     .bind(key.trigger_id)
     .bind(now.as_microsecond())
+    .bind(key.org_id)
+    .bind(key.workspace_id)
     .fetch_optional(&mut *tx)
     .await?
     else {
@@ -294,10 +300,13 @@ pub async fn fire(
     let latest = match due.latest {
         Some(at) => {
             let made: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM runs WHERE trigger_id = $1 AND fire_time = to_timestamp($2::bigint))",
+                "SELECT EXISTS (SELECT 1 FROM runs WHERE org_id = $3 AND workspace_id = $4 AND trigger_id = $1 \
+                               AND fire_time = to_timestamp($2::bigint))",
             )
             .bind(key.trigger_id)
             .bind(at.as_second())
+            .bind(key.org_id)
+            .bind(key.workspace_id)
             .fetch_one(&mut *tx)
             .await?;
             (!made).then_some(at)
@@ -328,11 +337,16 @@ pub async fn fire(
     if due.more > 0 {
         job.more_missed(&mut tx, key, &due).await?;
     }
-    sqlx::query("UPDATE job_triggers SET next_fire_at = to_timestamp($2::bigint) WHERE id = $1")
-        .bind(key.trigger_id)
-        .bind(due.next.map(Timestamp::as_second))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE job_triggers SET next_fire_at = to_timestamp($2::bigint) \
+                 WHERE org_id = $3 AND workspace_id = $4 AND id = $1",
+    )
+    .bind(key.trigger_id)
+    .bind(due.next.map(Timestamp::as_second))
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     for end in run_ends {
         end.count(metrics);
@@ -372,9 +386,11 @@ impl JobOf {
             "SELECT j.name, j.run_as_principal, v.id, v.definition FROM jobs j \
              JOIN job_versions v ON v.org_id = j.org_id AND v.workspace_id = j.workspace_id \
                                 AND v.id = j.current_version_id \
-             WHERE j.id = $1",
+             WHERE j.org_id = $2 AND j.workspace_id = $3 AND j.id = $1",
         )
         .bind(key.job_id)
+        .bind(key.org_id)
+        .bind(key.workspace_id)
         .fetch_optional(&mut **tx)
         .await?;
         let Some(row) = row else { return Ok(None) };
@@ -459,9 +475,11 @@ impl JobOf {
     ) -> Result<(Option<&'static str>, Option<&'static str>), StoreError> {
         let counts = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) AS active, count(*) FILTER (WHERE state IN ('queued', 'waiting') AND overlap_outcome = 'queued') AS waiting \
-             FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
+             FROM runs WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 AND state IN {ACTIVE}"
         )))
         .bind(key.job_id)
+        .bind(key.org_id)
+        .bind(key.workspace_id)
         .fetch_one(&mut **tx)
         .await?;
         let (active, waiting): (i64, i64) = (counts.try_get("active")?, counts.try_get("waiting")?);
@@ -479,9 +497,12 @@ impl JobOf {
                 // A cancelled run stays active until its attempt stops, so the job may still be full.
                 let full = stopping
                     && sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
-                        "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
+                        "SELECT count(*) FROM runs WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 \
+                         AND state IN {ACTIVE}"
                     )))
                     .bind(key.job_id)
+                    .bind(key.org_id)
+                    .bind(key.workspace_id)
                     .fetch_one(&mut **tx)
                     .await?
                         >= MAX_ACTIVE_RUNS;
@@ -506,9 +527,12 @@ impl JobOf {
     ) -> Result<bool, StoreError> {
         // The lock order: runs by id, then their attempts. The state is read again under the lock.
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT id, state, trigger_kind FROM runs WHERE job_id = $1 AND state IN {ACTIVE} ORDER BY id FOR UPDATE"
+            "SELECT id, state, trigger_kind FROM runs WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 AND state IN {ACTIVE} \
+             ORDER BY id FOR UPDATE"
         )))
         .bind(key.job_id)
+        .bind(key.org_id)
+        .bind(key.workspace_id)
         .fetch_all(&mut **tx)
         .await?;
         let mut stopping = false;
@@ -521,19 +545,24 @@ impl JobOf {
             ) {
                 sqlx::query(
                     "UPDATE runs SET state = $2, overlap_outcome = 'replaced', ended_at = now(), \
-                                     wait_reason = NULL, wait_holder = NULL WHERE id = $1",
+                                     wait_reason = NULL, wait_holder = NULL \
+                     WHERE org_id = $3 AND workspace_id = $4 AND id = $1",
                 )
                 .bind(run)
                 .bind(RunState::Cancelled.as_str())
+                .bind(key.org_id)
+                .bind(key.workspace_id)
                 .execute(&mut **tx)
                 .await?;
                 let attempts = sqlx::query(
                     "UPDATE task_attempts SET state = $2, wait_reason = NULL, ended_at = now() \
-                     WHERE run_id = $1 AND state IN ('pending', 'waiting') \
+                     WHERE org_id = $3 AND workspace_id = $4 AND run_id = $1 AND state IN ('pending', 'waiting') \
                      RETURNING task_key, repair_pass, attempt",
                 )
                 .bind(run)
                 .bind(AttemptState::Cancelled.as_str())
+                .bind(key.org_id)
+                .bind(key.workspace_id)
                 .fetch_all(&mut **tx)
                 .await?;
                 for a in attempts {
@@ -556,18 +585,22 @@ impl JobOf {
             } else {
                 sqlx::query(
                     "UPDATE runs SET overlap_outcome = 'replaced' \
-                     WHERE id = $1 AND cancel_requested_at IS NULL",
+                     WHERE org_id = $2 AND workspace_id = $3 AND id = $1 AND cancel_requested_at IS NULL",
                 )
                 .bind(run)
+                .bind(key.org_id)
+                .bind(key.workspace_id)
                 .execute(&mut **tx)
                 .await?;
                 let (_, end) =
                     outcome::cancel(tx, &key.holder(), Actor::Loop("jobs.trigger"), run).await?;
                 run_ends.extend(end);
                 let active: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                    "SELECT state IN {ACTIVE} FROM runs WHERE id = $1"
+                    "SELECT state IN {ACTIVE} FROM runs WHERE org_id = $2 AND workspace_id = $3 AND id = $1"
                 )))
                 .bind(run)
+                .bind(key.org_id)
+                .bind(key.workspace_id)
                 .fetch_one(&mut **tx)
                 .await?;
                 stopping |= active;
@@ -585,9 +618,12 @@ impl JobOf {
         due: &Due,
     ) -> Result<(), StoreError> {
         let newest: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM runs WHERE trigger_id = $1 ORDER BY fire_time DESC LIMIT 1",
+            "SELECT id FROM runs WHERE org_id = $2 AND workspace_id = $3 AND trigger_id = $1 \
+             ORDER BY fire_time DESC LIMIT 1",
         )
         .bind(key.trigger_id)
+        .bind(key.org_id)
+        .bind(key.workspace_id)
         .fetch_optional(&mut **tx)
         .await?;
         let Some(run) = newest else { return Ok(()) };

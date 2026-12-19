@@ -90,5 +90,7 @@ same "a volume of the official image: rows, order, collation version" "$before" 
 sql new "CREATE EXTENSION amcheck; SELECT bt_index_check('t_name', true);" > /dev/null
 echo "ok   its text index passes amcheck"
 same "extensions ($(wc -l <<<"$had"))" "$had" "$(extensions new)"
-if docker logs "$run-new" 2>&1 | grep -iE 'collation|fatal|panic'; then fail "the server's log"; fi
+# Not this one line: `ready` asks while the server starts, and the server logs its answer as FATAL.
+if docker logs "$run-new" 2>&1 | grep -vE 'FATAL:  the database system is starting up$' \
+  | grep -iE 'collation|fatal|panic'; then fail "the server's log"; fi
 echo "postgres image: all checks passed"

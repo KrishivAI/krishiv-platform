@@ -404,11 +404,15 @@ impl Dispatch<'_> {
             tx.rollback().await?;
             return Ok(made);
         }
-        let mut runs = lock_runs(&mut tx, candidates).await?;
-        let ready = lock_attempts(&mut tx, &runs, now).await?;
+        let mut runs = lock_runs(&mut tx, holder, candidates).await?;
+        let ready = lock_attempts(&mut tx, holder, &runs, now).await?;
         let mut running: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM task_attempts WHERE state = 'running'")
-                .fetch_one(&mut *tx)
+            sqlx::query_scalar(
+                "SELECT count(*) FROM task_attempts WHERE org_id = $1 AND workspace_id = $2 AND state = 'running'",
+            )
+            .bind(holder.org_id)
+            .bind(holder.workspace_id)
+            .fetch_one(&mut *tx)
                 .await?;
         let mut ended = HashSet::new();
         for candidate in candidates {
@@ -476,16 +480,19 @@ impl Dispatch<'_> {
 /// someone else is left to the next pass.
 async fn lock_runs(
     tx: &mut CrossOrgTx,
+    holder: &Holder,
     candidates: &[Candidate],
 ) -> Result<HashMap<Uuid, Locked>, StoreError> {
     let ids: Vec<Uuid> = candidates.iter().map(|c| c.attempt.run_id).collect();
     let held_by = held_by();
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT r.id, r.state, r.compute_id, {held_by} AS held_by FROM runs r \
-         WHERE r.id = ANY($1) AND r.state IN ('queued', 'waiting', 'running') AND r.cancel_requested_at IS NULL \
+         WHERE r.org_id = $2 AND r.workspace_id = $3 AND r.id = ANY($1) AND r.state IN ('queued', 'waiting', 'running') AND r.cancel_requested_at IS NULL \
          ORDER BY r.id FOR UPDATE OF r SKIP LOCKED"
     )))
     .bind(ids)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_all(&mut **tx)
     .await?;
     let mut runs = HashMap::with_capacity(rows.len());
@@ -509,19 +516,22 @@ async fn lock_runs(
 /// Locks the attempts of `runs` that are still ready, with their kind and job version.
 async fn lock_attempts(
     tx: &mut CrossOrgTx,
+    holder: &Holder,
     runs: &HashMap<Uuid, Locked>,
     now: Timestamp,
 ) -> Result<HashMap<AttemptKey, (TaskKind, Uuid)>, StoreError> {
     let ids: Vec<Uuid> = runs.keys().copied().collect();
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT a.run_id, a.task_key, a.repair_pass, a.attempt, a.task_kind, a.job_version_id FROM task_attempts a \
-         WHERE a.run_id = ANY($1) AND a.state = 'pending' \
+         WHERE a.org_id = $3 AND a.workspace_id = $4 AND a.run_id = ANY($1) AND a.state = 'pending' \
            AND (a.not_before IS NULL OR a.not_before <= to_timestamp($2::bigint / 1000000.0)) \
            AND NOT {SESSION_OPEN} \
          ORDER BY a.run_id, a.task_key, a.repair_pass, a.attempt FOR UPDATE OF a SKIP LOCKED"
     )))
     .bind(ids)
     .bind(now.as_microsecond())
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_all(&mut **tx)
     .await?;
     let mut ready = HashMap::with_capacity(rows.len());
@@ -547,13 +557,15 @@ async fn wait(
     sqlx::query(
         "UPDATE task_attempts SET wait_reason = $5 \
          WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
-           AND wait_reason IS DISTINCT FROM $5",
+           AND org_id = $6 AND workspace_id = $7 AND wait_reason IS DISTINCT FROM $5",
     )
     .bind(key.run_id)
     .bind(&key.task_key)
     .bind(stored(key.repair_pass))
     .bind(stored(key.attempt))
     .bind(reason.as_str())
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .execute(&mut **tx)
     .await?;
     if run.state == RunState::Running {
@@ -561,12 +573,15 @@ async fn wait(
     }
     sqlx::query(
         "UPDATE runs SET state = $2, wait_reason = $3, wait_holder = $4 \
-         WHERE id = $1 AND (state, wait_reason, wait_holder) IS DISTINCT FROM ($2, $3, $4)",
+         WHERE org_id = $5 AND workspace_id = $6 AND id = $1 \
+           AND (state, wait_reason, wait_holder) IS DISTINCT FROM ($2, $3, $4)",
     )
     .bind(key.run_id)
     .bind(RunState::Waiting.as_str())
     .bind(reason.as_str())
     .bind(by)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .execute(&mut **tx)
     .await?;
     if run.state == RunState::Queued {
@@ -595,12 +610,14 @@ async fn start_run(
     sqlx::query(
         "UPDATE runs SET state = $2, wait_reason = NULL, wait_holder = NULL, compute_id = $3, \
                          compute_rule = coalesce($4, compute_rule), started_at = coalesce(started_at, now()) \
-         WHERE id = $1",
+         WHERE org_id = $5 AND workspace_id = $6 AND id = $1",
     )
     .bind(id)
     .bind(RunState::Running.as_str())
     .bind(place.compute_id)
     .bind(place.rule)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .execute(&mut **tx)
     .await?;
     let started = run.state != RunState::Running;
@@ -632,7 +649,8 @@ async fn lease(
         "UPDATE task_attempts SET state = $5, wait_reason = NULL, lease_owner = $6, lease_epoch = lease_epoch + 1, \
                                   lease_expires_at = clock_timestamp() + make_interval(secs => $7), \
                                   compute_id = $8, engine_session_id = $9, started_at = now() \
-         WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
+         WHERE org_id = $10 AND workspace_id = $11 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+           AND attempt = $4 \
          RETURNING lease_epoch, (SELECT extract(epoch FROM clock_timestamp() - \
                 CASE WHEN task_attempts.not_before = r.queued_at THEN coalesce(r.fire_time, r.queued_at) \
                      ELSE coalesce(task_attempts.not_before, r.queued_at) END)::float8 \
@@ -648,6 +666,8 @@ async fn lease(
     .bind(LEASE.as_secs_f64())
     .bind(claim.compute_id)
     .bind(claim.engine_session_id)
+    .bind(claim.holder.org_id)
+    .bind(claim.holder.workspace_id)
     .fetch_one(&mut **tx)
     .await?;
     let detail = json!({

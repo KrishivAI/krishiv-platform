@@ -359,7 +359,8 @@ fn jobs_path(id: u64) -> String {
 }
 
 fn run_json(path: &str) -> String {
-    serde_json::json!({"path": path, "head_sha": "abc", "event": "push", "head_branch": "main",
+    serde_json::json!({"path": path, "head_sha": "abc", "event": "merge_group",
+        "head_branch": "gh-readonly-queue/main/pr-4-abc",
         "run_attempt": 1, "repository": {"full_name": "o/r"}})
     .to_string()
 }
@@ -460,7 +461,7 @@ fn run_of(event: &str, branch: &str, attempt: u64) -> String {
 }
 
 /// CodeRabbit on 4e03512: a newer `gates-ready` of a `pull_request` run of `ci.yml` is skipped, both when the
-/// check is chosen and when it is read again; it neither fails the release nor hides the push run's pass.
+/// check is chosen and when it is read again; it neither fails the release nor hides the queue run's pass.
 #[test]
 fn gates_skip_a_newer_check_of_a_run_that_does_not_count() {
     let list = runs(&[
@@ -506,8 +507,10 @@ fn gates_read_every_page_of_check_runs() {
 /// newer attempt of the run or a newer counting run of `ci.yml` on the commit; an older attempt's job is refused.
 #[test]
 fn gates_refuse_a_newer_attempt_or_run_without_a_check_yet() {
-    let api = with_run(Api::new().on(LIST, &ok_runs()), 1, GATES_WORKFLOW)
-        .on(&run_path(701), &run_of("push", "main", 2));
+    let api = with_run(Api::new().on(LIST, &ok_runs()), 1, GATES_WORKFLOW).on(
+        &run_path(701),
+        &run_of("merge_group", "gh-readonly-queue/main/pr-4-abc", 2),
+    );
     let mut api = api;
     let e = api.rule().unwrap_err();
     assert!(
@@ -528,7 +531,7 @@ fn gates_refuse_a_newer_attempt_or_run_without_a_check_yet() {
     let mut api = with_run(Api::new().on(LIST, &ok_runs()), 1, GATES_WORKFLOW)
         .only(RUNS, &runs_json.to_string());
     assert!(api.rule().is_ok());
-    runs_json["workflow_runs"][0]["event"] = serde_json::json!("push");
+    runs_json["workflow_runs"][0]["event"] = serde_json::json!("merge_group");
     runs_json["workflow_runs"][0]["id"] = serde_json::json!(701);
     let mut api = with_run(Api::new().on(LIST, &ok_runs()), 1, GATES_WORKFLOW)
         .only(RUNS, &runs_json.to_string());
@@ -537,7 +540,10 @@ fn gates_refuse_a_newer_attempt_or_run_without_a_check_yet() {
     // The chosen check is attempt 1's job while the run is at attempt 2 already.
     let mut api = Api::new()
         .on(LIST, &ok_runs())
-        .on(&run_path(701), &run_of("push", "main", 2))
+        .on(
+            &run_path(701),
+            &run_of("merge_group", "gh-readonly-queue/main/pr-4-abc", 2),
+        )
         .on(&jobs_path(701), &job_json(1, "success"));
     let e = api.rule().unwrap_err();
     assert!(
@@ -653,11 +659,12 @@ fn gates_count_only_github_actions_runs_of_ci_yml() {
     assert!(gates_workflow(&run_json(GATES_WORKFLOW), "abc", "trunk").is_err());
 
     let run = |path: &str, sha: &str| {
-        serde_json::json!({"path": path, "head_sha": sha, "event": "push", "head_branch": "main",
+        serde_json::json!({"path": path, "head_sha": sha, "event": "merge_group",
+        "head_branch": "gh-readonly-queue/main/pr-4-abc",
             "repository": {"default_branch": "main"}})
         .to_string()
     };
-    // Fable 06d12cb, nit 5: only a push to the default branch or its merge queue counts.
+    // Fable 06d12cb, nit 5: only the default branch's merge queue counts.
     let run_of = |event: &str, branch: &str| {
         serde_json::json!({"path": ".github/workflows/ci.yml", "head_sha": "abc", "event": event,
             "head_branch": branch, "repository": {"full_name": "o/r"}})
@@ -674,6 +681,8 @@ fn gates_count_only_github_actions_runs_of_ci_yml() {
     for (event, branch) in [
         ("pull_request", "main"),
         ("pull_request", "release-x"),
+        // It runs the light checks only.
+        ("push", "main"),
         ("push", "release-x"),
         ("merge_group", "gh-readonly-queue/other/pr-4-abc"),
         ("workflow_dispatch", "main"),
@@ -681,7 +690,7 @@ fn gates_count_only_github_actions_runs_of_ci_yml() {
     ] {
         let e = gates_workflow(&run_of(event, branch), "abc", "main").unwrap_err();
         assert!(
-            e.contains("only a push to the default branch"),
+            e.contains("only a run of the merge queue"),
             "{event} {branch}: {e}"
         );
     }

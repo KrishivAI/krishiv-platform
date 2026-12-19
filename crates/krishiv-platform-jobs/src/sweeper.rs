@@ -189,7 +189,13 @@ impl Sweeper<'_> {
     /// The database.
     pub async fn closed(&self, owed: &Owed) -> Result<(), StoreError> {
         let mut tx = owed.holder.begin(self.store).await?;
-        outcome::session_closed(&mut tx, &owed.work.attempt, owed.work.open_session).await?;
+        outcome::session_closed(
+            &mut tx,
+            &owed.holder,
+            &owed.work.attempt,
+            owed.work.open_session,
+        )
+        .await?;
         tx.commit().await
     }
 }

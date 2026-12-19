@@ -22,9 +22,11 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::handler::Handler;
 use axum::http::uri::PathAndQuery;
-use axum::http::{HeaderName, HeaderValue, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, Route, on};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use krishiv_platform_types::{AUDIT_ACTIONS, ApiError, AuditAction};
 use serde::Serialize;
 
@@ -35,8 +37,8 @@ use crate::idempotency::{Idempotency, idempotency};
 use crate::internal::{Check, InternalAuth, check};
 use crate::openapi::{Answer, Doc, schema};
 use crate::respond::{
-    BODY_LIMIT, FrameConfig, Framed, HttpError, ProtocolErrors, ProtocolRoot, RouteSlot, frame,
-    frame_protocols, mark_protocol,
+    BODY_LIMIT, FrameConfig, Framed, HttpError, KnownSegments, ProtocolErrors, ProtocolRoot,
+    RouteSlot, frame, frame_protocols, mark_protocol,
 };
 use crate::route::{
     Audit, Credential, Listener, Method, PathShape, RouteEntry, RouteTable, Stability,
@@ -423,6 +425,16 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
                 check,
             ));
         }
+        // Outermost, so a refusal of the checks above says it too.
+        let deprecation = deprecation_headers(entry);
+        if !deprecation.is_empty() {
+            single = single.route_layer(axum::middleware::map_response(
+                move |mut response: Response| {
+                    response.headers_mut().extend(deprecation.clone());
+                    std::future::ready(response)
+                },
+            ));
+        }
         let methods = match self.routes.remove(&path) {
             Some(methods) => methods.merge(single),
             None => single,
@@ -459,7 +471,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     ///
     /// # Errors
     /// [`MountError::Unmounted`] when an entry of this listener has no handler; [`MountError::KeysAfterMount`].
-    pub fn finish(self, state: S, config: FrameConfig) -> Result<Router, MountError> {
+    pub fn finish(self, state: S, mut config: FrameConfig) -> Result<Router, MountError> {
         let unmounted: Vec<String> = self
             .table
             .on(self.listener)
@@ -472,6 +484,13 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         if self.keys_after_mount {
             return Err(MountError::KeysAfterMount);
         }
+        // An unmatched request's logged route keeps only this router's own first segments and scopes.
+        config.known_segments = KnownSegments::from_paths(
+            self.routes
+                .keys()
+                .map(String::as_str)
+                .chain(self.protocols.iter().map(|p| p.root)),
+        );
         let mut routes = Router::new();
         for (path, methods) in self.routes {
             // The mark is checked both ways: an inner form answers only a request `split_action` rewrote, so a
@@ -583,6 +602,31 @@ async fn mark_preview(mut response: Response) -> Response {
         .headers_mut()
         .insert(STABILITY, HeaderValue::from_static("preview"));
     response
+}
+
+/// The `Deprecation` (RFC 9745) and `Sunset` (RFC 8594) headers of a deprecated entry; empty for any other.
+/// The sunset is the last second of its day, UTC. The route table has already refused a day that is no date.
+fn deprecation_headers(entry: &RouteEntry) -> HeaderMap {
+    let at = |day: &str, hour, minute, second| {
+        day.parse::<Date>()
+            .ok()?
+            .at(hour, minute, second, 0)
+            .to_zoned(TimeZone::UTC)
+            .ok()
+    };
+    let mut headers = HeaderMap::new();
+    if let Some(on) = entry.deprecated_on.and_then(|day| at(day, 0, 0, 0))
+        && let Ok(value) = HeaderValue::try_from(format!("@{}", on.timestamp().as_second()))
+    {
+        headers.insert("deprecation", value);
+    }
+    if let Some(sunset) = entry.sunset_at.and_then(|day| at(day, 23, 59, 59))
+        && let Ok(value) =
+            HeaderValue::try_from(sunset.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
+    {
+        headers.insert("sunset", value);
+    }
+    headers
 }
 
 /// The path the router sees for an entry: an action's `{prefix}:{verb}` becomes `{prefix}/-/{verb}`.

@@ -33,7 +33,7 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::{CrossOrgTx, StoreError};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId as _, WorkspaceId};
+use krishiv_platform_types::{ComputeId, PersonId, PlatformId as _, TeamId, WorkspaceId};
 use platformd::init::{self, parse_args};
 use platformd::managed::StorageRoot;
 use platformd::serve::{
@@ -616,6 +616,227 @@ async fn signs_in_with_the_setup_link_and_admits_changes_from_the_console_only()
     // Signed out: the cookie no longer opens anything.
     let (status, _, body) = call(public, "GET", "/api/v1/org/workspaces", &cookie, "").await?;
     assert_eq!(status, 401, "{body}");
+    running.stop().await
+}
+
+/// The access module's routes are served: without a credential each answers `401`, where a path nobody mounted
+/// answers `404`.
+#[tokio::test]
+async fn serves_the_grant_and_role_routes() -> TestResult {
+    let db = TestDb::new().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let public = running.public;
+    let ws = "/api/v1/w/00000000-0000-4000-8000-000000000001";
+    let principal = "00000000-0000-4000-8000-000000000002";
+    let routes = [
+        ("GET", format!("{ws}/grants?object=workspace/x")),
+        ("POST", format!("{ws}/grants")),
+        ("DELETE", format!("{ws}/grants")),
+        ("POST", format!("{ws}/access:explain")),
+        ("GET", format!("{ws}/shared?direction=with_me")),
+        ("GET", format!("{ws}/role-bindings")),
+        ("PUT", format!("{ws}/role-bindings/{principal}")),
+        ("GET", "/api/v1/org/role-bindings".to_owned()),
+        ("PUT", format!("/api/v1/org/role-bindings/{principal}")),
+        ("GET", "/api/v1/org/grants".to_owned()),
+        ("POST", "/api/v1/org/grants".to_owned()),
+        ("DELETE", "/api/v1/org/grants".to_owned()),
+    ];
+    for (method, path) in &routes {
+        let (status, _, body) = call(public, method, path, "", "{}").await?;
+        assert_eq!(status, 401, "{method} {path}: {body}");
+    }
+    let (status, _, body) = call(public, "GET", &format!("{ws}/no-such-route"), "", "").await?;
+    assert_eq!(status, 404, "{body}");
+    running.stop().await
+}
+
+/// An organization after setup: its id, the setup admin and the default workspace, with two active people who are
+/// members of no workspace (Ravi; Meera, in the team `analysts`).
+struct Acme {
+    org: Uuid,
+    admin: Uuid,
+    ws: WorkspaceId,
+    ravi: Uuid,
+    meera: Uuid,
+    analysts: Uuid,
+}
+
+async fn acme(db: &TestDb) -> Result<Acme, Box<dyn Error>> {
+    let mut tx = db.store.cross_organization().await?;
+    let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+    let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+    tx.commit().await?;
+    let made = redeem(
+        &db.store,
+        &SetupRequest {
+            code: &link.secret,
+            organization: Some("Acme"),
+            name: "Asha Rao",
+            email: "asha@example.com",
+            password: "a long enough password",
+        },
+    )
+    .await?;
+    let (org, admin) = (made.org_id, made.principal_id);
+    let ws = made
+        .workspace_id
+        .ok_or("setup makes the default workspace")?;
+    made.tx.commit().await?;
+    let (ravi, meera, analysts) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) VALUES \
+         ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com', 'active'), \
+         ($1, $3, 'person', 'Meera', 'meera', 'meera@example.com', 'meera@example.com', 'active'), \
+         ($1, $4, 'team', 'analysts', 'analysts', NULL, NULL, 'active')",
+    )
+    .bind(org)
+    .bind(ravi)
+    .bind(meera)
+    .bind(analysts)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)")
+        .bind(org)
+        .bind(analysts)
+        .bind(meera)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Acme {
+        org,
+        admin,
+        ws: WorkspaceId::from_uuid(ws),
+        ravi,
+        meera,
+        analysts,
+    })
+}
+
+/// The `Authorization` line of a new personal `write` token of `person`.
+async fn bearer(db: &TestDb, org: Uuid, person: Uuid) -> Result<String, Box<dyn Error>> {
+    let mut tx = db.store.organization(org).await?;
+    let created = token::create(
+        &mut tx,
+        org,
+        &NewRow {
+            kind: TokenKind::Personal,
+            principal_id: person,
+            name: "cli",
+            scope: TokenScope::Write,
+            expiry: Expiry::Longest,
+            workspaces: &[],
+        },
+    )
+    .await?
+    .map_err(|r| format!("the token is made: {r:?}"))?;
+    tx.commit().await?;
+    Ok(format!(
+        "Authorization: Bearer {}\r\n",
+        created.text.expose()
+    ))
+}
+
+/// Behind serve's own gate (`RoleCheck`, then each handler's decision): the setup admin reads the role bindings and
+/// grants `USE` on the workspace; a grant on a compute that does not exist is `404` (no module resolves the
+/// compute kind yet either; drop or sharpen this case when one does).
+#[tokio::test]
+async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let auth = bearer(&db, acme.org, acme.admin).await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let public = running.public;
+    let ws = acme.ws;
+    let bindings = format!("/api/v1/w/{ws}/role-bindings");
+    let (status, _, body) = call(public, "GET", &bindings, &auth, "").await?;
+    assert_eq!(status, 200, "{body}");
+    let grants = format!("/api/v1/w/{ws}/grants");
+    let grantee = PersonId::from_uuid(acme.ravi);
+    let grant = format!(r#"{{"object":"workspace/{ws}","grantee":"{grantee}","verbs":["USE"]}}"#);
+    let (status, _, body) = call(public, "POST", &grants, &auth, &grant).await?;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&grantee.to_string()), "{body}");
+    let compute = ComputeId::from_uuid(Uuid::now_v7());
+    let on_compute =
+        format!(r#"{{"object":"compute/{compute}","grantee":"{grantee}","verbs":["RUN"]}}"#);
+    let (status, _, body) = call(public, "POST", &grants, &auth, &on_compute).await?;
+    assert_eq!(status, 404, "{body}");
+    running.stop().await
+}
+
+/// **Today's gap, pinned so that closing it has to change this test:** serve's gate reads memberships and the roles
+/// bound to the caller itself, the routes write and explain by the full decision. So a role bound to a team, and
+/// `USE` granted to a person who is no member, are stored and `access:explain` says they hold, and the person still
+/// gets `404` on the workspace; `MANAGE` on the workspace given by a grant is refused `403` the same way. When serve
+/// decides with the full decision, these refusals become `200` and `204`.
+#[tokio::test]
+async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let public = running.public;
+    let ws = acme.ws;
+
+    let team = TeamId::from_uuid(acme.analysts);
+    let binding = format!("/api/v1/w/{ws}/role-bindings/{team}");
+    let roles = r#"{"roles":["viewer"]}"#;
+    let (status, _, body) = call(public, "PUT", &binding, &admin, roles).await?;
+    assert_eq!(status, 200, "{body}");
+    let ravi = PersonId::from_uuid(acme.ravi);
+    let grants = format!("/api/v1/w/{ws}/grants");
+    let grant = format!(r#"{{"object":"workspace/{ws}","grantee":"{ravi}","verbs":["USE"]}}"#);
+    let (status, _, body) = call(public, "POST", &grants, &admin, &grant).await?;
+    assert_eq!(status, 200, "{body}");
+
+    for (who, person) in [("by the team", acme.meera), ("by the grant", acme.ravi)] {
+        let id = PersonId::from_uuid(person);
+        let ask = format!(r#"{{"principal":"{id}","verb":"USE","object":"workspace/{ws}"}}"#);
+        let explain = format!("/api/v1/w/{ws}/access:explain");
+        let (status, _, body) = call(public, "POST", &explain, &admin, &ask).await?;
+        assert_eq!(status, 200, "{who}: {body}");
+        let answer: serde_json::Value = serde_json::from_str(&body)?;
+        assert_eq!(answer["allowed"], true, "{who}: {body}");
+
+        let own = bearer(&db, acme.org, person).await?;
+        let shared = format!("/api/v1/w/{ws}/shared?direction=with_me");
+        let (status, _, body) = call(public, "GET", &shared, &own, "").await?;
+        assert_eq!(status, 404, "{who}: {body}");
+    }
+
+    // `MANAGE` on the workspace given by a grant: its holder, a member without a role, may not use it here.
+    let mut tx = db.store.workspace(acme.org, ws.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(acme.org)
+    .bind(ws.as_uuid())
+    .bind(acme.ravi)
+    .bind(acme.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let manage = format!(r#"{{"object":"workspace/{ws}","grantee":"{ravi}","verbs":["MANAGE"]}}"#);
+    let (status, _, body) = call(public, "POST", &grants, &admin, &manage).await?;
+    assert_eq!(status, 200, "{body}");
+    let ask = format!(r#"{{"principal":"{ravi}","verb":"MANAGE","object":"workspace/{ws}"}}"#);
+    let explain = format!("/api/v1/w/{ws}/access:explain");
+    let (status, _, body) = call(public, "POST", &explain, &admin, &ask).await?;
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body)?;
+    assert_eq!(answer["allowed"], true, "{body}");
+    let own = bearer(&db, acme.org, acme.ravi).await?;
+    let bindings = format!("/api/v1/w/{ws}/role-bindings");
+    for (method, path, body) in [
+        ("POST", &grants, grant.as_str()),
+        ("DELETE", &grants, grant.as_str()),
+        ("GET", &bindings, ""),
+    ] {
+        let (status, _, body) = call(public, method, path, &own, body).await?;
+        assert_eq!(status, 403, "{method} {path}: {body}");
+    }
     running.stop().await
 }
 
@@ -1377,6 +1598,26 @@ async fn a_schema_this_release_may_not_run_on_stops_the_start() -> TestResult {
     Ok(())
 }
 
+/// Keys of names written under another fold cannot be compared with this release's: it does not start.
+#[tokio::test]
+async fn another_fold_version_stops_the_start() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    for change in [
+        "UPDATE install_settings SET value = '999' WHERE key = 'catalog.fold_version'",
+        "DELETE FROM install_settings WHERE key = 'catalog.fold_version'",
+    ] {
+        let done = sqlx::query(change).execute(&mut admin).await?;
+        assert_eq!(done.rows_affected(), 1, "{change}");
+        match start(&config(&db)?).await {
+            Err(ServeError::Names(_)) => {}
+            Err(other) => return Err(format!("{change}: not a fold refusal: {other}").into()),
+            Ok(_) => return Err(format!("{change}: started").into()),
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn readyz_follows_the_compatibility_row() -> TestResult {
     let db = TestDb::new().await?;
@@ -1507,6 +1748,15 @@ async fn readyz_is_503_while_the_public_listener_drains() -> TestResult {
     let running = run(start(&config(&db)?).await?)?;
     let (ops, public) = (running.ops, running.public);
     assert_eq!(readyz_until(ops, |s| s == Some(200)).await, Some(200));
+
+    // The purge of the trash is one of the process's own works.
+    let mut tx = db.store.cross_organization().await?;
+    let purge: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM queue_tasks WHERE name = 'catalog.trash_purge'")
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    assert_eq!(purge, 1);
 
     // A request half sent: its connection is open and has been read from when shutdown begins. At graceful
     // shutdown hyper closes a connection on which nothing was read yet (`Dispatcher::disable_keep_alive`,
@@ -2125,19 +2375,20 @@ async fn wait_published(
 #[tokio::test]
 async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_removed_one()
 -> TestResult {
+    use krishiv_platform_computes::backend::EngineArtifact;
     use krishiv_platform_computes::local::LocalConfig;
     use krishiv_platform_identity::signer::{SIGNER_FILE, Signer};
     use platformd::compute_loop::LocalComputes;
-    use platformd::compute_specs::LocalEngine;
+    use platformd::compute_specs::MemberEngine;
 
     let db = TestDb::new().await?;
     let base = authority_base()?;
     let dir = base.join("authority");
     let mut config = config(&db)?;
     config.authority_dir = Some(dir.clone());
-    config.computes = Some(LocalComputes {
-        engine: LocalEngine {
-            binary: base.join("no-engine-here"),
+    config.computes = Some(platformd::compute_loop::Computes::Local(LocalComputes {
+        engine: MemberEngine {
+            artifact: EngineArtifact::Binary(base.join("no-engine-here")),
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
@@ -2151,7 +2402,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             local_users: None,
             log_writer: None,
         },
-    });
+    }));
     let signer_kid = || {
         Signer::load_or_create(&dir, std::time::SystemTime::now())
             .ok()
@@ -2222,12 +2473,13 @@ type MemberSeen = (Uuid, String, Option<String>, Uuid, Option<String>);
 #[tokio::test]
 #[ignore = "needs a krishiv engine binary in KRISHIV_PLATFORM_TEST_ENGINE"]
 async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() -> TestResult {
+    use krishiv_platform_computes::backend::EngineArtifact;
     use krishiv_platform_computes::backend::MemberId;
     use krishiv_platform_computes::local::LocalConfig;
     use krishiv_platform_computes::statement_api::STATEMENT_GROUPS;
     use krishiv_platform_engine_client::{EngineClient, Ids};
     use platformd::compute_loop::LocalComputes;
-    use platformd::compute_specs::{LocalEngine, program_tls};
+    use platformd::compute_specs::{MemberEngine, program_tls};
 
     let engine = std::env::var_os("KRISHIV_PLATFORM_TEST_ENGINE")
         .ok_or("KRISHIV_PLATFORM_TEST_ENGINE names no engine binary")?;
@@ -2235,9 +2487,9 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
     let base = authority_base()?;
     let mut config = config(&db)?;
     config.authority_dir = Some(base.join("authority"));
-    config.computes = Some(LocalComputes {
-        engine: LocalEngine {
-            binary: engine.into(),
+    config.computes = Some(platformd::compute_loop::Computes::Local(LocalComputes {
+        engine: MemberEngine {
+            artifact: EngineArtifact::Binary(engine.into()),
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
@@ -2251,7 +2503,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             local_users: None,
             log_writer: None,
         },
-    });
+    }));
     let args = parse_args(["--print-link".to_owned()])?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     init::run(&db.store, &args, CONSOLE_URL, &mut stdout, &mut stderr).await?;
@@ -2312,6 +2564,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         operation_id: &operation,
         user_id: &user,
         groups: STATEMENT_GROUPS,
+        mode: krishiv_platform_engine_client::SessionMode::Read,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
     let mut responses = 0;

@@ -19,8 +19,9 @@
 //!
 //! **`Idempotency-Key`:** the frame's middleware reserves it (a second request while the first runs is `409`); the
 //! route never commits it there, so the middleware frees it after the answer and a repeat reaches the route, where
-//! the row is the key's record (and submit again with the same ids inside the window; another request `422
-//! idempotency_mismatch`). A run without the header gets a fresh key: it can never be repeated.
+//! the row is the key's record (and submit again with the same ids inside the window, unless its session may write:
+//! **a statement that may have been sent in a writing session is never sent again**, only followed; another request
+//! `422 idempotency_mismatch`). A run without the header gets a fresh key: it can never be repeated.
 //!
 //! **No rows are kept**: a page goes from the engine to the answer; the row keeps the cursor. The engine's
 //! message is answered, never stored ([`EngineFailure::message`]); one of a submit the engine refused is held in
@@ -37,10 +38,13 @@
 mod connect;
 mod engine;
 mod housekeeping;
+mod params;
 mod read;
 mod refusals;
 mod rows;
 mod run;
+mod session_mode;
+mod starts;
 mod wire;
 
 use std::sync::Arc;
@@ -51,7 +55,8 @@ use axum::extract::rejection::PathRejection;
 use axum::{Extension, extract::Path};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
+    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, QueryKind, QueryParam,
+    RouteEntry,
     openapi::{Answer, Doc, schema},
     store_cause,
 };
@@ -63,11 +68,7 @@ use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId, Works
 use serde_json::Value;
 use uuid::Uuid;
 
-pub use connect::{
-    ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, KEEP_EVERY,
-    PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, READ_ONLY, READ_ONLY_MESSAGE,
-    READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, TlsSource,
-};
+pub use connect::{ConnectEngine, KEEP_EVERY, PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, TlsSource};
 pub use engine::{
     CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL, Page,
     PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine, Submission,
@@ -79,6 +80,12 @@ pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
 #[doc(hidden)]
 pub use rows::convert_all;
 pub use rows::{ResultTypes, STORED_TYPES_MAX};
+pub use session_mode::{
+    ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
+    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE,
+    STATEMENT_GROUPS, WRITE_GROUPS, groups,
+};
+pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
     StatementFailure, StatementPosition, WireState,
@@ -112,7 +119,10 @@ pub const MAX_PAGE_TOKEN: usize = 1024;
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunDecision {
     /// The caller holds `RUN` on the compute.
-    Allowed,
+    Allowed {
+        /// The caller's statements may write, under its own grants: a workspace operator or admin, never an agent.
+        may_write: bool,
+    },
     /// The caller does not see the compute (or its workspace): answered as absent.
     Hidden,
     /// The caller sees the compute but lacks `RUN`: the checker's chain.
@@ -245,6 +255,16 @@ pub static STATE: RouteEntry = RouteEntry::new(
 .phase(1)
 .preview()
 .cost(1, 4)
+.query(&[QueryParam {
+    name: "wait_timeout",
+    description: "How long to wait for a running statement to end, in seconds.",
+    required: false,
+    kind: QueryKind::Integer {
+        minimum: 0,
+        maximum: MAX_WAIT_SECONDS,
+        default: 0,
+    },
+}])
 .doc(Doc {
     operation_id: "get_statement",
     summary: "The statement's state; waits up to `wait_timeout` seconds for a running one to end (temporary: the statements API replaces it).",
@@ -262,6 +282,10 @@ pub static RESULT: RouteEntry = RouteEntry::new(
 .phase(1)
 .preview()
 .cost(1, 3)
+.query(&[QueryParam::optional(
+    "page_token",
+    "The previous page's `next_page_token`; none for the first page.",
+)])
 .doc(Doc {
     operation_id: "get_statement_result",
     summary: "One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it).",
@@ -389,6 +413,7 @@ fn fixed_message(class: &str, error: Option<&Value>) -> String {
             "{READ_ONLY_MESSAGE} If the request had a `catalog` or a `schema`, that may be the cause. \
              {READ_ONLY_POSITION_MESSAGE}"
         ),
+        NOT_BY_NAME => NOT_BY_NAME_MESSAGE.to_owned(),
         ENGINE_NOT_READ_ONLY => ENGINE_NOT_READ_ONLY_MESSAGE.to_owned(),
         MEMBER_LOST => "The compute member that ran the statement is gone.".to_owned(),
         ROW_TOO_LARGE => {
@@ -469,13 +494,16 @@ mod tests {
     fn a_stored_read_only_refusal_names_both_causes() {
         assert_eq!(
             fixed_message(READ_ONLY, None),
-            "In this release a statement only reads, and it reads tables by name. Reading a file path, writing, \
-             creating or dropping objects, SET and temporary views are refused. Each statement runs in a session of \
-             its own, so a setting or a temporary view would not last to the next statement. If the request had a \
+            "This statement ran in a session that only reads tables by name. Reading a file path, writing, creating \
+             or dropping objects, SET and temporary views are refused. Writing needs the role operator or admin in \
+             the workspace, and a compute whose engine takes writes: restart a compute that was started before the \
+             last upgrade. Each statement runs in a session of its own, so a setting or a temporary view would not \
+             last to the next statement. If the request had a \
              `catalog` or a `schema`, that may be the cause. The compute's engine version takes no `catalog` or \
              `schema` with a statement. Leave both out, and name each table in full: catalog.schema.table."
         );
         let kept = serde_json::json!({ "message": "kept" });
         assert_eq!(fixed_message(READ_ONLY, Some(&kept)), "kept");
+        assert_eq!(fixed_message(NOT_BY_NAME, None), NOT_BY_NAME_MESSAGE);
     }
 }

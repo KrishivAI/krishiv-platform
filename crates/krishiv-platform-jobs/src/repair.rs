@@ -37,6 +37,7 @@ use crate::model::RunState;
 use crate::outcome::{self, LockedRun, Reopen};
 use crate::runs::{MAX_ACTIVE_RUNS, actor, holder, run_not_found};
 use crate::scheduler::ACTIVE;
+use crate::scheduler::Holder;
 
 /// The class of a repair of a run that is not over.
 pub const KRISHIV_JOB_RUN_NOT_FINAL: &str = "KRISHIV_JOB_RUN_NOT_FINAL";
@@ -200,7 +201,7 @@ impl Jobs {
         .fetch_optional(&mut **tx)
         .await
         .map_err(sql_error)?;
-        let locked = outcome::lock_run(tx, id)
+        let locked = outcome::lock_run(tx, &holder(caller, ws), id)
             .await
             .map_err(store_error)?
             .ok_or_else(|| run_not_found(run))?;
@@ -224,7 +225,7 @@ impl Jobs {
                 "Wait for a run to end, or cancel one.",
             ));
         }
-        let source = source(tx, id, &current, body.version).await?;
+        let source = source(tx, &holder(caller, ws), id, &current, body.version).await?;
         if let Some(chosen) = &body.tasks {
             tasks_exist(&source.definition, chosen)?;
         }
@@ -261,6 +262,7 @@ impl Jobs {
 /// What a repair of the run `id` with `version` executes; `current` is the job's row.
 async fn source(
     tx: &mut TenantTx,
+    holder: &Holder,
     id: Uuid,
     current: &sqlx::postgres::PgRow,
     version: RepairVersion,
@@ -295,7 +297,7 @@ async fn source(
         .with_class(KRISHIV_JOB_RUN_NOT_FINAL, None)
         .with_hint("Repair the run again in a minute."));
     }
-    let definition = outcome::definition(tx, version)
+    let definition = outcome::definition(tx, holder, version)
         .await
         .map_err(store_error)?
         .ok_or_else(|| internal("a job has a version that is missing"))?;

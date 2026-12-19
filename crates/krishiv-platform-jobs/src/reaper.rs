@@ -266,9 +266,12 @@ impl Reaper<'_> {
         let mut tx = holder.begin(self.store).await?;
         let ids: Vec<Uuid> = candidates.iter().map(|c| c.attempt.run_id).collect();
         let runs: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM runs WHERE id = ANY($1) ORDER BY id FOR UPDATE SKIP LOCKED",
+            "SELECT id FROM runs WHERE org_id = $2 AND workspace_id = $3 AND id = ANY($1) ORDER BY id \
+             FOR UPDATE SKIP LOCKED",
         )
         .bind(ids)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
         .fetch_all(&mut *tx)
         .await?;
         let mut taken = Vec::new();
@@ -280,8 +283,8 @@ impl Reaper<'_> {
             let row = sqlx::query(
                 "UPDATE task_attempts SET lease_owner = $5, lease_epoch = lease_epoch + 1, \
                                           lease_expires_at = clock_timestamp() + make_interval(secs => $7) \
-                 WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
-                   AND state IN ('running', 'waiting') AND lease_epoch = $6 AND lease_expires_at < clock_timestamp() \
+                 WHERE org_id = $8 AND workspace_id = $9 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+                   AND attempt = $4 AND state IN ('running', 'waiting') AND lease_epoch = $6 AND lease_expires_at < clock_timestamp() \
                  RETURNING state, task_kind, job_version_id, compute_id, engine_session_id, lease_epoch",
             )
             .bind(key.run_id)
@@ -291,6 +294,8 @@ impl Reaper<'_> {
             .bind(self.copy)
             .bind(candidate.lease_epoch)
             .bind(LEASE.as_secs_f64())
+            .bind(holder.org_id)
+            .bind(holder.workspace_id)
             .fetch_optional(&mut *tx)
             .await?;
             let Some(row) = row else { continue };
@@ -309,7 +314,7 @@ impl Reaper<'_> {
                     retry: key.clone(),
                     kind,
                     lease_epoch,
-                    work: work(&mut tx, &earlier).await?,
+                    work: work(&mut tx, holder, &earlier).await?,
                 }));
                 continue;
             }
@@ -323,7 +328,7 @@ impl Reaper<'_> {
                     compute_id: row.try_get("compute_id")?,
                     engine_session_id: row.try_get("engine_session_id")?,
                 },
-                work: work(&mut tx, key).await?,
+                work: work(&mut tx, holder, key).await?,
             });
         }
         tx.commit().await?;
@@ -341,18 +346,24 @@ impl Reaper<'_> {
     pub async fn work_gone(&self, claim: &Claim, why: Failure) -> Result<Gone, StoreError> {
         let key = &claim.attempt;
         let mut tx = claim.holder.begin(self.store).await?;
-        let Some(run) = outcome::lock_run(&mut tx, key.run_id).await? else {
+        let Some(run) = outcome::lock_run(&mut tx, &claim.holder, key.run_id).await? else {
             tx.rollback().await?;
             return Ok(Gone::TakenOver);
         };
         if !self
-            .holds(&mut tx, key, AttemptState::Running, claim.lease_epoch)
+            .holds(
+                &mut tx,
+                &claim.holder,
+                key,
+                AttemptState::Running,
+                claim.lease_epoch,
+            )
             .await?
         {
             tx.rollback().await?;
             return Ok(Gone::TakenOver);
         }
-        let end = if statement_ended(&mut tx, key).await? {
+        let end = if statement_ended(&mut tx, &claim.holder, key).await? {
             End::Failed(why)
         } else {
             End::Lost(why)
@@ -369,7 +380,8 @@ impl Reaper<'_> {
         let lease_epoch = sqlx::query_scalar(
             "UPDATE task_attempts SET state = $5, wait_reason = $6, lease_owner = $7, lease_epoch = lease_epoch + 1, \
                                       lease_expires_at = clock_timestamp() + make_interval(secs => $8) \
-             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 RETURNING lease_epoch",
+             WHERE org_id = $9 AND workspace_id = $10 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4 RETURNING lease_epoch",
         )
         .bind(retry.run_id)
         .bind(&retry.task_key)
@@ -379,9 +391,11 @@ impl Reaper<'_> {
         .bind(WaitReason::ComputeUnreachable.as_str())
         .bind(self.copy)
         .bind(LEASE.as_secs_f64())
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
         .fetch_one(&mut *tx)
         .await?;
-        let work = work(&mut tx, key).await?;
+        let work = work(&mut tx, &claim.holder, key).await?;
         tx.commit().await?;
         Ok(Gone::Retry(Box::new(Confirm {
             holder: claim.holder,
@@ -402,12 +416,18 @@ impl Reaper<'_> {
     pub async fn confirm(&self, confirm: &Confirm, gone: bool) -> Result<Confirmed, StoreError> {
         let key = &confirm.retry;
         let mut tx = confirm.holder.begin(self.store).await?;
-        let Some(run) = outcome::lock_run(&mut tx, key.run_id).await? else {
+        let Some(run) = outcome::lock_run(&mut tx, &confirm.holder, key.run_id).await? else {
             tx.rollback().await?;
             return Ok(Confirmed::TakenOver);
         };
         if !self
-            .holds(&mut tx, key, AttemptState::Waiting, confirm.lease_epoch)
+            .holds(
+                &mut tx,
+                &confirm.holder,
+                key,
+                AttemptState::Waiting,
+                confirm.lease_epoch,
+            )
             .await?
         {
             tx.rollback().await?;
@@ -417,13 +437,15 @@ impl Reaper<'_> {
             let old = &confirm.work.attempt;
             sqlx::query(
                 "UPDATE task_attempts SET session_closed_at = now() \
-                 WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
-                   AND session_closed_at IS NULL",
+                 WHERE org_id = $5 AND workspace_id = $6 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+                   AND attempt = $4 AND session_closed_at IS NULL",
             )
             .bind(old.run_id)
             .bind(&old.task_key)
             .bind(stored(old.repair_pass))
             .bind(stored(old.attempt))
+            .bind(confirm.holder.org_id)
+            .bind(confirm.holder.workspace_id)
             .execute(&mut *tx)
             .await?;
         }
@@ -447,13 +469,16 @@ impl Reaper<'_> {
         } else {
             sqlx::query(
                 "UPDATE task_attempts SET lease_expires_at = clock_timestamp() + make_interval(secs => $5) \
-                 WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4",
+                 WHERE org_id = $6 AND workspace_id = $7 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+                   AND attempt = $4",
             )
             .bind(key.run_id)
             .bind(&key.task_key)
             .bind(stored(key.repair_pass))
             .bind(stored(key.attempt))
             .bind(LEASE.as_secs_f64())
+            .bind(confirm.holder.org_id)
+            .bind(confirm.holder.workspace_id)
             .execute(&mut *tx)
             .await?;
             Confirmed::Waiting
@@ -474,13 +499,16 @@ impl Reaper<'_> {
     ) -> Result<(), StoreError> {
         sqlx::query(
             "UPDATE task_attempts SET state = $5, wait_reason = NULL, lease_owner = NULL, lease_expires_at = NULL \
-             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4",
+             WHERE org_id = $6 AND workspace_id = $7 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4",
         )
         .bind(key.run_id)
         .bind(&key.task_key)
         .bind(stored(key.repair_pass))
         .bind(stored(key.attempt))
         .bind(AttemptState::Pending.as_str())
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
         .execute(&mut **tx)
         .await?;
         let detail = json!({
@@ -501,14 +529,15 @@ impl Reaper<'_> {
     async fn holds(
         &self,
         tx: &mut CrossOrgTx,
+        holder: &Holder,
         key: &AttemptKey,
         state: AttemptState,
         lease_epoch: i64,
     ) -> Result<bool, StoreError> {
         let held = sqlx::query(
             "SELECT 1 FROM task_attempts \
-             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
-               AND state = $5 AND lease_owner = $6 AND lease_epoch = $7 FOR UPDATE",
+             WHERE org_id = $8 AND workspace_id = $9 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4 AND state = $5 AND lease_owner = $6 AND lease_epoch = $7 FOR UPDATE",
         )
         .bind(key.run_id)
         .bind(&key.task_key)
@@ -517,6 +546,8 @@ impl Reaper<'_> {
         .bind(state.as_str())
         .bind(self.copy)
         .bind(lease_epoch)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
         .fetch_optional(&mut **tx)
         .await?;
         Ok(held.is_some())
@@ -524,35 +555,46 @@ impl Reaper<'_> {
 }
 
 /// Whether a SQL statement of the attempt has a recorded outcome: a later one was started, or the timeline says so.
-async fn statement_ended(tx: &mut CrossOrgTx, key: &AttemptKey) -> Result<bool, StoreError> {
+async fn statement_ended(
+    tx: &mut CrossOrgTx,
+    holder: &Holder,
+    key: &AttemptKey,
+) -> Result<bool, StoreError> {
     Ok(sqlx::query_scalar(
         "SELECT coalesce(a.statement_index, 0) > 0 OR EXISTS ( \
-                SELECT 1 FROM job_run_events e WHERE e.run_id = a.run_id AND e.kind = $5 \
+                SELECT 1 FROM job_run_events e WHERE e.org_id = a.org_id AND e.workspace_id = a.workspace_id \
+                  AND e.run_id = a.run_id AND e.kind = $5 \
                   AND e.detail->>'task_key' = a.task_key AND (e.detail->>'repair_pass')::int = a.repair_pass \
                   AND (e.detail->>'attempt')::int = a.attempt) \
          FROM task_attempts a \
-         WHERE a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 AND a.attempt = $4",
+         WHERE a.org_id = $6 AND a.workspace_id = $7 AND a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 \
+           AND a.attempt = $4",
     )
     .bind(key.run_id)
     .bind(&key.task_key)
     .bind(stored(key.repair_pass))
     .bind(stored(key.attempt))
     .bind(STATEMENT_ENDED)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_one(&mut **tx)
     .await?)
 }
 
 /// What the attempt left behind.
-async fn work(tx: &mut CrossOrgTx, key: &AttemptKey) -> Result<Work, StoreError> {
+async fn work(tx: &mut CrossOrgTx, holder: &Holder, key: &AttemptKey) -> Result<Work, StoreError> {
     let row: PgRow = sqlx::query(
         "SELECT compute_id, CASE WHEN session_closed_at IS NULL THEN engine_session_id END AS open_session, \
                 query_ids, statement_index, executor_ref FROM task_attempts \
-         WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4",
+         WHERE org_id = $5 AND workspace_id = $6 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+           AND attempt = $4",
     )
     .bind(key.run_id)
     .bind(&key.task_key)
     .bind(stored(key.repair_pass))
     .bind(stored(key.attempt))
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_one(&mut **tx)
     .await?;
     work_of(key.clone(), &row)
