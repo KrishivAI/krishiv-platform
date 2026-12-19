@@ -834,8 +834,12 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ),
     // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
     ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
-    // The diagnosis task's search for workspaces with due rows.
-    ("query_diagnoses_due", &["org_id", "workspace_id", "due_at"]),
+    // The diagnosis task's search for workspaces with due rows; `tries` puts a workspace whose rows keep failing
+    // behind the others.
+    (
+        "query_diagnoses_due",
+        &["org_id", "workspace_id", "due_at", "tries"],
+    ),
     // The diagnosis task's search for workspaces whose first pass is not done.
     (
         "query_diagnoses_first_pass",
