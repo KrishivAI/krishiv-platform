@@ -24,7 +24,8 @@
 //! version of its own.
 //!
 //! **Records.** A create, a change, a delete and a restore each leave one audit record in the transaction of the change,
-//! and one that fails leaves its own. The check of every route writes the records of the refusals, so a `404` for an
+//! and one that is refused in its attempt (a taken name, a stale `If-Match`) leaves its own; a body that does not read
+//! is refused before there is an attempt. The check of every route writes the records of the refusals, so a `404` for an
 //! object that is there but hidden is marked ([`ApiError::hidden`]); its answer is that of an object that is not there.
 
 use std::fmt::Display;
@@ -57,12 +58,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{ObjectAuthor, ObjectDiff, ObjectSummary, ObjectVersion, RestoreVersion, request};
+use crate::api::{
+    ObjectAuthor, ObjectDiff, ObjectPrivilege, ObjectSummary, ObjectVersion, RestoreVersion,
+    request,
+};
 use crate::diff::diff;
 use crate::document::Dashboard;
 use crate::run::RUN_DASHBOARD;
 use crate::saved_query::SavedQuery;
-use crate::store::{self, Document, Head, ListFilter, ListRow, StoreError, Stored, VersionRow};
+use crate::store::{
+    self, Author, Document, Head, ListFilter, ListRow, StoreError, Stored, VersionRow,
+};
 
 /// No saved query of that id that the caller may read.
 pub const KRISHIV_SAVED_QUERY_NOT_FOUND: &str = "KRISHIV_SAVED_QUERY_NOT_FOUND";
@@ -111,6 +117,7 @@ pub struct Parts<D> {
     created_by: ObjectAuthor,
     created_at: String,
     updated_at: String,
+    privileges: Vec<ObjectPrivilege>,
 }
 
 macro_rules! resource {
@@ -164,6 +171,8 @@ macro_rules! resource {
             pub updated_at: String,
             /// The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
             pub version: u64,
+            /// What the caller may do with it.
+            pub privileges: Vec<ObjectPrivilege>,
         }
 
         #[doc = concat!("A kept version of a ", $label, " with its document.")]
@@ -206,6 +215,7 @@ macro_rules! resource {
                     created_at: parts.created_at,
                     updated_at: parts.updated_at,
                     version: parts.stored.version,
+                    privileges: parts.privileges,
                 }
             }
         }
@@ -619,37 +629,56 @@ pub(crate) fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiErro
     })
 }
 
-/// A principal's API form; one with no row reads as a person.
-pub(crate) fn author(id: Uuid, kind: Option<&str>) -> ObjectAuthor {
+/// A principal's API form; one with no row reads as a person whose name is the id.
+pub(crate) fn author(id: Uuid, kind: Option<&str>, name: Option<&str>) -> ObjectAuthor {
     let text = match kind {
         Some("service") => ServicePrincipalId::from_uuid(id).to_string(),
         _ => PersonId::from_uuid(id).to_string(),
     };
     ObjectAuthor {
         kind: kind.unwrap_or("person").to_owned(),
+        name: name.unwrap_or(&text).to_owned(),
         id: text,
     }
 }
 
-fn object_of<D: Resource>(stored: Stored<D>, head: &Head) -> Result<D::Object, ApiError> {
+/// The creator of an object.
+pub(crate) fn creator(head: &Head) -> ObjectAuthor {
+    author(
+        head.created_by,
+        head.created_by_kind.as_deref(),
+        head.created_by_name.as_deref(),
+    )
+}
+
+fn object_of<D: Resource>(
+    stored: Stored<D>,
+    head: &Head,
+    privileges: Vec<ObjectPrivilege>,
+) -> Result<D::Object, ApiError> {
     Ok(D::Object::from(Parts {
         id: D::Id::from_uuid(stored.id).to_string(),
         stored,
-        created_by: author(head.created_by, head.created_by_kind.as_deref()),
+        created_by: creator(head),
         created_at: time_text(head.created_micros)?,
         updated_at: time_text(head.updated_micros)?,
+        privileges,
     }))
 }
 
-fn summary_of<D: Resource>(row: &ListRow) -> Result<ObjectSummary, ApiError> {
+fn summary_of<D: Resource>(
+    row: &ListRow,
+    privileges: Vec<ObjectPrivilege>,
+) -> Result<ObjectSummary, ApiError> {
     Ok(ObjectSummary {
         id: D::Id::from_uuid(row.id).to_string(),
         name: row.name.clone(),
         title: row.title.clone(),
-        created_by: author(row.head.created_by, row.head.created_by_kind.as_deref()),
+        created_by: creator(&row.head),
         created_at: time_text(row.head.created_micros)?,
         updated_at: time_text(row.head.updated_micros)?,
         version: row.version,
+        privileges,
     })
 }
 
@@ -657,10 +686,26 @@ fn version_of(row: &VersionRow) -> Result<ObjectVersion, ApiError> {
     Ok(ObjectVersion {
         id: row.n.to_string(),
         number: row.n,
-        author: author(row.author, row.author_kind.as_deref()),
+        author: author(
+            row.author,
+            row.author_kind.as_deref(),
+            row.author_name.as_deref(),
+        ),
         saved_at: time_text(row.at_micros)?,
         note: row.note.clone(),
     })
+}
+
+/// What the caller may do with one object of a list: all of it with its own.
+pub(crate) fn on_row(
+    caller: &Caller,
+    head: &Head,
+    on_others: &[ObjectPrivilege],
+) -> Vec<ObjectPrivilege> {
+    if head.created_by == caller.principal_id {
+        return ObjectPrivilege::ALL.to_vec();
+    }
+    on_others.to_vec()
 }
 
 /// Cuts `rows` to a page of `size`; whether there are more.
@@ -786,6 +831,30 @@ impl Dashboards {
         self.holds.holds(caller, verb, kind, &params).await
     }
 
+    /// What a caller that reads an object of the kind may do with it; `own` when the caller made it. Asks
+    /// [`HoldsCheck`]: not for a caller that holds a transaction.
+    pub(crate) async fn privileges(
+        &self,
+        caller: &Caller,
+        kind: &'static str,
+        ws: Uuid,
+        own: bool,
+    ) -> Result<Vec<ObjectPrivilege>, ApiError> {
+        if own {
+            return Ok(ObjectPrivilege::ALL.to_vec());
+        }
+        let mut held = vec![ObjectPrivilege::Read];
+        for (verb, privilege) in [
+            ("write", ObjectPrivilege::Write),
+            ("manage", ObjectPrivilege::Manage),
+        ] {
+            if self.holds_on(caller, verb, kind, ws).await? {
+                held.push(privilege);
+            }
+        }
+        Ok(held)
+    }
+
     pub(crate) async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
         self.store
             .workspace(caller.org_id, ws)
@@ -859,42 +928,29 @@ impl Dashboards {
         Ok(Found { stored, head })
     }
 
-    /// Whether the caller may read every saved query of the workspace; asked before the transaction.
-    pub(crate) async fn reads_queries(&self, caller: &Caller, ws: Uuid) -> Result<bool, ApiError> {
-        self.holds(caller, "read", store::Kind::SavedQuery, ws)
-            .await
+    /// The caller as the author of a document, and whether they may read every saved query of the workspace; asked
+    /// before the transaction.
+    pub(crate) async fn author(&self, caller: &Caller, ws: Uuid) -> Result<Author, ApiError> {
+        let reads_all_queries = self
+            .holds(caller, "read", store::Kind::SavedQuery, ws)
+            .await?;
+        Ok(Author {
+            id: caller.principal_id,
+            reads_all_queries,
+        })
     }
 
-    /// Refuses a document that starts to read a saved query the caller may not read, as if it did not exist.
-    /// `reads_all` is [`Self::reads_queries`]'s answer.
-    async fn references<D: Resource>(
-        tx: &mut TenantTx,
+    /// As [`Self::author`], asking only for a document that reads a saved query.
+    async fn author_of<D: Resource>(
+        &self,
         caller: &Caller,
         ws: Uuid,
-        reads_all: bool,
         document: &D,
-        current: Option<&D>,
-    ) -> Result<(), ApiError> {
-        if reads_all {
-            return Ok(());
+    ) -> Result<Author, ApiError> {
+        if document.saved_query_names().is_empty() {
+            return Ok(caller.principal_id.into());
         }
-        let had = current.map(D::saved_query_names).unwrap_or_default();
-        let new: Vec<&str> = document
-            .saved_query_names()
-            .into_iter()
-            .filter(|name| !had.contains(name))
-            .collect();
-        if new.is_empty() {
-            return Ok(());
-        }
-        let at = (caller.org_id, ws);
-        match store::saved_query_of_another(tx, at, &new, caller.principal_id)
-            .await
-            .map_err(refused)?
-        {
-            Some(name) => Err(refused(StoreError::NoSavedQuery(name))),
-            None => Ok(()),
-        }
+        self.author(caller, ws).await
     }
 
     async fn list<D: Resource>(
@@ -919,6 +975,8 @@ impl Dashboards {
         if query.name.as_deref().is_some_and(|n| n.contains('\0')) {
             return Err(bad_field("name", "cannot hold the character U+0000"));
         }
+        // Without `all` the page holds the caller's own only.
+        let on_others = self.privileges(caller, D::KIND.word(), ws, !all).await?;
         let filter = ListFilter {
             created_by: (!all).then_some(caller.principal_id),
             name: query.name.as_deref(),
@@ -934,7 +992,10 @@ impl Dashboards {
             .last()
             .filter(|_| more)
             .map(|last| encode(vec![json!(last.name)], &filters, now));
-        let items = rows.iter().map(summary_of::<D>).collect::<Result<_, _>>()?;
+        let items = rows
+            .iter()
+            .map(|row| summary_of::<D>(row, on_row(caller, &row.head, &on_others)))
+            .collect::<Result<_, _>>()?;
         Ok(page(items, next))
     }
 
@@ -947,15 +1008,12 @@ impl Dashboards {
         let (caller, ws) = (act.caller, act.ws);
         let (name, document, note): (String, D, Option<String>) =
             object_body::<D::Create>(body)?.into();
-        let reads_all =
-            !document.saved_query_names().is_empty() && self.reads_queries(caller, ws).await?;
+        let author = self.author_of(caller, ws, &document).await?;
         let at = (caller.org_id, ws);
         let mut attempt = self.attempt(act).await?;
         let tx = attempt.tx();
         let made = async {
             store::check_create(&name, note.as_deref(), &document).map_err(refused)?;
-            Self::references(tx, caller, ws, reads_all, &document, None).await?;
-            let author = caller.principal_id;
             let stored = store::create(tx, at, &name, &document, author, note.as_deref())
                 .await
                 .map_err(refused)?;
@@ -966,7 +1024,8 @@ impl Dashboards {
                 WorkspaceId::from_uuid(ws),
                 D::COLLECTION,
             );
-            let answer = Self::answer(tx, at, stored, StatusCode::CREATED)
+            let all = ObjectPrivilege::ALL.to_vec();
+            let answer = Self::answer(tx, at, stored, StatusCode::CREATED, all)
                 .await?
                 .location(location);
             idempotency::store_answer(tx, reservation, &answer).await?;
@@ -983,13 +1042,14 @@ impl Dashboards {
         at: (Uuid, Uuid),
         stored: Stored<D>,
         status: StatusCode,
+        privileges: Vec<ObjectPrivilege>,
     ) -> Result<StoredAnswer, ApiError> {
         let (_, head) = store::head(tx, D::KIND, at, stored.id)
             .await
             .map_err(refused)?
             .ok_or_else(|| internal("the object just written is not found"))?;
         let tag = ETag(stored.version).text();
-        let object = serde_json::to_value(object_of(stored, &head)?)
+        let object = serde_json::to_value(object_of(stored, &head, privileges)?)
             .map_err(|_| internal("an object does not serialize"))?;
         Ok(StoredAnswer::new(status, object).etag(tag))
     }
@@ -1001,11 +1061,18 @@ impl Dashboards {
         id: &str,
     ) -> Result<Response, ApiError> {
         let object = self.readable::<D>(caller, ws, id).await?;
+        let privileges = self
+            .privileges(caller, D::KIND.word(), ws, object.own)
+            .await?;
         let mut tx = self.begin(caller, ws).await?;
         let found = Self::found::<D>(&mut tx, (caller.org_id, ws), &object, id).await?;
         tx.rollback().await.map_err(store_error)?;
         let tag = ETag(found.stored.version);
-        Ok((tag, ApiJson(object_of(found.stored, &found.head)?)).into_response())
+        Ok((
+            tag,
+            ApiJson(object_of(found.stored, &found.head, privileges)?),
+        )
+            .into_response())
     }
 
     async fn update<D: Resource>(
@@ -1018,8 +1085,10 @@ impl Dashboards {
         let (caller, ws) = (act.caller, act.ws);
         let (document, note): (D, Option<String>) = object_body::<D::Update>(body)?.into();
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
-        let reads_all =
-            !document.saved_query_names().is_empty() && self.reads_queries(caller, ws).await?;
+        let privileges = self
+            .privileges(caller, D::KIND.word(), ws, object.own)
+            .await?;
+        let author = self.author_of(caller, ws, &document).await?;
         let at = (caller.org_id, ws);
         let object_id = D::Id::from_uuid(object.id).to_string();
         let on = recorded::<D>(Some(&object_id), &object.name);
@@ -1027,28 +1096,20 @@ impl Dashboards {
         let tx = attempt.tx();
         let made = async {
             store::check_save(note.as_deref(), &document).map_err(refused)?;
-            // The exemption for a name the board already holds is of the version this save replaces, so lock first.
-            store::lock_live(tx, D::KIND, at, object.id)
-                .await
-                .map_err(refused)?
-                .ok_or_else(|| not_found::<D>(id))?;
-            let found = Self::found::<D>(tx, at, &object, id).await?;
-            let current = Some(&found.stored.document);
-            Self::references(tx, caller, ws, reads_all, &document, current).await?;
             let stored = store::save(
                 tx,
                 at,
                 object.id,
                 if_match,
                 &document,
-                caller.principal_id,
+                author,
                 note.as_deref(),
             )
             .await
             .map_err(refused)?
             .ok_or_else(|| not_found::<D>(id))?;
             act.allowed(tx, &on).await?;
-            Self::answer(tx, at, stored, StatusCode::OK).await
+            Self::answer(tx, at, stored, StatusCode::OK, privileges).await
         }
         .await;
         Ok(act.end(attempt, &on, made).await?.into_response())
@@ -1153,17 +1214,11 @@ impl Dashboards {
         let at = (caller.org_id, ws);
         let object = self.readable::<D>(caller, ws, id).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let to = match query.to {
-            Some(n) => n,
-            None => store::versions(&mut tx, at, object.id, None, 1)
+        let (before, (to, after)) =
+            store::version_pair(&mut tx, at, object.id, query.from, query.to)
                 .await
                 .map_err(refused)?
-                .first()
-                .map(|newest| newest.n)
-                .ok_or_else(no_version)?,
-        };
-        let (_, before) = Self::kept(&mut tx, at, object.id, query.from).await?;
-        let (_, after) = Self::kept(&mut tx, at, object.id, to).await?;
+                .ok_or_else(no_version)?;
         tx.rollback().await.map_err(store_error)?;
         // Two long statements are compared line by line: off the async threads.
         let changes = tokio::task::spawn_blocking(move || diff(&before, &after))
@@ -1188,38 +1243,38 @@ impl Dashboards {
         let body: RestoreVersion = object_body(body)?;
         let at = (caller.org_id, ws);
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
+        let privileges = self
+            .privileges(caller, D::KIND.word(), ws, object.own)
+            .await?;
         // Asked always: the old document is read in the transaction.
-        let reads_all = self.reads_queries(caller, ws).await?;
+        let author = self.author(caller, ws).await?;
         let object_id = D::Id::from_uuid(object.id).to_string();
         let on = recorded::<D>(Some(&object_id), &object.name);
         let mut attempt = self.attempt(act).await?;
         let tx = attempt.tx();
         let made = async {
-            // As in `update`: what the board already holds is read under the lock.
+            // Locked first: a save within the minute replaces its version's document.
             store::lock_live(tx, D::KIND, at, object.id)
                 .await
                 .map_err(refused)?
                 .ok_or_else(|| not_found::<D>(id))?;
-            let found = Self::found::<D>(tx, at, &object, id).await?;
             let (_, document) = Self::kept(tx, at, object.id, body.number).await?;
             let document: D = serde_json::from_value(document)
                 .map_err(|_| internal("a kept document does not read"))?;
-            let current = Some(&found.stored.document);
-            Self::references(tx, caller, ws, reads_all, &document, current).await?;
             let stored = store::restore(
                 tx,
                 at,
                 object.id,
                 if_match,
                 &document,
-                caller.principal_id,
+                author,
                 body.note.as_deref(),
             )
             .await
             .map_err(refused)?
             .ok_or_else(|| not_found::<D>(id))?;
             act.allowed(tx, &on).await?;
-            let answer = Self::answer(tx, at, stored, StatusCode::OK).await?;
+            let answer = Self::answer(tx, at, stored, StatusCode::OK, privileges).await?;
             idempotency::store_answer(tx, reservation, &answer).await?;
             Ok(answer)
         }

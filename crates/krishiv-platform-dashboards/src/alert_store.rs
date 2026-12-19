@@ -16,7 +16,7 @@ use crate::alert::Alert;
 use crate::document::{DocumentError, check_name};
 use crate::saved_query::SavedQuery;
 use crate::store::{
-    Head, Keep, ListFilter, StoreError, check_note, holds_nul, keep_version, version_of,
+    Author, Head, Keep, ListFilter, StoreError, check_note, holds_nul, keep_version, version_of,
 };
 use crate::values::{ParameterProblem, named};
 
@@ -94,6 +94,8 @@ pub struct AlertRow {
     pub run_as: Uuid,
     /// That principal's kind; `None` when no principal row is left.
     pub run_as_kind: Option<String>,
+    /// That principal's display name, as its kind.
+    pub run_as_name: Option<String>,
     /// The saved query's version it runs.
     pub query_version: u64,
     /// Whether the saved query has changed or is gone since.
@@ -171,14 +173,16 @@ pub async fn create(
     at: (Uuid, Uuid),
     name: &str,
     saved: Saved<'_>,
-    author: Uuid,
+    author: impl Into<Author>,
 ) -> Result<Uuid, AlertError> {
+    let reader = author.into();
+    let author = reader.id;
     if check_name(name).is_err() {
         return Err(StoreError::Name(name.to_owned()).into());
     }
     check(saved)?;
     may_run_as(conn, at.0, author).await?;
-    let query = seen_query(conn, at, saved).await?;
+    let query = seen_query(conn, at, saved, reader).await?;
     room_for_one(conn, at).await?;
     let id = Uuid::now_v7();
     let json = serde_json::to_string(saved.document)?;
@@ -231,8 +235,10 @@ pub async fn update(
     id: Uuid,
     if_match: &IfMatch,
     change: AlertChange<'_>,
-    author: Uuid,
+    author: impl Into<Author>,
 ) -> Result<bool, AlertError> {
+    let reader = author.into();
+    let author = reader.id;
     if let Some(saved) = change.saved {
         check(saved)?;
     }
@@ -252,7 +258,7 @@ pub async fn update(
         may_run_as(conn, at.0, author).await?;
     }
     if let Some(saved) = change.saved {
-        let query = seen_query(conn, at, saved).await?;
+        let query = seen_query(conn, at, saved, reader).await?;
         let asks_the_same = query.id == now.query_id
             && query.document == now.query
             && saved.document.parameters == now.document.parameters
@@ -331,11 +337,11 @@ macro_rules! select_alerts {
             "SELECT a.id, a.name, a.document::text AS document, a.version, a.enabled, s.state, \
                     (extract(epoch FROM s.state_since) * 1000000)::bigint AS state_since, \
                     (extract(epoch FROM s.last_evaluated_at) * 1000000)::bigint AS last_evaluated, \
-                    a.run_as, r.kind AS run_as_kind, a.query_version, \
+                    a.run_as, r.kind AS run_as_kind, r.name AS run_as_name, a.query_version, \
                     NOT EXISTS (SELECT 1 FROM saved_queries q \
                                 WHERE q.org_id = a.org_id AND q.workspace_id = a.workspace_id AND q.id = a.query_id \
                                   AND q.version = a.query_version AND q.deleted_at IS NULL) AS query_changed, \
-                    a.created_by, c.kind AS created_by_kind, \
+                    a.created_by, c.kind AS created_by_kind, c.name AS created_by_name, \
                     (extract(epoch FROM a.created_at) * 1000000)::bigint AS created, \
                     (extract(epoch FROM a.updated_at) * 1000000)::bigint AS updated \
              FROM alerts a \
@@ -482,11 +488,13 @@ fn alert_row(row: &PgRow) -> Result<AlertRow, AlertError> {
         last_evaluated_micros: row.try_get("last_evaluated")?,
         run_as: row.try_get("run_as")?,
         run_as_kind: row.try_get("run_as_kind")?,
+        run_as_name: row.try_get("run_as_name")?,
         query_version: version_of(row.try_get("query_version")?),
         query_changed: row.try_get("query_changed")?,
         head: Head {
             created_by: row.try_get("created_by")?,
             created_by_kind: row.try_get("created_by_kind")?,
+            created_by_name: row.try_get("created_by_name")?,
             created_micros: row.try_get("created")?,
             updated_micros: row.try_get("updated")?,
         },
@@ -534,20 +542,26 @@ struct SeenQuery {
     document: SavedQuery,
 }
 
-/// Reads the document's saved query and holds it against a change until the transaction ends.
+/// Reads the document's saved query and holds it against a change until the transaction ends. One that the saver may
+/// not read is refused as if it did not exist, also when the alert already reads it: a save copies the query as it is
+/// now.
 async fn seen_query(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
     saved: Saved<'_>,
+    reader: Author,
 ) -> Result<SeenQuery, AlertError> {
     let name = &saved.document.saved_query;
     let row: Option<(Uuid, i64, String)> = sqlx::query_as(
         "SELECT id, version, document::text FROM saved_queries \
-         WHERE org_id = $1 AND workspace_id = $2 AND name = $3 AND deleted_at IS NULL FOR SHARE",
+         WHERE org_id = $1 AND workspace_id = $2 AND name = $3 AND deleted_at IS NULL \
+           AND ($4 OR created_by = $5) FOR SHARE",
     )
     .bind(at.0)
     .bind(at.1)
     .bind(name)
+    .bind(reader.reads_all_queries)
+    .bind(reader.id)
     .fetch_optional(&mut *conn)
     .await?;
     let Some((id, version, json)) = row else {

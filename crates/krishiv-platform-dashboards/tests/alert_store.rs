@@ -18,7 +18,7 @@ use krishiv_platform_dashboards::alert_store::{
 };
 use krishiv_platform_dashboards::document::DOCUMENT_VERSION;
 use krishiv_platform_dashboards::saved_query::{Parameter, ParameterType, SavedQuery};
-use krishiv_platform_dashboards::store::{self, Kind, ListFilter, StoreError};
+use krishiv_platform_dashboards::store::{self, Author, Kind, ListFilter, StoreError};
 use krishiv_platform_dashboards::values::ParameterProblem;
 use krishiv_platform_http::IfMatch;
 use krishiv_platform_testkit::TestDb;
@@ -34,6 +34,14 @@ struct Ws {
     ben: Uuid,
     agent: Uuid,
     query: Uuid,
+}
+
+/// A principal who may read every saved query of the workspace.
+fn reader(id: Uuid) -> Author {
+    Author {
+        id,
+        reads_all_queries: true,
+    }
 }
 
 impl Ws {
@@ -91,9 +99,11 @@ impl Ws {
         })
     }
 
+    /// A save by a principal who may read every saved query.
     async fn create(&self, name: &str, document: &Alert, by: Uuid) -> Result<Uuid, AlertError> {
         let mut tx = self.db.store.workspace(self.at.0, self.at.1).await.unwrap();
-        let id = alert_store::create(&mut tx, self.at, name, saved(document, 1), by).await?;
+        let id =
+            alert_store::create(&mut tx, self.at, name, saved(document, 1), reader(by)).await?;
         tx.commit().await.unwrap();
         Ok(id)
     }
@@ -110,7 +120,9 @@ impl Ws {
             .await?
             .unwrap()
             .version;
-        assert!(alert_store::update(&mut tx, self.at, id, &etag(version), change, by).await?);
+        assert!(
+            alert_store::update(&mut tx, self.at, id, &etag(version), change, reader(by)).await?
+        );
         let row = alert_store::get(&mut tx, self.at, id).await?.unwrap();
         tx.commit().await.unwrap();
         Ok(row)
@@ -318,6 +330,26 @@ async fn a_deleted_saved_query_counts_as_changed() -> TestResult {
         ws.update(id, save(&alert(), 1), ws.ana).await,
         Err(AlertError::Store(StoreError::NoSavedQuery(name))) if name == "orders"
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_query_the_saver_may_not_read_is_a_missing_one() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.create("few_orders", &alert(), ws.ana).await?;
+    let mut tx = ws.db.store.workspace(ws.at.0, ws.at.1).await?;
+    // Ben did not make the query and reads only his own.
+    assert!(matches!(
+        alert_store::create(&mut tx, ws.at, "bens", saved(&alert(), 1), ws.ben).await,
+        Err(AlertError::Store(StoreError::NoSavedQuery(name))) if name == "orders"
+    ));
+    assert!(matches!(
+        alert_store::update(&mut tx, ws.at, id, &etag(1), save(&alert(), 1), ws.ben).await,
+        Err(AlertError::Store(StoreError::NoSavedQuery(name))) if name == "orders"
+    ));
+    // Turning the alert off reads no query.
+    assert!(alert_store::update(&mut tx, ws.at, id, &etag(1), OFF, ws.ben).await?);
+    tx.rollback().await?;
     Ok(())
 }
 

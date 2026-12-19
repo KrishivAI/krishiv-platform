@@ -52,6 +52,7 @@ class AlertObject(TypedDict):
     id: Required[str]
     last_evaluated_at: NotRequired[Union[str, None]]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     query_changed: Required[bool]
     run_as: Required["ObjectAuthor"]
     saved_query_version: Required[int]
@@ -312,6 +313,7 @@ class DashboardObject(TypedDict):
     document: Required[dict[str, Any]]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     updated_at: Required[str]
     version: Required[int]
 
@@ -667,6 +669,7 @@ class ObjectAuthor(TypedDict):
 
     id: Required[str]
     kind: Required[str]
+    name: Required[str]
 
 
 ObjectDiff = TypedDict(
@@ -713,6 +716,7 @@ class ObjectSummary(TypedDict):
     created_by: Required["ObjectAuthor"]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     title: Required[str]
     updated_at: Required[str]
     version: Required[int]
@@ -1056,7 +1060,8 @@ class RunRequest(TypedDict):
 
     catalog: NotRequired[Union[str, None]]
     compute: Required[str]
-    parameters: NotRequired[Union["WireParameters", None]]
+    parameters: NotRequired[Union[dict[str, Any], None]]
+    positional_parameters: NotRequired[Union[list[Any], None]]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
@@ -1079,6 +1084,7 @@ class SavedQueryObject(TypedDict):
     document: Required[dict[str, Any]]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     updated_at: Required[str]
     version: Required[int]
 
@@ -1435,6 +1441,8 @@ InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
 LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 
+ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
+
 OidcProviderId: TypeAlias = str
 
 OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
@@ -1506,8 +1514,6 @@ UsageScope: TypeAlias = Union[Literal["workspace", "own"], str]
 VariableKind: TypeAlias = Union["VariableKindText", "VariableKindList", "VariableKindQuery"]
 
 Viz: TypeAlias = Union["VizNumber", "VizLine", "VizBar", "VizTable", "VizText"]
-
-WireParameters: TypeAlias = Union[dict[str, Any], list[Any]]
 
 WireState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
 
@@ -1598,6 +1604,7 @@ __all__ = [
     "ObjectDiff",
     "ObjectItem",
     "ObjectPatch",
+    "ObjectPrivilege",
     "ObjectSummary",
     "ObjectVersion",
     "OidcBegin",
@@ -1708,7 +1715,6 @@ __all__ = [
     "VizNumber",
     "VizTable",
     "VizText",
-    "WireParameters",
     "WireState",
     "Workspace",
     "WorkspaceId",

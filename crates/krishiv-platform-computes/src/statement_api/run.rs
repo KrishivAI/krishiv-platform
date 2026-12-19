@@ -47,7 +47,7 @@ pub(super) async fn run(
     if request.text.trim().is_empty() {
         return Err(invalid("The statement's text is empty."));
     }
-    let parameters = params::parse(request.parameters.as_ref()).map_err(invalid)?;
+    let parameters = params::parse(request.wire_parameters().map_err(invalid)?).map_err(invalid)?;
     let key = idempotency_key(&headers)?;
 
     let compute = allowed(&api, &caller, &recorder, workspace_id, &request.compute).await?;
@@ -313,13 +313,23 @@ fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
         "catalog": request.catalog,
         "schema": request.schema,
     });
-    if let Some(parameters) = request.parameters.as_ref().filter(|p| !p.is_empty())
-        && let Some(map) = canonical.as_object_mut()
-    {
-        map.insert(
-            "parameters".to_owned(),
-            serde_json::to_value(parameters).unwrap_or_default(),
-        );
+    if let Some(map) = canonical.as_object_mut() {
+        if let Some(named) = request.parameters.as_ref().filter(|p| !p.is_empty()) {
+            map.insert(
+                "parameters".to_owned(),
+                serde_json::Value::Object(named.clone()),
+            );
+        }
+        if let Some(positional) = request
+            .positional_parameters
+            .as_ref()
+            .filter(|p| !p.is_empty())
+        {
+            map.insert(
+                "positional_parameters".to_owned(),
+                serde_json::Value::Array(positional.clone()),
+            );
+        }
     }
     // A map of JSON values always serialises.
     let bytes = serde_json::to_vec(&canonical).unwrap_or_default();

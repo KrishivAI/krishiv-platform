@@ -8,7 +8,7 @@ use krishiv_platform_api::{Audit, Credential, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
 use crate::alert::Alert;
-use crate::api::{ObjectAuthor, request};
+use crate::api::{ObjectAuthor, ObjectPrivilege, request};
 use crate::routes::WORKSPACE_USE;
 
 /// `POST /alerts`.
@@ -82,6 +82,8 @@ pub struct AlertObject {
     pub updated_at: String,
     /// The version, also the `ETag`. An evaluation does not change it.
     pub version: u64,
+    /// What the caller may do with it.
+    pub privileges: Vec<ObjectPrivilege>,
 }
 
 /// One evaluation of an alert.

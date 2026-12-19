@@ -85,7 +85,7 @@ pub use rows::{ResultTypes, STORED_TYPES_MAX};
 pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
-    StatementFailure, StatementPosition, WireParameters, WireState,
+    StatementFailure, StatementPosition, WireState,
 };
 
 use crate::start::Outside;

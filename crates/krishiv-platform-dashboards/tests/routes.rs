@@ -360,7 +360,11 @@ async fn the_life_of_a_dashboard() -> TestResult {
     let uri = format!("{boards}/{}", made.id());
     assert_eq!(made.location.as_deref(), Some(uri.as_str()));
     let me = PersonId::from_uuid(f.me.principal_id).to_string();
-    assert_eq!(made.body["created_by"]["id"], me.as_str());
+    // Nobody in this store has a name, as for one who is gone: the id stands in for it.
+    for field in ["id", "name"] {
+        assert_eq!(made.body["created_by"][field], me.as_str(), "{field}");
+    }
+    assert_eq!(made.body["privileges"], json!(["READ", "WRITE", "MANAGE"]));
 
     let read = get(&app, &uri).await?;
     assert_eq!((read.status, &read.body), (StatusCode::OK, &made.body));
@@ -501,7 +505,22 @@ async fn a_list_pages_by_name_and_keeps_its_filters() -> TestResult {
     assert_eq!(names(&rest), ["c"]);
     assert!(rest.body["next_page_token"].is_null());
 
-    assert_eq!(names(&get(&admin, &queries).await?).len(), 5);
+    let all = get(&admin, &queries).await?;
+    assert_eq!(names(&all).len(), 5);
+    let reader = get(&app(&f, f.other, &["read"])?, &queries).await?;
+    for (caller, page, others, own) in [
+        ("admin", &all, json!(["READ", "WRITE", "MANAGE"]), "theirs"),
+        ("reader", &reader, json!(["READ"]), "theirs"),
+    ] {
+        for item in page.body["items"].as_array().ok_or("no items")? {
+            let expected = if item["name"] == own {
+                json!(["READ", "WRITE", "MANAGE"])
+            } else {
+                others.clone()
+            };
+            assert_eq!(item["privileges"], expected, "{caller}: {item}");
+        }
+    }
     assert_eq!(
         names(&get(&admin, &format!("{queries}?created_by=me")).await?),
         ["theirs"]
@@ -555,6 +574,69 @@ async fn another_persons_object_is_absent_and_a_reader_changes_nothing() -> Test
     }
     let unchanged = get(&mine, &uri).await?;
     assert_eq!(unchanged.body, made.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_says_what_its_caller_may_do() -> TestResult {
+    let f = Fixture::with_principals().await?;
+    let mine = app(&f, f.me, &[])?;
+    let queries = f.path("saved-queries");
+    let made = make(&mine, &queries, "revenue", query("SELECT 1")).await?;
+    assert_eq!(made.body["created_by"]["name"], "me");
+    let uri = format!("{queries}/{}", made.id());
+
+    for (verbs, expected) in [
+        (&["read"][..], json!(["READ"])),
+        (&["read", "write"], json!(["READ", "WRITE"])),
+        (&["read", "manage"], json!(["READ", "MANAGE"])),
+        (ADMIN, json!(["READ", "WRITE", "MANAGE"])),
+    ] {
+        let theirs = app(&f, f.other, verbs)?;
+        let read = get(&theirs, &uri).await?;
+        assert_eq!(read.body["privileges"], expected, "{verbs:?}");
+        assert_eq!(read.body["created_by"]["name"], "me", "{verbs:?}");
+        let listed = get(&theirs, &queries).await?;
+        assert_eq!(listed.body["items"][0]["privileges"], expected, "{verbs:?}");
+    }
+
+    let writer = app(&f, f.other, &["read", "write"])?;
+    let change = json!({"document": query("SELECT 2")});
+    let saved = send(&writer, "PATCH", &uri, Some(change), Some("\"1\"")).await?;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    let back = Some(json!({"number": 1}));
+    let restored = send(
+        &writer,
+        "POST",
+        &format!("{uri}:restore"),
+        back,
+        Some("\"2\""),
+    )
+    .await?;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    for reply in [&saved, &restored] {
+        assert_eq!(reply.body["privileges"], json!(["READ", "WRITE"]));
+        assert_eq!(reply.body["created_by"]["name"], "me");
+    }
+
+    // A version names its author, and grants nothing of its own.
+    let versions = get(&writer, &format!("{uri}/versions")).await?;
+    let authors: Vec<_> = versions.body["items"]
+        .as_array()
+        .ok_or("no versions")?
+        .iter()
+        .map(|v| (v["author"]["name"].as_str(), v.get("privileges")))
+        .collect();
+    assert_eq!(
+        authors,
+        [
+            (Some("other"), None),
+            (Some("other"), None),
+            (Some("me"), None)
+        ]
+    );
+    let first = get(&writer, &format!("{uri}/versions/1")).await?;
+    assert_eq!(first.body["author"]["name"], "me", "{}", first.body);
     Ok(())
 }
 
@@ -617,6 +699,17 @@ async fn a_hidden_saved_query_reads_as_one_that_is_not_there() -> TestResult {
             .to_owned()
     };
     assert_eq!(text(&hidden).replace("salaries", "nothing"), text(&missing));
+
+    // Of two names refused, the document's first is told, whichever of them is there but hidden.
+    for (panel, variable) in [("nothing", "salaries"), ("salaries", "nothing")] {
+        let mut both = board("A", panel);
+        both["variables"] = json!([{
+            "name": "region", "label": "Region", "kind": {"type": "query", "saved_query": variable},
+        }]);
+        let refused = make(&mine, &boards, "a", both).await?;
+        assert_eq!(refused.class(), "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND");
+        assert_eq!(text(&refused).replace(panel, "nothing"), text(&missing));
+    }
 
     // Who may read it uses it; its author then still saves the dashboard without that right.
     let made = make(&admin, &boards, "a", board("A", "salaries")).await?;
@@ -691,6 +784,25 @@ async fn a_bad_body_says_what_is_wrong_and_writes_nothing() -> TestResult {
     Ok(())
 }
 
+/// Returns once Postgres itself reports a backend that waits for `holder`'s locks; an error after ten seconds.
+async fn waits_for(db: &TestDb, holder: i32) -> TestResult {
+    let mut admin = db.connect_admin().await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))",
+        )
+        .bind(holder)
+        .fetch_one(&mut admin)
+        .await?;
+        if blocked > 0 {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Err("nothing waited for the row".into())
+}
+
 /// The exemption for a saved query the caller cannot read is of the document the save replaces, not of one read
 /// before another person's save was done.
 #[tokio::test]
@@ -710,6 +822,9 @@ async fn a_save_that_waited_does_not_bring_back_a_hidden_saved_query() -> TestRe
 
     // Another save holds the row and takes the saved query off the dashboard.
     let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await?;
     sqlx::query(
         "UPDATE dashboards SET document = jsonb_set(document, '{panels}', '[]'), version = version + 1 \
          WHERE org_id = $1 AND workspace_id = $2",
@@ -721,8 +836,10 @@ async fn a_save_that_waited_does_not_bring_back_a_hidden_saved_query() -> TestRe
     let body = json!({"document": board("B", "salaries")});
     let save = send(&mine, "PATCH", &uri, Some(body), None);
     tokio::pin!(save);
-    let early = tokio::time::timeout(Duration::from_millis(300), &mut save).await;
-    assert!(early.is_err(), "the save did not wait for the row");
+    tokio::select! {
+        done = &mut save => return Err(format!("the save did not wait: {}", done?.status).into()),
+        waits = waits_for(&f.db, holder) => waits?,
+    }
     tx.commit().await?;
     let refused = save.await?;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);

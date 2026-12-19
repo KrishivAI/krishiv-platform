@@ -39,6 +39,25 @@ pub struct ObjectAuthor {
     pub kind: String,
     /// `usr_…`, or `sp_…` for a service principal.
     pub id: String,
+    /// The display name; the id again when the principal is gone.
+    pub name: String,
+}
+
+/// What the caller may do with an object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum ObjectPrivilege {
+    /// Reads it and its versions.
+    Read,
+    /// Changes and restores it.
+    Write,
+    /// Deletes it.
+    Manage,
+}
+
+impl ObjectPrivilege {
+    /// What the one who made an object may do with it.
+    pub(crate) const ALL: [Self; 3] = [Self::Read, Self::Write, Self::Manage];
 }
 
 /// One object in a list, without its document.
@@ -58,6 +77,8 @@ pub struct ObjectSummary {
     pub updated_at: String,
     /// The current version, also the object's `ETag`.
     pub version: u64,
+    /// What the caller may do with it.
+    pub privileges: Vec<ObjectPrivilege>,
 }
 
 /// One kept version. A save takes the place of the newest version when the same person made that one and it was
@@ -79,9 +100,9 @@ pub struct ObjectVersion {
 /// What changed between two kept versions.
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct ObjectDiff {
-    /// The older side's version number.
+    /// The number of the version compared from.
     pub from: u64,
-    /// The newer side's version number.
+    /// The number of the version compared to; it may be the older one.
     pub to: u64,
     /// The changes; empty when the documents are equal.
     pub changes: Vec<Change>,

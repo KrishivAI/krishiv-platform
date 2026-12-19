@@ -318,6 +318,15 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) '
          'SELECT {org}, {ws}, id, gen_random_uuid(), 1, ''ok'', now(), now() FROM a',
          'observed = 2', false, NULL, false, NULL),
+        ('sandboxes', 'org_id', 'workspace',
+         'INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, '
+         'memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''session'', gen_random_uuid(), ''{}'', 1, 1, 1, ''{}'', now(), now())',
+         'version = 2', false, NULL, false, NULL),
+        ('sandbox_intervals', 'org_id', 'workspace',
+         'INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, '
+         'disk_bytes, started_at) VALUES ({org}, {ws}, gen_random_uuid(), ''session'', 1, 1, 1, now())',
+         'profile = ''renamed''', false, NULL, false, NULL),
         ('webhook_endpoints', 'org_id', 'workspace',
          'INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position, owner_id) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', gen_random_uuid()::text, ''https://x'', ''{run.finished}'', ''env:X'', 0, gen_random_uuid())',
@@ -728,6 +737,16 @@ BEGIN
     SELECT org_id, workspace_id, id FROM alerts;
     INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at)
     SELECT org_id, workspace_id, id, gen_random_uuid(), 1, 'ok', now(), now() FROM alerts;
+    -- The sandbox manager's tables: a sandbox and an open interval per workspace.
+    INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis,
+                           memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'session', gen_random_uuid(), '{}', 1, 1, 1, '{}',
+           now(), now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, disk_bytes,
+                                   started_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'session', 1, 1, 1, now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position,
                                    owner_id)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), 'x', 'x', 'https://x', '{run.finished}', 'env:X', 0,
