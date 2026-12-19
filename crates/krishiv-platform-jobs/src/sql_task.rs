@@ -20,8 +20,9 @@
 //! after a call with no answer, only follows the query.
 //!
 //! **A session that is not open** ends the attempt with [`SESSION_LOST`]: `lost`, which is repeated for free, only when no
-//! statement was sent. A sent statement whose end is not known ends it `failed` ([`OUTCOME_UNKNOWN`]), and no retry of
-//! the task follows: the statement may have taken effect, or may still do so.
+//! statement was sent. A sent statement whose end is not known ends it `failed`, and no retry of the task follows: the
+//! statement may have taken effect, or may still do so. The class says why the end is not known: [`OUTCOME_UNKNOWN`], the
+//! session was lost ([`SESSION_LOST`]) or the timeout passed ([`TASK_TIMEOUT`]).
 
 use std::collections::BTreeMap;
 use std::fmt;

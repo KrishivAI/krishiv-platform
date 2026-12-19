@@ -3,13 +3,14 @@
 //! The client against the in-process fake engine (`krishiv_platform_engine_client::fake`): what each call sends,
 //! and how each engine answer (and each non-answer) comes back.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::proto::ExecutePlanResponse;
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
-    Release, SessionMode, Version,
+    Release, SessionMode, Version, is_query,
 };
 use tokio_stream::StreamExt as _;
 use tonic::Code;
@@ -28,6 +29,7 @@ const IDS: Ids<'static> = Ids {
     user_id: "0193a9a0-0000-7000-8000-0000000000aa",
     groups: &["team a,b", "zürich"],
     mode: SessionMode::Read,
+    observed: None,
 };
 
 async fn ids_of(stream: tonic::codec::Streaming<ExecutePlanResponse>) -> Vec<Result<String, Code>> {
@@ -423,4 +425,98 @@ async fn an_admin_call_to_nothing_is_no_answer() -> TestResult {
     assert!(matches!(admin.ready().await, Err(CallError::NoAnswer(_))));
     assert!(matches!(admin.version().await, Err(CallError::NoAnswer(_))));
     Ok(())
+}
+
+/// The session of a job's attempt: opened without a statement, then named by the engine's own id.
+#[tokio::test]
+async fn a_call_that_names_the_engines_own_id_reaches_that_session_or_none() -> TestResult {
+    let (fake, client) = serve().await?;
+    let writes = Ids {
+        mode: SessionMode::Write,
+        ..IDS
+    };
+    let own = client.open_session(writes).await?;
+    assert_eq!(client.open_session(writes).await?, own, "a repeat finds it");
+    assert!(fake.lock().queries.is_empty(), "no statement ran");
+    let ids = Ids {
+        observed: Some(&own),
+        ..writes
+    };
+
+    let none = BTreeMap::new();
+    let insert = "INSERT INTO t VALUES (1)";
+    ids_of(client.execute_command(ids, insert, &none).await?).await;
+    // A command's operation id is taken once, also with the same text.
+    let again = client.execute_command(ids, insert, &none).await;
+    assert!(class(again.err()).starts_with("INVALID_HANDLE.OPERATION_ALREADY_EXISTS"));
+    ids_of(client.reattach(ids, None).await?).await;
+
+    fake.lock().restart();
+    let later = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-000000000003",
+        ..ids
+    };
+    let refused = client.execute_command(later, insert, &none).await;
+    assert!(class(refused.err()).starts_with("INVALID_HANDLE.SESSION_"));
+    assert!(class(client.status(ids).await.err()).starts_with("INVALID_HANDLE.SESSION_"));
+    assert_eq!(fake.lock().queries, [insert], "sent once");
+    assert!(fake.lock().sessions.is_empty(), "and opened no session");
+
+    // Another session under the same id is not the one that was opened.
+    let next = client.open_session(writes).await?;
+    assert_ne!(next, own);
+    let changed = client.execute_command(later, insert, &none).await;
+    assert_eq!(class(changed.err()), "INVALID_HANDLE.SESSION_CHANGED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_close_answers_the_engines_own_id_once() -> TestResult {
+    let (_fake, client) = serve().await?;
+    let own = client.open_session(IDS).await?;
+    assert_eq!(client.release_session(IDS).await?, Some(own));
+    assert_eq!(client.release_session(IDS).await?, None, "it knew none");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_query_sent_as_a_command_comes_back_to_be_run() -> TestResult {
+    let (fake, client) = serve().await?;
+    let own = client.open_session(IDS).await?;
+    let ids = Ids {
+        observed: Some(&own),
+        ..IDS
+    };
+    let parameters = BTreeMap::from([("day".to_owned(), "2026-12-19".to_owned())]);
+    let first = |sql: &'static str, ids| {
+        let (client, parameters) = (client.clone(), parameters.clone());
+        async move {
+            let mut stream = client.execute_command(ids, sql, &parameters).await?;
+            let answer = stream.message().await.map_err(CallError::from)?;
+            Ok::<_, CallError>(answer.is_some_and(|r| is_query(&r)))
+        }
+    };
+    assert!(first("SELECT :day", ids).await?);
+    let run = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-000000000003",
+        ..ids
+    };
+    let rows = client
+        .execute_query(run, "SELECT :day", &parameters)
+        .await?;
+    assert_eq!(ids_of(rows).await.len(), 3);
+    let insert = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-000000000004",
+        ..ids
+    };
+    assert!(!first("INSERT INTO t VALUES (:day)", insert).await?);
+    assert_eq!(fake.lock().arguments, vec![parameters.clone(); 3]);
+    Ok(())
+}
+
+fn class(error: Option<CallError>) -> String {
+    match error {
+        Some(CallError::Engine(e)) => e.class.unwrap_or_default(),
+        other => format!("{other:?}"),
+    }
 }

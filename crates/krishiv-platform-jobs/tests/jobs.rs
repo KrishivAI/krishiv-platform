@@ -1728,10 +1728,10 @@ async fn a_name_is_looked_up_by_its_normalised_key_and_a_nul_names_no_job()
     let app = app(&f, &f.owner, &[])?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     // Stored decomposed (`e` and a combining acute), asked for precomposed.
-    let made = created(&app, &jobs, sql_job("Cafe\u{301}")).await?;
-    let found = send(&app, "GET", &format!("{jobs}/caf%C3%A9"), None, None).await?;
+    let made = created(&app, &jobs, sql_job("Rose\u{301}")).await?;
+    let found = send(&app, "GET", &format!("{jobs}/ros%C3%A9"), None, None).await?;
     assert_eq!(found.body["id"], made["id"], "{}", found.body);
-    let taken = send(&app, "POST", &jobs, Some(sql_job("CAF\u{c9}")), None).await?;
+    let taken = send(&app, "POST", &jobs, Some(sql_job("ROS\u{c9}")), None).await?;
     assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
     for (method, path, body) in [
         ("GET", "a%00", None),

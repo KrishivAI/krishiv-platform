@@ -26,5 +26,5 @@ pub use admin::{AdminClient, Version};
 pub use client::{
     APPLIED, CERTIFICATE_NAME, CERTIFICATE_REFUSED, CLIENT_TYPE, CallError, EngineClient,
     EngineError, ErrorKept, Ids, NO_PATHS, OperationState, READ_ONLY, Release, SessionMode,
-    TlsMaterial,
+    TlsMaterial, is_query,
 };
