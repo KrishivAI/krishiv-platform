@@ -306,6 +306,12 @@ pub const LOG_FIELDS: &[LogField] = &[
         "The route template the request reached, never the path with its ids.",
     ),
     field("code", FieldSource::Event, "The API's error code."),
+    field("sandbox_id", FieldSource::Event, "The sandbox's id."),
+    field(
+        "backend",
+        FieldSource::Event,
+        "The kind of sandbox backend: a fixed word of ours.",
+    ),
     field("class", FieldSource::Event, "The engine's error class."),
     field(
         "cause",

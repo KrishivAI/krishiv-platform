@@ -248,6 +248,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(WEBHOOK_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
@@ -304,6 +305,15 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+
+/// One row of every workspace table of the sandbox manager.
+const SANDBOX_WORKSPACE_ROWS: &str = "\
+    INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, \
+        memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', {p}, '{}', 1, 1, 1, '{}', now(), now()); \
+    INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, \
+        disk_bytes, started_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', 1, 1, 1, now())";
 
 /// One row of every workspace table of the dashboards module, owned by the principal `{p}`.
 const DASHBOARD_WORKSPACE_ROWS: &str = "\
@@ -537,6 +547,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("alerts", "org_id", "version = 2"),
     ("alert_states", "org_id", "state = 'ok'"),
     ("alert_evaluations", "org_id", "observed = 2"),
+    ("sandboxes", "org_id", "version = 2"),
+    ("sandbox_intervals", "org_id", "profile = 'renamed'"),
     ("project_storage", "org_id", "created_at = now()"),
     ("project_blobs", "org_id", "stored_at = now()"),
     ("projects", "org_id", "created_at = now()"),
