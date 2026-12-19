@@ -97,6 +97,8 @@ struct Answer {
     etag: Option<String>,
     location: Option<String>,
     replayed: bool,
+    /// The first `Set-Cookie`.
+    cookie: Option<String>,
     body: Value,
 }
 
@@ -130,7 +132,6 @@ impl World {
             .with_owned_kinds([CATALOGS])
             .with_limits(limits);
         let mut entries = people_routes::entries();
-        entries.push(&krishiv_platform_identity::org::PERSON_RESET);
         entries.extend(routes::entries());
         let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
         let clock = Arc::new(ManualClock::at(Timestamp::now()));
@@ -141,14 +142,13 @@ impl World {
                 api.clone(),
                 authenticate,
             ));
-        let app = routes::mount(people_routes::mount_reset(people_routes::mount(router)?)?)?
-            .finish(
-                api,
-                FrameConfig {
-                    allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
-                    ..FrameConfig::default()
-                },
-            )?;
+        let app = routes::mount(people_routes::mount(router)?)?.finish(
+            api,
+            FrameConfig {
+                allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
+                ..FrameConfig::default()
+            },
+        )?;
         Ok(Self { db, app, org, asha })
     }
 
@@ -317,6 +317,11 @@ impl World {
             .headers()
             .get(IDEMPOTENCY_REPLAYED)
             .is_some_and(|v| v.as_bytes() == b"true");
+        let cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .map(|v| v.to_str().map(str::to_owned))
+            .transpose()?;
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
         let body = if bytes.is_empty() {
             Value::Null
@@ -328,6 +333,7 @@ impl World {
             etag,
             location,
             replayed,
+            cookie,
             body,
         })
     }
@@ -1535,5 +1541,229 @@ async fn a_deleted_workspaces_objects_do_not_hold_up_a_reassign() -> TestResult 
     let refused = w.call(&write, "POST", &path, None, Some(to_cy)).await?;
     assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
     assert_eq!(class(&refused.body), Some(REASSIGN_NOT_MEMBER));
+    Ok(())
+}
+
+/// A password the rules take.
+const NEW_PASSWORD: &str = "correct horse battery staple";
+
+/// `POST /auth/invitations/{code}:accept` without a session, as the invite page sends it.
+async fn accept(w: &World, code: &str, body: Value) -> Result<Answer, Box<dyn Error>> {
+    w.call(
+        "",
+        "POST",
+        &format!("{INVITATIONS}/{code}:accept"),
+        None,
+        Some(body),
+    )
+    .await
+}
+
+/// `(state, version, enrolment window open, passwords)` of the person with `email`.
+async fn person_row(w: &World, email: &str) -> Result<(String, i64, bool, i64), Box<dyn Error>> {
+    let mut tx = w.db.store.organization(w.org).await?;
+    let row = sqlx::query_as(
+        "SELECT p.state, p.version::bigint, \
+                coalesce(p.enrol_until BETWEEN now() + interval '23 hours' AND now() + interval '25 hours', false), \
+                (SELECT count(*) FROM credentials c WHERE c.org_id = p.org_id AND c.principal_id = p.id \
+                   AND c.kind = 'password') \
+         FROM principals p WHERE p.org_id = $1 AND p.email_key = $2",
+    )
+    .bind(w.org)
+    .bind(email)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(row)
+}
+
+/// `(principal, details)` of the `person.accept` records, oldest first.
+async fn accepts(w: &World) -> Result<Vec<(Option<String>, Option<Value>)>, Box<dyn Error>> {
+    let mut tx = w.db.store.organization(w.org).await?;
+    let rows = sqlx::query_as(
+        "SELECT principal_id, details FROM org_audit_records WHERE action = 'person.accept' ORDER BY at, id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(rows)
+}
+
+#[tokio::test]
+async fn an_invited_person_sets_a_password_once_and_gets_an_enrolment_session() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo Li", "bo@example.com").await?;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let code = text(&added.body, "/invitation/code")?.to_owned();
+    let person = text(&added.body, "/person/id")?.to_owned();
+
+    // Refused passwords write nothing and leave the code live.
+    for body in [json!({}), json!({"password": "short"})] {
+        let refused = accept(&w, &code, body).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert!(refused.cookie.is_none());
+        assert_eq!(read(&w, &code).await?.status, StatusCode::OK);
+    }
+    assert_eq!(
+        person_row(&w, "bo@example.com").await?,
+        ("pending".to_owned(), 1, false, 0)
+    );
+    assert!(accepts(&w).await?.is_empty());
+
+    let done = accept(&w, &code, json!({"password": NEW_PASSWORD})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body, json!({"state": "enrol"}));
+    let cookie = done.cookie.as_deref().ok_or("no cookie")?;
+    assert!(
+        cookie.starts_with(&format!("{}=kses_", session::COOKIE)),
+        "another cookie"
+    );
+    assert!(cookie.contains("HttpOnly"));
+    assert_eq!(
+        person_row(&w, "bo@example.com").await?,
+        ("active".to_owned(), 2, true, 1)
+    );
+    assert_eq!(
+        accepts(&w).await?,
+        [(
+            Some(person),
+            Some(json!({"purpose": "invite", "method": "password", "state": "enrol"}))
+        )]
+    );
+
+    // Used up: the read and a second accept answer as an unknown code does.
+    let again = accept(&w, &code, json!({"password": NEW_PASSWORD})).await?;
+    assert_eq!(again.status, StatusCode::NOT_FOUND, "{}", again.body);
+    assert!(again.cookie.is_none());
+    assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);
+    assert_eq!(accepts(&w).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reset_code_sets_a_new_password_for_an_active_person() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo Li", "bo@example.com").await?;
+    let first = text(&added.body, "/invitation/code")?.to_owned();
+    let person = text(&added.body, "/person/id")?.to_owned();
+    let done = accept(&w, &first, json!({"password": NEW_PASSWORD})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+
+    let reset = w
+        .call(
+            &write,
+            "POST",
+            &format!("{BASE}/{person}:reset-credentials"),
+            None,
+            None,
+        )
+        .await?;
+    assert!(reset.status.is_success(), "{}", reset.body);
+    let code = text(&reset.body, "/code")?.to_owned();
+    let done = accept(&w, &code, json!({"password": "another good long password"})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body, json!({"state": "enrol"}));
+    let (state, _, window, passwords) = person_row(&w, "bo@example.com").await?;
+    assert_eq!((state.as_str(), window, passwords), ("active", true, 1));
+    let records = accepts(&w).await?;
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        records[1].1,
+        Some(json!({"purpose": "reset", "method": "password", "state": "enrol"}))
+    );
+    assert_eq!(
+        accept(&w, &code, json!({"password": NEW_PASSWORD}))
+            .await?
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    Ok(())
+}
+
+/// An unknown, a malformed and an expired code, and the code of a person deactivated since, answer alike; so does a
+/// request without a password, which must not tell a live code from a dead one by its answer's shape.
+#[tokio::test]
+async fn a_code_that_is_not_live_answers_the_same_404_to_an_accept() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo Li", "bo@example.com").await?;
+    let expired = text(&added.body, "/invitation/code")?.to_owned();
+    w.exec(
+        None,
+        "UPDATE invitations SET expires_at = clock_timestamp() - interval '1 second' WHERE org_id = $1",
+        &[w.org],
+    )
+    .await?;
+    let added = add(&w, &write, "Cy Ma", "cy@example.com").await?;
+    let gone = text(&added.body, "/invitation/code")?.to_owned();
+    w.exec(
+        None,
+        "UPDATE principals SET state = 'deactivated' WHERE org_id = $1 AND email_key = 'cy@example.com'",
+        &[w.org],
+    )
+    .await?;
+    let org = krishiv_platform_types::OrgId::from_uuid(w.org).to_string();
+    let unknown = format!(
+        "kinv_{}_{}",
+        org.strip_prefix("org_").ok_or("no prefix")?,
+        "a".repeat(52)
+    );
+    for code in ["kinv_unknown", "nothing", &unknown, &expired, &gone] {
+        for body in [json!({"password": NEW_PASSWORD}), json!({})] {
+            let answer = accept(&w, code, body).await?;
+            assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+            assert_eq!(class(&answer.body), class(&read(&w, code).await?.body));
+            assert!(answer.cookie.is_none());
+        }
+    }
+    assert!(accepts(&w).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_accepts_at_once_set_one_password() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo Li", "bo@example.com").await?;
+    let code = text(&added.body, "/invitation/code")?.to_owned();
+    let (one, two) = tokio::join!(
+        accept(&w, &code, json!({"password": NEW_PASSWORD})),
+        accept(&w, &code, json!({"password": "another good long password"})),
+    );
+    let mut statuses = [one?.status.as_u16(), two?.status.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 404]);
+    assert_eq!(accepts(&w).await?.len(), 1);
+    assert_eq!(person_row(&w, "bo@example.com").await?.3, 1);
+    Ok(())
+}
+
+/// Counted apart from the page's reads, and before the code is looked up.
+#[tokio::test]
+async fn accepts_are_limited_per_client_address() -> TestResult {
+    let window = Duration::from_secs(600);
+    let w = World::limited(SignInLimits::new(
+        Limit { tries: 2, window },
+        Limit { tries: 100, window },
+    ))
+    .await?;
+    let post = async |peer: &str| -> Result<StatusCode, Box<dyn Error>> {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("{INVITATIONS}/kinv_unknown:accept"))
+            .extension(ConnectInfo(peer.parse::<SocketAddr>()?))
+            .body(Body::empty())?;
+        Ok(w.app.clone().oneshot(request).await?.status())
+    };
+    for _ in 0..2 {
+        assert_eq!(post("192.0.2.7:40000").await?, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(
+        post("192.0.2.7:40001").await?,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(post("192.0.2.8:40000").await?, StatusCode::NOT_FOUND);
     Ok(())
 }

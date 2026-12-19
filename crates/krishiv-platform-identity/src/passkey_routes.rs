@@ -474,6 +474,7 @@ async fn register_finish(
 /// `passkey_only` `:accept` leaves the code live until a passkey is registered; the setting is not read here,
 /// since it can change between `:accept` and this call (Fable e853aec2d finding 4). Under the other values
 /// `:accept` used the code already (and a reset ends the person's sessions), so the update is then a no-op.
+/// A person who was still `pending` (their invitation, accepted under `passkey_only`) is `active` from here.
 async fn use_invitation(tx: &mut TenantTx, caller: &Live) -> Result<(), HttpError> {
     sqlx::query(
         "UPDATE invitations SET used_at = clock_timestamp() \
@@ -484,11 +485,20 @@ async fn use_invitation(tx: &mut TenantTx, caller: &Live) -> Result<(), HttpErro
     .execute(&mut **tx)
     .await
     .map_err(|e| store_failure(&StoreError::Database(e)))?;
+    sqlx::query(
+        "UPDATE principals SET state = 'active', version = version + 1 \
+         WHERE org_id = $1 AND id = $2 AND state = 'pending'",
+    )
+    .bind(caller.org_id)
+    .bind(caller.principal_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| store_failure(&StoreError::Database(e)))?;
     Ok(())
 }
 
 /// The relying party, or `503` on an install without one.
-fn party(api: &AuthApi) -> Result<&Party, HttpError> {
+pub(crate) fn party(api: &AuthApi) -> Result<&Party, HttpError> {
     api.passkeys().ok_or_else(|| {
         HttpError(
             ApiError::new(
@@ -582,7 +592,7 @@ fn refusal(error: PasskeyError) -> HttpError {
     }
 }
 
-fn append_cookie(response: &mut Response, cookie: &str) -> Result<(), HttpError> {
+pub(crate) fn append_cookie(response: &mut Response, cookie: &str) -> Result<(), HttpError> {
     let value =
         HeaderValue::from_str(cookie).map_err(|_| internal("a cookie is not a header value"))?;
     response.headers_mut().append(SET_COOKIE, value);

@@ -242,6 +242,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("remove_team_member", [403, 403, 403, 204]),
     ("rename_my_credential", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
+    ("reset_person_credentials", [403, 403, 403, 409]),
     ("restart_compute", [403, 403, 404, 409]),
     ("restore_file", [404, 404, 404, 404]),
     ("resume_agent", [404, 404, 404, 200]),

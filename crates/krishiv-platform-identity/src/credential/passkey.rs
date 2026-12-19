@@ -63,10 +63,10 @@ use crate::sign_in;
 pub const CEREMONY_MINUTES: i32 = 5;
 
 /// The organization's `sign_in.methods` value under which no passkey signs in (section 6a rule 3).
-const OIDC_ONLY: &str = "oidc_only";
+pub(crate) const OIDC_ONLY: &str = "oidc_only";
 
 /// The organization's `sign_in.methods` value under which a passkey is the only way in.
-const PASSKEY_ONLY: &str = "passkey_only";
+pub(crate) const PASSKEY_ONLY: &str = "passkey_only";
 
 /// The relying party: the install's host name (WebAuthn's RP id) and the console's origin. One per process.
 #[derive(Debug)]

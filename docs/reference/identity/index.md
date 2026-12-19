@@ -31,7 +31,7 @@ admin cannot be deactivated or lose the role (`409 last_admin`).
 |---|---|
 | `/api/v1/org/people`, `/api/v1/org/people/{person}` | List, add (as `pending`, with an invitation shown once), read and rename people. |
 | `POST /api/v1/org/people/{person}:deactivate`, `:reactivate` | Deactivate or reactivate a person. |
-| `POST /api/v1/org/people/{person}:reset-credentials` | Make a person enrol again. Not served yet: it waits for the route that accepts the code. |
+| `POST /api/v1/org/people/{person}:reset-credentials` | Make a person enrol again: their credentials and sessions end, and the answer shows a new invitation once. |
 | `POST /api/v1/org/people/{person}/sessions:revoke-all` | Sign a person out everywhere. |
 | `/api/v1/org/teams`, `/api/v1/org/teams/{team}/members` | Teams and their members. |
 | `/api/v1/org/service-principals`, `.../{service_principal}/tokens` | Service principals and their tokens. |
