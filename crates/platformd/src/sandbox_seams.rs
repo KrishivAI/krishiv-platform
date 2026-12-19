@@ -6,12 +6,6 @@
 //! **Fail closed.** A question the store cannot answer is "not decided" and never "yes": a new sandbox does not
 //! start, and a running one keeps the files it has until they expire.
 
-// The manager that takes both is not built yet: it needs the signer of the workspace tokens.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the sandbox manager's wiring follows")
-)]
-
 use std::fmt;
 use std::sync::Arc;
 

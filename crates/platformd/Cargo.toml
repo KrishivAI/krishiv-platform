@@ -30,11 +30,13 @@ krishiv-platform-mcp = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-records = { workspace = true }
 krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-platform-sandbox-local = { workspace = true }
 krishiv-platform-sandboxes = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-tenancy = { workspace = true }
 krishiv-platform-types = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
 serde_json = { workspace = true }
 rustix = { workspace = true }
 sqlx = { workspace = true }
