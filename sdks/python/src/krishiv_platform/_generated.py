@@ -977,7 +977,8 @@ class RunRequest(TypedDict):
 
     catalog: NotRequired[Union[str, None]]
     compute: Required[str]
-    parameters: NotRequired[Union["WireParameters", None]]
+    parameters: NotRequired[Union[dict[str, Any], None]]
+    positional_parameters: NotRequired[Union[list[Any], None]]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
@@ -1411,8 +1412,6 @@ VariableKind: TypeAlias = Union["VariableKindText", "VariableKindList", "Variabl
 
 Viz: TypeAlias = Union["VizNumber", "VizLine", "VizBar", "VizTable", "VizText"]
 
-WireParameters: TypeAlias = Union[dict[str, Any], list[Any]]
-
 WireState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
 
 WorkspaceId: TypeAlias = str
@@ -1600,7 +1599,6 @@ __all__ = [
     "VizNumber",
     "VizTable",
     "VizText",
-    "WireParameters",
     "WireState",
     "Workspace",
     "WorkspaceId",

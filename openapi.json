@@ -4418,14 +4418,22 @@
             "type": "string"
           },
           "parameters": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/WireParameters",
-                "description": "The statement's parameters, bound by the engine as values (never spliced into the text): an object binds\n`:name` markers by name, an array binds `?` markers in order."
-              },
-              {
-                "type": "null"
-              }
+            "additionalProperties": {},
+            "description": "The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a\nvalue (never spliced into the text). Not with `positional_parameters`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "positional_parameters": {
+            "description": "The statement's parameters by position: the `?` markers' values, in order, bound as `parameters` are. Not\nwith `parameters`.",
+            "items": {},
+            "type": [
+              "array",
+              "null"
             ]
           },
           "schema": {
@@ -5826,24 +5834,6 @@
               "type"
             ],
             "type": "object"
-          }
-        ]
-      },
-      "WireParameters": {
-        "description": "`RunRequest.parameters`: by name or by position, never both.",
-        "oneOf": [
-          {
-            "additionalProperties": {},
-            "description": "Each `:name` marker's value under its name (`[A-Za-z_][A-Za-z0-9_]*`).",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          {
-            "description": "The `?` markers' values, in order.",
-            "items": {},
-            "type": "array"
           }
         ]
       },
@@ -13689,7 +13679,7 @@
         "operationId": "run_dashboard",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
