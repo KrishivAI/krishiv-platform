@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The alerts' handlers, with the rules of `routes`: a caller has every verb on an alert they made and otherwise what
-//! they hold on the kind; one they may not read is absent. [`mount_alerts`] is not called by `serve` yet, because
-//! nothing evaluates an alert by itself.
+//! they hold on the kind; one they may not read is absent. `evaluator` evaluates
+//! the saved alerts by themselves.
 //!
 //! Whoever saves a document becomes the principal the alert runs as. So the saver must be able to read the saved query
 //! at every save, also when the alert already read it.
@@ -32,14 +32,14 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::alert::Alert;
+use crate::alert_api::{
+    AlertEvaluation, AlertObject, CREATE_ALERT, CreateAlert, DELETE_ALERT, EVALUATE_ALERT,
+    GET_ALERT, LIST_ALERTS, LIST_EVALUATIONS, UPDATE_ALERT, UpdateAlert,
+};
 use crate::alert_store::{
     self, ALERT, AlertChange, AlertError, AlertRow, EvaluationRow, MAX_ENABLED, Saved,
 };
 use crate::evaluate::Evaluations;
-use crate::planned::{
-    AlertEvaluation, AlertObject, CREATE_ALERT, CreateAlert, DELETE_ALERT, EVALUATE_ALERT,
-    GET_ALERT, LIST_ALERTS, LIST_EVALUATIONS, UPDATE_ALERT, UpdateAlert,
-};
 use crate::routes::{
     Act, Dashboards, ListQuery, PageQuery, Readable, author, bad_field, cut, internal, object_body,
     page, recorded_as, refused, signed_in, workspace_of,

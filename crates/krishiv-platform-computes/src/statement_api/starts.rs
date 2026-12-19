@@ -138,7 +138,6 @@ impl StatementApi {
 
     /// The statement's first rows, once it has succeeded. It waits as long as the statement runs.
     async fn rows_of(&self, owner: &Owner, mut row: Statement) -> Result<ReadRows, HttpError> {
-        let id = row.id;
         while matches!(row.state, StatementState::Pending | StatementState::Running) {
             (row, _) = follow(self, owner, row, FOLLOW_FOR).await?;
             // `follow` comes back early from an engine that does not answer.
@@ -149,7 +148,17 @@ impl StatementApi {
         if row.state != StatementState::Succeeded {
             return Err(not_succeeded(&row));
         }
-        let mut page = page_of(self, owner, id, None).await?;
+        self.first_rows(owner, &row).await
+    }
+
+    /// The first rows of a statement that succeeded.
+    pub(super) async fn first_rows(
+        &self,
+        owner: &Owner,
+        row: &Statement,
+    ) -> Result<ReadRows, HttpError> {
+        let (id, origin) = (row.id, &row.origin);
+        let mut page = page_of(self, owner, id, origin, None).await?;
         let columns = page.columns.into_iter().map(|c| c.name).collect();
         let (mut rows, mut bytes) = (Vec::new(), Counted(0));
         // A page can end before its limits, with a next one, when its rows come slowly.
@@ -164,7 +173,7 @@ impl StatementApi {
             if full || bytes.0 >= CONSOLE_PAGE.bytes {
                 break false;
             }
-            page = page_of(self, owner, id, Some(next)).await?;
+            page = page_of(self, owner, id, origin, Some(next)).await?;
         };
         Ok(ReadRows {
             columns,

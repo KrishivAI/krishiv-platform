@@ -86,6 +86,7 @@ use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
+use krishiv_platform_dashboards::evaluator::{AlertEvaluator, EvaluationSweep};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::credential::passkey::Party;
@@ -599,6 +600,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
+    entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries
 }
 
@@ -857,12 +859,28 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let public_state = PublicState::new(store.clone(), auth, computes, Arc::clone(&engine));
     // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check. A
     // dashboard's run starts its statements as the statement routes do.
+    let statements = Arc::new(public_state.statements());
     let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
-        Arc::new(public_state.statements()),
+        Arc::clone(&statements) as _,
     );
     let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
+    // The alerts' routes, and the loop that evaluates every alert that can be made by them.
+    let router = krishiv_platform_dashboards::alert_routes::mount_alerts(
+        router,
+        &dashboards,
+        Arc::clone(&statements) as _,
+    )?;
+    let alert_work: Vec<Arc<dyn Work>> = vec![
+        Arc::new(AlertEvaluator::new(
+            store.clone(),
+            crate::run_as::run_as(),
+            statements,
+            Arc::clone(&metrics),
+        )),
+        Arc::new(EvaluationSweep::new(store.clone())),
+    ];
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
@@ -987,7 +1005,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         ops_router,
         public_router,
         ready,
-        extra_work: Vec::new(),
+        extra_work: alert_work,
         authority,
         engine,
         computes: config.computes.clone(),

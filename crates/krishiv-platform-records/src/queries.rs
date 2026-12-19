@@ -20,7 +20,7 @@
 //!   actor.
 //! - `source` is the console's word (J6-D): `job_run` (the query ran for a job run), `agent` (the principal or the
 //!   actor is an agent), else a history row's `tags.source` when it is `sql_editor`, `notebook`, `bi_tool` or
-//!   `agent` (the platform's end of a statement run writes `sql_editor` or `agent`), else `other`. A live row has no
+//!   `agent` (the platform's end of a statement run writes `sql_editor`, `agent` or `other`), else `other`. A live row has no
 //!   tags, so it is `job_run`, `agent` or `other`.
 //! - `from` (inclusive) and `to` (exclusive) bound `submitted_at` for live rows and `ended_at` for history rows,
 //!   the column each phase is sorted and indexed by; with either, a live row not yet submitted is left out.
@@ -623,11 +623,11 @@ const SOURCES: &[&str] = &[
 
 /// The `source` of a `console_statements` row `s`, as SQL: the words `statement_history::source` writes.
 pub(crate) const STATEMENT_SOURCE: &str =
-    "CASE WHEN s.origin = 'mcp' THEN 'agent' ELSE 'sql_editor' END";
+    "CASE s.origin WHEN 'mcp' THEN 'agent' WHEN 'alert' THEN 'other' ELSE 'sql_editor' END";
 
 /// The `source` a row has, as SQL over its columns: a history row's `tags.source` names its client; a live row has
 /// no tags, so a live query a console or MCP statement ran takes its source from that statement's origin (the words
-/// `statement_history::source` writes at its end: `agent` for MCP, `sql_editor` for the console), and any other
+/// `statement_history::source` writes at its end: `agent` for MCP, `other` for an alert, `sql_editor` for the console), and any other
 /// live query is `other`.
 fn source_sql(history: bool) -> String {
     if history {

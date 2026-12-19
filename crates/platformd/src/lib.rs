@@ -48,14 +48,14 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.push(&krishiv_platform_records::history::OBJECT_HISTORY);
     entries.extend(krishiv_platform_dashboards::routes::entries());
-    entries.extend(krishiv_platform_dashboards::planned::entries());
+    entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries
 }
 
 /// The entries this release serves: every entry of the internal listeners, and of the public listener only the
-/// ones `serve` mounts ([`serve::public_entries`]). An entry of a later phase (running a
-/// dashboard, alerts) is in [`entries`] but answers `404` until `serve` mounts it, so it is not published.
+/// ones `serve` mounts ([`serve::public_entries`]). An entry of a later phase is in [`entries`] but answers `404`
+/// until `serve` mounts it, so it is not published.
 #[must_use]
 pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     let public = serve::public_entries();

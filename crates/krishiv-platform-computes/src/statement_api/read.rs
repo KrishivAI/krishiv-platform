@@ -3,7 +3,8 @@
 //! The statement's own person's routes: its state, one page of its result, its cancel; and following an
 //! operation on its member, which the run route's wait shares.
 //!
-//! **The lookup:** only the caller's own console rows; a removed row, another person's or an MCP row is `404`. A
+//! **The lookup:** the routes read only the caller's own console rows; a removed row, another person's, an MCP or an
+//! alert's row is `404` (the alerts' own calls, in `alerts`, read only an alert's rows). A
 //! row with `finished_at` set and `expires_at <= now` is gone, `410 KRISHIV_STATEMENT_EXPIRED`, before the
 //! housekeeping removes it; a `pending` or `running` row is never expired.
 
@@ -61,7 +62,17 @@ pub(super) async fn console_row(
     owner: &Owner,
     id: Uuid,
 ) -> Result<Statement, HttpError> {
-    let row = own_row(api, owner, id)
+    live_row(api, owner, id, &Origin::Console).await
+}
+
+/// The owner's row `id` of `origin`, not yet expired.
+pub(super) async fn live_row(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    origin: &Origin,
+) -> Result<Statement, HttpError> {
+    let row = own_row(api, owner, id, origin)
         .await?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
     if is_expired(api, &row) {
@@ -70,16 +81,17 @@ pub(super) async fn console_row(
     Ok(row)
 }
 
-/// The caller's own console row `id`, also an expired one.
+/// The owner's row `id` of `origin`, also an expired one.
 async fn own_row(
     api: &StatementApi,
     owner: &Owner,
     id: Uuid,
+    origin: &Origin,
 ) -> Result<Option<Statement>, HttpError> {
     Ok(statements::get(&api.store, owner, id)
         .await
         .map_err(store_internal)?
-        .filter(|s| s.origin == Origin::Console))
+        .filter(|s| s.origin == *origin))
 }
 
 fn is_expired(api: &StatementApi, row: &Statement) -> bool {
@@ -199,7 +211,7 @@ async fn follow_keeping(
                     statements::finish(&api.store, owner, s.id, &end, api.clock.now())
                         .await
                         .map_err(store_internal)?;
-                    s = console_row(api, owner, s.id).await?;
+                    s = live_row(api, owner, s.id, &s.origin).await?;
                     continue;
                 };
                 let asked =
@@ -232,7 +244,7 @@ async fn follow_keeping(
             | StatementState::Cancelled
             | StatementState::NotStarted => break,
         }
-        s = console_row(api, owner, s.id).await?;
+        s = live_row(api, owner, s.id, &s.origin).await?;
     }
     // A message is the row's only while the row ended with the engine's failure that carried it.
     if s.state != StatementState::Failed {
@@ -396,7 +408,9 @@ pub(super) async fn result(
     if token.as_ref().is_some_and(|t| t.len() > MAX_PAGE_TOKEN) {
         return Err(invalid("The page token is not one this route gave."));
     }
-    Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+    Ok(ApiJson(
+        page_of(&api, &owner, id, &Origin::Console, token).await?,
+    ))
 }
 
 /// One page of a statement's result, at `token` (none: the first).
@@ -404,9 +418,10 @@ pub(super) async fn page_of(
     api: &StatementApi,
     owner: &Owner,
     id: Uuid,
+    origin: &Origin,
     token: Option<String>,
 ) -> Result<ResultPage, HttpError> {
-    let row = console_row(api, owner, id).await?;
+    let row = live_row(api, owner, id, origin).await?;
     // A running statement's pages are read as its rows come: a page waits a while for more, then answers what it has
     // (maybe none) with the next page at the same place; the last has no next page once the statement ends.
     if !matches!(
@@ -621,7 +636,7 @@ pub(super) async fn cancel_one(
     id: Uuid,
     recorder: &Recorder,
 ) -> Result<StatementBody, HttpError> {
-    let Some(row) = own_row(api, owner, id).await? else {
+    let Some(row) = own_row(api, owner, id, &Origin::Console).await? else {
         let theirs = statements::belongs_to_another(&api.store, owner, id)
             .await
             .map_err(store_internal)?;
@@ -634,6 +649,20 @@ pub(super) async fn cancel_one(
     if is_expired(api, &row) {
         return Err(record_failed_cancel(api, owner, recorder, &row, expired()).await);
     }
+    let (row, live) = cancel_row(api, owner, row, Some(recorder)).await?;
+    let (compute, _) = place(api, owner, &row, None).await?;
+    Ok(body(&row, &compute, live))
+}
+
+/// Cancels a live row and answers it as it then is. `recorder`: where a person's cancel leaves its audit record; the
+/// platform's own cancel of an alert's statement has none.
+pub(super) async fn cancel_row(
+    api: &StatementApi,
+    owner: &Owner,
+    row: Statement,
+    recorder: Option<&Recorder>,
+) -> Result<(Statement, Live), HttpError> {
+    let (id, origin) = (row.id, row.origin.clone());
     let (mut row, mut live) = follow(api, owner, row, Duration::ZERO).await?;
     if (row.state, row.member_id) == (StatementState::Pending, None) {
         // Never submitted: cancelled at once, but only while it still names no member. A submit task that
@@ -649,12 +678,12 @@ pub(super) async fn cancel_one(
         )
         .await
         .map_err(store_internal)?;
-        if unsubmitted {
+        if let (true, Some(recorder)) = (unsubmitted, recorder) {
             record_cancel(recorder, &mut tx, &row).await?;
         }
         tx.commit().await.map_err(store_internal)?;
         if !unsubmitted {
-            row = console_row(api, owner, id).await?;
+            row = live_row(api, owner, id, &origin).await?;
         }
     }
     if let (StatementState::Pending | StatementState::Running, Some(member_id)) =
@@ -675,7 +704,9 @@ pub(super) async fn cancel_one(
                         statements::finish_in(&mut tx, owner, id, &End::Cancelled, now)
                             .await
                             .map_err(store_internal)?;
-                        record_cancel(recorder, &mut tx, &row).await?;
+                        if let Some(recorder) = recorder {
+                            record_cancel(recorder, &mut tx, &row).await?;
+                        }
                         tx.commit().await.map_err(store_internal)?;
                         release(api, &target).await;
                     }
@@ -698,18 +729,22 @@ pub(super) async fn cancel_one(
                             ErrorCode::Unavailable,
                             "The compute did not answer the cancel; try again.",
                         ));
-                        return Err(record_failed_cancel(api, owner, recorder, &row, error).await);
+                        return Err(match recorder {
+                            Some(recorder) => {
+                                record_failed_cancel(api, owner, recorder, &row, error).await
+                            }
+                            None => error,
+                        });
                     }
                 }
             }
         }
     }
-    let row = console_row(api, owner, id).await?;
+    let row = live_row(api, owner, id, &origin).await?;
     if row.state != StatementState::Failed {
         live.message = None;
     }
-    let (compute, _) = place(api, owner, &row, None).await?;
-    Ok(body(&row, &compute, live))
+    Ok((row, live))
 }
 
 #[cfg(test)]

@@ -149,6 +149,8 @@ pub enum Origin {
         /// The token's `jti` (not empty).
         jti: String,
     },
+    /// An alert's evaluation, as the alert's run-as principal. No route of a person reads it.
+    Alert,
 }
 
 impl Origin {
@@ -156,12 +158,13 @@ impl Origin {
         match self {
             Self::Console => "console",
             Self::Mcp { .. } => "mcp",
+            Self::Alert => "alert",
         }
     }
 
     fn jti(&self) -> Option<&str> {
         match self {
-            Self::Console => None,
+            Self::Console | Self::Alert => None,
             Self::Mcp { jti } => Some(jti),
         }
     }
@@ -170,6 +173,7 @@ impl Origin {
         match (word, jti) {
             ("console", None) => Ok(Self::Console),
             ("mcp", Some(jti)) => Ok(Self::Mcp { jti }),
+            ("alert", None) => Ok(Self::Alert),
             (w, _) => Err(StoreError::Refused(format!(
                 "console_statements: origin {w:?} with that jti"
             ))),
@@ -473,32 +477,8 @@ pub async fn insert(
     owner: &Owner,
     s: &NewStatement,
 ) -> Result<Inserted, StatementError> {
-    let expires = later(s.created_at, RESULT_LIFE)?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
-    let done = sqlx::query!(
-        "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
-                                         session_id, operation_id, idempotency_key, request_hash, created_at, \
-                                         updated_at, expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, to_timestamp($12::bigint / 1000000.0), \
-                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0)) \
-         ON CONFLICT (org_id, workspace_id, owner_principal, origin, coalesce(jti, ''), idempotency_key) DO NOTHING",
-        owner.org_id,
-        owner.workspace_id,
-        s.id,
-        owner.principal,
-        s.origin.word(),
-        s.origin.jti(),
-        s.compute_id,
-        s.session_id,
-        s.operation_id,
-        s.idempotency_key,
-        &s.request_hash[..],
-        s.created_at.as_microsecond(),
-        expires.as_microsecond(),
-    )
-    .execute(&mut *tx)
-    .await?;
-    if done.rows_affected() == 1 {
+    if insert_in(&mut tx, owner, s).await? {
         tx.commit().await?;
         return Ok(Inserted::New);
     }
@@ -530,6 +510,42 @@ pub async fn insert(
         return Err(StatementError::KeyMismatch);
     }
     Ok(Inserted::Repeat(Box::new(raw.statement()?)))
+}
+
+/// Writes a statement `pending` in the caller's transaction. `false`: the key has a row, and nothing is written.
+///
+/// # Errors
+/// The database (a compute not in the workspace is refused by its key).
+pub(crate) async fn insert_in(
+    tx: &mut TenantTx,
+    owner: &Owner,
+    s: &NewStatement,
+) -> Result<bool, StoreError> {
+    let expires = later(s.created_at, RESULT_LIFE)?;
+    let done = sqlx::query!(
+        "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
+                                         session_id, operation_id, idempotency_key, request_hash, created_at, \
+                                         updated_at, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, to_timestamp($12::bigint / 1000000.0), \
+                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0)) \
+         ON CONFLICT (org_id, workspace_id, owner_principal, origin, coalesce(jti, ''), idempotency_key) DO NOTHING",
+        owner.org_id,
+        owner.workspace_id,
+        s.id,
+        owner.principal,
+        s.origin.word(),
+        s.origin.jti(),
+        s.compute_id,
+        s.session_id,
+        s.operation_id,
+        s.idempotency_key,
+        &s.request_hash[..],
+        s.created_at.as_microsecond(),
+        expires.as_microsecond(),
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// The owner's statement `id`; another person's reads as none.
@@ -581,6 +597,30 @@ pub async fn belongs_to_another(
     .await?;
     tx.commit().await?;
     Ok(there)
+}
+
+/// The principal the alert's statement `id` of the workspace runs as; `None` for a row that is gone or no alert's.
+///
+/// # Errors
+/// A store failure.
+pub(crate) async fn alert_principal(
+    store: &Store,
+    org_id: Uuid,
+    workspace_id: Uuid,
+    id: Uuid,
+) -> Result<Option<Uuid>, StoreError> {
+    let mut tx = store.workspace(org_id, workspace_id).await?;
+    let principal = sqlx::query_scalar(
+        "SELECT owner_principal FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND origin = 'alert'",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(principal)
 }
 
 /// What [`submitting`] found.
@@ -939,6 +979,25 @@ pub async fn compute_named(
     .await?;
     tx.commit().await?;
     Ok(row.map(|r| (r.id, r.name)))
+}
+
+/// The live compute named by `name_key` in the workspace, read in the caller's transaction (whose policies keep it
+/// to the organization).
+///
+/// # Errors
+/// The database.
+pub(crate) async fn compute_named_in(
+    tx: &mut TenantTx,
+    workspace_id: Uuid,
+    name_key: &str,
+) -> Result<Option<Uuid>, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM computes WHERE workspace_id = $1 AND name_key = $2 AND deleted_at IS NULL",
+    )
+    .bind(workspace_id)
+    .bind(name_key)
+    .fetch_optional(&mut **tx)
+    .await?)
 }
 
 /// Where a statement's calls go: its compute's name (the answer's `compute`), and its member's in-cell address

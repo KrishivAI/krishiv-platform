@@ -19,8 +19,8 @@ use krishiv_platform_api::statement_start::{
 use krishiv_platform_api::{
     ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable, store_error,
 };
+use krishiv_platform_dashboards::alert_api;
 use krishiv_platform_dashboards::alert_routes::mount_alerts;
-use krishiv_platform_dashboards::planned;
 use krishiv_platform_dashboards::routes::{Dashboards, entries, mount};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::{Store, StoreConfig};
@@ -196,7 +196,7 @@ fn app(
 }
 
 fn app_with(f: &Fixture, caller: Caller, verbs: Verbs) -> Result<Router, Box<dyn Error>> {
-    let table = RouteTable::new(entries().into_iter().chain(planned::entries()).collect())
+    let table = RouteTable::new(entries().into_iter().chain(alert_api::entries()).collect())
         .map_err(|p| format!("{p:?}"))?;
     let store = f.one_connection();
     let router = ApiRouter::new(table, Listener::Public)

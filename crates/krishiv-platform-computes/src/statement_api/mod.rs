@@ -34,6 +34,7 @@
 //! **Not here yet** (later slices of HQ1-1): Arrow IPC pages (and [`ConnectEngine`]'s `page`), `download`, `:estimate`, `:complete`, the `statement.state` event.
 //! `platformd` mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
 
+mod alerts;
 mod connect;
 mod engine;
 mod housekeeping;
@@ -144,9 +145,9 @@ pub trait StatementAccess: Send + Sync {
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
 
-    /// The start gate's outside causes for the caller's organization: the admin run state, the
+    /// The start gate's outside causes for the organization: the admin run state, the
     /// certificate, the operations workspace.
-    fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>>;
+    fn outside(&self, org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>>;
 }
 
 /// What the routes share.

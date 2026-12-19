@@ -490,3 +490,28 @@ async fn a_hidden_alert_answers_as_a_missing_one() -> TestResult {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn an_alert_of_another_workspace_is_absent_to_an_admin_too() -> TestResult {
+    let f = Fixture::with_principals().await?;
+    let app = app(&f, f.me, ADMIN)?;
+    let uri = few(&f, &app).await?;
+    let id = uri.rsplit('/').next().unwrap_or_default();
+    let there = format!("/api/v1/w/{}/alerts", WorkspaceId::from_uuid(f.other_ws));
+    let crossed = format!("{there}/{id}");
+    for reply in [
+        get(&app, &crossed).await?,
+        get(&app, &format!("{crossed}/evaluations")).await?,
+        patch(&app, &crossed, json!({"enabled": false}), "\"1\"").await?,
+        send(&app, "POST", &format!("{crossed}:evaluate"), None, None).await?,
+        send(&app, "DELETE", &crossed, None, None).await?,
+    ] {
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.body);
+        assert_eq!(reply.class(), "KRISHIV_ALERT_NOT_FOUND");
+    }
+    assert_eq!(get(&app, &there).await?.body["items"], json!([]));
+    let kept = get(&app, &uri).await?;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    assert_eq!(kept.etag.as_deref(), Some("\"1\""));
+    Ok(())
+}

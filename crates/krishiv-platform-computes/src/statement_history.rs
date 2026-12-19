@@ -81,10 +81,11 @@ fn principal(kind: Option<&str>, id: Uuid) -> Option<(String, &'static str)> {
 
 /// `tags.source` for a statement's origin.
 fn source(origin: &str) -> &'static str {
-    if origin == "mcp" {
-        "agent"
-    } else {
-        "sql_editor"
+    match origin {
+        "mcp" => "agent",
+        // No person's client ran it, and the list of sources has no word of its own for an alert.
+        "alert" => "other",
+        _ => "sql_editor",
     }
 }
 
@@ -255,8 +256,9 @@ mod tests {
     }
 
     #[test]
-    fn the_console_is_the_sql_editor_and_the_mcp_an_agent() {
+    fn the_console_is_the_sql_editor_the_mcp_an_agent_and_an_alert_other() {
         assert_eq!(source("console"), "sql_editor");
         assert_eq!(source("mcp"), "agent");
+        assert_eq!(source("alert"), "other");
     }
 }

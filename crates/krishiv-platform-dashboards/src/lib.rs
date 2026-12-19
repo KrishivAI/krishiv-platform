@@ -7,9 +7,10 @@
 //! document, its version and the kept versions; `routes` serves saved queries and dashboards with their versions,
 //! `diff` and restore; `run` starts a dashboard's panels with the values `values` binds. `alert_store` keeps alerts with
 //! the copy of the query each runs, `judge` decides what an evaluation's rows mean, and `evaluate` runs one evaluation
-//! that a person asks for. `planned` holds the shapes agreed and not served yet: the alerts' routes.
+//! that a person asks for. `alert_api` holds the shapes of the alerts' routes.
 
 pub mod alert;
+pub mod alert_api;
 pub mod alert_routes;
 pub mod alert_store;
 pub mod api;
@@ -18,7 +19,6 @@ pub mod document;
 pub mod evaluate;
 pub mod evaluator;
 pub mod judge;
-pub mod planned;
 pub mod project;
 pub mod routes;
 pub mod run;

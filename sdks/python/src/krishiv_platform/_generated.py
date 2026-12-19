@@ -14,6 +14,53 @@ class AddedPerson(TypedDict):
     person: Required["Person"]
 
 
+class Alert(TypedDict):
+    """An alert definition."""
+
+    condition: Required["Condition"]
+    destinations: NotRequired[list[str]]
+    every_minutes: Required[int]
+    for_seconds: NotRequired[int]
+    on_no_data: NotRequired["OnNoData"]
+    panel: NotRequired[Union["PanelRef", None]]
+    parameters: NotRequired[dict[str, str]]
+    saved_query: Required[str]
+    title: Required[str]
+    version: Required[int]
+
+
+class AlertEvaluation(TypedDict):
+    """One evaluation of an alert."""
+
+    alert_version: Required[int]
+    ended_at: Required[str]
+    error_class: NotRequired[Union[str, None]]
+    id: Required[str]
+    observed: NotRequired[Union[float, None]]
+    started_at: Required[str]
+    state: Required[str]
+    statement_id: NotRequired[Union[str, None]]
+
+
+class AlertObject(TypedDict):
+    """An alert with its current document and state."""
+
+    created_at: Required[str]
+    created_by: Required["ObjectAuthor"]
+    document: Required[dict[str, Any]]
+    enabled: Required[bool]
+    id: Required[str]
+    last_evaluated_at: NotRequired[Union[str, None]]
+    name: Required[str]
+    query_changed: Required[bool]
+    run_as: Required["ObjectAuthor"]
+    saved_query_version: Required[int]
+    state: Required[str]
+    state_since: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
 class AuditActionInfo(TypedDict):
     """An audit action."""
 
@@ -190,6 +237,31 @@ class ComputeSizeList(TypedDict):
     """The install's sizes."""
 
     items: Required[list["ComputeSize"]]
+
+
+class ConditionAnyRows(TypedDict):
+    """The query returned at least one row."""
+
+    type: Required[Literal["any_rows"]]
+
+
+class ConditionThreshold(TypedDict):
+    """One number made of a column compares so with a threshold."""
+
+    column: Required[str]
+    operator: Required["Operator"]
+    reduce: Required["Reduce"]
+    threshold: Required[float]
+    type: Required[Literal["threshold"]]
+
+
+class CreateAlert(TypedDict):
+    """`POST /alerts`."""
+
+    document: Required["Alert"]
+    name: Required[str]
+    note: NotRequired[Union[str, None]]
+    saved_query_version: Required[int]
 
 
 class CreateDashboard(TypedDict):
@@ -752,6 +824,13 @@ class Panel(TypedDict):
     viz: Required["Viz"]
 
 
+class PanelRef(TypedDict):
+    """A panel of a dashboard."""
+
+    dashboard: Required[str]
+    panel: Required[str]
+
+
 class PanelRun(TypedDict):
     """One panel of a run. A panel that could not start leaves the others alone."""
 
@@ -1200,6 +1279,15 @@ class UndropRequest(TypedDict):
     as_name: NotRequired[Union[str, None]]
 
 
+class UpdateAlert(TypedDict):
+    """`PATCH /alerts/{alert}`."""
+
+    document: NotRequired[Union["Alert", None]]
+    enabled: NotRequired[Union[bool, None]]
+    note: NotRequired[Union[str, None]]
+    saved_query_version: NotRequired[Union[int, None]]
+
+
 class UpdateDashboard(TypedDict):
     document: Required["Dashboard"]
     note: NotRequired[Union[str, None]]
@@ -1329,6 +1417,8 @@ class WorkspaceRole(TypedDict):
 
 ChangeKind: TypeAlias = Union[Literal["added", "removed", "changed", "moved"], str]
 
+Condition: TypeAlias = Union["ConditionAnyRows", "ConditionThreshold"]
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
@@ -1347,9 +1437,13 @@ LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 
 OidcProviderId: TypeAlias = str
 
+OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
+
 OperationId: TypeAlias = str
 
 OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
+
+Operator: TypeAlias = Literal["gt", "gte", "lt", "lte", "eq", "ne"]
 
 OrgId: TypeAlias = str
 
@@ -1370,6 +1464,8 @@ Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
 QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 
 RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
+
+Reduce: TypeAlias = Literal["first", "min", "max", "sum", "avg"]
 
 Refresh: TypeAlias = Literal["off", "one_minute", "five_minutes", "fifteen_minutes", "one_hour"]
 
@@ -1423,6 +1519,9 @@ WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
 __all__ = [
     "OPERATIONS",
     "AddedPerson",
+    "Alert",
+    "AlertEvaluation",
+    "AlertObject",
     "AuditActionInfo",
     "AuditActions",
     "AuditFieldInfo",
@@ -1439,6 +1538,10 @@ __all__ = [
     "ComputePrincipal",
     "ComputeSize",
     "ComputeSizeList",
+    "Condition",
+    "ConditionAnyRows",
+    "ConditionThreshold",
+    "CreateAlert",
     "CreateDashboard",
     "CreateSavedQuery",
     "CreatedToken",
@@ -1502,16 +1605,19 @@ __all__ = [
     "OidcProvider",
     "OidcProviderId",
     "OidcProviderPatch",
+    "OnNoData",
     "OneUseCode",
     "Operation",
     "OperationId",
     "OperationState",
+    "Operator",
     "OrgId",
     "OrgNamed",
     "Organization",
     "OwnedObject",
     "PageToken",
     "Panel",
+    "PanelRef",
     "PanelRun",
     "PanelSource",
     "PanelSourceNone",
@@ -1538,6 +1644,7 @@ __all__ = [
     "RecentKind",
     "RecoveryCodes",
     "Redirect",
+    "Reduce",
     "Refresh",
     "ResourceRef",
     "RestoreVersion",
@@ -1583,6 +1690,7 @@ __all__ = [
     "TokenScope",
     "UndropAnswer",
     "UndropRequest",
+    "UpdateAlert",
     "UpdateDashboard",
     "UpdateSavedQuery",
     "UsageBasis",
@@ -1619,6 +1727,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "create_alert": ("POST", "/api/v1/w/{ws}/alerts"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
@@ -1630,6 +1739,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
+    "delete_alert": ("DELETE", "/api/v1/w/{ws}/alerts/{alert}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_dashboard": ("DELETE", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
@@ -1644,6 +1754,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
+    "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
+    "get_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
@@ -1674,6 +1786,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),
+    "list_alerts": ("GET", "/api/v1/w/{ws}/alerts"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
@@ -1731,6 +1845,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
+    "update_alert": ("PATCH", "/api/v1/w/{ws}/alerts/{alert}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_dashboard": ("PATCH", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "update_me": ("PATCH", "/api/v1/me"),

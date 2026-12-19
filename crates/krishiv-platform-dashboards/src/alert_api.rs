@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The shapes of the routes that are agreed and not served yet: alerts with their evaluations. They are in the
-//! platform's route table, so the table's rules check them, but `serve` does not mount them: they answer `404` and
-//! `openapi.json` leaves them out. An alert that can be made and is never evaluated would be worse than none.
+//! The shapes of the alerts' routes: alerts with their evaluations. `alert_routes` holds the handlers. A server that
+//! mounts them also runs `evaluator`: an alert that can be made and is never evaluated would be worse than none.
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Credential, Method, RouteEntry, VersionField};
@@ -233,7 +232,7 @@ pub static LIST_EVALUATIONS: RouteEntry = RouteEntry::new(
     )],
 });
 
-/// The entries of this module, for the platform's table; none is served.
+/// The entries of this module, for the platform's table.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![

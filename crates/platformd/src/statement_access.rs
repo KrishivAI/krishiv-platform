@@ -321,9 +321,9 @@ impl StatementAccess for DecisionStatements {
         Box::pin(self.decide(caller, recorder, workspace_id, compute_id))
     }
 
-    fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+    fn outside(&self, org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async move {
-            let operations = read_operations(&self.store, caller.org_id)
+            let operations = read_operations(&self.store, org_id)
                 .await
                 .map_err(|e| failure(&e))?;
             Ok(Outside {
@@ -438,7 +438,7 @@ mod tests {
             )
             .await?;
         assert_eq!(decided, RunDecision::Hidden);
-        let outside = access.outside(&caller).await?;
+        let outside = access.outside(caller.org_id).await?;
         assert_eq!(
             outside,
             Outside {

@@ -123,7 +123,7 @@ pub(super) async fn allowed(
             )));
         }
     }
-    let outside = api.access.outside(caller).await.map_err(HttpError)?;
+    let outside = api.access.outside(caller.org_id).await.map_err(HttpError)?;
     let owner = Owner {
         org_id: caller.org_id,
         workspace_id,
@@ -163,14 +163,13 @@ pub(super) async fn begin(
     run: NewRun,
 ) -> Result<Statement, HttpError> {
     let owner = &allowed.owner;
-    let (workspace_id, compute_id) = (owner.workspace_id, allowed.id);
     // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
     // repeat answers.
     let now = api.clock.now();
     let new = NewStatement {
         id: Uuid::now_v7(),
         origin: Origin::Console,
-        compute_id,
+        compute_id: allowed.id,
         session_id: Uuid::now_v7(),
         operation_id: Uuid::now_v7(),
         idempotency_key: run.key,
@@ -189,21 +188,56 @@ pub(super) async fn begin(
         Err(StatementError::Store(e)) => return Err(store_internal(e)),
     };
 
+    let text = RunText {
+        text: run.text,
+        catalog: run.catalog,
+        schema: run.schema,
+        parameters: run.parameters,
+        only_reads: run.only_reads,
+    };
+    go_on(api, owner, allowed.outside, &row, text, now).await?;
+    Ok(row)
+}
+
+/// What a submit sends.
+pub(super) struct RunText {
+    /// The text.
+    pub(super) text: String,
+    /// The session's current catalog.
+    pub(super) catalog: Option<String>,
+    /// The session's current schema.
+    pub(super) schema: Option<String>,
+    /// The text's parameters, checked.
+    pub(super) parameters: Parameters,
+    /// Whether it may only read.
+    pub(super) only_reads: bool,
+}
+
+/// A committed row's way on: the start gate, then its submit in a task of its own. A refusal ends the row and is the
+/// answer.
+pub(super) async fn go_on(
+    api: &StatementApi,
+    owner: &Owner,
+    outside: Outside,
+    row: &Statement,
+    run: RunText,
+    now: Timestamp,
+) -> Result<(), HttpError> {
     // A repeat submits only while the window has more left than a submit's bound: past that edge it neither
     // asks the gate (which may write a start) nor submits; it answers the row.
     if row.may_submit(now) && submit_edge(row.created_at).is_some_and(|edge| now < edge) {
         let compute = ComputeKey {
             org_id: owner.org_id,
-            workspace_id,
-            compute_id,
+            workspace_id: owner.workspace_id,
+            compute_id: row.compute_id,
         };
-        match statements::start_for_statement(&api.store, &compute, &allowed.outside).await {
+        match statements::start_for_statement(&api.store, &compute, &outside).await {
             Ok(_) => {
                 let task = Task {
                     api: api.clone(),
                     owner: *owner,
                     compute,
-                    outside: allowed.outside,
+                    outside,
                     row: row.clone(),
                     text: run.text,
                     catalog: run.catalog,
@@ -248,8 +282,7 @@ pub(super) async fn begin(
             Err(AskError::NotRunning) => return Err(internal(crate::start::STOPPED)),
         }
     }
-
-    Ok(row)
+    Ok(())
 }
 
 /// The request's `Idempotency-Key` (the frame's middleware checked its form), or a fresh one.
