@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::cron::{CronError, Schedule};
-use crate::model::{OverlapPolicy, RunIf, TaskKind};
+use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 
 /// Most tasks in one job.
 pub const MAX_TASKS: usize = 100;
@@ -111,6 +111,30 @@ pub enum TriggerDefinition {
         #[serde(default = "skip")]
         overlap: OverlapPolicy,
     },
+    /// A run of another job of the workspace ended.
+    JobFinished {
+        /// The other job: its id (`job_…`) or its name. A name is looked up when the trigger is saved first; the
+        /// trigger then follows that job, also after a rename, until this field changes or the job is deleted.
+        job: String,
+        /// The final states that start a run.
+        #[serde(default = "succeeded")]
+        states: Vec<RunState>,
+    },
+}
+
+impl TriggerDefinition {
+    /// The `kind` as text.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Cron { .. } => "cron",
+            Self::JobFinished { .. } => "job_finished",
+        }
+    }
+}
+
+fn succeeded() -> Vec<RunState> {
+    vec![RunState::Succeeded]
 }
 
 const fn skip() -> OverlapPolicy {
@@ -259,17 +283,42 @@ impl JobDefinition {
             }
         }
         for (i, trigger) in self.triggers.iter().enumerate() {
-            let TriggerDefinition::Cron {
-                expression,
-                time_zone,
-                ..
-            } = trigger;
-            if let Err(e) = Schedule::parse(expression, time_zone) {
-                let field = match e {
-                    CronError::Zone => "time_zone",
-                    _ => "expression",
-                };
-                problems.push(Problem::at(format!("/triggers/{i}/{field}"), e.to_string()));
+            match trigger {
+                TriggerDefinition::Cron {
+                    expression,
+                    time_zone,
+                    ..
+                } => {
+                    if let Err(e) = Schedule::parse(expression, time_zone) {
+                        let field = match e {
+                            CronError::Zone => "time_zone",
+                            _ => "expression",
+                        };
+                        problems.push(Problem::at(format!("/triggers/{i}/{field}"), e.to_string()));
+                    }
+                }
+                TriggerDefinition::JobFinished { job, states } => {
+                    if job.trim().is_empty() {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/job"),
+                            "names the job to follow",
+                        ));
+                    }
+                    if states.is_empty() {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/states"),
+                            "at least one state",
+                        ));
+                    }
+                    for (j, state) in states.iter().enumerate() {
+                        if !state.is_final() || *state == RunState::Skipped {
+                            problems.push(Problem::at(
+                                format!("/triggers/{i}/states/{j}"),
+                                format!("a run does not end `{}`", state.as_str()),
+                            ));
+                        }
+                    }
+                }
             }
         }
         if self

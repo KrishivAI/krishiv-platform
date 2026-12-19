@@ -9,11 +9,17 @@ migration `jobs_core`.
  and the moves between states (`can_move_to`).
 - `src/definition.rs`: `JobDefinition` (unknown keys refused), `check()` → `Problem`s with JSON pointers; a cycle
   is `cycle: true` (`KRISHIV_JOB_CYCLE`).
+- `src/feed.rs`: the `job_finished` trigger: reads the outbox's `run.state` rows after `feed_position`, joins events
+  to a run that has not started, and holds the outbox rows still to read (`FeedHold`).
 - `src/cron.rs`: the one cron evaluator (`Schedule::parse`, `next_after`, `Dst`) over jiff's built-in zone database.
   `jobs.rs` writes `next_fire_at` with it on save and resume; a pause clears it.
 - `src/scheduler.rs`: `AttemptKey`, `LEASE`, `RENEW_EVERY`, `MAX_LOST`, `backoff`, `after_attempt`,
   `Holder` (a loop's transaction under one holder), `event` (timeline row and outbox event under one `seq`),
   `insert_root_attempts` (called by every transaction that inserts a run; wakes Dispatch on `run_ready`).
+- `src/feed.rs`: the event triggers of the Trigger loop's pass. `job_finished` reads the outbox's `run.state` rows after
+  the trigger's `feed_position`; the position moves with the run's insert. Events join the trigger's run that has not
+  started (`trigger_ref`, timeline `run.joined`). `FeedHold` must go to the outbox's removal where the loops are composed.
+  `jobs.rs` resolves the followed job at the save (`upstream_job_id`, never a cycle) and keeps an unchanged trigger's row.
 - `src/trigger.rs`: the Trigger loop's `pass` and `fire` (cross-organization role, one transaction per fire under its
   holder): missed fires, overlap policies, `next_fire_at`. A run that must wait for an active one is `queued` with
   `overlap_outcome = 'queued'`: Dispatch must hold it. Its writes are `GRANT` lines of `jobs_core` and entries of the

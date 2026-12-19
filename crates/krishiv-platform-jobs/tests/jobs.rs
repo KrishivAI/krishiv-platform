@@ -18,9 +18,13 @@ use krishiv_platform_api::openapi::{Surface, document_text};
 use krishiv_platform_api::page::encode;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_jobs::OWNED_KINDS;
+use krishiv_platform_jobs::feed::FeedHold;
 use krishiv_platform_jobs::fires::{fire_entries, mount_fires};
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
+use krishiv_platform_jobs::trigger;
+use krishiv_platform_store::outbox::Hold as _;
+use krishiv_platform_store::outbox::relay::Relay;
 use krishiv_platform_store::owned;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -300,6 +304,17 @@ async fn a_bad_definition_a_cycle_and_another_run_as_are_refused() -> Result<(),
     );
     let pointer = r.body.to_string();
     assert!(pointer.contains("/definition/tasks/0"), "{pointer}");
+
+    // What this build cannot run yet is refused, not saved to never start.
+    let mut event = sql_job("e");
+    event["definition"]["triggers"] = json!([{ "kind": "webhook" }]);
+    let r = send(&app, "POST", &jobs, Some(event), None).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_DEFINITION_INVALID");
+    assert_eq!(
+        r.body["error"]["details"][0]["field"],
+        "/definition/triggers/0/kind"
+    );
 
     let mut run_as = sql_job("d");
     run_as["run_as"] = json!(PersonId::from_uuid(f.other.principal_id).to_string());
@@ -1861,6 +1876,126 @@ async fn a_refused_change_leaves_a_denied_record_that_names_its_object()
     Ok(())
 }
 
+/// A job that runs after `upstream`, when a run of it ends in one of `states`.
+fn after(name: &str, upstream: &str, states: &[&str]) -> Value {
+    let mut job = sql_job(name);
+    job["definition"]["triggers"] =
+        json!([{"kind": "job_finished", "job": upstream, "states": states}]);
+    job
+}
+
+/// Ends a new run of the job `nightly` as `cancelled`, and gives its event a position.
+async fn nightly_ends(
+    app: &Router,
+    f: &Fixture,
+    relay: &mut Relay,
+) -> Result<String, Box<dyn Error>> {
+    let run = new_run(app, &format!("/api/v1/w/{}/jobs", f.ws)).await?;
+    let cancel = format!("/api/v1/w/{}/runs/{run}:cancel", f.ws);
+    let ended = send(app, "POST", &cancel, None, None).await?;
+    assert!(ended.status.is_success(), "{} {}", ended.status, ended.body);
+    relay.pass().await?;
+    Ok(run)
+}
+
+fn relay(f: &Fixture) -> Relay {
+    Relay::new(f.db.store.clone(), Arc::new(SystemClock), Uuid::new_v4())
+}
+
+async fn trigger_pass(f: &Fixture) -> Result<trigger::Pass, Box<dyn Error>> {
+    Ok(trigger::pass(&f.db.store, &f.metrics, jiff::Timestamp::now()).await?)
+}
+
+/// The text column of `sql`'s rows in the workspace.
+async fn texts(f: &Fixture, sql: &'static str) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let rows = sqlx::query_scalar(sql).fetch_all(&mut *tx).await?;
+    tx.rollback().await?;
+    Ok(rows)
+}
+
+async fn exec(f: &Fixture, sql: &'static str) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query(sql).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The runs events started, oldest first: the state, the overlap outcome and how many ended runs each names.
+const FOLLOWING: &str = "SELECT concat_ws(' ', job_name, state, overlap_outcome, \
+                                jsonb_array_length(trigger_ref->'runs')) \
+                         FROM runs WHERE trigger_kind = 'job_finished' ORDER BY id";
+
+#[tokio::test]
+async fn an_ended_run_starts_the_job_that_follows_it_once() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    created(
+        &owner,
+        &jobs,
+        after("report", "nightly", &["failed", "cancelled"]),
+    )
+    .await?;
+    created(
+        &owner,
+        &jobs,
+        after("other states", "nightly", &["succeeded"]),
+    )
+    .await?;
+
+    let ended = nightly_ends(&owner, &f, &mut relay).await?;
+    let (one, two) = tokio::join!(trigger_pass(&f), trigger_pass(&f));
+    let (one, two) = (one?, two?);
+    assert!(
+        one.failed.is_empty() && two.failed.is_empty(),
+        "{one:?} {two:?}"
+    );
+    assert_eq!(one.fired.len() + two.fired.len(), 1, "{one:?} {two:?}");
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    assert_eq!(
+        texts(
+            &f,
+            "SELECT concat_ws(' ', trigger_ref->'runs'->>0, fire_time, \
+                    (SELECT count(*) FROM task_attempts a WHERE a.run_id = r.id)) \
+             FROM runs r WHERE trigger_kind = 'job_finished'"
+        )
+        .await?,
+        [format!("{ended} 1")]
+    );
+
+    // The run has not started: what ends now joins it, also two runs at once.
+    nightly_ends(&owner, &f, &mut relay).await?;
+    nightly_ends(&owner, &f, &mut relay).await?;
+    trigger_pass(&f).await?;
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 3"]);
+    let timeline = "SELECT concat_ws(' ', e.seq, e.kind, jsonb_array_length(e.detail->'trigger_ref'->'runs')) \
+                    FROM job_run_events e JOIN runs r ON r.id = e.run_id \
+                    WHERE r.trigger_kind = 'job_finished' ORDER BY e.run_id, e.seq";
+    assert_eq!(
+        texts(&f, timeline).await?,
+        ["1 run.state 1", "2 run.joined 2"]
+    );
+
+    // It runs: the next end starts a run that waits for it, and the one after joins that.
+    exec(
+        &f,
+        "UPDATE runs SET state = 'running' WHERE trigger_kind = 'job_finished'",
+    )
+    .await?;
+    for _ in 0..2 {
+        nightly_ends(&owner, &f, &mut relay).await?;
+        trigger_pass(&f).await?;
+    }
+    let want = ["report running 3", "report queued queued 2"];
+    assert_eq!(texts(&f, FOLLOWING).await?, want);
+    assert!(trigger_pass(&f).await?.fired.is_empty());
+    assert_eq!(texts(&f, FOLLOWING).await?, want);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_name_is_looked_up_by_its_normalised_key_and_a_nul_names_no_job()
 -> Result<(), Box<dyn Error>> {
@@ -1914,5 +2049,154 @@ async fn a_job_is_an_owned_object_that_can_be_given_to_another_owner() -> Result
             .fetch_one(&mut *tx)
             .await?;
     assert_eq!(kept, (to, from, 2), "the run-as identity stays");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_edit_loses_no_event_and_a_pause_takes_none() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    let report = created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    let uri = format!("{jobs}/report");
+    let ids = "SELECT id::text FROM job_triggers WHERE kind = 'job_finished'";
+    let id = texts(&f, ids).await?;
+
+    nightly_ends(&owner, &f, &mut relay).await?;
+    let mut change = after("report", "nightly", &["cancelled", "failed"]);
+    change.as_object_mut().ok_or("an object")?.remove("name");
+    let tag = format!("\"{}\"", report["version"]);
+    let r = send(&owner, "PATCH", &uri, Some(change), Some(&tag)).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(texts(&f, ids).await?, id, "the trigger keeps its row");
+    trigger_pass(&f).await?;
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    exec(&f, "DELETE FROM runs WHERE trigger_kind = 'job_finished'").await?;
+
+    for (action, runs) in [("pause", 0), ("resume", 0)] {
+        let r = send(&owner, "POST", &format!("{uri}:{action}"), None, None).await?;
+        assert!(r.status.is_success(), "{action}: {} {}", r.status, r.body);
+        if action == "pause" {
+            nightly_ends(&owner, &f, &mut relay).await?;
+        }
+        trigger_pass(&f).await?;
+        assert_eq!(texts(&f, FOLLOWING).await?.len(), runs, "{action}");
+    }
+    nightly_ends(&owner, &f, &mut relay).await?;
+    trigger_pass(&f).await?;
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_follows_a_job_the_caller_reads_and_never_itself() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let other = app(&f, &f.other, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&owner, &jobs, sql_job("a")).await?;
+    created(&owner, &jobs, after("b", "a", &["succeeded"])).await?;
+    let c = created(&owner, &jobs, after("c", "B", &["succeeded"])).await?;
+    let c = c["id"].as_str().ok_or("an id")?;
+
+    // Absent, and someone else's: the same answer.
+    for (app, upstream) in [(&owner, "nothing"), (&other, "a")] {
+        let r = send(
+            app,
+            "POST",
+            &jobs,
+            Some(after("d", upstream, &["failed"])),
+            None,
+        )
+        .await?;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+        assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_DEFINITION_INVALID");
+        assert_eq!(
+            r.body["error"]["details"][0]["field"],
+            "/definition/triggers/0/job"
+        );
+    }
+    let r = send(
+        &owner,
+        "POST",
+        &jobs,
+        Some(after("d", "d", &["failed"])),
+        None,
+    )
+    .await?;
+    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_CYCLE", "{}", r.body);
+    // a -> c closes a, b, c.
+    let change = json!({ "definition": after("a", c, &["succeeded"])["definition"] });
+    let r = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/a"),
+        Some(change),
+        Some("\"1\""),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_CYCLE");
+    assert_eq!(count(&f, "jobs").await?, 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_is_held_until_its_run_is_written() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    let position = "SELECT feed_position::text FROM job_triggers WHERE kind = 'job_finished'";
+    let before = texts(&f, position).await?;
+    let held = async || -> Result<Option<i64>, Box<dyn Error>> {
+        let mut tx = f.db.store.cross_organization().await?;
+        let held = FeedHold
+            .oldest_needed(&mut tx, jiff::Timestamp::now())
+            .await?;
+        tx.rollback().await?;
+        Ok(held)
+    };
+    assert_eq!(held().await?, None);
+
+    // A fire that fails leaves the event where it is; the next pass takes it.
+    nightly_ends(&owner, &f, &mut relay).await?;
+    exec(
+        &f,
+        "UPDATE jobs SET current_version_id = NULL WHERE name = 'report'",
+    )
+    .await?;
+    let failed = trigger_pass(&f).await?;
+    assert_eq!(
+        (failed.fired.len(), failed.failed.len()),
+        (0, 1),
+        "{failed:?}"
+    );
+    assert_eq!(texts(&f, position).await?, before);
+    assert!(held().await? > before[0].parse().ok());
+    exec(
+        &f,
+        "UPDATE jobs j SET current_version_id = v.id FROM job_versions v WHERE v.job_id = j.id",
+    )
+    .await?;
+    assert_eq!(trigger_pass(&f).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    assert_eq!(held().await?, None);
+
+    // Far behind with nothing for it, the position moves and no run starts.
+    let read = texts(&f, position).await?;
+    exec(
+        &f,
+        "UPDATE job_triggers SET feed_position = -2000, upstream_job_id = gen_random_uuid() \
+         WHERE kind = 'job_finished'",
+    )
+    .await?;
+    assert!(trigger_pass(&f).await?.fired.is_empty());
+    assert!(texts(&f, position).await?[0].parse::<i64>()? >= read[0].parse()?);
+    assert_eq!(texts(&f, FOLLOWING).await?.len(), 1);
     Ok(())
 }

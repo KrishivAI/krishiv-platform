@@ -187,6 +187,9 @@ pub struct Run {
     pub trigger_kind: String,
     /// The logical fire time of a cron run.
     pub fire_time: Option<String>,
+    /// The ended runs an event trigger started it for (or, `skipped`, whose end was missed); `None` for other
+    /// triggers, and for what a newer release wrote.
+    pub trigger_ref: Option<TriggerRef>,
     /// The parameters it runs with: the definition's defaults with the run's overrides.
     pub parameters: BTreeMap<String, String>,
     /// Who asked for it (a manual run); `None` for a trigger's.
@@ -199,6 +202,15 @@ pub struct Run {
     pub started_at: Option<String>,
     /// When it ended.
     pub ended_at: Option<String>,
+}
+
+/// The runs whose end a `job_finished` trigger took up. Ends that came while the run had not started joined it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TriggerRef {
+    /// `run_…`, at most 100, in the order they ended.
+    pub runs: Vec<String>,
+    /// How many more there were.
+    pub more: u64,
 }
 
 /// One attempt in `GET /runs/{run}/tasks`.

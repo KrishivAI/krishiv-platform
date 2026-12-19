@@ -178,6 +178,8 @@ text_enum! {
         Cron => "cron",
         /// `POST …/jobs/{job}:run`.
         Manual => "manual",
+        /// A `job_finished` trigger.
+        JobFinished => "job_finished",
     }
 }
 

@@ -468,4 +468,9 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (next_fire_at)",
         why: "the Trigger loop: the move to the next fire",
     },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_position)",
+        why: "the Trigger loop: an event trigger's consumption",
+    },
 ];

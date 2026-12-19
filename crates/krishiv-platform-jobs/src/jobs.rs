@@ -44,7 +44,7 @@ use krishiv_platform_api::{
     MountError, RouteEntry, VersionField, store_error, time_text,
 };
 use krishiv_platform_store::records::audit::{Change, Object};
-use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_store::{Store, TenantTx, outbox};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names;
@@ -549,7 +549,10 @@ fn next_fire(trigger: &TriggerDefinition, now: jiff::Timestamp) -> Result<Option
         expression,
         time_zone,
         ..
-    } = trigger;
+    } = trigger
+    else {
+        return Ok(None);
+    };
     let schedule = Schedule::parse(expression, time_zone)
         .map_err(|_| internal("a saved trigger's schedule does not parse"))?;
     Ok(schedule.next_after(now).map(|fire| fire.at.as_second()))
@@ -814,8 +817,80 @@ impl Jobs {
         Ok(())
     }
 
-    /// Replaces the job's triggers by `definition`'s; enabled, each with its next fire, unless the job is paused.
+    /// The jobs that `definition`'s `job_finished` triggers follow, in the order of its triggers (`None` for the other
+    /// kinds). The caller reads each, and none of them follows `job`, at any distance: such jobs would start each other
+    /// for ever.
+    async fn upstreams(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        ws: Uuid,
+        job: Uuid,
+        definition: &JobDefinition,
+    ) -> Result<Vec<Option<Uuid>>, ApiError> {
+        let mut found = Vec::with_capacity(definition.triggers.len());
+        let mut locked = false;
+        for (i, trigger) in definition.triggers.iter().enumerate() {
+            let TriggerDefinition::JobFinished { job: name, .. } = trigger else {
+                found.push(None);
+                continue;
+            };
+            let refused = |class, problem: &str| {
+                let field = FieldProblem {
+                    field: format!("/definition/triggers/{i}/job"),
+                    problem: problem.to_owned(),
+                };
+                ApiError::invalid_fields("The job's definition cannot be saved.", vec![field])
+                    .with_class(class, None)
+            };
+            if !locked {
+                // Two saves at once could each miss the other's half of a cycle.
+                sqlx::query(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('job_follows:' || $1::text, 0))",
+                )
+                .bind(ws)
+                .execute(&mut **tx)
+                .await
+                .map_err(sql_error)?;
+                locked = true;
+            }
+            let row = match Self::find(tx, name, false).await? {
+                Some(row) if self.may(caller, "read", ws, row.owner).await? => row,
+                _ => {
+                    return Err(refused(
+                        KRISHIV_JOB_DEFINITION_INVALID,
+                        "names a job of this workspace that you can read",
+                    ));
+                }
+            };
+            let cycle: bool = sqlx::query_scalar(
+                "WITH RECURSIVE follows(id) AS ( \
+                     SELECT $1::uuid \
+                     UNION SELECT t.upstream_job_id FROM job_triggers t JOIN follows f ON t.job_id = f.id \
+                     WHERE t.upstream_job_id IS NOT NULL) \
+                 SELECT EXISTS (SELECT 1 FROM follows WHERE id = $2)",
+            )
+            .bind(row.id)
+            .bind(job)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+            if cycle {
+                return Err(refused(
+                    KRISHIV_JOB_CYCLE,
+                    "names this job, or a job that runs after it: they would start each other for ever",
+                ));
+            }
+            found.push(Some(row.id));
+        }
+        Ok(found)
+    }
+
+    /// Replaces the job's triggers by `definition`'s; enabled, each with its next fire or its place in the events,
+    /// unless the job is paused. A trigger that follows the same job as before keeps its row and its place, so a save
+    /// loses no event and the run it has queued is still its own.
     async fn set_triggers(
+        &self,
         tx: &mut TenantTx,
         caller: &Caller,
         ws: Uuid,
@@ -823,15 +898,32 @@ impl Jobs {
         definition: &JobDefinition,
         paused: bool,
     ) -> Result<(), ApiError> {
-        sqlx::query("DELETE FROM job_triggers WHERE job_id = $1")
+        let upstreams = self.upstreams(tx, caller, ws, job, definition).await?;
+        // The Trigger's lock order: a fire that runs now ends first, and its place is read after it.
+        sqlx::query("SELECT 1 FROM job_triggers WHERE job_id = $1 ORDER BY id FOR UPDATE")
             .bind(job)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
+        let mut followed: Vec<(Uuid, Uuid, Option<i64>)> = sqlx::query_as(
+            "DELETE FROM job_triggers WHERE job_id = $1 \
+             RETURNING id, coalesce(upstream_job_id, '00000000-0000-0000-0000-000000000000'), feed_position",
+        )
+        .bind(job)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        followed.sort_unstable();
         let now = database_now(tx).await?;
-        for trigger in &definition.triggers {
-            let kind = match trigger {
-                TriggerDefinition::Cron { .. } => "cron",
+        for (trigger, upstream) in definition.triggers.iter().zip(upstreams) {
+            let kept = upstream
+                .and_then(|u| followed.iter().position(|(_, followed, _)| *followed == u))
+                .map(|at| followed.remove(at));
+            let position = match (upstream, kept) {
+                (Some(_), _) if paused => None,
+                (Some(_), Some((_, _, Some(position)))) => Some(position),
+                (Some(_), _) => Some(outbox::start_position(tx).await.map_err(store_error)?),
+                (None, _) => None,
             };
             let next = if paused {
                 None
@@ -842,18 +934,20 @@ impl Jobs {
                 .map_err(|_| internal("a trigger does not serialize"))?;
             sqlx::query(
                 "INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, enabled, created_by, \
-                                           next_fire_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9::bigint))",
+                                           next_fire_at, upstream_job_id, feed_position) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9::bigint), $10, $11)",
             )
             .bind(caller.org_id)
             .bind(ws)
-            .bind(Uuid::now_v7())
+            .bind(kept.map_or_else(Uuid::now_v7, |(id, _, _)| id))
             .bind(job)
-            .bind(kind)
+            .bind(trigger.kind())
             .bind(spec)
             .bind(!paused)
             .bind(caller.principal_id)
             .bind(next)
+            .bind(upstream)
+            .bind(position)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -861,14 +955,14 @@ impl Jobs {
         Ok(())
     }
 
-    /// Turns a job's triggers off, or on with their next fire from now: a resume does not catch up on the fires of
-    /// the pause.
+    /// Turns a job's triggers off, or on with their next fire from now: a resume does not catch up on the fires or the
+    /// events of the pause.
     pub(crate) async fn turn_triggers(
         tx: &mut TenantTx,
         job: Uuid,
         on: bool,
     ) -> Result<(), ApiError> {
-        let rows = sqlx::query("SELECT id, spec FROM job_triggers WHERE job_id = $1")
+        let rows = sqlx::query("SELECT id, spec FROM job_triggers WHERE job_id = $1 ORDER BY id")
             .bind(job)
             .fetch_all(&mut **tx)
             .await
@@ -876,22 +970,29 @@ impl Jobs {
         let now = database_now(tx).await?;
         for row in rows {
             let id: Uuid = row.try_get("id").map_err(sql_error)?;
-            let next = if on {
+            let (next, position) = if on {
                 let spec: Value = row.try_get("spec").map_err(sql_error)?;
-                let trigger = serde_json::from_value(spec)
+                let trigger: TriggerDefinition = serde_json::from_value(spec)
                     .map_err(|_| internal("a saved trigger does not read"))?;
-                next_fire(&trigger, now)?
+                let position = match trigger {
+                    TriggerDefinition::JobFinished { .. } => {
+                        Some(outbox::start_position(tx).await.map_err(store_error)?)
+                    }
+                    _ => None,
+                };
+                (next_fire(&trigger, now)?, position)
             } else {
-                None
+                (None, None)
             };
             sqlx::query(
                 "UPDATE job_triggers SET enabled = $2, next_fire_at = to_timestamp($3::bigint), \
-                                         updated_at = now() \
+                                         feed_position = $4, updated_at = now() \
                  WHERE id = $1",
             )
             .bind(id)
             .bind(on)
             .bind(next)
+            .bind(position)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -919,8 +1020,9 @@ impl Jobs {
             .await
             .map_err(store_error)?;
         let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
-        let made =
-            Self::create_in(attempt.tx(), &by, ws, (&body, &key), reservation.as_ref()).await;
+        let made = self
+            .create_in(attempt.tx(), &by, ws, (&body, &key), reservation.as_ref())
+            .await;
         let object = Object {
             kind: "job",
             id: None,
@@ -932,6 +1034,7 @@ impl Jobs {
 
     /// The create, in its transaction, with its answer.
     async fn create_in(
+        &self,
         tx: &mut TenantTx,
         by: &By,
         ws: Uuid,
@@ -979,7 +1082,8 @@ impl Jobs {
         .await
         .map_err(|e| taken(e, &body.name))?;
         Self::insert_version(tx, caller, ws, id, version, 1, &body.definition).await?;
-        Self::set_triggers(tx, caller, ws, id, &body.definition, false).await?;
+        self.set_triggers(tx, caller, ws, id, &body.definition, false)
+            .await?;
         let job_text = JobId::from_uuid(id).to_string();
         let row = Self::find(tx, &job_text, false)
             .await?
@@ -1210,7 +1314,8 @@ impl Jobs {
                 .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
-            Self::set_triggers(tx, caller, ws, row.id, definition, row.paused).await?;
+            self.set_triggers(tx, caller, ws, row.id, definition, row.paused)
+                .await?;
         }
         sqlx::query("UPDATE jobs SET version = version + 1, updated_at = now() WHERE id = $1")
             .bind(row.id)
