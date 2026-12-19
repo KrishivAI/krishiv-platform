@@ -58,6 +58,8 @@ CI on a pull request leaves out the slow database and compute test binaries, amo
 tenant-isolation and row-security ones, `tenancy`, `catalog_check` and `records_denials` (`.github/workflows/ci.yml`,
 step `tests`); they run after the merge and nightly. It also skips the console's Playwright run (policy, page gates,
 screenshots): when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready.
+That run loads every page at every screen size we support, from 360 to 5120 px wide, light and dark; put its result in
+the pull request ([`ui/README.md`](ui/README.md), "Screen sizes").
 When you change `crates/krishiv-platform-store` (migrations, policies) or add or change
 a table, run them before you mark the pull request ready:
 

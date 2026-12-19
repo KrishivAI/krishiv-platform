@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `grant_write` (ID1-6) against a real database: the adds and removes, the two versions, the records and
-//! events of a change, nothing for a call that changes nothing, the `If-Match` compare, rule 8's grant-time
-//! half over every verb and kind, and two writers of one object.
+//! `grant_write` (ID1-6) against a real database: the adds and
+//! removes, the two versions, the records and events of a change, nothing for a call that changes nothing, the
+//! `If-Match` compare, adds and removes on a securable in the trash, rule 8's grant-time half over every verb and kind, and two writers of one object.
 
 use std::error::Error;
 use std::time::Duration;
 
 use krishiv_platform_access::decision::{Kind, Verb, never_an_agents};
+use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_access::write::{Entry, GrantWrite, WriteError, Written, grant_write};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{AuditRecord, Outcome, RecordTable};
@@ -84,6 +85,7 @@ fn call<'a>(
         workspace: w.ws,
         kind,
         object_id,
+        object_wire: object_id,
         adds,
         removes,
         granted_by: w.admin,
@@ -317,6 +319,246 @@ async fn if_match_compares_after_the_lock() -> TestResult {
     Ok(())
 }
 
+/// A catalog, a schema in it and a view in that, live.
+async fn securables(w: &World) -> Result<[(Kind, Uuid, &'static str); 3], Box<dyn Error>> {
+    let mut tx = tx(w).await?;
+    let (catalog, schema, view) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'c', 'c', 'managed', $4, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(catalog)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(schema)
+    .bind(catalog)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         VALUES ($1, $2, $3, $4, 'view', 'relation', 'v', 'v', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(view)
+    .bind(schema)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok([
+        (
+            Kind::View,
+            view,
+            "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        ),
+        (
+            Kind::Schema,
+            schema,
+            "UPDATE schemas SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        ),
+        (
+            Kind::Catalog,
+            catalog,
+            "UPDATE catalogs SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        ),
+    ])
+}
+
+/// `catalog.md` section 10: on a securable in the trash an add is refused, alone or with a remove, and writes
+/// nothing; a remove is taken, with its record and event, so the `UNDROP` does not give the access back.
+#[tokio::test]
+async fn in_the_trash_an_add_is_refused_and_a_remove_is_taken() -> TestResult {
+    let w = world().await?;
+    let (manage, usage) = (
+        Entry {
+            verb: Verb::Manage,
+            grantee: w.person,
+        },
+        Entry {
+            verb: Verb::Use,
+            grantee: w.person,
+        },
+    );
+    for (kind, id, drop) in securables(&w).await? {
+        let id_text = id.to_string();
+        assert!(
+            write(&w, &call(&w, kind, &id_text, &[manage], &[]))
+                .await?
+                .changed
+        );
+        let mut dropping = tx(&w).await?;
+        let dropped = sqlx::query(drop).bind(id).execute(&mut *dropping).await?;
+        assert_eq!(dropped.rows_affected(), 1);
+        dropping.commit().await?;
+        let before = left(&w, &id_text).await?;
+
+        for removes in [&[][..], &[manage][..]] {
+            let mut tx = tx(&w).await?;
+            let refused = grant_write(&mut tx, &call(&w, kind, &id_text, &[usage], removes)).await;
+            assert!(
+                matches!(&refused, Err(WriteError::InTrash { kind: k, object_id }) if *k == kind && *object_id == id_text),
+                "{refused:?}"
+            );
+            tx.commit().await?;
+            assert_eq!(left(&w, &id_text).await?, before, "{kind:?}");
+        }
+
+        let written = write(&w, &call(&w, kind, &id_text, &[], &[manage])).await?;
+        assert_eq!(written.removed, [manage], "{kind:?}");
+        let after = left(&w, &id_text).await?;
+        assert_eq!((after.rows, after.version), (0, Some(2)), "{kind:?}");
+        assert_eq!(
+            (after.deletes, after.revoked),
+            (before.deletes + 1, before.revoked + 1),
+            "{kind:?}"
+        );
+    }
+    Ok(())
+}
+
+/// On a securable whose row is gone (purged, or deleted at the drop) an add and a remove are both refused and write
+/// nothing, so no `grant_versions` row is left behind a purge.
+#[tokio::test]
+async fn on_a_securable_without_a_row_nothing_is_written() -> TestResult {
+    let w = world().await?;
+    let id_text = Uuid::new_v4().to_string();
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let before = left(&w, &id_text).await?;
+    assert_eq!(before.version, None);
+    for kind in [Kind::View, Kind::Schema, Kind::Catalog] {
+        for (adds, removes) in [(&read[..], &[][..]), (&[][..], &read[..])] {
+            let mut tx = tx(&w).await?;
+            let refused = grant_write(&mut tx, &call(&w, kind, &id_text, adds, removes)).await;
+            assert!(
+                matches!(&refused, Err(WriteError::Gone { kind: k, object_id }) if *k == kind && *object_id == id_text),
+                "{refused:?}"
+            );
+            tx.commit().await?;
+            assert_eq!(left(&w, &id_text).await?, before, "{kind:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A drop waits for an add that has passed the trash check, so no grant lands on a row already in the trash; it
+/// waits for a remove too, so a purge passes over the row while its `grant_versions` row is being written.
+#[tokio::test]
+async fn a_drop_waits_for_a_write_under_way() -> TestResult {
+    let w = world().await?;
+    let [(kind, id, drop), ..] = securables(&w).await?;
+    let id_text = id.to_string();
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    for (adds, removes) in [(&read[..], &[][..]), (&[][..], &read[..])] {
+        let mut writing = tx(&w).await?;
+        grant_write(&mut writing, &call(&w, kind, &id_text, adds, removes)).await?;
+        let mut dropping = tx(&w).await?;
+        sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+            .execute(&mut *dropping)
+            .await?;
+        let blocked = sqlx::query(drop).bind(id).execute(&mut *dropping).await;
+        let code = match &blocked {
+            Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
+            _ => None,
+        };
+        assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
+        dropping.rollback().await?;
+        writing.commit().await?;
+    }
+    Ok(())
+}
+
+/// A secret's drop deletes its row and its grants at once: it waits for a grant under way, and one that comes after it
+/// is refused, so no `grants` row is left on a secret that is gone.
+#[tokio::test]
+async fn a_secrets_drop_waits_for_a_grant_and_then_refuses_it() -> TestResult {
+    let w = world().await?;
+    let [_, (_, schema, _), _] = securables(&w).await?;
+    let secret = Uuid::new_v4();
+    let mut making = tx(&w).await?;
+    sqlx::query(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         VALUES ($1, $2, $3, $4, 'secret', 'secret', 'k', 'k', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(secret)
+    .bind(schema)
+    .bind(w.admin)
+    .execute(&mut *making)
+    .await?;
+    making.commit().await?;
+    let id_text = secret.to_string();
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+
+    let mut writing = tx(&w).await?;
+    grant_write(&mut writing, &call(&w, Kind::Secret, &id_text, &read, &[])).await?;
+    let mut dropping = tx(&w).await?;
+    sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+        .execute(&mut *dropping)
+        .await?;
+    let blocked = sqlx::query("SELECT id FROM objects WHERE id = $1 FOR UPDATE")
+        .bind(secret)
+        .execute(&mut *dropping)
+        .await;
+    let code = match &blocked {
+        Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
+        _ => None,
+    };
+    assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
+    dropping.rollback().await?;
+    writing.commit().await?;
+
+    let mut dropping = tx(&w).await?;
+    sqlx::query("SELECT id FROM objects WHERE id = $1 FOR UPDATE")
+        .bind(secret)
+        .execute(&mut *dropping)
+        .await?;
+    purge_grants(&mut dropping, w.org, w.ws, secret).await?;
+    sqlx::query("DELETE FROM objects WHERE id = $1")
+        .bind(secret)
+        .execute(&mut *dropping)
+        .await?;
+    dropping.commit().await?;
+    let mut late = tx(&w).await?;
+    let refused = grant_write(&mut late, &call(&w, Kind::Secret, &id_text, &read, &[])).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(WriteError::Gone {
+                kind: Kind::Secret,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    late.commit().await?;
+    let after = left(&w, &id_text).await?;
+    assert_eq!((after.rows, after.version), (0, None));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_bad_call_writes_nothing() -> TestResult {
     let w = world().await?;
@@ -505,6 +747,7 @@ async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResul
             workspace: ws,
             kind: Kind::Table,
             object_id: "t5",
+            object_wire: "t5",
             adds: &read,
             removes: &[],
             granted_by: admin,

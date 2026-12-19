@@ -158,6 +158,9 @@ pub const EGRESS_CELL_RANGES: &str = "KRISHIV_EGRESS_CELL_RANGES";
 /// separated by commas. A name is letters, digits and `-` in dot-separated labels: a name with `_` (which some
 /// internal DNS zones use) is refused, fail closed. An IPv4 address may be named (`10.1.2.3`, matching an
 /// `https://10.1.2.3` issuer); an IPv6 literal cannot.
+///
+/// Naming a host lifts the address rule only. Its certificate must still chain to a public certificate authority
+/// ([`crate::client::webpki_roots`]): a host whose certificate a company's own authority signed is refused.
 pub const EGRESS_PRIVATE_HOSTS: &str = "KRISHIV_EGRESS_PRIVATE_HOSTS";
 
 /// Why an egress variable is refused.

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The query keys the pages use: the frame's and their own (how a key is built: `frame-query.ts`). What every page
 // loads imports `frame-query.ts` instead, so a new key here adds nothing to the frame's size;
-// the catalog pages' keys are in `catalog/keys.ts`.
+// the catalog's and the jobs pages' keys are in `catalog/keys.ts` and `jobs/keys.ts`.
 import { frameKeys } from "./frame-query";
 
 export const keys = {
@@ -67,22 +67,8 @@ export const keys = {
   // The Queries page's two reads, by their filters; under `query`, so a `query.state` event refreshes them.
   queryList: (ws: string, which: "live" | "finished", filters: object) =>
     ["w", ws, "query", "list", which, filters] as const,
-  // Jobs and runs: `run.state` is the event's subject type, and a run's end changes its
-  // job's row (the strip, the last run), so the job list sits under `run` too.
-  jobs: (ws: string) => ["w", ws, "run", "job", "list"] as const,
-  // The coming fires of the jobs' schedules (`GET …/jobs/fires`), all or one job's; under the list's key, so whatever
-  // refreshes the list after a job is created, saved, paused or resumed refreshes them too.
-  jobFires: (ws: string, job?: string) => ["w", ws, "run", "job", "list", "fires", job ?? ""] as const,
-  job: (ws: string, job: string) => ["w", ws, "run", "job", "one", job] as const,
-  jobVersions: (ws: string, job: string) => ["w", ws, "run", "job", "versions", job] as const,
-  // The next fires of a schedule being typed (`GET …/jobs/fires/preview`): no event changes them, time does.
-  firePreview: (ws: string, expression: string, zone: string) =>
-    ["w", ws, "fires", "preview", zone, expression] as const,
-  // A job's runs (`GET …/runs?job=`), a page at a time.
-  jobRuns: (ws: string, job: string) => ["w", ws, "run", "list", job] as const,
-  // One run and its task attempts (`GET …/runs/{run}`, `…/tasks`).
-  run: (ws: string, run: string) => ["w", ws, "run", "one", run] as const,
-  // Two runs side by side (`GET …/runs/{a}/comparison?with={b}`): a change of either one changes it.
-  runComparison: (ws: string, a: string, b: string) => ["w", ws, "run", "comparison", a, b] as const,
-  runTasks: (ws: string, run: string) => ["w", ws, "run", "one", run, "tasks"] as const,
+  // What projects deployed: the targets, then everything of one target (`person`: another person's row, for an admin).
+  projects: (ws: string) => ["w", ws, "project", "list"] as const,
+  projectTarget: (ws: string, project: string, target: string, person = "") =>
+    ["w", ws, "project", "target", project, target, person] as const,
 };
