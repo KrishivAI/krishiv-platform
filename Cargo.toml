@@ -52,6 +52,8 @@ hyper = { version = "1.13", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
 tokio-rustls = { version = "0.26.6", default-features = false }
 webpki-roots = { version = "1.0.12", default-features = false }
+# The names in a certificate that rustls has already checked; the version rustls itself uses.
+webpki = { package = "rustls-webpki", version = "0.103.17", default-features = false, features = ["std"] }
 # The same roots as whole certificates: what the sandbox agent writes into a trust bundle for user code.
 webpki-root-certs = { version = "1.0.12", default-features = false }
 bytes = { version = "1.12", default-features = false }
@@ -154,6 +156,8 @@ webauthn-rs = { version = "=0.6.2", default-features = false, features = [
 ] }
 # The identity tests' software authenticator signs with P-256 (already in webauthn-rs's tree; dev only).
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+# The traits that x509-cert asks of a signing key.
+signature = { version = "3.0", default-features = false }
 # The install authority's certificates (identity::authority); already in the tree through webauthn-rs.
 x509-cert = { version = "0.3.1", default-features = false, features = ["builder", "pem", "std"] }
 # The outbound client (above, with aws-lc-rs), and in tests the install authority's chains checked by the verifier the
