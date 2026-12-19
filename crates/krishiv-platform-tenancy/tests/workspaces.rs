@@ -13,8 +13,10 @@ use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use jiff::Timestamp;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_identity::tenancy::{
     ORG, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE, WORKSPACE_DELETE,
     WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
@@ -177,7 +179,8 @@ impl Fixture {
             .access(Arc::new(Allow))
             .idempotency(Idempotency::new(self.db.store.clone(), clock))
             .authenticate(Extension(caller));
-        let router = krishiv_platform_tenancy::mount(router)
+        let names: Arc<dyn CatalogNames> = Arc::new(WorkspaceNames);
+        let router = krishiv_platform_tenancy::mount(router, &names)
             .and_then(|r| r.finish(self.db.store.clone(), FrameConfig::default()))
             .map_err(|e| format!("{e:?}"))?;
         Ok(router)
@@ -1314,6 +1317,221 @@ async fn a_restore_that_waits_on_the_lock_past_the_grace_is_refused() -> TestRes
     released?;
     let restored = restored?;
     assert_eq!(restored.status, StatusCode::NOT_FOUND, "{}", restored.body);
+    Ok(())
+}
+
+/// The held old names as `name_key` of the workspace's id, in key order.
+async fn held(f: &Fixture) -> Result<Vec<(String, Uuid)>, Box<dyn Error>> {
+    let mut tx = f.db.store.organization(f.org).await?;
+    Ok(sqlx::query_as(
+        "SELECT name_key, renamed_workspace_id FROM workspace_old_names ORDER BY name_key",
+    )
+    .fetch_all(&mut *tx)
+    .await?)
+}
+
+impl Fixture {
+    async fn rename(&self, id: Uuid, name: &str, version: u32) -> Result<Answer, Box<dyn Error>> {
+        self.call(
+            self.admin,
+            "PATCH",
+            &path(id),
+            Some(json!({ "name": name })),
+            Some(&format!("\"{version}\"")),
+        )
+        .await
+    }
+
+    async fn try_create(&self, name: &str) -> Result<Answer, Box<dyn Error>> {
+        self.call(
+            self.admin,
+            "POST",
+            "/api/v1/org/workspaces",
+            Some(json!({ "name": name })),
+            None,
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_renamed_workspaces_old_name_is_held_for_it() -> TestResult {
+    let f = fixture().await?;
+    let sales = f.create_active("Sales").await?;
+    let other = f.create_active("other").await?;
+    // Another case of one name leaves nothing behind.
+    assert_eq!(f.rename(sales, "SALES", 2).await?.status, StatusCode::OK);
+    assert!(held(&f).await?.is_empty());
+
+    assert_eq!(f.rename(sales, "revenue", 3).await?.status, StatusCode::OK);
+    assert_eq!(held(&f).await?, [("sales".to_owned(), sales)]);
+    // Neither a new workspace nor another one's rename takes it, and a refused rename holds nothing.
+    for refused in [
+        f.try_create("SALES").await?,
+        f.rename(other, "sales", 2).await?,
+    ] {
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert_eq!(
+            refused.body["error"]["class"], "KRISHIV_NAME_RESERVED",
+            "{}",
+            refused.body
+        );
+    }
+    assert_eq!(held(&f).await?, [("sales".to_owned(), sales)]);
+    assert_eq!(f.count("SELECT count(*) FROM workspaces").await?, 2);
+
+    // Its own workspace takes it back; the name it leaves is held in its place.
+    assert_eq!(f.rename(sales, "sales", 4).await?.status, StatusCode::OK);
+    assert_eq!(held(&f).await?, [("revenue".to_owned(), sales)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_held_name_is_free_after_its_days_and_the_next_rename_deletes_the_row() -> TestResult {
+    let f = fixture().await?;
+    let sales = f.create_active("sales").await?;
+    assert_eq!(f.rename(sales, "revenue", 2).await?.status, StatusCode::OK);
+    let mut admin = f.db.connect_admin().await?;
+    let days: i64 = sqlx::query_scalar(
+        "SELECT round(extract(epoch FROM until - created_at) / 86400)::bigint FROM workspace_old_names",
+    )
+    .fetch_one(&mut admin)
+    .await?;
+    assert_eq!(days, 90);
+    sqlx::query("UPDATE workspace_old_names SET until = now() - interval '1 second'")
+        .execute(&mut admin)
+        .await?;
+    assert_eq!(f.try_create("sales").await?.status, StatusCode::ACCEPTED);
+    assert!(held(&f).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_under_another_name_holds_the_old_one_only_when_it_is_free() -> TestResult {
+    let f = fixture().await?;
+    for (name, taken) in [("alpha", true), ("beta", false)] {
+        let id = f.create_active(name).await?;
+        let deleted = f
+            .call(f.admin, "DELETE", &path(id), None, Some("\"2\""))
+            .await?;
+        assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+        if taken {
+            f.create_active(name).await?;
+        }
+        let restored = f
+            .call(
+                f.admin,
+                "POST",
+                &format!("{}:restore", path(id)),
+                Some(json!({ "name": format!("{name}-2") })),
+                None,
+            )
+            .await?;
+        assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+        let expected = if taken {
+            Vec::new()
+        } else {
+            vec![(name.to_owned(), id)]
+        };
+        assert_eq!(held(&f).await?, expected, "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_and_a_restore_that_race_never_leave_a_live_name_held_for_another() -> TestResult {
+    let f = fixture().await?;
+    let id = f.create_active("alpha").await?;
+    let deleted = f
+        .call(f.admin, "DELETE", &path(id), None, Some("\"2\""))
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    // Holds both at the point where names are decided, each with its own row written and not committed.
+    let mut other = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('workspace_names:' || $1::text, 0))",
+    )
+    .bind(f.org)
+    .execute(&mut *other)
+    .await?;
+    let url = format!("{}:restore", path(id));
+    let (restored, created, waiting) = tokio::join!(
+        f.call(
+            f.admin,
+            "POST",
+            &url,
+            Some(json!({"name": "alpha-2"})),
+            None
+        ),
+        f.try_create("alpha"),
+        async {
+            // Until both are seen waiting; the bound only ends a run where one of them never comes.
+            let mut waiting: i64 = 0;
+            for _ in 0..600 {
+                waiting = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                     AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+                )
+                .fetch_one(&mut *other)
+                .await?;
+                if waiting == 2 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            other.commit().await?;
+            Ok::<_, Box<dyn Error>>(waiting)
+        }
+    );
+    assert_eq!(waiting?, 2, "both wait for the organization's names");
+    let (restored, created) = (restored?, created?);
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    let expected = match created.status {
+        StatusCode::ACCEPTED => Vec::new(),
+        StatusCode::BAD_REQUEST => vec![("alpha".to_owned(), id)],
+        other => return Err(format!("{other}: {}", created.body).into()),
+    };
+    assert_eq!(held(&f).await?, expected, "{}", created.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_under_a_name_held_for_another_workspace_is_refused() -> TestResult {
+    let f = fixture().await?;
+    let sales = f.create_active("sales").await?;
+    assert_eq!(f.rename(sales, "revenue", 2).await?.status, StatusCode::OK);
+    let other = f.create_active("other").await?;
+    let deleted = f
+        .call(f.admin, "DELETE", &path(other), None, Some("\"2\""))
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let restored = f
+        .call(
+            f.admin,
+            "POST",
+            &format!("{}:restore", path(other)),
+            Some(json!({ "name": "Sales" })),
+            None,
+        )
+        .await?;
+    assert_eq!(
+        restored.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        restored.body
+    );
+    assert_eq!(
+        restored.body["error"]["class"], "KRISHIV_NAME_RESERVED",
+        "{}",
+        restored.body
+    );
+    // The refusal leaves the workspace deleted and the hold as it was.
+    assert_eq!(held(&f).await?, [("sales".to_owned(), sales)]);
+    assert_eq!(
+        f.count("SELECT count(*) FROM workspaces WHERE deleted_at IS NULL")
+            .await?,
+        1
+    );
     Ok(())
 }
 

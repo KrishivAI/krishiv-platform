@@ -50,6 +50,8 @@ pub struct PodFacts {
     pub owner_uid: Option<String>,
     /// It has a deletion timestamp: its delete was asked already.
     pub deleting: bool,
+    /// The grace that delete was asked with.
+    pub deletion_grace_seconds: Option<i64>,
     /// Kueue's admission gate is on it.
     pub gated: bool,
     /// It carries the Kueue queue label.
@@ -131,6 +133,7 @@ impl PodFacts {
             stage_failed,
             owner_uid,
             deleting: pod.metadata.deletion_timestamp.is_some(),
+            deletion_grace_seconds: pod.metadata.deletion_grace_period_seconds,
             gated,
             queued,
             ready: cond("Ready").is_some(),
@@ -288,9 +291,13 @@ fn ours(obj: &KrishivCompute, f: &PodFacts) -> bool {
     f.owner_uid.is_some() && f.owner_uid == obj.metadata.uid
 }
 
-/// A delete of `f` when it is ours and not already going.
+/// A delete of `f` when it is ours and not already going, or going with more grace than the object now asks for
+/// (Kubernetes takes a shorter grace on a second delete).
 fn delete_ours(obj: &KrishivCompute, f: &PodFacts) -> Action {
-    if ours(obj, f) && !f.deleting {
+    let longer = f
+        .deletion_grace_seconds
+        .is_some_and(|g| g > i64::from(obj.spec.drain_grace_seconds));
+    if ours(obj, f) && (!f.deleting || longer) {
         Action::DeletePod {
             uid: f.uid.clone(),
             grace_seconds: obj.spec.drain_grace_seconds,
@@ -1204,6 +1211,29 @@ engine_min_version = "0.4.0"
         });
         assert_eq!(
             next(&obj, &deleting, &good(), &config(), &at(4)).action,
+            Action::None
+        );
+        // A shorter grace asked for later (the kill after a graceful stop) is a second delete.
+        obj.spec.drain_grace_seconds = 1;
+        let long = PodView::Present(PodFacts {
+            deleting: true,
+            deletion_grace_seconds: Some(900),
+            ..ours()
+        });
+        assert_eq!(
+            next(&obj, &long, &good(), &config(), &at(4)).action,
+            Action::DeletePod {
+                uid: None,
+                grace_seconds: 1
+            }
+        );
+        let short = PodView::Present(PodFacts {
+            deleting: true,
+            deletion_grace_seconds: Some(1),
+            ..ours()
+        });
+        assert_eq!(
+            next(&obj, &short, &good(), &config(), &at(4)).action,
             Action::None
         );
         let s = next(&obj, &PodView::Absent, &good(), &config(), &at(5));

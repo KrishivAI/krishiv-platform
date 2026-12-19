@@ -359,6 +359,77 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
+/// Every way into an engine's session, each with the files that may use it. A session outside this list could be a plain
+/// one, or one that writes for a person whose statements only read: `EngineClient` asks for a mode on every call, so
+/// nothing else may name the engine's service or its act-as headers, and whoever names `SessionMode::Write` decides who writes.
+const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
+    (
+        "EngineClient::connect",
+        &["crates/krishiv-platform-computes/src/statement_api/connect.rs"],
+    ),
+    (
+        "SessionMode::Write",
+        &[
+            // The question to the member, whether it takes such sessions: it carries no statement.
+            "crates/krishiv-platform-computes/src/statement_api/connect.rs",
+            // The decision: the owner may write, and the member takes it.
+            "crates/krishiv-platform-computes/src/statement_api/run.rs",
+            // The groups that go with the mode.
+            "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // The mode of a stored row.
+            "crates/krishiv-platform-computes/src/statements.rs",
+        ],
+    ),
+    // A mode named without its type would pass the line above.
+    ("SessionMode::{", &[]),
+    ("SessionMode::*", &[]),
+    (
+        "SparkConnectService/",
+        &["crates/krishiv-platform-engine-client/src/client.rs"],
+    ),
+    (
+        "\"x-krishiv-act-as-",
+        &[
+            "crates/krishiv-platform-engine-client/src/client.rs",
+            // The other direction: what a compute sends to the platform's catalog.
+            "crates/platformd/src/act_as.rs",
+        ],
+    ),
+    (
+        "\"x-krishiv-no-paths\"",
+        &["crates/krishiv-platform-engine-client/src/client.rs"],
+    ),
+];
+
+#[test]
+fn engine_sessions_open_in_their_listed_files_only() -> Result<(), Box<dyn Error>> {
+    let mut found = Vec::new();
+    for (relative, library) in library_files()? {
+        // The scripted engine of the tests is the other side of the wire.
+        if relative.ends_with("krishiv-platform-engine-client/src/fake.rs") {
+            continue;
+        }
+        let code: Vec<_> = library
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        for (pattern, _) in ENGINE_SESSIONS {
+            if code.iter().any(|line| line.contains(pattern)) {
+                found.push((*pattern, relative.clone()));
+            }
+        }
+    }
+    let mut listed: Vec<_> = ENGINE_SESSIONS
+        .iter()
+        .flat_map(|(pattern, files)| files.iter().map(|f| (*pattern, (*f).to_owned())))
+        .collect();
+    found.sort();
+    listed.sort();
+    // Equal, not a subset: an entry nobody uses is a hole the next change could fill unseen.
+    assert_eq!(found, listed, "ENGINE_SESSIONS does not match the code");
+    Ok(())
+}
+
 /// The tables of the access decision that have one writer ("One writer"; the permission version), each with the
 /// files that may write it. A new writer fails [`access_tables_have_their_listed_writers_only`] until it is added
 /// here, so it is seen in review. The purge (`access/src/purge.rs`) deletes a purged securable's grants and their
