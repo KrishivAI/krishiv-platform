@@ -75,6 +75,8 @@ pub struct PodFacts {
     pub pod_message: Option<String>,
     /// The fetch init container ended with this non-zero exit code.
     pub fetch_failed: Option<i32>,
+    /// The stage init container ended with this non-zero exit code.
+    pub stage_failed: Option<i32>,
 }
 
 impl PodFacts {
@@ -108,13 +110,17 @@ impl PodFacts {
             .and_then(|c| c.state.as_ref())
             .and_then(|s| s.terminated.as_ref())
             .map(|t| (t.exit_code, t.finished_at.clone()));
-        let fetch_failed = status
-            .and_then(|s| s.init_container_statuses.as_ref())
-            .and_then(|c| c.iter().find(|c| c.name == pod::FETCH_CONTAINER))
-            .and_then(|c| c.state.as_ref())
-            .and_then(|s| s.terminated.as_ref())
-            .map(|t| t.exit_code)
-            .filter(|code| *code != 0);
+        let init_failed = |name: &str| {
+            status
+                .and_then(|s| s.init_container_statuses.as_ref())
+                .and_then(|c| c.iter().find(|c| c.name == name))
+                .and_then(|c| c.state.as_ref())
+                .and_then(|s| s.terminated.as_ref())
+                .map(|t| t.exit_code)
+                .filter(|code| *code != 0)
+        };
+        let fetch_failed = init_failed(pod::FETCH_CONTAINER);
+        let stage_failed = init_failed(pod::STAGE_CONTAINER);
         Self {
             pod_over: matches!(
                 status.and_then(|s| s.phase.as_deref()),
@@ -122,6 +128,7 @@ impl PodFacts {
             ),
             pod_message: status.and_then(|s| s.message.clone()),
             fetch_failed,
+            stage_failed,
             owner_uid,
             deleting: pod.metadata.deletion_timestamp.is_some(),
             gated,
@@ -566,7 +573,8 @@ impl Status {
     /// 4. otherwise `EngineExited`.
     ///
     /// A Pod that is over (`Failed` or `Succeeded`) while the engine never ended is `Exited` too, after 1 and 2: a
-    /// failed fetch gives its environment word ([`pod::fetch_exit`]), a kubelet eviction `Evicted`, anything else
+    /// failed fetch gives its environment word ([`pod::fetch_exit`]), a kubelet eviction `Evicted`, a failed secret
+    /// stage `PodRejected` with its exit code, anything else
     /// (`OutOfcpu`, `NodeAffinity`, ...) `PodRejected` with the kubelet's words. None of these is `EngineExited`, so
     /// none counts toward the crash loop.
     fn observe_pod(&mut self, f: &PodFacts, spec: &KrishivComputeSpec, now: &Time) {
@@ -609,6 +617,13 @@ impl Status {
                         _ => reason::ENVIRONMENT_FETCH_FAILED,
                     },
                     format!("the environment fetch exited with {code}"),
+                ),
+                (None, None) if f.stage_failed.is_some() => (
+                    reason::POD_REJECTED,
+                    format!(
+                        "the secret stage exited with {}",
+                        f.stage_failed.unwrap_or_default()
+                    ),
                 ),
                 (None, None) => (
                     reason::POD_REJECTED,
@@ -1496,6 +1511,7 @@ engine_min_version = "0.4.0"
             pod_reason: pod_reason.map(str::to_owned),
             pod_message: Some("Node didn't have enough resource: cpu".to_owned()),
             fetch_failed: fetch,
+            stage_failed: None,
             ..ours()
         };
         for (facts, want) in [
@@ -1525,6 +1541,24 @@ engine_min_version = "0.4.0"
                 Some("False".into())
             );
         }
+        let stage = PodFacts {
+            stage_failed: Some(1),
+            ..over(None, None)
+        };
+        let obj = exited_with(stage, false);
+        assert_eq!(
+            phase(&obj),
+            (Phase::Exited, Some(reason::POD_REJECTED.into()))
+        );
+        let status = obj.status.clone().unwrap_or_default();
+        let ready = status
+            .conditions
+            .iter()
+            .find(|c| c.type_ == condition::READY);
+        assert_eq!(
+            ready.map(|c| c.message.as_str()),
+            Some("the secret stage exited with 1")
+        );
         let obj = exited_with(over(Some("OutOfcpu"), None), false);
         let message = obj
             .status
@@ -1540,11 +1574,23 @@ engine_min_version = "0.4.0"
         let obj = exited_with(
             PodFacts {
                 fetch_failed: Some(pod::fetch_exit::MISMATCH),
+                stage_failed: None,
                 ..ours()
             },
             false,
         );
         assert_eq!(phase(&obj).0, Phase::Starting);
+    }
+
+    #[test]
+    fn pod_facts_read_a_failed_stage() -> Result<(), serde_json::Error> {
+        let pod: Pod = serde_json::from_value(serde_json::json!({
+            "status": {"phase": "Failed", "initContainerStatuses": [{"name": "stage", "image": "i", "imageID": "",
+                "ready": false, "restartCount": 0, "state": {"terminated": {"exitCode": 1}}}]}
+        }))?;
+        let f = PodFacts::of(&pod);
+        assert_eq!((f.stage_failed, f.fetch_failed), (Some(1), None));
+        Ok(())
     }
 
     #[test]
