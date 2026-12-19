@@ -477,9 +477,27 @@ pub(crate) fn object_body<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(body).map_err(|e| {
         ApiError::new(
             ErrorCode::InvalidRequest,
-            format!("The body is not {what}: {e}."),
+            format!("The body is not {what}: {}.", body_problem(&e)),
         )
     })
+}
+
+/// What an answer may say of a body that does not read. A type or value error of serde quotes the submitted value,
+/// which may be a credential, so only the place is given; a field's name is not a value.
+fn body_problem(e: &serde_json::Error) -> String {
+    let text = e.to_string();
+    let names_a_field = ["missing field ", "unknown field ", "duplicate field "]
+        .iter()
+        .any(|start| text.starts_with(start));
+    if e.is_data() && !names_a_field {
+        format!(
+            "a value does not fit at line {} column {}",
+            e.line(),
+            e.column()
+        )
+    } else {
+        text
+    }
 }
 
 /// A name's key, or the field's refusal.
@@ -490,6 +508,10 @@ fn name_key(name: &str) -> Result<String, ApiError> {
             "name",
             "is 1 to 128 characters, not only spaces, with no control character",
         ));
+    }
+    // A router reads these as path steps, so a job of that name could not be reached by it.
+    if name == "." || name == ".." {
+        return Err(bad_field("name", "is reserved: choose another"));
     }
     let key = names::name_key(name);
     // `/jobs/fires` is a route of its own, so a job of that name could not be reached by it.
@@ -1399,7 +1421,13 @@ impl Jobs {
 /// The list token's key: the last item's creation time (micros) and id.
 pub(crate) fn after_of(key: &[Value]) -> Option<(i64, Uuid)> {
     match key {
-        [Value::Number(micros), Value::String(id)] => Some((micros.as_i64()?, id.parse().ok()?)),
+        [Value::Number(micros), Value::String(id)] => {
+            // A time the database cannot read would be its error, not the token's.
+            let micros = micros
+                .as_i64()
+                .filter(|m| *m >= 0 && jiff::Timestamp::from_microsecond(*m).is_ok())?;
+            Some((micros, id.parse().ok()?))
+        }
         _ => None,
     }
 }
@@ -1520,6 +1548,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_body_error_names_no_submitted_value() {
+        #[derive(Debug, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Body {
+            #[expect(dead_code, reason = "read by serde only")]
+            timeout_seconds: u32,
+        }
+        let said = |body: &str| {
+            object_body::<Body>(body.as_bytes(), "a job")
+                .err()
+                .map(|e| format!("{e:?}"))
+                .unwrap_or_default()
+        };
+        let typed = said(r#"{"timeout_seconds": "s3cret"}"#);
+        assert!(!typed.contains("s3cret"), "{typed}");
+        assert!(typed.contains("line 1 column"), "{typed}");
+        assert!(said("{}").contains("missing field `timeout_seconds`"));
+        assert!(said(r#"{"other": 1}"#).contains("unknown field `other`"));
+    }
+
+    #[test]
     fn a_name_is_checked_and_folded() {
         assert_eq!(
             name_key("Nightly Load").ok().as_deref(),
@@ -1542,6 +1591,8 @@ mod tests {
         assert_eq!(after_of(&[json!("5"), json!(id.to_string())]), None);
         assert_eq!(after_of(&[json!(5), json!("x")]), None);
         assert_eq!(after_of(&[]), None);
+        assert_eq!(after_of(&[json!(-1), json!(id.to_string())]), None);
+        assert_eq!(after_of(&[json!(i64::MAX), json!(id.to_string())]), None);
     }
 
     #[test]

@@ -127,7 +127,8 @@ impl Executor<'_> {
                     query_ids = CASE WHEN $9 = ANY(a.query_ids) THEN a.query_ids \
                                      ELSE a.query_ids || array_remove(ARRAY[$9::text], NULL) END \
              FROM runs r \
-             WHERE a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 AND a.attempt = $4 \
+             WHERE a.org_id = $10 AND a.workspace_id = $11 AND a.run_id = $1 AND a.task_key = $2 \
+               AND a.repair_pass = $3 AND a.attempt = $4 \
                AND a.state = 'running' AND a.lease_owner = $5 AND a.lease_epoch = $6 \
                AND r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
              RETURNING r.cancel_requested_at IS NOT NULL",
@@ -141,6 +142,8 @@ impl Executor<'_> {
         .bind(LEASE.as_secs_f64())
         .bind(statement.map(Statement::index))
         .bind(statement.map(|s| s.query_id.as_str()))
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -161,8 +164,8 @@ impl Executor<'_> {
         let mut tx = self.begin(claim).await?;
         let stored = sqlx::query(
             "UPDATE task_attempts SET engine_server_session_id = $7, engine_member_id = $8 \
-             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
-               AND state = 'running' AND lease_owner = $5 AND lease_epoch = $6",
+             WHERE org_id = $9 AND workspace_id = $10 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4 AND state = 'running' AND lease_owner = $5 AND lease_epoch = $6",
         )
         .bind(key.run_id)
         .bind(&key.task_key)
@@ -172,6 +175,8 @@ impl Executor<'_> {
         .bind(claim.lease_epoch)
         .bind(&engine.server_id)
         .bind(engine.member_id)
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -186,24 +191,30 @@ impl Executor<'_> {
     pub(crate) async fn started(&self, claim: &Claim) -> Result<Started, StoreError> {
         let key = &claim.attempt;
         let mut tx = self.begin(claim).await?;
-        let task = outcome::definition(&mut tx, claim.job_version_id)
+        let task = outcome::definition(&mut tx, &claim.holder, claim.job_version_id)
             .await?
             .and_then(|d| d.tasks.into_iter().find(|t| t.key == key.task_key));
         let row = sqlx::query(
             "SELECT r.job_id, r.run_as_principal, r.parameters, a.query_ids, \
                     a.engine_server_session_id, a.engine_member_id, \
                     greatest(extract(epoch FROM clock_timestamp() - a.started_at), 0)::float8 AS running_for, \
-                    (SELECT count(*) FROM job_run_events e WHERE e.run_id = a.run_id AND e.kind = $5 \
+                    (SELECT count(*) FROM job_run_events e \
+                     WHERE e.org_id = a.org_id AND e.workspace_id = a.workspace_id AND e.run_id = a.run_id \
+                       AND e.kind = $5 \
                        AND e.detail->>'task_key' = a.task_key AND (e.detail->>'repair_pass')::int = a.repair_pass \
                        AND (e.detail->>'attempt')::int = a.attempt) AS ended \
-             FROM task_attempts a JOIN runs r ON r.id = a.run_id \
-             WHERE a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 AND a.attempt = $4",
+             FROM task_attempts a \
+             JOIN runs r ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
+             WHERE a.org_id = $6 AND a.workspace_id = $7 AND a.run_id = $1 AND a.task_key = $2 \
+               AND a.repair_pass = $3 AND a.attempt = $4",
         )
         .bind(key.run_id)
         .bind(&key.task_key)
         .bind(stored(key.repair_pass))
         .bind(stored(key.attempt))
         .bind(STATEMENT_ENDED)
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
         .fetch_one(&mut *tx)
         .await?;
         tx.rollback().await?;
@@ -284,13 +295,13 @@ impl Executor<'_> {
         claim: &Claim,
     ) -> Result<Option<LockedRun>, StoreError> {
         let key = &claim.attempt;
-        let Some(run) = outcome::lock_run(tx, key.run_id).await? else {
+        let Some(run) = outcome::lock_run(tx, &claim.holder, key.run_id).await? else {
             return Ok(None);
         };
         let held = sqlx::query(
             "SELECT 1 FROM task_attempts \
-             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
-               AND state = 'running' AND lease_owner = $5 AND lease_epoch = $6 FOR UPDATE",
+             WHERE org_id = $7 AND workspace_id = $8 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4 AND state = 'running' AND lease_owner = $5 AND lease_epoch = $6 FOR UPDATE",
         )
         .bind(key.run_id)
         .bind(&key.task_key)
@@ -298,6 +309,8 @@ impl Executor<'_> {
         .bind(stored(key.attempt))
         .bind(self.copy)
         .bind(claim.lease_epoch)
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
         .fetch_optional(&mut **tx)
         .await?;
         Ok(held.map(|_| run))
@@ -320,8 +333,8 @@ impl Executor<'_> {
             .await?;
         sqlx::query(
             "UPDATE task_attempts SET lease_expires_at = clock_timestamp() \
-             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
-               AND state IN ('running', 'waiting') AND lease_owner = $5 AND lease_epoch = $6",
+             WHERE org_id = $7 AND workspace_id = $8 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4 AND state IN ('running', 'waiting') AND lease_owner = $5 AND lease_epoch = $6",
         )
         .bind(key.run_id)
         .bind(&key.task_key)
@@ -329,6 +342,8 @@ impl Executor<'_> {
         .bind(stored(key.attempt))
         .bind(self.copy)
         .bind(lease_epoch)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await
@@ -344,10 +359,14 @@ impl Executor<'_> {
             .store
             .workspace(holder.org_id, holder.workspace_id)
             .await?;
-        let run_as = sqlx::query_scalar("SELECT run_as_principal FROM runs WHERE id = $1")
-            .bind(run_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let run_as = sqlx::query_scalar(
+            "SELECT run_as_principal FROM runs WHERE org_id = $2 AND workspace_id = $3 AND id = $1",
+        )
+        .bind(run_id)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         tx.rollback().await?;
         Ok(run_as)
     }
@@ -359,7 +378,13 @@ impl Executor<'_> {
     /// The database.
     pub async fn session_closed(&self, claim: &Claim) -> Result<(), StoreError> {
         let mut tx = self.begin(claim).await?;
-        outcome::session_closed(&mut tx, &claim.attempt, claim.engine_session_id).await?;
+        outcome::session_closed(
+            &mut tx,
+            &claim.holder,
+            &claim.attempt,
+            claim.engine_session_id,
+        )
+        .await?;
         tx.commit().await
     }
 }
@@ -384,11 +409,15 @@ fn decode(e: impl std::error::Error + Send + Sync + 'static) -> StoreError {
 async fn record(tx: &mut TenantTx, claim: &Claim, statement: &Statement) -> Result<(), StoreError> {
     let key = &claim.attempt;
     let there: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM job_run_events WHERE run_id = $1 AND kind = $2 AND detail->>'query_id' = $3)",
+        "SELECT EXISTS (SELECT 1 FROM job_run_events \
+                        WHERE org_id = $4 AND workspace_id = $5 AND run_id = $1 AND kind = $2 \
+                          AND detail->>'query_id' = $3)",
     )
     .bind(key.run_id)
     .bind(STATEMENT_ENDED)
     .bind(&statement.query_id)
+    .bind(claim.holder.org_id)
+    .bind(claim.holder.workspace_id)
     .fetch_one(&mut **tx)
     .await?;
     if there {

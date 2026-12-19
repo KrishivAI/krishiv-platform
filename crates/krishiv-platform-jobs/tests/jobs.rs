@@ -13,13 +13,15 @@ use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::openapi::{Surface, document_text};
+use krishiv_platform_api::page::encode;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_jobs::fires::{fire_entries, mount_fires};
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
 use krishiv_platform_telemetry::metrics::Metrics;
-use krishiv_platform_testkit::TestDb;
+use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{PersonId, PlatformId, RunId, WorkspaceId};
 use serde_json::{Value, json};
@@ -114,6 +116,16 @@ fn app(
     caller: &Caller,
     holds: &'static [&'static str],
 ) -> Result<Router, Box<dyn Error>> {
+    app_with(f, caller, holds, None)
+}
+
+/// [`app`], with the idempotency cache in front of the routes when `keys` is given.
+fn app_with(
+    f: &Fixture,
+    caller: &Caller,
+    holds: &'static [&'static str],
+    keys: Option<Idempotency>,
+) -> Result<Router, Box<dyn Error>> {
     let mut entries = job_entries();
     entries.extend(run_entries());
     entries.extend(fire_entries());
@@ -122,6 +134,10 @@ fn app(
         .access(Arc::new(Allow))
         .authenticate(Extension(*caller))
         .denials(Denials::new(f.db.store.clone(), Arc::new(SystemClock)));
+    let router = match keys {
+        Some(keys) => router.idempotency(keys),
+        None => router,
+    };
     let jobs = Jobs::new(
         f.db.store.clone(),
         Arc::new(Holds(holds)),
@@ -613,6 +629,7 @@ async fn attempt(
 /// Every item's `field` across the pages of `uri`, walked with `page_size=1`.
 async fn walk(app: &Router, uri: &str, field: &str) -> Result<Vec<Value>, Box<dyn Error>> {
     let mut seen = Vec::new();
+    let mut listed = Vec::new();
     let mut token: Option<String> = None;
     let more = if uri.contains('?') { '&' } else { '?' };
     loop {
@@ -625,6 +642,11 @@ async fn walk(app: &Router, uri: &str, field: &str) -> Result<Vec<Value>, Box<dy
             return Err(format!("{}: {}", page.status, page.body).into());
         }
         for item in page.body["items"].as_array().into_iter().flatten() {
+            // A token holds its issue time, so a cursor that repeats shows in the items, not in the text.
+            if listed.contains(item) {
+                return Err(format!("listed twice: {item}").into());
+            }
+            listed.push(item.clone());
             seen.push(item[field].clone());
         }
         match page.body["next_page_token"].as_str() {
@@ -1253,7 +1275,11 @@ async fn failing_lists_the_jobs_whose_latest_ended_run_failed() -> Result<(), Bo
         let (owner, jobs) = (owner.clone(), jobs.clone());
         async move {
             let ran = send(&owner, "POST", &format!("{jobs}/{job}:run"), None, None).await?;
-            Ok::<_, Box<dyn Error>>(ran.body["id"].as_str().unwrap_or_default().to_owned())
+            if ran.status != StatusCode::ACCEPTED {
+                return Err(format!("{}: {}", ran.status, ran.body).into());
+            }
+            let id = ran.body["id"].as_str().ok_or("a run without an id")?;
+            Ok::<_, Box<dyn Error>>(id.to_owned())
         }
     };
     // a: failed, then a run still in progress (still failing). b: failed, then succeeded. c: timed out. d: none.
@@ -1639,6 +1665,41 @@ async fn every_change_leaves_one_record_and_a_call_that_changes_nothing_leaves_n
 }
 
 #[tokio::test]
+async fn a_repeat_is_the_cached_answer_first_and_the_run_it_made_after()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let clock = Arc::new(ManualClock::at(jiff::Timestamp::now()));
+    let keys = Idempotency::new(f.db.store.clone(), clock);
+    let owner = app_with(&f, &f.owner, &[], Some(keys))?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    let uri = format!("{jobs}/nightly:run");
+    let headers = [("idempotency-key", "cached-1")];
+    let body = json!({"parameters": {"day": "2026-12-01"}});
+    let first = send_with(&owner, "POST", &uri, Some(body.clone()), &headers).await?;
+    assert_eq!(first.status, StatusCode::ACCEPTED, "{}", first.body);
+    // The cache compares the whole request, so leaving a value out is refused while it holds the answer.
+    let without = send_with(&owner, "POST", &uri, None, &headers).await?;
+    assert_eq!(
+        without.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        without.body
+    );
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let removed = sqlx::query("DELETE FROM idempotency_keys")
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    assert_eq!(removed, 1, "the answer was stored");
+    let later = send_with(&owner, "POST", &uri, None, &headers).await?;
+    assert_eq!(later.status, StatusCode::ACCEPTED, "{}", later.body);
+    assert_eq!(later.body["id"], first.body["id"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_take_over_of_a_job_is_in_its_record() -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let owner = app(&f, &f.owner, &[])?;
@@ -1747,5 +1808,45 @@ async fn a_name_is_looked_up_by_its_normalised_key_and_a_nul_names_no_job()
             answer.body
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_a_path_or_a_cursor_cannot_carry_is_refused() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    for name in [".", ".."] {
+        let refused = send(&owner, "POST", &jobs, Some(sql_job(name)), None).await?;
+        assert_eq!(
+            refused.status,
+            StatusCode::BAD_REQUEST,
+            "{name}: {}",
+            refused.body
+        );
+    }
+    created(&owner, &jobs, sql_job("nightly.v2")).await?;
+    let ran = send(
+        &owner,
+        "POST",
+        &format!("{jobs}/nightly.v2:run"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(ran.status, StatusCode::ACCEPTED, "{}", ran.body);
+    let run = ran.body["id"].as_str().ok_or("a run without an id")?;
+    let token = encode(
+        vec![json!(0), json!("\u{0}"), json!(1)],
+        "",
+        jiff::Timestamp::now(),
+    );
+    let tasks = format!(
+        "/api/v1/w/{}/runs/{run}/tasks?page_token={}",
+        f.ws,
+        serde_json::to_value(token)?.as_str().ok_or("a token")?
+    );
+    let refused = send(&owner, "GET", &tasks, None, None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
     Ok(())
 }

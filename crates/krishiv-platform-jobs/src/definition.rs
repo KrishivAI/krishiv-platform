@@ -130,7 +130,7 @@ impl Problem {
     }
 }
 
-fn key_ok(key: &str) -> bool {
+pub(crate) fn key_ok(key: &str) -> bool {
     let mut chars = key.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
@@ -240,10 +240,13 @@ impl JobDefinition {
                         "no task has this key",
                     ));
                 } else if *up == task.key {
-                    problems.push(Problem::at(
-                        format!("/tasks/{i}/after/{j}"),
-                        "a task cannot follow itself",
-                    ));
+                    problems.push(Problem {
+                        cycle: true,
+                        ..Problem::at(
+                            format!("/tasks/{i}/after/{j}"),
+                            "a task cannot follow itself",
+                        )
+                    });
                 }
             }
         }
@@ -413,6 +416,13 @@ mod tests {
             sql("d", &[]),
         ]);
         let problems = def.check();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems.iter().all(|p| p.cycle));
+    }
+
+    #[test]
+    fn a_task_that_follows_itself_is_a_cycle() {
+        let problems = job(vec![sql("a", &["a"])]).check();
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems.iter().all(|p| p.cycle));
     }

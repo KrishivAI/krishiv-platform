@@ -21,20 +21,16 @@ mod common;
 mod run;
 
 use clock::db_now;
-use common::{TestResult, Workspace, assert_counted, exec, texts, uncounted};
+use common::{TestResult, Workspace, assert_counted, exec, texts, texts_with, uncounted};
 use run::{ATTEMPTS, COPY, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure, run, sql};
 
 const OTHER: Uuid = Uuid::from_u128(2);
 const LOST: &str = "KRISHIV_JOB_LEASE_LOST";
 /// The attempts with their leases; the last column says a lease ends 30 s or more after `since`, the database's
 /// time before it was written.
-fn leases(since: &str) -> String {
-    format!(
-        "SELECT concat_ws(' ', attempt, state, wait_reason, lease_owner IS NOT NULL, \
-                          lease_expires_at >= '{since}'::timestamptz + interval '30 s') \
-         FROM task_attempts ORDER BY attempt"
-    )
-}
+const LEASES: &str = "SELECT concat_ws(' ', attempt, state, wait_reason, lease_owner IS NOT NULL, \
+                                       lease_expires_at >= $1::timestamptz + interval '30 s') \
+                      FROM task_attempts ORDER BY attempt";
 
 fn reaper(db: &TestDb, copy: Uuid) -> Reaper<'_> {
     Reaper {
@@ -43,6 +39,17 @@ fn reaper(db: &TestDb, copy: Uuid) -> Reaper<'_> {
         kinds: &[TaskKind::Sql],
         metrics: uncounted(),
     }
+}
+
+/// Puts every lease far ahead, so that what expects one to be held does not depend on how long the test takes.
+async fn hold_leases(db: &TestDb, w: Workspace) -> TestResult {
+    exec(
+        db,
+        w,
+        "UPDATE task_attempts SET lease_expires_at = clock_timestamp() + interval '1 hour' \
+         WHERE lease_expires_at IS NOT NULL",
+    )
+    .await
 }
 
 async fn lapse(db: &TestDb, w: Workspace) -> TestResult {
@@ -75,6 +82,7 @@ async fn a_lapsed_attempt_goes_on_under_the_copy_that_takes_it_over() -> TestRes
     let (db, w) = run(json!([sql("a")])).await?;
     let since = db_now(&db, w).await?;
     let old = claim_one(&db).await?;
+    hold_leases(&db, w).await?;
     assert!(taken(reaper(&db, OTHER).pass(10).await)?.is_empty(), "held");
     exec(
         &db,
@@ -102,7 +110,10 @@ async fn a_lapsed_attempt_goes_on_under_the_copy_that_takes_it_over() -> TestRes
     assert_eq!(work.query_ids, ["q1"]);
     assert_eq!(work.statement_index, Some(0));
     assert_eq!(work.executor_ref.as_deref(), Some("r"));
-    assert_eq!(texts(&db, w, &leases(&since)).await?, ["1 running t t"]);
+    assert_eq!(
+        texts_with(&db, w, LEASES, &[&since]).await?,
+        ["1 running t t"]
+    );
 
     // The old holder writes nothing more; the new one is an executor like any other.
     assert_eq!(executor(&db).renew(&old).await?, Lease::TakenOver);
@@ -181,18 +192,23 @@ async fn a_lost_attempts_retry_waits_until_its_work_is_gone() -> TestResult {
         )
         .await?;
         assert_eq!(copy.confirm(&confirm, false).await?, Confirmed::Waiting);
+        assert_eq!(
+            texts_with(&db, w, LEASES, &[&since]).await?,
+            ["1 lost t", "2 waiting compute_unreachable t t"]
+        );
+        hold_leases(&db, w).await?;
         assert!(taken(reaper(&db, OTHER).pass(10).await)?.is_empty());
         assert!(claim(&db).await?.is_empty());
     }
     assert_eq!(
-        texts(&db, w, &leases(&since)).await?,
+        texts_with(&db, w, LEASES, &[&since]).await?,
         ["1 lost t", "2 waiting compute_unreachable t t"]
     );
     assert_eq!(texts(&db, w, RUN).await?, ["running f"]);
 
     assert_eq!(copy.confirm(&confirm, true).await?, Confirmed::Ready);
     assert_eq!(
-        texts(&db, w, &leases(&since)).await?,
+        texts_with(&db, w, LEASES, &[&since]).await?,
         ["1 lost t", "2 pending f"]
     );
     assert_eq!(copy.confirm(&confirm, true).await?, Confirmed::TakenOver);
@@ -263,26 +279,35 @@ async fn an_attempt_with_a_finished_statement_uses_a_retry() -> TestResult {
     .await?;
     let confirm = held(copy.work_gone(&first, failure(LOST)).await?)?;
     assert_eq!(copy.confirm(&confirm, true).await?, Confirmed::Ready);
-    let backoff = format!(
-        "SELECT (not_before >= '{since}'::timestamptz + interval '27 s')::text \
-         FROM task_attempts WHERE attempt = 2"
-    );
-    assert_eq!(texts(&db, w, &backoff).await?, ["true"]);
+    let backoff = "SELECT (not_before >= $1::timestamptz + interval '27 s')::text \
+                   FROM task_attempts WHERE attempt = 2";
+    assert_eq!(texts_with(&db, w, backoff, &[&since]).await?, ["true"]);
 
     let second = claim_one(&db).await?;
-    // The first attempt's recorded statement is not the second's; its own second statement was started.
+    // The first attempt's recorded statement is not the second's: the second, in its first statement, is lost.
     exec(
         &db,
         w,
-        "UPDATE task_attempts SET statement_index = 1 WHERE attempt = 2",
+        "UPDATE task_attempts SET statement_index = 0 WHERE attempt = 2",
     )
     .await?;
-    assert_eq!(copy.work_gone(&second, failure(LOST)).await?, Gone::Ended);
+    let confirm = held(copy.work_gone(&second, failure(LOST)).await?)?;
+    assert_eq!(copy.confirm(&confirm, true).await?, Confirmed::Ready);
+    // An attempt whose own second statement was started has finished one.
+    let third = claim_one(&db).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE task_attempts SET statement_index = 1 WHERE attempt = 3",
+    )
+    .await?;
+    assert_eq!(copy.work_gone(&third, failure(LOST)).await?, Gone::Ended);
     assert_eq!(
         texts(&db, w, ATTEMPTS).await?,
         [
             "a 1 failed KRISHIV_JOB_LEASE_LOST",
-            "a 2 failed KRISHIV_JOB_LEASE_LOST"
+            "a 2 lost KRISHIV_JOB_LEASE_LOST",
+            "a 3 failed KRISHIV_JOB_LEASE_LOST"
         ]
     );
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
