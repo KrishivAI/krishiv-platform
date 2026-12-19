@@ -237,7 +237,8 @@ pub enum StoreError {
     /// The `If-Match` version is not the current one (`412`).
     #[error("the object changed since it was read")]
     Stale,
-    /// The document reads a saved query that the workspace does not have.
+    /// The document reads a saved query that the workspace does not have, or starts to read one that its author may
+    /// not read.
     #[error("there is no saved query '{0}'")]
     NoSavedQuery(String),
     /// The note is longer than 500 characters.
@@ -249,6 +250,25 @@ pub enum StoreError {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] sqlx::Error),
+}
+
+/// Who writes a document, and which saved queries they may read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Author {
+    /// The principal.
+    pub id: Uuid,
+    /// Whether they may read every saved query of the workspace, not only those they made.
+    pub reads_all_queries: bool,
+}
+
+/// A principal alone reads only the saved queries they made.
+impl From<Uuid> for Author {
+    fn from(id: Uuid) -> Self {
+        Self {
+            id,
+            reads_all_queries: false,
+        }
+    }
 }
 
 /// Most characters in a version note.
@@ -264,11 +284,13 @@ pub async fn create<D: Document + Clone>(
     (org_id, workspace_id): (Uuid, Uuid),
     name: &str,
     document: &D,
-    author: Uuid,
+    author: impl Into<Author>,
     note: Option<&str>,
 ) -> Result<Stored<D>, StoreError> {
     check_create(name, note, document)?;
-    check_references(conn, (org_id, workspace_id), document).await?;
+    let author = author.into();
+    check_references(conn, (org_id, workspace_id), document, author, &[]).await?;
+    let author = author.id;
     let json = serde_json::to_string(document)?;
     let id = Uuid::now_v7();
     let inserted = sqlx::query(D::KIND.sql().insert)
@@ -362,15 +384,15 @@ pub async fn read<D: Document>(
 /// deleted object.
 ///
 /// # Errors
-/// [`StoreError::Invalid`], [`StoreError::Stale`], [`StoreError::NoSavedQuery`], [`StoreError::Note`] or a database
-/// error.
+/// [`StoreError::Invalid`], [`StoreError::Stale`], [`StoreError::NoSavedQuery`], [`StoreError::Note`],
+/// [`StoreError::Json`] for a current document that does not read, or a database error.
 pub async fn save<D: Document + Clone>(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
     id: Uuid,
     if_match: &IfMatch,
     document: &D,
-    author: Uuid,
+    author: impl Into<Author>,
     note: Option<&str>,
 ) -> Result<Option<Stored<D>>, StoreError> {
     write(
@@ -379,7 +401,7 @@ pub async fn save<D: Document + Clone>(
         id,
         if_match,
         document,
-        (author, note),
+        (author.into(), note),
         Keep::Fold,
     )
     .await
@@ -395,7 +417,7 @@ pub async fn restore<D: Document + Clone>(
     id: Uuid,
     if_match: &IfMatch,
     document: &D,
-    author: Uuid,
+    author: impl Into<Author>,
     note: Option<&str>,
 ) -> Result<Option<Stored<D>>, StoreError> {
     write(
@@ -404,7 +426,7 @@ pub async fn restore<D: Document + Clone>(
         id,
         if_match,
         document,
-        (author, note),
+        (author.into(), note),
         Keep::Add,
     )
     .await
@@ -425,7 +447,7 @@ async fn write<D: Document + Clone>(
     id: Uuid,
     if_match: &IfMatch,
     document: &D,
-    (author, note): (Uuid, Option<&str>),
+    (author, note): (Author, Option<&str>),
     keep: Keep,
 ) -> Result<Option<Stored<D>>, StoreError> {
     check_save(note, document)?;
@@ -435,7 +457,12 @@ async fn write<D: Document + Clone>(
     if if_match.check(version).is_err() {
         return Err(StoreError::Stale);
     }
-    check_references(conn, (org_id, workspace_id), document).await?;
+    // Read under the lock: the document this save replaces. One of a later release does not read, and is not replaced.
+    let Some(current) = get::<D>(conn, (org_id, workspace_id), id).await? else {
+        return Ok(None);
+    };
+    let had = current.document.saved_query_names();
+    check_references(conn, (org_id, workspace_id), document, author, &had).await?;
     let json = serde_json::to_string(document)?;
     let new_version: i64 = sqlx::query_scalar(D::KIND.sql().save)
         .bind(org_id)
@@ -450,7 +477,7 @@ async fn write<D: Document + Clone>(
         D::KIND,
         id,
         &json,
-        (author, note),
+        (author.id, note),
         keep,
     )
     .await?;
@@ -644,27 +671,47 @@ pub async fn version(
     .transpose()
 }
 
-/// The first of `names` that is a live saved query made by someone other than `principal`.
+/// Two kept versions' documents as stored, read in one statement so that no save comes between them: version `from`,
+/// and version `to` (the newest when `None`) with its number. `None` when the object lacks either.
 ///
 /// # Errors
-/// A database error.
-pub async fn saved_query_of_another(
+/// As [`version`].
+pub async fn version_pair(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
-    names: &[&str],
-    principal: Uuid,
-) -> Result<Option<String>, StoreError> {
-    Ok(sqlx::query_scalar(
-        "SELECT name FROM saved_queries \
-         WHERE org_id = $1 AND workspace_id = $2 AND name = ANY($3) AND deleted_at IS NULL AND created_by <> $4 \
-         ORDER BY name LIMIT 1",
+    id: Uuid,
+    from: u64,
+    to: Option<u64>,
+) -> Result<Option<(serde_json::Value, (u64, serde_json::Value))>, StoreError> {
+    let (Ok(from), Ok(to)) = (i64::try_from(from), to.map(i64::try_from).transpose()) else {
+        return Ok(None);
+    };
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT n, document::text FROM object_versions \
+         WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3 \
+           AND (n = $4 OR n = COALESCE($5::bigint, (SELECT max(n) FROM object_versions \
+                WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3))) \
+         ORDER BY n",
     )
     .bind(org_id)
     .bind(workspace_id)
-    .bind(names)
-    .bind(principal)
-    .fetch_optional(&mut *conn)
-    .await?)
+    .bind(id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    let before = rows.iter().find(|(n, _)| *n == from);
+    let after = match to {
+        Some(to) => rows.iter().find(|(n, _)| *n == to),
+        None => rows.last(),
+    };
+    let (Some((_, before)), Some((n, after))) = (before, after) else {
+        return Ok(None);
+    };
+    Ok(Some((
+        serde_json::from_str(before)?,
+        (version_of(*n), serde_json::from_str(after)?),
+    )))
 }
 
 /// A live saved query found by its name.
@@ -793,19 +840,23 @@ async fn keep_version(
     Ok(())
 }
 
-/// Refuses a document that reads a saved query the workspace does not have. The rows found are share-locked, so
-/// none is deleted before the caller's write commits.
+/// Refuses a document that reads a saved query the workspace does not have, or starts to read one its author may
+/// not read: `had` are the names the document it replaces already reads. One statement and one answer for both, so
+/// that the first name refused does not tell which it was. The rows found are share-locked, so none is deleted
+/// before the caller's write commits.
 async fn check_references<D: Document>(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
     document: &D,
+    author: Author,
+    had: &[&str],
 ) -> Result<(), StoreError> {
     let names = document.saved_query_names();
     if names.is_empty() {
         return Ok(());
     }
-    let found: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM saved_queries \
+    let found: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT name, created_by FROM saved_queries \
          WHERE org_id = $1 AND workspace_id = $2 AND name = ANY($3) AND deleted_at IS NULL FOR SHARE",
     )
     .bind(org_id)
@@ -813,8 +864,14 @@ async fn check_references<D: Document>(
     .bind(&names)
     .fetch_all(&mut *conn)
     .await?;
-    match names.iter().find(|n| !found.iter().any(|f| f == *n)) {
-        Some(missing) => Err(StoreError::NoSavedQuery((*missing).to_owned())),
+    let readable = |name: &str| {
+        found.iter().any(|(live, created_by)| {
+            live == name
+                && (author.reads_all_queries || *created_by == author.id || had.contains(&name))
+        })
+    };
+    match names.iter().find(|name| !readable(name)) {
+        Some(refused) => Err(StoreError::NoSavedQuery((*refused).to_owned())),
         None => Ok(()),
     }
 }

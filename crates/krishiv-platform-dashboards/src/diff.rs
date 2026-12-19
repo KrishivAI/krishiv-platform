@@ -4,7 +4,8 @@
 //!
 //! The changes are listed by path. A list whose items all have a distinct `id` or `name` (panels, variables,
 //! parameters) is compared by it, so moving a panel is one `moved` change and not a change of every panel after
-//! it. A text of several lines (a statement, Markdown) also gets a line diff with three lines around each change.
+//! it; one added elsewhere than at the end gives the `moved` change beside its `added`. A text of several lines (a
+//! statement, Markdown) also gets a line diff with three lines around each change.
 
 use std::collections::BTreeSet;
 
@@ -28,7 +29,8 @@ pub enum ChangeKind {
     Removed,
     /// The path's value is another.
     Changed,
-    /// The list at the path has the same items in another order.
+    /// The list's items are in another order than the first version's kept items with the new ones after them.
+    /// `before` and `after` hold each version's whole order, by `id` or `name`.
     Moved,
 }
 
@@ -40,14 +42,14 @@ pub struct Change {
     pub path: String,
     /// What happened there.
     pub kind: ChangeKind,
-    /// The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in
-    /// how their lines end have no `lines`, and both values.
+    /// The value in the version compared from; absent where there was none, and for a text whose `lines` tell the whole
+    /// change. They do not when the two texts end their lines in different ways: then both values are here too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before: Option<Value>,
-    /// The newer version's value; absent where there is none, and for a text with `lines`.
+    /// The value in the version compared to; absent as `before` is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<Value>,
-    /// The line diff of a text of several lines.
+    /// The line diff of a text of several lines; empty when only the ends of its lines changed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<DiffLine>,
 }
@@ -58,9 +60,9 @@ pub struct Change {
 pub enum LineKind {
     /// In both versions.
     Same,
-    /// Only in the newer one.
+    /// Only in the version compared to.
     Added,
-    /// Only in the older one.
+    /// Only in the version compared from.
     Removed,
 }
 
@@ -69,10 +71,10 @@ pub enum LineKind {
 pub struct DiffLine {
     /// What happened to it.
     pub kind: LineKind,
-    /// Its number in the older version, from 1.
+    /// Its number in the version compared from, from 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before: Option<u32>,
-    /// Its number in the newer version, from 1.
+    /// Its number in the version compared to, from 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<u32>,
     /// The line.
@@ -108,11 +110,10 @@ fn walk(path: &str, before: &Value, after: &Value, out: &mut Vec<Change>) {
         }
         (Value::Array(b), Value::Array(a)) => lists(path, b, a, out),
         (Value::String(b), Value::String(a)) if b.contains('\n') || a.contains('\n') => {
-            let lines = line_diff(b, a);
-            // The texts differ only in how their lines end, which no line shows: both whole.
-            let whole = lines.is_empty();
+            // No line shows how it ends: both texts whole unless they end their lines in the same one way.
+            let whole = line_ends(b).is_none_or(|ends| line_ends(a) != Some(ends));
             out.push(Change {
-                lines,
+                lines: line_diff(b, a),
                 ..change(
                     path,
                     ChangeKind::Changed,
@@ -147,20 +148,15 @@ fn lists(path: &str, before: &[Value], after: &[Value], out: &mut Vec<Change>) {
             .position(|k| *k == key)
             .and_then(|i| items.get(i).cloned())
     };
-    let kept = |from: &[&str], other: &[&str]| -> Vec<String> {
-        from.iter()
-            .filter(|k| other.contains(k))
-            .map(|k| (*k).to_owned())
-            .collect()
-    };
-    let (old_order, new_order) = (kept(&b, &a), kept(&a, &b));
-    if old_order != new_order {
-        let order = |keys: Vec<String>| Value::from(keys);
+    // The order that the removed and added items alone tell: what is kept, then what is new.
+    let kept = b.iter().filter(|k| a.contains(k));
+    let told = kept.chain(a.iter().filter(|k| !b.contains(k)));
+    if !told.eq(a.iter()) {
         out.push(change(
             path,
             ChangeKind::Moved,
-            Some(&order(old_order)),
-            Some(&order(new_order)),
+            Some(&Value::from(b.clone())),
+            Some(&Value::from(a.clone())),
         ));
     }
     for key in b.iter().chain(a.iter().filter(|k| !b.contains(k))) {
@@ -183,6 +179,13 @@ fn keys(items: &[Value]) -> Option<Vec<&str>> {
         let distinct: BTreeSet<&str> = keys.iter().copied().collect();
         (distinct.len() == keys.len()).then_some(keys)
     })
+}
+
+/// How a text ends its lines: whether with `\r\n`, and whether its last line is ended too. `None` when it mixes `\r\n`
+/// and `\n`.
+fn line_ends(text: &str) -> Option<(bool, bool)> {
+    let (all, windows) = (text.matches('\n').count(), text.matches("\r\n").count());
+    (windows == 0 || windows == all).then(|| (windows > 0, text.ends_with('\n')))
 }
 
 /// The line diff of two texts, without the lines more than [`CONTEXT`] away from a change.
@@ -298,6 +301,54 @@ mod tests {
             assert_eq!(changes[0].after, Some(json!(a)));
             assert!(changes[0].lines.is_empty());
         }
+    }
+
+    #[test]
+    fn a_change_of_line_ends_beside_a_changed_line_gives_both_texts_and_the_lines() {
+        for (b, a) in [
+            ("a\r\nb", "a\nc"),
+            ("a\nb", "a\nc\n"),
+            ("a\r\nb\nc", "a\nb\r\nd"),
+        ] {
+            let changes = diff(&json!({ "sql": b }), &json!({ "sql": a }));
+            assert_eq!(changes[0].before, Some(json!(b)));
+            assert_eq!(changes[0].after, Some(json!(a)));
+            assert!(!changes[0].lines.is_empty());
+        }
+        for (b, a) in [("a\nb", "a\nb\nc"), ("a", "a\nb"), ("a\r\nb", "a\r\nc")] {
+            let changes = diff(&json!({ "sql": b }), &json!({ "sql": a }));
+            assert_eq!((&changes[0].before, &changes[0].after), (&None, &None));
+            assert!(!changes[0].lines.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_panel_added_elsewhere_than_at_the_end_gives_both_orders() {
+        let panels = |ids: &[&str]| {
+            let panels: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+            json!({ "panels": panels })
+        };
+        let before = panels(&["a", "b"]);
+        assert_eq!(
+            paths(&diff(&before, &panels(&["a", "b", "c"]))),
+            [("/panels/c", ChangeKind::Added)]
+        );
+        for order in [["c", "a", "b"], ["a", "c", "b"]] {
+            let changes = diff(&before, &panels(&order));
+            assert_eq!(
+                paths(&changes),
+                [
+                    ("/panels", ChangeKind::Moved),
+                    ("/panels/c", ChangeKind::Added)
+                ]
+            );
+            assert_eq!(changes[0].before, Some(json!(["a", "b"])));
+            assert_eq!(changes[0].after, Some(json!(order)));
+        }
+        assert_eq!(
+            paths(&diff(&before, &panels(&["b"]))),
+            [("/panels/a", ChangeKind::Removed)]
+        );
     }
 
     #[test]
