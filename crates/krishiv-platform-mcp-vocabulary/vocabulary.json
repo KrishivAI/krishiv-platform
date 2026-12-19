@@ -1,6 +1,191 @@
 {
-  "vocabulary_version": "0.1",
+  "vocabulary_version": "0.2",
   "tools": [
+    {
+      "name": "get_compute",
+      "group": "platform",
+      "class": "read",
+      "returns_data": "no",
+      "server": "platform",
+      "since": "0.2",
+      "stability": "preview",
+      "description": "One compute you may run queries on: its state, its size and your limits on it.",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "input": {
+        "type": "object",
+        "properties": {
+          "compute": {
+            "type": "string",
+            "description": "The compute's id or name.",
+            "x-since": "0.2"
+          }
+        },
+        "required": [
+          "compute"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          },
+          "limits": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "size",
+          "limits"
+        ]
+      }
+    },
+    {
+      "name": "list_computes",
+      "group": "platform",
+      "class": "read",
+      "returns_data": "no",
+      "server": "platform",
+      "since": "0.2",
+      "stability": "preview",
+      "description": "The computes you may run queries on.",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "input": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Most items to return.",
+            "x-since": "0.2"
+          },
+          "page_token": {
+            "type": "string",
+            "description": "The next_page_token of the previous answer.",
+            "x-since": "0.2"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "computes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next_page_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "computes",
+          "next_page_token"
+        ]
+      }
+    },
+    {
+      "name": "query_history",
+      "group": "data",
+      "class": "read",
+      "returns_data": "no",
+      "server": "platform",
+      "since": "0.2",
+      "stability": "preview",
+      "description": "The queries you may see in this workspace, newest first: who ran them, on which compute, how they ended and how long they took. Literal values in the statement text are masked.",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["queued", "running", "finished", "failed", "cancelled"],
+            "description": "Only queries with this status.",
+            "x-since": "0.2"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The most queries in one answer.",
+            "x-since": "0.2"
+          },
+          "page_token": {
+            "type": "string",
+            "description": "`next_page_token` of the answer before.",
+            "x-since": "0.2"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["queries", "next_page_token"],
+        "properties": {
+          "queries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "status", "compute", "principal", "statement", "submitted_at", "ended_at", "duration_ms", "rows_read", "bytes_scanned", "error_class"],
+              "properties": {
+                "id": { "type": "string" },
+                "status": { "type": "string" },
+                "compute": { "type": ["string", "null"] },
+                "principal": { "type": ["string", "null"] },
+                "statement": { "type": ["string", "null"] },
+                "submitted_at": { "type": ["string", "null"] },
+                "ended_at": { "type": ["string", "null"] },
+                "duration_ms": { "type": ["integer", "null"] },
+                "rows_read": { "type": ["integer", "null"] },
+                "bytes_scanned": { "type": ["integer", "null"] },
+                "error_class": { "type": ["string", "null"] }
+              }
+            }
+          },
+          "next_page_token": { "type": ["string", "null"] }
+        }
+      }
+    },
     {
       "name": "run_query",
       "group": "data",

@@ -18,6 +18,7 @@ mod log_text;
 pub mod managed;
 
 mod mcp_mount;
+pub mod mcp_reads;
 pub mod mcp_statements;
 pub mod mcp_tokens;
 

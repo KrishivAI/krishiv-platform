@@ -26,6 +26,7 @@ use serde_json::{Map, Value};
 use crate::config::McpConfig;
 use crate::errors::{invalid_argument, is_token_not_live, secret_in_argument, tool_error};
 use crate::protocol::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
+use crate::reads::{READ_TOOLS, Read, ReadRequest};
 use crate::secret::find_secret_argument;
 use crate::statement::{RunQueryArgs, StatementRequest, StatementRoute};
 use crate::status::{SERVER_NAME, SERVER_VERSION, status_result};
@@ -147,7 +148,8 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
             .tools
             .iter()
             .filter(|t| t.server != "engine")
-            .filter(|t| t.name != "run_query" || self.inner.config.serve_run_query)
+            // Every other tool goes over the internal route, which this setting says is there.
+            .filter(|t| t.name == "server_status" || self.inner.config.serve_run_query)
             .map(|t| t.name.as_str())
             .collect()
     }
@@ -466,6 +468,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                 }
             }
             "run_query" => self.run_query(&args, token, compute).await?,
+            tool if READ_TOOLS.contains(&tool) => self.read(tool, &args, token).await?,
             _ => return Ok(protocol::error(id, INVALID_PARAMS, "tool not found")),
         };
         Ok(protocol::ok(id, result))
@@ -501,6 +504,40 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
             })),
             // `platformd` names a dead `jti` with this class; the agent never sees the class, only the 401
             // and its challenge.
+            Err(error) if is_token_not_live(&error) => Err(TokenRefused::Invalid),
+            Err(error) => Ok(tool_error(error)),
+        }
+    }
+
+    /// One of [`READ_TOOLS`]. The text repeats the structured content: not every client shows both.
+    async fn read(
+        &self,
+        tool: &str,
+        args: &Map<String, Value>,
+        token: &VerifiedToken,
+    ) -> Result<Value, TokenRefused> {
+        let read = match Read::parse(tool, args) {
+            Ok(read) => read,
+            Err(message) => return Ok(tool_error(invalid_argument(message))),
+        };
+        let request = ReadRequest {
+            org_id: token.org_id.clone(),
+            workspace_id: token.workspace_id.clone(),
+            principal: token.principal.clone(),
+            client_id: token.client_id.clone(),
+            jti: token.jti.clone(),
+            read,
+        };
+        match self.inner.statements.read(request).await {
+            Ok(answer) => {
+                let content = Value::Object(answer.result);
+                // Names and statements are what people of the workspace wrote, so the text has the sentence too.
+                Ok(serde_json::json!({
+                    "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{content:#}")}],
+                    "structuredContent": content,
+                    "isError": false,
+                }))
+            }
             Err(error) if is_token_not_live(&error) => Err(TokenRefused::Invalid),
             Err(error) => Ok(tool_error(error)),
         }
@@ -739,6 +776,13 @@ mod tests {
             &self,
             _request: StatementRequest,
         ) -> Result<crate::statement::StatementText, krishiv_platform_types::ApiError> {
+            Err(krishiv_platform_types::ApiError::not_found())
+        }
+
+        async fn read(
+            &self,
+            _request: crate::reads::ReadRequest,
+        ) -> Result<crate::reads::ReadAnswer, krishiv_platform_types::ApiError> {
             Err(krishiv_platform_types::ApiError::not_found())
         }
     }

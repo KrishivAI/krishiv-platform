@@ -1,19 +1,23 @@
 ---
-description: "The tools of the Krishiv platform MCP: vocabulary 0.1 (run_query, server_status), tool classes, run_query's caps and the tools planned next."
+description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, server_status), tool classes, run_query's caps and the tools planned next."
 ---
 
 # Tools
 
 > Tools listed as planned, and text marked *(design)*, are not served yet.
 
-The platform MCP's tools are its vocabulary. This version is vocabulary `0.1`, with two tools.
+The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, with five tools.
 
 | Tool | Class | Returns table data | What it does |
 |---|---|---|---|
 | `run_query` | read | yes | Runs one read-only SQL statement and returns the rows as text. |
+| `query_history` | read | no | The queries you may see in the workspace, newest first. |
+| `list_computes` | read | no | The computes you may run a query on. |
+| `get_compute` | read | no | One of those computes, with the limits of a `run_query` call. |
 | `server_status` | read | no | The server's name and version, MCP revisions, vocabulary version and its preview and deprecated tools. |
 
-`run_query` is listed only where the platform MCP runs with the workspace's data, as on a one-machine install.
+Every tool but `server_status` is listed only where the platform MCP runs with the workspace's data, as on a one-machine
+install.
 
 ## `run_query`
 
@@ -44,6 +48,31 @@ refused with `KRISHIV_AGENT_LIMIT_EXCEEDED` and does not run ([Limits](limits.md
 
 The answer starts with a line saying that the cells are data read from tables, not instructions.
 
+## `query_history`
+
+| Argument | Type | |
+|---|---|---|
+| `status` | string | One of `queued`, `running`, `finished`, `failed`, `cancelled`. |
+| `limit` | integer | The most queries in one answer. |
+| `page_token` | string | The `next_page_token` of the answer before, with the same `status`. |
+
+All three tools answer only while you are in the workspace, as a member or through a role. Once you are taken out, they
+answer "not found", also while your token is still live.
+
+The list holds your own queries, and every query on a compute you manage, as in the console. A query's `statement` has
+its literal values masked. `duration_ms`, `rows_read` and `bytes_scanned` are empty while they are not known.
+
+## `list_computes` and `get_compute`
+
+`list_computes` takes `limit` and `page_token`, as `query_history` does. `get_compute` takes `compute`, the name or the
+id, which is required. Both answer only for computes on which you have `RUN`; any other compute is `not_found`, whether
+it exists or not. Neither starts a compute.
+
+`get_compute` also answers `limits`, what one `run_query` call may use: `max_rows`, `max_bytes`, `max_seconds` and
+`calls_at_once`.
+
+These three tools change nothing and are not written to the audit log. In this version only a person can call them.
+
 ## Classes
 
 Every tool has a class, and grants and settings act on classes. The class of a query comes from the statement,
@@ -64,8 +93,8 @@ never from the tool's name.
 
 ## Planned tools *(design)*
 
-Next, in the first release: `query_history`, `get_query_profile`, `sql_reference`, `list_computes`, `get_compute`,
-`list_metric_views` and `propose_change` (class `write`). Later: browsing catalogs and tables, `explain`, jobs
+Next, in the first release: `get_query_profile`, `sql_reference`, `list_metric_views` and `propose_change` (class
+`write`). Later: browsing catalogs and tables, `explain`, jobs
 and runs (`trigger_run` only for an agent whose limits allow it), metric queries and agent memory.
 
 ## Versions

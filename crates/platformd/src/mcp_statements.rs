@@ -65,7 +65,7 @@ pub fn backends(store: &Store, engine: Arc<dyn StatementEngine>) -> StatementBac
 }
 
 /// An organization or workspace id as the role names it: prefixed (`org_…`, `ws_…`) or a bare UUID.
-fn uuid_of<I: PlatformId>(text: &str) -> Option<Uuid> {
+pub(crate) fn uuid_of<I: PlatformId>(text: &str) -> Option<Uuid> {
     text.parse::<I>()
         .map(|id| id.as_uuid())
         .ok()
@@ -84,7 +84,9 @@ fn tenant(request: &StatementRequest) -> Option<(Uuid, Uuid)> {
 /// that holds no MCP token (a team, an agent until G1) or an id that is not the kind's prefixed form. A bare UUID is
 /// refused here, unlike the tenant's ids: the audit record and `first_query` compare the principal as `usr_…` /
 /// `sp_…` text, so one person must never be written in two forms.
-fn principal_row(principal: &PrincipalRef) -> Option<(Uuid, &'static str, String, AuditKind)> {
+pub(crate) fn principal_row(
+    principal: &PrincipalRef,
+) -> Option<(Uuid, &'static str, String, AuditKind)> {
     match principal.kind {
         PrincipalKind::Person => {
             let id = principal.id.parse::<PersonId>().ok()?;
