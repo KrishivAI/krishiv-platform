@@ -1503,6 +1503,11 @@ async fn a_refused_create_names_its_class_and_writes_nothing() -> TestResult {
             "KRISHIV_COMPUTE_NAME_RESERVED",
         ),
         (
+            serde_json::json!({ "name": "system", "size": "S" }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_NAME_RESERVED",
+        ),
+        (
             serde_json::json!({ "name": "a", "size": "XXL" }),
             StatusCode::BAD_REQUEST,
             "KRISHIV_COMPUTE_SIZE_UNKNOWN",

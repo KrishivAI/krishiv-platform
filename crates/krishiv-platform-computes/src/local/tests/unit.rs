@@ -36,9 +36,12 @@ fn a_stat_record_whose_name_is_not_utf8_still_parses() {
     for field in 4..=22 {
         stat.extend_from_slice(format!(" {field}").as_bytes());
     }
-    assert_eq!(crate::local::procfs::parse_stat(&stat), Some(('S', 22)));
     assert_eq!(
-        crate::local::procfs::parse_stat(b"4242 (no close S 1"),
+        krishiv_platform_backend_common::procfs::parse_stat(&stat),
+        Some(('S', 22))
+    );
+    assert_eq!(
+        krishiv_platform_backend_common::procfs::parse_stat(b"4242 (no close S 1"),
         None
     );
 }
