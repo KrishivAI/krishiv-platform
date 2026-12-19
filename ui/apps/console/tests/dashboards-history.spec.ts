@@ -73,6 +73,18 @@ test("an older version is compared with the one before it or with the current on
   await expect(panel(page).getByText("This is the first version")).toBeVisible();
 });
 
+test("a reader compares versions, each with the name of who saved it, and is offered no restore", async ({ page }) => {
+  const overrides = historyPage();
+  const one = `GET ${BASE}`;
+  overrides[one] = { json: { ...(overrides[one] as { json: object }).json, privileges: ["READ"] } };
+  await open(page, HISTORY_PAGE, overrides);
+  await expect(versions(page).nth(1)).toContainText("Meera Shah");
+  await expect(versions(page).nth(3)).toContainText("deploy-bot");
+  await versions(page).nth(2).click();
+  await expect(panel(page).getByRole("button", { name: "With the current one" })).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: "Restore" })).toHaveCount(0);
+});
+
 test("another filter keeps the panel open", async ({ page }) => {
   await open(page, HISTORY_PAGE);
   await expect(versions(page)).toHaveCount(5);

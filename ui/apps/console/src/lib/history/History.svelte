@@ -19,6 +19,7 @@
     id,
     objectKey,
     version,
+    mayRestore,
     calls,
     nameOf,
     onSaved,
@@ -30,6 +31,8 @@
     objectKey: readonly unknown[];
     /** The object's `version` as the page has it: what Restore is sent with. */
     version: number;
+    /** Whether the person may change the object; without it the panel only shows. */
+    mayRestore: boolean;
     calls: HistoryCalls;
     /** A change's path in words. */
     nameOf: (path: string) => string;
@@ -72,7 +75,7 @@
       new Date(iso),
     );
   const who = ({ author }: KeptVersion) =>
-    author.kind === "person" && author.id === me.data?.id ? m.you() : author.id;
+    author.kind === "person" && author.id === me.data?.id ? m.you() : author.name;
   const KINDS: Readonly<Record<string, () => string>> = {
     added: m.added,
     removed: m.removed,
@@ -187,10 +190,12 @@
                 {m.againstNewest()}
               </button>
             </div>
-            <button type="button" class="k-btn k-btn--sm" disabled={restoring} onclick={() => restore(chosen)}>
-              {restoring ? m.restoring() : m.restore()}
-            </button>
-            <p class="hi-quiet">{m.restoreHint()}</p>
+            {#if mayRestore}
+              <button type="button" class="k-btn k-btn--sm" disabled={restoring} onclick={() => restore(chosen)}>
+                {restoring ? m.restoring() : m.restore()}
+              </button>
+              <p class="hi-quiet">{m.restoreHint()}</p>
+            {/if}
           </div>
         {:else if pair}
           <p class="hi-quiet">{m.lastSave()}</p>

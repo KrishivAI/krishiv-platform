@@ -6,10 +6,12 @@ import { CAPABILITIES, ME, type Overrides } from "./stubs";
 export const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 export const SALES = "dsh_01jf0sales";
 export const SALES_PAGE = `/w/acme/dashboards/${SALES}`;
-const ASHA = { kind: "person", id: "asha" };
+export const MEERA = { kind: "person", id: "usr_01jf0meera", name: "Meera Shah" };
+/** What the reader may do with an object they manage. */
+export const ALL_RIGHTS = ["READ", "WRITE", "MANAGE"];
 const AT = "2026-11-28T17:40:00Z";
 
-const summary = (id: string, title: string, created_by: { kind: string; id: string }, updated_at: string) => ({
+const summary = (id: string, title: string, created_by: typeof MEERA, updated_at: string) => ({
   id,
   name: title.toLowerCase().replaceAll(" ", "_"),
   title,
@@ -17,9 +19,15 @@ const summary = (id: string, title: string, created_by: { kind: string; id: stri
   created_at: "2026-11-02T09:00:00Z",
   updated_at,
   version: 3,
+  privileges: ALL_RIGHTS,
 });
-export const MINE = summary("dsh_01jf0load", "Nightly load", { kind: "person", id: ME.id }, "2026-11-27T08:00:00Z");
-export const DASHBOARDS = { items: [summary(SALES, "Sales", ASHA, "2026-11-28T16:41:00Z"), MINE] };
+export const MINE = summary(
+  "dsh_01jf0load",
+  "Nightly load",
+  { kind: "person", id: ME.id, name: ME.name },
+  "2026-11-27T08:00:00Z",
+);
+export const DASHBOARDS = { items: [summary(SALES, "Sales", MEERA, "2026-11-28T16:41:00Z"), MINE] };
 
 type Grid = [x: number, y: number, w: number, h: number];
 const panel = (id: string, title: string, [x, y, w, h]: Grid, viz: object, source?: object) => ({
@@ -125,7 +133,16 @@ export function salesPage(change: object = {}): Overrides {
     [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "dashboards"] } },
     [`GET ${WS}/dashboards`]: { json: DASHBOARDS },
     [`GET ${WS}/dashboards/${SALES}`]: {
-      json: { id: SALES, name: "sales", created_by: ASHA, created_at: AT, updated_at: AT, version: 3, document },
+      json: {
+        id: SALES,
+        name: "sales",
+        created_by: MEERA,
+        created_at: AT,
+        updated_at: AT,
+        version: 3,
+        privileges: ALL_RIGHTS,
+        document,
+      },
     },
     [`POST ${WS}/dashboards/${SALES}:run`]: {
       json: {
@@ -148,11 +165,15 @@ export function salesPage(change: object = {}): Overrides {
 
 /** Five saves of the Sales dashboard: the newest by the caller, the third with a note. */
 export const VERSIONS = [
-  { number: 5, author: { kind: "person", id: ME.id }, saved_at: AT },
-  { number: 4, author: ASHA, saved_at: "2026-11-27T15:12:00Z" },
-  { number: 3, author: ASHA, saved_at: "2026-11-20T10:03:00Z", note: "Before the new regions" },
-  { number: 2, author: { kind: "service", id: "deploy-bot" }, saved_at: "2026-11-12T06:00:00Z" },
-  { number: 1, author: ASHA, saved_at: "2026-11-02T09:00:00Z" },
+  { number: 5, author: { kind: "person", id: ME.id, name: ME.name }, saved_at: AT },
+  { number: 4, author: MEERA, saved_at: "2026-11-27T15:12:00Z" },
+  { number: 3, author: MEERA, saved_at: "2026-11-20T10:03:00Z", note: "Before the new regions" },
+  {
+    number: 2,
+    author: { kind: "service", id: "svc_01jf0deploy", name: "deploy-bot" },
+    saved_at: "2026-11-12T06:00:00Z",
+  },
+  { number: 1, author: MEERA, saved_at: "2026-11-02T09:00:00Z" },
 ].map((v) => ({ id: `ver_${v.number}`, ...v }));
 
 const same = (line: number, text: string) => ({ kind: "same", before: line, after: line, text });
@@ -187,8 +208,8 @@ export function historyPage(change: object = {}): Overrides {
 
 const LATE = "sqry_01jf01ate00000000000000000";
 const QUERIES = [
-  summary(LATE, "Late orders by customer", ASHA, AT),
-  summary("sqry_01jf0sh0ps0000000000000000", "Shops", ASHA, AT),
+  summary(LATE, "Late orders by customer", MEERA, AT),
+  summary("sqry_01jf0sh0ps0000000000000000", "Shops", MEERA, AT),
 ];
 
 /** The Sales dashboard in the editor: two saved queries to choose from, and a run that answers with `late`'s rows. */

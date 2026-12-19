@@ -14,6 +14,7 @@
     ws,
     dashboard,
     version,
+    mayRestore,
     d,
     onSaved,
     onClose,
@@ -22,6 +23,7 @@
     ws: string;
     dashboard: string;
     version: number;
+    mayRestore: boolean;
     d: Dashboard;
     onSaved: () => Promise<unknown>;
     onClose: () => void;
@@ -69,4 +71,4 @@
   }
 </script>
 
-<Panel {id} objectKey={[...dashboardsKey(ws), dashboard]} {version} {calls} {nameOf} {onSaved} {onClose} />
+<Panel {id} objectKey={[...dashboardsKey(ws), dashboard]} {version} {mayRestore} {calls} {nameOf} {onSaved} {onClose} />

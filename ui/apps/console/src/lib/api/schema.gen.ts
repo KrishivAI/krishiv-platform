@@ -5702,6 +5702,8 @@ export interface components {
        * @description The current version, also the object's `ETag`.
        */
       version: number;
+      /** @description What the caller may do with it. */
+      privileges: components["schemas"]["ObjectPrivilege"][];
     };
     /** @description The body of an error answer, `{"error": {...}}`. */
     ErrorEnvelope: {
@@ -5729,6 +5731,8 @@ export interface components {
        * @description The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
        */
       version: number;
+      /** @description What the caller may do with it. */
+      privileges: components["schemas"]["ObjectPrivilege"][];
     };
     /** @description `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller. */
     RunDashboard: {
@@ -5765,6 +5769,8 @@ export interface components {
       id: string;
       /** @description `person`, `service` or `agent`. */
       kind: string;
+      /** @description The display name; the id again when the principal is gone. */
+      name: string;
     };
     /** @description What changed between two kept versions. */
     ObjectDiff: {
@@ -5813,6 +5819,8 @@ export interface components {
        * @description The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
        */
       version: number;
+      /** @description What the caller may do with it. */
+      privileges: components["schemas"]["ObjectPrivilege"][];
     };
     /** @description `POST …:restore`. */
     RestoreVersion: {
@@ -6008,6 +6016,8 @@ export interface components {
       /** @description A note for the version, at most 500 characters. */
       note?: string | null;
     };
+    /** @description What the caller may do with an object. */
+    ObjectPrivilege: ("READ" | "WRITE" | "MANAGE") | string;
   };
   responses: never;
   parameters: never;

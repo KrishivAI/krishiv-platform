@@ -3,7 +3,7 @@
 // DB2-2: the dashboard editor: make one, add panels, place them with the keys and the pointer, filters, undo, and a save
 // that is refused, late or against somebody else's.
 import { expect, test, type Page } from "@playwright/test";
-import { DOCUMENT, editPage, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
+import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
 import { NOW, stubApi, type Overrides } from "./stubs";
 
 const ONE = `${WS}/dashboards/${SALES}`;
@@ -31,10 +31,11 @@ async function open(page: Page, overrides: Overrides = editPage(), path = `${SAL
 const held = (version: number, document: object) => ({
   id: SALES,
   name: "sales",
-  created_by: { kind: "person", id: "asha" },
+  created_by: MEERA,
   created_at: NOW,
   updated_at: NOW,
   version,
+  privileges: ALL_RIGHTS,
   document,
 });
 const handle = (page: Page, title: string) => page.getByRole("button", { name: `Move or edit: ${title}`, exact: true });
@@ -78,6 +79,19 @@ test("the view has a link to the editor, and Done goes back", async ({ page }) =
   await expect(page.getByRole("heading", { level: 1, name: "Edit Sales" })).toBeVisible();
   await expect(save(page)).toBeDisabled();
   await page.getByRole("link", { name: "Done" }).click();
+  await expect(page).toHaveURL(SALES_PAGE);
+});
+
+test("a reader gets no way into the editor, and its address says why", async ({ page }) => {
+  const reader = editPage();
+  reader[`GET ${ONE}`] = { json: { ...held(3, DOCUMENT), privileges: ["READ"] } };
+  await open(page, reader, SALES_PAGE);
+  await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+  await page.goto(`${SALES_PAGE}/edit`);
+  await expect(page.getByText("You cannot change this dashboard")).toBeVisible();
+  await expect(save(page)).toHaveCount(0);
+  await page.getByRole("link", { name: "Open the dashboard" }).click();
   await expect(page).toHaveURL(SALES_PAGE);
 });
 
