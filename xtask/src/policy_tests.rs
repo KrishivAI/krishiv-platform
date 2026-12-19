@@ -150,6 +150,26 @@ fn workflow_lint_accepts_pinned_actions_on_vps2() {
 }
 
 #[test]
+fn workflow_lint_accepts_only_actions_of_this_repository_by_the_dollar_form() {
+    let with = |uses: &str| GOOD.replace("./.github/actions/local", uses);
+    assert_eq!(
+        workflow_lint("ci.yml", &with("$/.github/actions/local")),
+        Vec::<String>::new()
+    );
+    for refused in [
+        "$/.github/workflows/called.yml",
+        "$/.github/actions/",
+        "$/.github/actions/../workflows/called.yml",
+        "$/elsewhere",
+        "$owner/repo@v1",
+    ] {
+        let errors = workflow_lint("ci.yml", &with(refused));
+        assert_eq!(errors.len(), 1, "{refused}: {errors:?}");
+        assert!(errors[0].contains("is not pinned"), "{errors:?}");
+    }
+}
+
+#[test]
 fn workflow_lint_refuses_tags_and_other_runners() {
     let text = "on: [push]\njobs:\n  a:\n    runs-on: [self-hosted, big]\n    steps:\n      \
                 - uses: actions/checkout@v4\n      - uses: docker://alpine:3\n";

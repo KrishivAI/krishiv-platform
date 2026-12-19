@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use crate::client::{ACT_AS_GROUPS, ACT_AS_USER, APPLIED, READ_ONLY};
+use crate::client::{ACT_AS_GROUPS, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
 use crate::codec::ProstCodec;
 use crate::proto::{
     AdminQuery, Any, ArrowBatch, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo, ExecutePlanRequest,
@@ -128,8 +128,12 @@ pub struct State {
     pub identities: Vec<String>,
     /// An engine without read-only sessions (0.3.1): it ignores the request header and confirms nothing.
     pub no_read_only: bool,
+    /// An engine without no-paths sessions (before 0.4.0): it ignores the request header and confirms nothing.
+    pub without_no_paths: bool,
     /// The [`READ_ONLY`] value of every Spark Connect call, as sent.
     pub read_only: Vec<Option<String>>,
+    /// The [`NO_PATHS`] value of every Spark Connect call, as sent.
+    pub no_paths: Vec<Option<String>>,
     /// `GetStatus` is refused (an engine error that names no session).
     pub refuse_status: bool,
     /// Every session released.
@@ -378,6 +382,20 @@ impl Fake {
                     "KRISHIV_UNSUPPORTED_FEATURE",
                     "0A000",
                     "USE of a namespace in the declared catalog `lake` is not supported.",
+                ));
+            }
+            "WRITE PATH" => {
+                return Err(engine_error(
+                    "KRISHIV_SESSION_MODE_NOT_ALLOWED",
+                    "42501",
+                    "The session mode no-paths does not allow a read or write by path.",
+                ));
+            }
+            "WRITE OWN FILES" => {
+                return Err(engine_error(
+                    "KRISHIV_INSUFFICIENT_PERMISSIONS",
+                    "42501",
+                    "The principal `p` lacks the MODIFY privilege on path 'file:/srv/warehouse/mine'.",
                 ));
             }
             "LONG ERROR" => return Err(long_error()),
@@ -800,14 +818,22 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 .to_owned();
             // As the engine's layer: every answer to a request whose header was applied carries the confirmation.
             let connect = req.uri().path().starts_with("/spark.connect.");
-            let asked = req.headers().get(READ_ONLY).cloned();
-            let applied = connect && asked.as_ref().is_some_and(|v| v == "true") && {
-                !fake.lock().no_read_only
+            let (read_only, no_paths) = (sent(&req, READ_ONLY), sent(&req, NO_PATHS));
+            let applied = if connect {
+                let mut state = fake.lock();
+                let on = |v: &Option<String>| v.as_deref() == Some("true");
+                // As the engine: a call that asks for both only reads.
+                let applied = if on(&read_only) {
+                    (!state.no_read_only).then_some(READ_ONLY)
+                } else {
+                    (on(&no_paths) && !state.without_no_paths).then_some(NO_PATHS)
+                };
+                state.read_only.push(read_only);
+                state.no_paths.push(no_paths);
+                applied
+            } else {
+                None
             };
-            if connect {
-                let sent = asked.and_then(|v| v.to_str().ok().map(str::to_owned));
-                fake.lock().read_only.push(sent);
-            }
             let mut answer = match method.as_str() {
                 "ExecutePlan" => {
                     Grpc::new(ProstCodec::default())
@@ -861,10 +887,10 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 }
                 _ => Status::unimplemented(method).into_http(),
             };
-            if applied {
+            if let Some(applied) = applied {
                 answer
                     .headers_mut()
-                    .insert(READ_ONLY, http::HeaderValue::from_static(APPLIED));
+                    .insert(applied, http::HeaderValue::from_static(APPLIED));
             }
             Ok(answer)
         })
@@ -919,4 +945,10 @@ pub async fn serve() -> std::io::Result<(Fake, SocketAddr)> {
             .await
     });
     Ok((fake, address))
+}
+
+/// The header `name` of `request`, as sent.
+fn sent<B>(request: &http::Request<B>, name: &str) -> Option<String> {
+    let value = request.headers().get(name)?;
+    value.to_str().ok().map(str::to_owned)
 }

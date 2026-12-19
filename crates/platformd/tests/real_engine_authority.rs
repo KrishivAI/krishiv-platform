@@ -200,13 +200,13 @@ fn submission(server: &Server, text: &str) -> Submission {
             principal: Uuid::new_v4(),
             session_id: Uuid::new_v4(),
             operation_id: Uuid::new_v4(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         },
         text: text.to_owned(),
         catalog: None,
         schema: None,
         parameters: Default::default(),
-        only_reads: false,
     }
 }
 
@@ -338,7 +338,6 @@ async fn run(engine: &ConnectEngine, target: &Target, text: &str) -> TestResult 
         catalog: None,
         schema: None,
         parameters: Default::default(),
-        only_reads: false,
     };
     let answer = engine.submit(&submission).await?;
     if !matches!(answer, Submitted::Accepted { .. }) {

@@ -1806,6 +1806,22 @@ export interface components {
              */
             version: number;
         };
+        /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
+        ChainLink: {
+            /**
+             * @description How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),
+             *     `organization_admin`; or `missing`.
+             */
+            held_by: string;
+            /** @description The object the grant or the missing `USE` sits on, `<kind>/<id>`. */
+            object: string;
+            /** @description The role (`viewer`, `operator`, `admin`) of a `role` link. */
+            role?: string;
+            /** @description The team it is held through (`team`, or `role` bound to a team), if any. */
+            through?: string;
+            /** @description The verb. */
+            verb: string;
+        };
         /** @description What the consent page shows before the person answers. */
         ClientConsent: {
             /** @description The client's name, as it states it: nobody verified it. */
@@ -3262,6 +3278,13 @@ export interface components {
             response_types: string[];
             /** @description `none`. */
             token_endpoint_auth_method: string;
+        };
+        /** @description `POST /objects/{id}:rename` body: the object's new name, in its schema or another of the same catalog. */
+        RenameRequest: {
+            /** @description The new last name part. */
+            name: string;
+            /** @description The schema to move it to, of the same catalog; left out, it stays in its schema. */
+            schema_id?: string | null;
         };
         /** @description A resource: its kind and its id. */
         ResourceRef: {

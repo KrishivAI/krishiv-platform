@@ -6,7 +6,7 @@
 //! **Every call asks for a session that only reads** ([`READ_ONLY`]): the engine then refuses reads by path, writes
 //! and session changes, and shows a person their own rows of the system tables. An engine that does not know the
 //! header ignores it and runs the statement with the caller's full role, so every answer must confirm it
-//! ([`CallError::NotReadOnly`]), and a plan is sent only after an answer to a call that carries none has.
+//! ([`CallError::NotConfirmed`]), and a plan is sent only after an answer to a call that carries none has.
 
 use crate::codec::ProstCodec;
 use crate::params::{Parameters, SqlProto};
@@ -54,6 +54,30 @@ pub struct Ids<'a> {
     /// The groups it acts with (`x-krishiv-act-as-groups`). The engine binds a session to them: every call of one
     /// session sends the same.
     pub groups: &'a [&'a str],
+    /// What the session may do. The engine binds a session to it as to the groups.
+    pub mode: SessionMode,
+}
+
+/// What a statement's session may do. Every call asks the engine for one of the two and uses no answer that does not
+/// confirm it, so nothing ever runs in a plain session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionMode {
+    /// It only reads ([`READ_ONLY`]).
+    Read,
+    /// It may write under its principal's grants, and names every table: no path, no client code, no change of the
+    /// session ([`NO_PATHS`]).
+    Write,
+}
+
+impl SessionMode {
+    /// The header that asks for the mode, and confirms it in the answer.
+    #[must_use]
+    pub const fn header(self) -> &'static str {
+        match self {
+            Self::Read => READ_ONLY,
+            Self::Write => NO_PATHS,
+        }
+    }
 }
 
 /// Who a call acts for, as the engine reads it.
@@ -63,25 +87,32 @@ pub const ACT_AS_GROUPS: &str = "x-krishiv-act-as-groups";
 
 /// Asks for a session that only reads (`true`); the engine's answer carries it as [`APPLIED`].
 pub const READ_ONLY: &str = "x-krishiv-read-only";
-/// The answer's [`READ_ONLY`] value: the session only reads.
+/// Asks for a session that may write and never by a path (`true`); the engine's answer carries it as [`APPLIED`].
+pub const NO_PATHS: &str = "x-krishiv-no-paths";
+/// The answer's value of the header that asked ([`SessionMode::header`]): the session has the mode.
 pub const APPLIED: &str = "applied";
 
-/// Whether the engine confirmed a session that only reads: exactly one [`READ_ONLY`] value, [`APPLIED`].
-fn confirms(metadata: &MetadataMap) -> bool {
-    let mut values = metadata.get_all(READ_ONLY).iter();
+/// Whether the engine confirmed the session's mode: exactly one value of its header, [`APPLIED`].
+fn confirms(mode: SessionMode, metadata: &MetadataMap) -> bool {
+    let mut values = metadata.get_all(mode.header()).iter();
     values.next().is_some_and(|v| v == APPLIED) && values.next().is_none()
 }
 
-/// The engine's answer, once it confirms the read-only session. A refusal of the caller itself
+/// The engine's answer, once it confirms the session's mode. A refusal of the caller itself
 /// ([`EngineError::refuses_caller`]) comes before any session and stays as it is.
-fn confirmed<T>(answer: Result<tonic::Response<T>, tonic::Status>) -> Result<T, CallError> {
+fn confirmed<T>(
+    mode: SessionMode,
+    answer: Result<tonic::Response<T>, tonic::Status>,
+) -> Result<T, CallError> {
     match answer {
-        Ok(answer) if confirms(answer.metadata()) => Ok(answer.into_inner()),
-        Ok(_) => Err(CallError::NotReadOnly),
+        Ok(answer) if confirms(mode, answer.metadata()) => Ok(answer.into_inner()),
+        Ok(_) => Err(CallError::NotConfirmed(mode)),
         Err(status) => {
-            let confirms = confirms(status.metadata());
+            let confirms = confirms(mode, status.metadata());
             Err(match CallError::from(status) {
-                CallError::Engine(e) if !confirms && !e.refuses_caller() => CallError::NotReadOnly,
+                CallError::Engine(e) if !confirms && !e.refuses_caller() => {
+                    CallError::NotConfirmed(mode)
+                }
                 e => e,
             })
         }
@@ -111,14 +142,14 @@ impl Ids<'_> {
     }
 
     /// The request with the act-as metadata, without which the engine runs the call as the certificate's principal,
-    /// and the read-only header ([`READ_ONLY`]).
+    /// and the header that asks for the session's mode ([`SessionMode::header`]).
     fn act_as<T>(&self, message: T) -> Result<tonic::Request<T>, CallError> {
         let mut request = tonic::Request::new(message);
         let groups: Vec<String> = self.groups.iter().map(|g| encoded(g)).collect();
         for (name, value) in [
             (ACT_AS_USER, encoded(self.user_id)),
             (ACT_AS_GROUPS, groups.join(",")),
-            (READ_ONLY, "true".to_owned()),
+            (self.mode.header(), "true".to_owned()),
         ] {
             let value = MetadataValue::try_from(value)
                 .map_err(|e| CallError::NoAnswer(no_value(name, &e)))?;
@@ -207,10 +238,10 @@ pub enum CallError {
     /// Its cause holds no text of the other side, only its length: that text can name a value of the statement.
     #[error("the member's engine did not answer: {}", .0.as_str())]
     NoAnswer(Cause),
-    /// The engine answered without confirming that the session only reads: it does not know [`READ_ONLY`] (0.3.1 and
-    /// before), so what it answered is not used.
-    #[error("the member's engine did not confirm a read-only session")]
-    NotReadOnly,
+    /// The engine answered without confirming the session's mode: it does not know the header that asks for it
+    /// ([`READ_ONLY`] before 0.3.2, [`NO_PATHS`] before 0.4.0), so what it answered is not used.
+    #[error("the member's engine did not confirm the header {}", .0.header())]
+    NotConfirmed(SessionMode),
 }
 
 /// The cause of a status without the engine's `ErrorInfo`: its code and its message's length, and for one the
@@ -368,7 +399,7 @@ impl EngineClient {
             .await?
             .unary(request, path, ProstCodec::<Req, Resp>::default())
             .await;
-        confirmed(answer)
+        confirmed(ids.mode, answer)
     }
 
     async fn streaming<Req>(
@@ -391,7 +422,7 @@ impl EngineClient {
                 ProstCodec::<Req, ExecutePlanResponse>::default(),
             )
             .await;
-        confirmed(answer)
+        confirmed(ids.mode, answer)
     }
 
     /// `ExecutePlan` of one SQL statement under `ids`; `reattachable` keeps the operation past this stream.
@@ -447,10 +478,13 @@ impl EngineClient {
         self.execute(ids, relation, false).await
     }
 
-    /// Asks the engine for a read-only session with a call that carries no plan (`GetStatus`; an unknown session is
-    /// answered too, and opens none). Asked before every plan: the member behind an address can be another one since
-    /// the last call.
-    async fn confirm_read_only(&self, ids: Ids<'_>) -> Result<(), CallError> {
+    /// Asks the engine for a session of the ids' mode with a call that carries no plan (`GetStatus`; an unknown
+    /// session is answered too, and opens none). Asked before every plan: the member behind an address can be another
+    /// one since the last call.
+    ///
+    /// # Errors
+    /// [`CallError::NotConfirmed`] when the engine does not know the mode, its refusal of the caller, or no answer.
+    pub async fn confirm_mode(&self, ids: Ids<'_>) -> Result<(), CallError> {
         match self.status(ids).await {
             Err(CallError::Engine(e)) if !e.refuses_caller() => Ok(()),
             answer => answer.map(|_| ()),
@@ -463,7 +497,7 @@ impl EngineClient {
         relation: Relation,
         reattachable: bool,
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
-        self.confirm_read_only(ids).await?;
+        self.confirm_mode(ids).await?;
         let request_options = if reattachable {
             vec![RequestOption {
                 reattach_options: Some(ReattachOptions { reattachable: true }),

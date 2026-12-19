@@ -67,6 +67,16 @@ class CatalogItem(TypedDict):
     version: Required[int]
 
 
+class ChainLink(TypedDict):
+    """One link of a decision's chain: the grant, where it sits and how the principal holds it."""
+
+    held_by: Required[str]
+    object: Required[str]
+    role: NotRequired[str]
+    through: NotRequired[str]
+    verb: Required[str]
+
+
 class ClientConsent(TypedDict):
     """What the consent page shows before the person answers."""
 
@@ -881,6 +891,13 @@ class RegisteredClient(TypedDict):
     token_endpoint_auth_method: Required[str]
 
 
+class RenameRequest(TypedDict):
+    """`POST /objects/{id}:rename` body: the object's new name, in its schema or another of the same catalog."""
+
+    name: Required[str]
+    schema_id: NotRequired[Union[str, None]]
+
+
 class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
@@ -1303,6 +1320,7 @@ __all__ = [
     "CatalogColumn",
     "CatalogCreate",
     "CatalogItem",
+    "ChainLink",
     "ClientConsent",
     "ClientDecided",
     "ClientDecision",
@@ -1407,6 +1425,7 @@ __all__ = [
     "RecoveryCodes",
     "Redirect",
     "RegisteredClient",
+    "RenameRequest",
     "ResourceRef",
     "ResultColumn",
     "ResultLimits",

@@ -12,10 +12,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_computes::statement_api::{
-    CONSOLE_PAGE, CancelAnswer, ConnectEngine, EngineFailure, PageRead, Progress, READ_ONLY,
-    STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target,
+    CONSOLE_PAGE, CancelAnswer, ConnectEngine, EngineFailure, NOT_BY_NAME, PageRead, Progress,
+    READ_ONLY, STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target, WRITE_GROUPS,
 };
-use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, TlsMaterial};
+use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, SessionMode, TlsMaterial};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -135,7 +135,7 @@ async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
     let free = || TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
     let (connect, admin) = (free()?, free()?);
     let principal = "krishiv.auth.principals.spiffe://test/platform";
-    let group = STATEMENT_GROUPS[0];
+    let (reads, writes) = (STATEMENT_GROUPS[0], WRITE_GROUPS[0]);
     let path = |f: &str| dir.join(f).display().to_string();
     let log = std::fs::File::create(dir.join("log"))?;
     let mut command = Command::new(binary);
@@ -149,10 +149,12 @@ async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
         format!("krishiv.server.tls.keyFile={}", path("member.key")),
         "krishiv.auth.clientCertificates=required".to_owned(),
         format!("krishiv.auth.clientCa=file:{}", path("ca.pem")),
-        "krishiv.auth.roles.operator=spiffe://test/platform".to_owned(),
+        // As `Authority::member_trust` sets them.
+        "krishiv.auth.roles.admin=spiffe://test/platform".to_owned(),
         format!("{principal}.privileges=impersonate"),
-        format!("{principal}.impersonates=group:{group}"),
-        format!("krishiv.auth.impersonation.roles.operator={group}"),
+        format!("{principal}.impersonates=group:{reads},group:{writes}"),
+        format!("krishiv.auth.impersonation.roles.operator={reads}"),
+        format!("krishiv.auth.impersonation.roles.admin={writes}"),
         format!("krishiv.io.local.allowedRoots={}", lake(&dir).display()),
         // As `catalog_settings` sets it.
         "spark.sql.variable.substitute=false".to_owned(),
@@ -200,13 +202,28 @@ fn submission(server: &Server, text: &str) -> Submission {
             principal: Uuid::now_v7(),
             session_id: Uuid::now_v7(),
             operation_id: Uuid::now_v7(),
+            mode: SessionMode::Read,
             engine_handle: None,
         },
         text: text.to_owned(),
         catalog: None,
         schema: None,
         parameters: Default::default(),
-        only_reads: false,
+    }
+}
+
+/// [`submission`] in a session of `mode`.
+fn submission_in(server: &Server, mode: SessionMode, text: &str) -> Submission {
+    let mut s = submission(server, text);
+    s.target.mode = mode;
+    s
+}
+
+/// The class of a statement `mode`'s session refuses.
+const fn refusal(mode: SessionMode) -> &'static str {
+    match mode {
+        SessionMode::Read => READ_ONLY,
+        SessionMode::Write => NOT_BY_NAME,
     }
 }
 
@@ -322,6 +339,17 @@ fn write_files(folder: &Path, format: &str, marker: &str) -> TestResult {
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
 async fn no_statement_reads_the_workspace_s_files_by_path() -> TestResult {
+    reads_no_file_by_path(SessionMode::Read).await
+}
+
+/// The same of a session that may write.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn no_statement_reads_the_workspace_s_files_by_path_in_a_session_that_writes() -> TestResult {
+    reads_no_file_by_path(SessionMode::Write).await
+}
+
+async fn reads_no_file_by_path(mode: SessionMode) -> TestResult {
     const MARKER: &str = "another-persons-row";
     let (server, engine) = start().await?;
     let lake = lake(&server.dir);
@@ -374,7 +402,7 @@ async fn no_statement_reads_the_workspace_s_files_by_path() -> TestResult {
     }
     let mut passed = Vec::new();
     for text in &texts {
-        let outcome = run(&engine, &submission(&server, text)).await?;
+        let outcome = run(&engine, &submission_in(&server, mode, text)).await?;
         eprintln!("{:<34} {text}", outcome.class());
         // `EXPLAIN` answers with its failure as a row, the same for any path.
         let explained = matches!(&outcome, Outcome::Rows(rows) if text.starts_with("EXPLAIN SELECT")
@@ -388,25 +416,26 @@ async fn no_statement_reads_the_workspace_s_files_by_path() -> TestResult {
     for format in formats {
         let folder = lake.join("default/t/0193/data").join(format);
         let text = format!("SELECT * FROM {format}.`{}`", folder.display());
-        let Outcome::Failed(f) = run(&engine, &submission(&server, &text)).await? else {
+        let Outcome::Failed(f) = run(&engine, &submission_in(&server, mode, &text)).await? else {
             return Err(format!("{text} ran").into());
         };
-        assert_eq!(f.class, READ_ONLY, "{text}: {f:?} {}", f.message);
+        assert_eq!(f.class, refusal(mode), "{text}: {f:?} {}", f.message);
         assert!(f.message.contains("file path"), "{}", f.message);
         assert!(!f.message.contains("lake"), "{}", f.message);
     }
     // Whether a path exists is not told apart either.
-    let gone = submission(
+    let gone = submission_in(
         &server,
+        mode,
         &format!("SELECT * FROM parquet.`{}/gone`", lake.display()),
     );
-    assert_eq!(run(&engine, &gone).await?.class(), READ_ONLY);
+    assert_eq!(run(&engine, &gone).await?.class(), refusal(mode));
     let mut explained = Vec::new();
     for path in [lake.join("default/t/0193/data/parquet"), lake.join("gone")] {
         let text = format!("EXPLAIN SELECT * FROM parquet.`{}`", path.display());
         explained.push(format!(
             "{:?}",
-            run(&engine, &submission(&server, &text)).await?
+            run(&engine, &submission_in(&server, mode, &text)).await?
         ));
     }
     assert_eq!(explained[0], explained[1]);
@@ -417,6 +446,17 @@ async fn no_statement_reads_the_workspace_s_files_by_path() -> TestResult {
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
 async fn no_statement_prints_the_allowed_roots() -> TestResult {
+    prints_no_allowed_root(SessionMode::Read).await
+}
+
+/// The same of a session that may write.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn no_statement_prints_the_allowed_roots_in_a_session_that_writes() -> TestResult {
+    prints_no_allowed_root(SessionMode::Write).await
+}
+
+async fn prints_no_allowed_root(mode: SessionMode) -> TestResult {
     let (server, engine) = start().await?;
     let lake = lake(&server.dir).display().to_string();
     for text in [
@@ -430,7 +470,7 @@ async fn no_statement_prints_the_allowed_roots() -> TestResult {
         "SELECT '${krishiv.io.local.allowedRoots}'",
         "SELECT '${spark:krishiv.io.local.allowedRoots}'",
     ] {
-        let seen = match run(&engine, &submission(&server, text)).await? {
+        let seen = match run(&engine, &submission_in(&server, mode, text)).await? {
             Outcome::Rows(rows) => format!("{rows:?}"),
             Outcome::Failed(f) => format!("{f:?} {}", f.message),
         };
@@ -470,8 +510,20 @@ async fn no_statement_changes_a_grant() -> TestResult {
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
 async fn the_system_tables_show_a_person_their_own_rows_only() -> TestResult {
+    system_tables_show_own_rows_only(SessionMode::Read).await
+}
+
+/// The same of a session that may write.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn the_system_tables_show_a_person_their_own_rows_only_in_a_session_that_writes() -> TestResult
+{
+    system_tables_show_own_rows_only(SessionMode::Write).await
+}
+
+async fn system_tables_show_own_rows_only(mode: SessionMode) -> TestResult {
     let (server, engine) = start().await?;
-    let first = submission(&server, "SELECT 'first-persons-text' AS s");
+    let first = submission_in(&server, mode, "SELECT 'first-persons-text' AS s");
     assert!(matches!(run(&engine, &first).await?, Outcome::Rows(_)));
     let failed = Submission {
         target: Target {
@@ -508,7 +560,7 @@ async fn the_system_tables_show_a_person_their_own_rows_only() -> TestResult {
         running.target.operation_id.to_string(),
     ];
     let ask = |principal: Uuid, text: String| {
-        let mut s = submission(&server, &text);
+        let mut s = submission_in(&server, mode, &text);
         s.target.principal = principal;
         s
     };
@@ -610,6 +662,17 @@ async fn parameters_are_bound_as_values() -> TestResult {
     };
     let shown = format!("{rows:?}");
     assert!(shown.contains("\"a\"") && shown.contains("true"), "{shown}");
+
+    // The session that may write binds them the same way.
+    let writing = Submission {
+        parameters: Parameters::Positional(vec![ParamValue::String("DROP TABLE t".to_owned())]),
+        ..submission_in(&server, SessionMode::Write, "SELECT ? AS s")
+    };
+    let Outcome::Rows(rows) = run(&engine, &writing).await? else {
+        return Err("the statement in a session that may write failed".into());
+    };
+    let shown = format!("{rows:?}");
+    assert!(shown.contains("DROP TABLE t"), "{shown}");
 
     let unbound = submission(&server, "SELECT :missing");
     let outcome = run(&engine, &unbound).await?;

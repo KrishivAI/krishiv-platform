@@ -35,7 +35,7 @@ use crate::statements::{
 };
 
 /// A progress call's bound beyond its own wait.
-const PROGRESS_SLACK: Duration = Duration::from_secs(2);
+pub(super) const PROGRESS_SLACK: Duration = Duration::from_secs(2);
 
 /// The class the result route answers for a statement still `pending`.
 pub const NOT_FINISHED: &str = "KRISHIV_STATEMENT_NOT_FINISHED";
@@ -105,6 +105,7 @@ async fn place(
             principal: owner.principal,
             session_id: s.session_id,
             operation_id: s.operation_id,
+            mode: s.mode,
             engine_handle: s.engine_handle.clone(),
         });
     Ok((placement.compute_name, target))
@@ -241,10 +242,26 @@ async fn follow_keeping(
     Ok((s, live))
 }
 
-/// A submit found the operation known (or a repeat found another member recorded): follow it on `member_id`. A
-/// gone member ends the row `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`; no answer leaves it `pending` for the
-/// housekeeping.
-pub(super) async fn reattach(api: &StatementApi, owner: &Owner, s: &Statement, member_id: Uuid) {
+/// Whether an operation was sent before it is followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sent {
+    /// The engine just said that it knows the operation.
+    Known,
+    /// Another submit task recorded the row and may be about to send it.
+    Maybe,
+}
+
+/// Follows the operation on `member_id` instead of sending it: the engine knows it, or another submit recorded the
+/// row first. A gone member ends the row `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`; no answer leaves it `pending` for the
+/// housekeeping, and so does an operation the engine does not know while it may still be on its way
+/// ([`Sent::Maybe`]).
+pub(super) async fn reattach(
+    api: &StatementApi,
+    owner: &Owner,
+    s: &Statement,
+    member_id: Uuid,
+    sent: Sent,
+) {
     let Ok((_, target)) = place(api, owner, s, Some(member_id)).await else {
         return;
     };
@@ -261,6 +278,9 @@ pub(super) async fn reattach(api: &StatementApi, owner: &Owner, s: &Statement, m
     else {
         return;
     };
+    if progress == Progress::Unknown && sent == Sent::Maybe {
+        return;
+    }
     if progress != Progress::Unknown {
         // The engine has it: `running` first, so the row records its member and start.
         let _ = statements::submitted(
@@ -749,6 +769,7 @@ mod tests {
             principal: Uuid::nil(),
             session_id: Uuid::nil(),
             operation_id: Uuid::nil(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         };
         let out = Buffer::default();

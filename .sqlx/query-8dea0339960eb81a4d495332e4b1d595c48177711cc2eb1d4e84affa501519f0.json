@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT member_id, state = 'pending' AND created_at > to_timestamp($5::bigint / 1000000.0) AS \"open!\" FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 FOR UPDATE",
+  "query": "SELECT member_id, writes, state = 'pending' AND created_at > to_timestamp($5::bigint / 1000000.0) AS \"open!\" FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "writes",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "console_statements",
+            "name": "writes"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "open!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -32,8 +43,9 @@
     },
     "nullable": [
       true,
+      false,
       null
     ]
   },
-  "hash": "2f00b621e8a56ca1fcaef3ded89138373d2bdabb918a369d969bf9a8c8631ec4"
+  "hash": "8dea0339960eb81a4d495332e4b1d595c48177711cc2eb1d4e84affa501519f0"
 }
