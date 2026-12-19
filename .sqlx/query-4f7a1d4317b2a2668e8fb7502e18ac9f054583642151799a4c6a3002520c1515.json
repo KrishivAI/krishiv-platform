@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, workspace_id, id FROM computes WHERE mode = 'auto' AND deleted_at IS NULL AND idle_timeout IS NOT NULL AND NOT ('idle_timeout' = ANY (pinned)) ORDER BY org_id, workspace_id, id",
+  "query": "SELECT org_id, workspace_id, id FROM computes WHERE mode = 'auto' AND deleted_at IS NULL ORDER BY org_id, workspace_id, id",
   "describe": {
     "columns": [
       {
@@ -46,5 +46,5 @@
       false
     ]
   },
-  "hash": "6bc28b77b4761c21ac235bdca92e926812f2b7c5f379ed524780e4e7e54f6d75"
+  "hash": "4f7a1d4317b2a2668e8fb7502e18ac9f054583642151799a4c6a3002520c1515"
 }

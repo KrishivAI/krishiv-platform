@@ -1,0 +1,68 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.compute_id, l.session_id, l.query_id, (extract(epoch FROM l.submitted_at) * 1000000)::bigint AS \"submitted_us!\", CASE WHEN l.state = 'running' THEN (extract(epoch FROM l.started_at) * 1000000)::bigint END AS started_us FROM query_live l JOIN compute_members m ON m.org_id = l.org_id AND m.workspace_id = l.workspace_id AND m.compute_id::text = l.compute_id AND m.id::text = l.member_id WHERE l.org_id = $1 AND l.workspace_id = $2 AND m.state IN ('pending', 'queued', 'starting', 'running', 'draining') AND l.submitted_at IS NOT NULL AND l.submitted_at <= to_timestamp($3::bigint / 1000000.0) AND (l.state = 'queued' OR (l.state = 'running' AND l.started_at IS NOT NULL))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "compute_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "query_live",
+            "name": "compute_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "session_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "query_live",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "query_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "query_live",
+            "name": "query_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "submitted_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "started_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "e70f09c44ca01d9e0ed104a5d67de71fdfebacdb385b2cb513741b7771cc4f3d"
+}

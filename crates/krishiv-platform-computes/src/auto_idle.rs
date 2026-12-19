@@ -50,28 +50,7 @@ pub enum Outcome {
     Returned,
 }
 
-/// Why Auto changed the idle timeout: the stored `reason` word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reason {
-    /// Three unused stops: shorter.
-    Unused,
-    /// A returned stop: longer.
-    Returned,
-    /// Auto's value was above the install's lowered maximum.
-    InstallMax,
-}
-
-impl Reason {
-    /// The stored word.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Unused => "idle_unused",
-            Self::Returned => "idle_returned",
-            Self::InstallMax => "install_max",
-        }
-    }
-}
+pub use crate::auto::Reason;
 
 /// The compute's idle stops after `since`, oldest first, each with its outcome as of `now`. `timeout` is `T`, the
 /// timeout in effect (the reset point makes it the same for every stop counted), `allowance` is `S`.

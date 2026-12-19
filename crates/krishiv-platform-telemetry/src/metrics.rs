@@ -196,6 +196,16 @@ pub static AUTO_DECISIONS: MetricDef = MetricDef {
            `queue_wait`, `spill` or `oom`. Each is a row of the compute's decisions.",
 };
 
+/// Auto's changes held.
+pub static AUTO_HELD: MetricDef = MetricDef {
+    name: "krishiv_platform_auto_held_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "`concurrency` changes this process's Auto loop held, one per compute and step. `reason` is `pending` (the \
+           limit is not in force yet, so a change would have no effect), `spill` or `oom` (the window agreed with a \
+           raise, but a query spilled or was aborted out of memory). A held change writes no decision.",
+};
+
 /// Auto's steps that failed.
 pub static AUTO_STEP_ERRORS: MetricDef = MetricDef {
     name: "krishiv_platform_auto_step_errors_total",
@@ -216,6 +226,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &START_WAIT,
     &STARTS_REFUSED,
     &AUTO_DECISIONS,
+    &AUTO_HELD,
     &AUTO_STEP_ERRORS,
 ];
 
@@ -278,6 +289,8 @@ pub struct Metrics {
 struct AutoCounts {
     /// By knob and reason.
     decisions: BTreeMap<(&'static str, &'static str), u64>,
+    /// By reason.
+    held: BTreeMap<&'static str, u64>,
     failed: u64,
 }
 
@@ -360,6 +373,11 @@ impl Metrics {
         *self.auto().decisions.entry((knob, reason)).or_default() += 1;
     }
 
+    /// Counts one change Auto held, by reason.
+    pub fn auto_held(&self, reason: &'static str) {
+        *self.auto().held.entry(reason).or_default() += 1;
+    }
+
     /// Counts one step of Auto's that failed.
     pub fn auto_step_failed(&self) {
         self.auto().failed += 1;
@@ -417,6 +435,13 @@ impl Metrics {
             for ((knob, reason), count) in &auto.decisions {
                 let labels = label_text(AUTO_DECISIONS.labels, &[knob, reason]);
                 line(&mut out, AUTO_DECISIONS.name, &labels, &count.to_string());
+            }
+        }
+        if !auto.held.is_empty() {
+            header(&mut out, &AUTO_HELD);
+            for (reason, count) in &auto.held {
+                let labels = label_text(AUTO_HELD.labels, &[reason]);
+                line(&mut out, AUTO_HELD.name, &labels, &count.to_string());
             }
         }
         if auto.failed > 0 {
@@ -718,8 +743,11 @@ mod tests {
         metrics.auto_decision("idle_timeout", "idle_unused");
         metrics.auto_decision("idle_timeout", "idle_unused");
         metrics.auto_step_failed();
+        metrics.auto_held("pending");
         let text = metrics.render();
         for want in [
+            "# TYPE krishiv_platform_auto_held_total counter",
+            "krishiv_platform_auto_held_total{reason=\"pending\"} 1",
             "# TYPE krishiv_platform_auto_decisions_total counter",
             "krishiv_platform_auto_decisions_total{knob=\"idle_timeout\",reason=\"idle_unused\"} 2",
             "# TYPE krishiv_platform_auto_step_errors_total counter",

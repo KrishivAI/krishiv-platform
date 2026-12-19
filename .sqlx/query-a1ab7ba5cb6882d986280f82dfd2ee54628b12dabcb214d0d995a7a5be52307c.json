@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT backend, limits, mode, auto_bounds, pinned, auto_values FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "backend",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "backend"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "limits",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "limits"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "mode"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "auto_bounds",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "auto_bounds"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "pinned",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "pinned"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "auto_values",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "auto_values"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a1ab7ba5cb6882d986280f82dfd2ee54628b12dabcb214d0d995a7a5be52307c"
+}

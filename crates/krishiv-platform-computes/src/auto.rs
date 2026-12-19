@@ -206,6 +206,38 @@ fn known_fields(stored: &Value, fields: &[&str]) -> Option<Value> {
     })
 }
 
+/// Why Auto changed a knob: the stored `reason` word of a decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// `idle_timeout`: three unused stops, shorter.
+    Unused,
+    /// `idle_timeout`: a returned stop, longer.
+    Returned,
+    /// `idle_timeout`: Auto's value was above the install's lowered maximum.
+    InstallMax,
+    /// `concurrency`: queries waited for a slot while the slots were full, higher.
+    QueueWait,
+    /// `concurrency`: queries spilled in every slice, lower (or a raise held).
+    Spill,
+    /// `concurrency`: queries were aborted out of memory, lower (or a raise held).
+    Oom,
+}
+
+impl Reason {
+    /// The stored word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unused => "idle_unused",
+            Self::Returned => "idle_returned",
+            Self::InstallMax => "install_max",
+            Self::QueueWait => "queue_wait",
+            Self::Spill => "spill",
+            Self::Oom => "oom",
+        }
+    }
+}
+
 /// A compute's mode with all that Auto keeps on its row.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Auto {

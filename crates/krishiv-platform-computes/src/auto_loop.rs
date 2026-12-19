@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Auto's loop, idle half (T8 RT2-a1): every minute, one step per
-//! compute in mode `auto` whose idle timeout is free, and the removal of decisions past 30 days.
+//! Auto's loop (T8 RT2-a1, RT2-a2): every minute, one step per knob of each
+//! compute in mode `auto`, and the removal of decisions past 30 days.
 //!
 //! **Reads and writes.** The housekeeping's cross-organization transaction only lists the computes (with no holder it
 //! reads every organization and writes nothing). Each compute's step runs in its own transaction of the workspace's
@@ -11,11 +11,17 @@
 //! at each use. Two processes that both run a step serialise on the claim row, and the second finds the first's
 //! decision and writes nothing (the 15 minute interval). So the step needs no grant of its own.
 //!
+//! **`concurrency`** ([`crate::auto_concurrency`]) moves only while its enforcement is in force: a decision with no
+//! effect would be wrong. No limit is written to a member yet (K2-E3), so every set limit is `pending` and the step
+//! counts the hold (`krishiv_platform_auto_held_total{reason="pending"}`) and reads nothing. Once in force, its signals
+//! are read once per workspace and run, outside the claim lock, from the workspace's `query_history` (the last five
+//! minutes) and the `query_live` rows of current members; the step then locks the claim row, reads the compute again
+//! and decides on the signals of its own queries.
+//!
 //! **Isolation.** A step that fails is logged with the compute and counted
 //! (`krishiv_platform_auto_step_errors_total`); the next compute goes on.
-//!
-//! **Not here** (RT2-a2): the `concurrency` half and its query signals.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
@@ -25,10 +31,12 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::auto::{Auto, Knob};
-use crate::auto_idle::{self, Interval, Outcome, Reason};
+use crate::auto::{Auto, Bounds, Knob, Reason};
+use crate::auto_concurrency::{self, Ended, Live, Move, Window};
+use crate::auto_idle::{self, Interval, Outcome};
 use crate::claims::ComputeKey;
-use crate::settings::IdleRange;
+use crate::compute_api::{Enforcement, LimitEnforcement};
+use crate::settings::{IdleRange, Limits};
 
 /// How often the loop steps.
 pub const PERIOD: SignedDuration = SignedDuration::from_secs(60);
@@ -54,6 +62,43 @@ pub struct Decision {
     pub reason: Reason,
 }
 
+/// A held `concurrency` change: counted, never written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// The limit is not in force yet.
+    Pending,
+    /// A raise held by spill in the window.
+    Spill,
+    /// A raise held by an out-of-memory abort in the window.
+    Oom,
+}
+
+impl Hold {
+    /// The metric's `reason` word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Spill => "spill",
+            Self::Oom => "oom",
+        }
+    }
+}
+
+/// What one `concurrency` step did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConcurrencyStep {
+    /// Auto changed the value.
+    Changed(Decision),
+    /// A change was held.
+    Held(Hold),
+    /// Nothing to do.
+    Nothing,
+}
+
+/// The signals of one workspace's computes, read once per run.
+pub type Windows = HashMap<(Uuid, Uuid), HashMap<Uuid, Window>>;
+
 /// Auto's loop, a piece of the housekeeping.
 #[derive(Clone)]
 pub struct AutoSteps {
@@ -61,6 +106,7 @@ pub struct AutoSteps {
     idle: IdleRange,
     allowance: SignedDuration,
     metrics: Option<Arc<Metrics>>,
+    enforced: bool,
 }
 
 impl std::fmt::Debug for AutoSteps {
@@ -68,6 +114,7 @@ impl std::fmt::Debug for AutoSteps {
         f.debug_struct("AutoSteps")
             .field("idle", &self.idle)
             .field("allowance", &self.allowance)
+            .field("enforced", &self.enforced)
             .finish_non_exhaustive()
     }
 }
@@ -101,16 +148,37 @@ impl AutoSteps {
             idle,
             allowance,
             metrics,
+            enforced: false,
         }
     }
 
-    /// The computes whose idle timeout Auto may move, across organizations.
+    /// Treats every compute's `concurrency` as in force, whatever its enforcement says: for tests of the rule's path
+    /// through the store, until K2-E3 writes the limit to the members and [`LimitEnforcement`] answers so.
+    #[must_use]
+    pub const fn assume_concurrency_enforced(mut self) -> Self {
+        self.enforced = true;
+        self
+    }
+
+    /// Whether a `concurrency` set on a compute of `backend` is in force.
+    fn in_force(&self, backend: &str) -> bool {
+        let set = Limits {
+            concurrency: Some(1),
+            ..Limits::default()
+        };
+        self.enforced
+            || matches!(
+                LimitEnforcement::of(&set, backend).concurrency,
+                Some(Enforcement::Locked | Enforcement::SessionDefault)
+            )
+    }
+
+    /// The computes in mode `auto`, across organizations, by workspace.
     async fn computes(tx: &mut CrossOrgTx) -> Result<Vec<ComputeKey>, StoreError> {
         hold(tx, "", "").await?;
         let rows = sqlx::query!(
             "SELECT org_id, workspace_id, id FROM computes \
-             WHERE mode = 'auto' AND deleted_at IS NULL AND idle_timeout IS NOT NULL \
-               AND NOT ('idle_timeout' = ANY (pinned)) \
+             WHERE mode = 'auto' AND deleted_at IS NULL \
              ORDER BY org_id, workspace_id, id",
         )
         .fetch_all(&mut **tx)
@@ -126,28 +194,149 @@ impl AutoSteps {
     }
 
     async fn run_all(&self, tx: &mut CrossOrgTx, now: Timestamp) -> Result<Step, StoreError> {
+        let mut windows = Windows::new();
         for key in Self::computes(tx).await? {
             match self.step(&key, now).await {
-                Ok(Some(d)) => {
-                    if let Some(m) = &self.metrics {
-                        m.auto_decision(d.knob.as_str(), d.reason.as_str());
-                    }
-                }
+                Ok(Some(d)) => self.decided(d),
                 Ok(None) => {}
-                Err(e) => {
+                Err(e) => self.failed(&key, &e),
+            }
+            match self.concurrency_step(&key, now, &mut windows).await {
+                Ok(ConcurrencyStep::Changed(d)) => self.decided(d),
+                Ok(ConcurrencyStep::Held(h)) => {
                     if let Some(m) = &self.metrics {
-                        m.auto_step_failed();
+                        m.auto_held(h.as_str());
                     }
-                    tracing::warn!(
-                        compute_id = %key.compute_id,
-                        workspace_id = %key.workspace_id,
-                        cause = %krishiv_platform_api::store_cause(&e),
-                        "auto_step_failed"
-                    );
                 }
+                Ok(ConcurrencyStep::Nothing) => {}
+                Err(e) => self.failed(&key, &e),
             }
         }
         Ok(Step::Done)
+    }
+
+    fn decided(&self, d: Decision) {
+        if let Some(m) = &self.metrics {
+            m.auto_decision(d.knob.as_str(), d.reason.as_str());
+        }
+    }
+
+    fn failed(&self, key: &ComputeKey, e: &StoreError) {
+        if let Some(m) = &self.metrics {
+            m.auto_step_failed();
+        }
+        tracing::warn!(
+            compute_id = %key.compute_id,
+            workspace_id = %key.workspace_id,
+            cause = %krishiv_platform_api::store_cause(e),
+            "auto_step_failed"
+        );
+    }
+
+    /// One compute's `concurrency` step as of `now`. `windows` holds the signals of the workspaces read in this run:
+    /// a workspace's are read at its first compute whose limit is in force, outside the claim lock.
+    ///
+    /// # Errors
+    /// A stored word or limit that does not parse, or the database.
+    pub async fn concurrency_step(
+        &self,
+        key: &ComputeKey,
+        now: Timestamp,
+        windows: &mut Windows,
+    ) -> Result<ConcurrencyStep, StoreError> {
+        let ws = (key.org_id, key.workspace_id);
+        let mut tx = self.store.workspace(key.org_id, key.workspace_id).await?;
+        let gate = self.gate(&mut tx, key).await?;
+        if !matches!(gate, Gate::Open { .. }) {
+            tx.rollback().await?;
+            return Ok(match gate {
+                Gate::Pending => ConcurrencyStep::Held(Hold::Pending),
+                _ => ConcurrencyStep::Nothing,
+            });
+        }
+        if let std::collections::hash_map::Entry::Vacant(slot) = windows.entry(ws) {
+            slot.insert(workspace_windows(&mut tx, key, now).await?);
+        }
+        tx.rollback().await?;
+
+        let mut tx = self.store.workspace(key.org_id, key.workspace_id).await?;
+        if !lock_claim(&mut tx, key).await? {
+            tx.rollback().await?;
+            return Ok(ConcurrencyStep::Nothing);
+        }
+        let outcome = match self.gate(&mut tx, key).await? {
+            Gate::Open { c, own, bounds } => {
+                let last = last_change(&mut tx, key, Knob::Concurrency).await?;
+                if last.is_some_and(|at| now.duration_since(at) < INTERVAL) {
+                    ConcurrencyStep::Nothing
+                } else {
+                    let empty = Window::default();
+                    let w = windows
+                        .get(&ws)
+                        .and_then(|m| m.get(&key.compute_id))
+                        .unwrap_or(&empty);
+                    match auto_concurrency::wanted(c, &bounds, own, w) {
+                        Move::To(to, reason) => {
+                            let d = Decision {
+                                knob: Knob::Concurrency,
+                                from: c,
+                                to,
+                                reason,
+                            };
+                            let mut signals = w.signals(c);
+                            if let Some(o) = signals.as_object_mut() {
+                                o.insert("from".into(), c.into());
+                                o.insert("to".into(), to.into());
+                            }
+                            write(&mut tx, key, d, now, &signals).await?;
+                            tx.commit().await?;
+                            return Ok(ConcurrencyStep::Changed(d));
+                        }
+                        Move::Held(Reason::Oom) => ConcurrencyStep::Held(Hold::Oom),
+                        Move::Held(_) => ConcurrencyStep::Held(Hold::Spill),
+                        Move::Stay => ConcurrencyStep::Nothing,
+                    }
+                }
+            }
+            Gate::Pending => ConcurrencyStep::Held(Hold::Pending),
+            Gate::Nothing => ConcurrencyStep::Nothing,
+        };
+        tx.rollback().await?;
+        Ok(outcome)
+    }
+
+    /// Whether Auto may move the compute's `concurrency` now, and from where.
+    async fn gate(&self, tx: &mut TenantTx, key: &ComputeKey) -> Result<Gate, StoreError> {
+        let Some(row) = sqlx::query!(
+            "SELECT backend, limits, mode, auto_bounds, pinned, auto_values \
+             FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL",
+            key.org_id,
+            key.workspace_id,
+            key.compute_id,
+        )
+        .fetch_optional(&mut **tx)
+        .await?
+        else {
+            return Ok(Gate::Nothing);
+        };
+        let auto = Auto::from_columns(&row.mode, &row.auto_bounds, &row.pinned, &row.auto_values)
+            .map_err(|e| StoreError::Refused(format!("computes: {e}")))?;
+        if !auto.moves(Knob::Concurrency) {
+            return Ok(Gate::Nothing);
+        }
+        let own = Limits::from_json(&row.limits)
+            .map_err(|e| StoreError::Refused(format!("computes.limits: {e}")))?;
+        let Some(c) = auto.limits(own).concurrency else {
+            return Ok(Gate::Nothing);
+        };
+        if !self.in_force(&row.backend) {
+            return Ok(Gate::Pending);
+        }
+        Ok(Gate::Open {
+            c,
+            own: own.concurrency,
+            bounds: auto.bounds,
+        })
     }
 
     /// One compute's step as of `now`: the change it made, if any.
@@ -176,17 +365,7 @@ impl AutoSteps {
         key: &ComputeKey,
         now: Timestamp,
     ) -> Result<Option<Decision>, StoreError> {
-        // The claim row first, then the compute: the lock order of a `PATCH` and of the pass.
-        let claimed = sqlx::query_scalar!(
-            "SELECT 1 AS \"one!\" FROM compute_claims \
-             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 FOR UPDATE",
-            key.org_id,
-            key.workspace_id,
-            key.compute_id,
-        )
-        .fetch_optional(&mut **tx)
-        .await?;
-        if claimed.is_none() {
+        if !lock_claim(tx, key).await? {
             return Ok(None);
         }
         let Some(row) = sqlx::query!(
@@ -258,6 +437,118 @@ impl AutoSteps {
             reason,
         }))
     }
+}
+
+/// Where a `concurrency` step stands.
+#[derive(Debug)]
+enum Gate {
+    /// Auto does not move it: mode, pin, or no limit in effect.
+    Nothing,
+    /// Auto would move it, but the limit is not in force.
+    Pending,
+    /// Auto moves it from `c`, the value in effect.
+    Open {
+        c: u32,
+        own: Option<u32>,
+        bounds: Bounds,
+    },
+}
+
+/// Locks the compute's claim row, first: the lock order of a `PATCH` and of the pass. False when there is none.
+async fn lock_claim(tx: &mut TenantTx, key: &ComputeKey) -> Result<bool, StoreError> {
+    let claimed = sqlx::query_scalar!(
+        "SELECT 1 AS \"one!\" FROM compute_claims \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 FOR UPDATE",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(claimed.is_some())
+}
+
+/// The `concurrency` signals of every compute of `key`'s workspace as of `now`: its queries that ended in
+/// the last five minutes, and the queued and running ones of each compute's current members (with a submit time, and
+/// for a running one a start). A row whose compute id is no UUID belongs to no compute here and is left out.
+async fn workspace_windows(
+    tx: &mut TenantTx,
+    key: &ComputeKey,
+    now: Timestamp,
+) -> Result<HashMap<Uuid, Window>, StoreError> {
+    let from = now
+        .checked_sub(auto_concurrency::WINDOW)
+        .map_err(|e| StoreError::Refused(format!("auto: {now} - window: {e}")))?
+        .as_microsecond();
+    let to = now.as_microsecond();
+    let ended = sqlx::query!(
+        "SELECT compute_id, session_id, query_id, \
+                (extract(epoch FROM ended_at) * 1000000)::bigint AS \"ended_us!\", \
+                (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, \
+                queued_ns, spill_bytes, peak_memory_bytes, \
+                error_class IS NOT DISTINCT FROM $5 AS \"oom!\", \
+                (ended_by = 'engine' AND NOT result_cache_hit AND wall_ns IS DISTINCT FROM 0) AS \"usage!\" \
+         FROM query_history \
+         WHERE org_id = $1 AND workspace_id = $2 \
+           AND ended_at >= to_timestamp($3::bigint / 1000000.0) AND ended_at <= to_timestamp($4::bigint / 1000000.0)",
+        key.org_id,
+        key.workspace_id,
+        from,
+        to,
+        auto_concurrency::OOM_CLASS,
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    let live = sqlx::query!(
+        "SELECT l.compute_id, l.session_id, l.query_id, \
+                (extract(epoch FROM l.submitted_at) * 1000000)::bigint AS \"submitted_us!\", \
+                CASE WHEN l.state = 'running' THEN (extract(epoch FROM l.started_at) * 1000000)::bigint END \
+                    AS started_us \
+         FROM query_live l \
+         JOIN compute_members m ON m.org_id = l.org_id AND m.workspace_id = l.workspace_id \
+             AND m.compute_id::text = l.compute_id AND m.id::text = l.member_id \
+         WHERE l.org_id = $1 AND l.workspace_id = $2 \
+           AND m.state IN ('pending', 'queued', 'starting', 'running', 'draining') \
+           AND l.submitted_at IS NOT NULL AND l.submitted_at <= to_timestamp($3::bigint / 1000000.0) \
+           AND (l.state = 'queued' OR (l.state = 'running' AND l.started_at IS NOT NULL))",
+        key.org_id,
+        key.workspace_id,
+        to,
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut by_compute: HashMap<Uuid, (Vec<Ended>, Vec<Live>)> = HashMap::new();
+    for r in ended {
+        let Ok(id) = Uuid::parse_str(&r.compute_id) else {
+            continue;
+        };
+        by_compute.entry(id).or_default().0.push(Ended {
+            session_id: r.session_id,
+            query_id: r.query_id,
+            ended_at: time(r.ended_us)?,
+            started_at: r.started_us.map(time).transpose()?,
+            queued_ns: r.queued_ns,
+            spill_bytes: r.spill_bytes,
+            peak_memory_bytes: r.peak_memory_bytes,
+            oom: r.oom,
+            usage: r.usage,
+        });
+    }
+    for r in live {
+        let Ok(id) = Uuid::parse_str(&r.compute_id) else {
+            continue;
+        };
+        by_compute.entry(id).or_default().1.push(Live {
+            session_id: r.session_id,
+            query_id: r.query_id,
+            submitted_at: time(r.submitted_us)?,
+            started_at: r.started_us.map(time).transpose()?,
+        });
+    }
+    Ok(by_compute
+        .into_iter()
+        .map(|(id, (e, l))| (id, Window::of(&e, &l, now)))
+        .collect())
 }
 
 /// The decision's aggregates: the move only, no query, statement or principal.
