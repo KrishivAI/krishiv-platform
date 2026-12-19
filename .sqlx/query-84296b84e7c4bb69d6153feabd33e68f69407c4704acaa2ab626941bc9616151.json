@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sandboxes SET claim_until = to_timestamp(($6::bigint + $7::bigint) / 1000000.0)\n         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND claim_owner = $4 AND claim_epoch = $5\n         RETURNING claim_epoch",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "claim_epoch",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "claim_epoch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "84296b84e7c4bb69d6153feabd33e68f69407c4704acaa2ab626941bc9616151"
+}

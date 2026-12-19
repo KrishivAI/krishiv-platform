@@ -468,35 +468,20 @@ export interface paths {
         patch: operations["update_organization"];
         trace?: never;
     };
-    "/api/v1/org/audit": {
+    "/api/v1/org/grants": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The organization's own audit records, newest first, for its admins; a workspace's records are in that workspace's list. A read of other people's records leaves an audit record itself, one for each page. */
-        get: operations["search_org_audit"];
+        /** The grants on an organization object (a team, a service principal). */
+        get: operations["list_org_grants"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/org/audit/{record}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One of the organization's own audit records, for its admins. A read of another person's record leaves an audit record itself. */
-        get: operations["get_org_audit_record"];
-        put?: never;
-        post?: never;
-        delete?: never;
+        /** Adds verbs on an organization object to a grantee. */
+        post: operations["add_org_grants"];
+        /** Removes verbs on an organization object from a grantee. */
+        delete: operations["remove_org_grants"];
         options?: never;
         head?: never;
         patch?: never;
@@ -705,6 +690,40 @@ export interface paths {
         put?: never;
         /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`. */
         post: operations["reinvite_person"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/role-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization admins, by name. */
+        get: operations["list_org_role_bindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/role-bindings/{principal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Makes a person an organization admin, or not; the last one stays (`409 last_admin`). */
+        put: operations["set_org_role_binding"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -977,34 +996,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/w/{ws}/audit": {
+    "/api/v1/w/{ws}/access:explain": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** A workspace's audit records, newest first: every record for an admin, else the caller's own. A read of other people's records leaves an audit record itself, one for each page. */
-        get: operations["search_audit"];
+        get?: never;
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/audit/{record}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One audit record of a workspace. A read of another person's record leaves an audit record itself. */
-        get: operations["get_audit_record"];
-        put?: never;
-        post?: never;
+        /** Why a principal may or may not use a verb on an object: the chain, or the missing grant. */
+        post: operations["explain_access"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1218,6 +1220,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows. */
+        get: operations["list_grants"];
+        put?: never;
+        /** Adds verbs on an object to a grantee; notifies the members it reaches. */
+        post: operations["add_grants"];
+        /** Removes verbs on an object from a grantee. */
+        delete: operations["remove_grants"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/home": {
         parameters: {
             query?: never;
@@ -1372,6 +1393,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/role-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who holds a role in the workspace, by name. */
+        get: operations["list_role_bindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/role-bindings/{principal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Sets a member's workspace roles; an empty list removes them. */
+        put: operations["set_role_binding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/samples:install": {
         parameters: {
             query?: never;
@@ -1468,6 +1523,23 @@ export interface paths {
         get: operations["get_workspace_setting"];
         /** Sets one workspace setting. */
         put: operations["set_workspace_setting"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/shared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What is shared with the caller (`with_me`) or by the caller (`by_me`); objects it cannot see are left out. */
+        get: operations["list_shared"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1608,86 +1680,12 @@ export interface components {
             /** @description The actions, in order of the name. */
             actions: components["schemas"]["AuditActionInfo"][];
         };
-        /** @description One field that changed. */
-        AuditChange: {
-            /** @description The field. */
-            field: string;
-            /** @description Its value before; `<changed>` for a secret, null when it had none. */
-            from?: string | null;
-            /** @description Its value after; `<changed>` for a secret, null when it has none. */
-            to?: string | null;
-        };
-        /** @description One audit record. */
-        AuditEntry: {
-            /** @description The action, one of `GET /api/v1/audit/actions`. */
-            action: string;
-            actor?: components["schemas"]["AuditParty"] | null;
-            /** @description When it was written (RFC 3339). */
-            at: string;
-            /** @description How a refusal was decided, for an admin; else null. */
-            chain?: unknown;
-            /** @description The fields that changed. */
-            changes: components["schemas"]["AuditChange"][];
-            /** @description `console`, `cli`, `api`, `mcp` or `engine`. */
-            client?: string | null;
-            /** @description The client's address, for an admin and for the record's principal; else null. */
-            client_ip?: string | null;
-            /** @description The compute, when the action is one of a compute or ran on one. */
-            compute_id?: string | null;
-            /** @description Other facts, by name. */
-            details: unknown;
-            /** @description The record's id (`aud_`). */
-            id: string;
-            object?: components["schemas"]["AuditObject"] | null;
-            /** @description The id of the principal the actor acted for. */
-            on_behalf_of?: string | null;
-            /** @description `allowed`, `denied` or `failed`. */
-            outcome: string;
-            principal?: components["schemas"]["AuditParty"] | null;
-            /** @description The privilege that was checked. */
-            privilege?: string | null;
-            /** @description The query. */
-            query_id?: string | null;
-            /** @description Why it was denied or failed, as an error class or code. */
-            reason_class?: string | null;
-            /**
-             * Format: int64
-             * @description How many equal refusals this record stands for, when it stands for more than one.
-             */
-            repeat_count?: number | null;
-            /** @description `platform` or `engine`. */
-            source: string;
-            /** @description The request's support id. */
-            support_id?: string | null;
-            /** @description The token's id, never its value. */
-            token_id?: string | null;
-            /** @description The client's user agent, as `client_ip`. */
-            user_agent?: string | null;
-        };
         /** @description A field of an audit action's `changes`. */
         AuditFieldInfo: {
             /** @description The field's name. */
             name: string;
             /** @description Whether it is a secret: the record says it changed, never from what to what. */
             secret: boolean;
-        };
-        /** @description What was acted on. */
-        AuditObject: {
-            /** @description Its id, when it has one. */
-            id?: string | null;
-            /** @description Its kind, such as `workspace`. */
-            kind: string;
-            /** @description Its name at the time, when the record holds it. */
-            name?: string | null;
-        };
-        /** @description Who acted, or for whom. */
-        AuditParty: {
-            /** @description Its id (`usr_` or `sp_`). */
-            id: string;
-            /** @description `person`, `service` or `agent`. */
-            kind?: string | null;
-            /** @description Its name when the record was written, else its name now; null when it has none. */
-            name?: string | null;
         };
         /** @description One column of [`ObjectItem::columns`]. */
         CatalogColumn: {
@@ -1724,6 +1722,22 @@ export interface components {
              * @description The row's version (`ETag`, TA4.5).
              */
             version: number;
+        };
+        /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
+        ChainLink: {
+            /**
+             * @description How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),
+             *     `organization_admin`; or `missing`.
+             */
+            held_by: string;
+            /** @description The object the grant or the missing `USE` sits on, `<kind>/<id>`. */
+            object: string;
+            /** @description The role (`viewer`, `operator`, `admin`) of a `role` link. */
+            role?: string;
+            /** @description The team it is held through (`team`, or `role` bound to a team), if any. */
+            through?: string;
+            /** @description The verb. */
+            verb: string;
         };
         /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
         CommitItem: {
@@ -2216,6 +2230,27 @@ export interface components {
             /** @description The error. */
             error: components["schemas"]["ErrorBody"];
         };
+        /** @description `POST /api/v1/w/{ws}/access:explain`. */
+        ExplainRequest: {
+            /** @description The object, `<kind>/<id>`. */
+            object: string;
+            /**
+             * @description The principal asked about; the caller when absent (read, not recorded). Another principal needs
+             *     `MANAGE` on the object and is recorded (`access.explain`).
+             */
+            principal?: string;
+            /** @description The verb. */
+            verb: string;
+        };
+        /** @description The answer of `access:explain`. */
+        Explanation: {
+            /** @description Whether the verb is allowed. */
+            allowed: boolean;
+            /** @description The chain that allows it, or the links up to the missing one. */
+            chain: components["schemas"]["ChainLink"][];
+            /** @description A denial by the principal's state names the state (`deactivated`) and no grant. */
+            state?: string;
+        };
         /** @description One problem with one request field, for `invalid_request`. */
         FieldProblem: {
             /** @description The field, as a path into the request (`spec.size`, or a query parameter's name). */
@@ -2283,11 +2318,58 @@ export interface components {
             /** @description The last replace's failure. */
             last_failure?: string | null;
         };
+        /** @description One row of an object's grants. */
+        Grant: {
+            /** @description The grantee. */
+            grantee: components["schemas"]["PrincipalRef"];
+            /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
+            kind: string;
+            /** @description Where the row comes from; inherited and role rows are read-only in the dialog. */
+            source: components["schemas"]["GrantSource"];
+            /** @description The verb (`USE`, `READ`, `WRITE`, `RUN`, `CREATE`, `MANAGE`). */
+            verb: string;
+        };
+        /**
+         * @description The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
+         *     not are no change; a call that changes nothing writes nothing.
+         */
+        GrantChange: {
+            /** @description The grantee's id. */
+            grantee: string;
+            /** @description For `CREATE`, the object kind it creates. */
+            kind?: string;
+            /** @description The object, `<kind>/<id>`. */
+            object: string;
+            /** @description The verbs to add or remove. */
+            verbs: string[];
+        };
+        /**
+         * @description A grant id.
+         * @example grt_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        GrantId: string;
+        /** @description Where a grant row comes from. */
+        GrantSource: ("direct" | string) | {
+            /** @description A grant on a parent that reaches this object: `<kind>/<id>` of the parent. */
+            inherited_from: string;
+        } | {
+            /** @description A workspace role the grantee holds (`viewer`, `operator`, `admin`). */
+            role: string;
+        };
         /**
          * @description The grants `/auth/token` redeems; an open value.
          * @enum {string}
          */
         GrantType: "device_code" | "authorization_code";
+        /** @description A warning about one grantee's rows; a caller without `MANAGE` gets only those about its own. */
+        GrantWarning: {
+            /** @description What it is. */
+            code: components["schemas"]["GrantWarningCode"];
+            /** @description Whom it is about. */
+            grantee: components["schemas"]["PrincipalRef"];
+        };
+        /** @description A warning the server attaches to an object's grants; an open value. */
+        GrantWarningCode: ("parent_not_visible" | "already_inherited") | string;
         /** @description One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job). */
         Group: components["schemas"]["Figures"] & {
             /** @description The agent's id: the actor when it is an agent, else the principal when it is one. */
@@ -2542,6 +2624,15 @@ export interface components {
              *     empty array).
              */
             workspaces?: components["schemas"]["WorkspaceId"][];
+        };
+        /** @description The grants of one object (`GET …/grants?object=<kind>/<id>`). */
+        ObjectGrants: {
+            /** @description The rows the caller may see. */
+            items: components["schemas"]["Grant"][];
+            /** @description The object's owner (ownership is a column, read as `MANAGE`). */
+            owner?: components["schemas"]["PrincipalRef"];
+            /** @description The server's warnings. */
+            warnings: components["schemas"]["GrantWarning"][];
         };
         /**
          * @description `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
@@ -3057,6 +3148,24 @@ export interface components {
              */
             rows: unknown[][];
         };
+        /** @description A role: the workspace's three, or the organization admin; an open value. */
+        Role: ("viewer" | "operator" | "admin" | "org_admin") | string;
+        /** @description One principal's roles in a scope. */
+        RoleBinding: {
+            /** @description The principal's id. */
+            id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description The principal. */
+            principal: components["schemas"]["PrincipalRef"];
+            /** @description The roles it holds here. */
+            roles: components["schemas"]["Role"][];
+        };
+        /** @description The body of `PUT …/role-bindings/{principal}`. */
+        Roles: {
+            /** @description Every role the principal holds here after the call. */
+            roles: ("viewer" | "operator" | "admin" | "org_admin")[];
+        };
         /** @description `POST /statements`'s body. Its `Debug` leaves the text out. */
         RunRequest: {
             /**
@@ -3229,6 +3338,40 @@ export interface components {
         };
         /** @description Which kind of link `platformd init` printed. */
         SetupLinkKind: ("setup" | "recover") | string;
+        /** @description One row of the shared lists. */
+        Shared: {
+            /**
+             * Format: date-time
+             * @description When (RFC 3339).
+             */
+            granted_at: string;
+            /** @description Who granted it. */
+            granted_by: components["schemas"]["PrincipalRef"];
+            /** @description The grantee. */
+            grantee: components["schemas"]["PrincipalRef"];
+            /** @description The grant row's id. */
+            id: components["schemas"]["GrantId"];
+            /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
+            kind: string;
+            /** @description The object's name. */
+            name: string;
+            /** @description The object, `<kind>/<id>`. */
+            object: string;
+            /** @description The verb (`USE`, `READ`, `WRITE`, `RUN`, `RUN CODE`, `CREATE`, `MANAGE`). */
+            verb: string;
+        };
+        /** @description One page of `GET …/shared`: the objects shared with the caller, only those the caller may see. */
+        SharedPage: {
+            /** @description The rows, by `(granted_at, id)`. */
+            items: components["schemas"]["Shared"][];
+            /** @description The token for the next page; absent on the last, and when `truncated`. */
+            next_page_token?: components["schemas"]["PageToken"];
+            /**
+             * @description The scan stopped at its bound (1,000 candidates) before the page was full: the list ends here. It tells
+             *     only that at least 1,000 rows of the caller's matched, visible or not.
+             */
+            truncated?: boolean;
+        };
         /** @description The answer of a sign-in step. */
         SignIn: {
             /** @description Under `second_step`, the steps this person has enrolled, so the page offers only those; empty otherwise. */
@@ -4687,29 +4830,13 @@ export interface operations {
             };
         };
     };
-    search_org_audit: {
+    list_org_grants: {
         parameters: {
-            query?: {
-                /** @description Items on the page (default 50). */
-                page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
-                page_token?: string;
-                /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves. */
-                principal?: string;
-                /** @description The id (`sp_`) of the agent or service that acted for someone else. */
-                actor?: string;
-                /** @description An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`. */
-                action?: string;
-                /** @description The kind of the object acted on, such as `workspace`. */
-                object_kind?: string;
-                /** @description The id of the object acted on. */
-                object_id?: string;
-                /** @description How it ended: `allowed`, `denied` or `failed`. */
-                outcome?: "allowed" | "denied" | "failed";
-                /** @description Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`. */
-                from?: string;
-                /** @description Records before this time; absent, up to now. */
-                to?: string;
+            query: {
+                /** @description The object, `<kind>/<id>`. */
+                object: string;
+                /** @description Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise. */
+                grantee?: string;
             };
             header?: never;
             path?: never;
@@ -4717,7 +4844,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One page of records. */
+            /** @description The grants. */
             200: {
                 headers: {
                     /** @description The request's support id. */
@@ -4725,12 +4852,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["AuditEntry"][];
-                        /** @description The token for the next page; absent on the last. */
-                        next_page_token?: components["schemas"]["PageToken"];
-                    };
+                    "application/json": components["schemas"]["ObjectGrants"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -4746,19 +4868,25 @@ export interface operations {
             };
         };
     };
-    get_org_audit_record: {
+    add_org_grants: {
         parameters: {
             query?: never;
-            header?: never;
-            path: {
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                record: string;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
             };
+            path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantChange"];
+            };
+        };
         responses: {
-            /** @description The record. */
+            /** @description The object's grants. */
             200: {
                 headers: {
                     /** @description The request's support id. */
@@ -4766,8 +4894,46 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuditEntry"];
+                    "application/json": components["schemas"]["ObjectGrants"];
                 };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_org_grants: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantChange"];
+            };
+        };
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
@@ -5479,6 +5645,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OneUseCode"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_org_role_bindings: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["RoleBinding"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_org_role_binding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Roles"];
+            };
+        };
+        responses: {
+            /** @description The binding. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleBinding"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -6578,83 +6830,28 @@ export interface operations {
             };
         };
     };
-    search_audit: {
-        parameters: {
-            query?: {
-                /** @description Items on the page (default 50). */
-                page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
-                page_token?: string;
-                /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves. */
-                principal?: string;
-                /** @description The id (`sp_`) of the agent or service that acted for someone else. */
-                actor?: string;
-                /** @description An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`. */
-                action?: string;
-                /** @description The kind of the object acted on, such as `workspace`. */
-                object_kind?: string;
-                /** @description The id of the object acted on. */
-                object_id?: string;
-                /** @description How it ended: `allowed`, `denied` or `failed`. */
-                outcome?: "allowed" | "denied" | "failed";
-                /** @description Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`. */
-                from?: string;
-                /** @description Records before this time; absent, up to now. */
-                to?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description One page of records. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["AuditEntry"][];
-                        /** @description The token for the next page; absent on the last. */
-                        next_page_token?: components["schemas"]["PageToken"];
-                    };
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    get_audit_record: {
+    explain_access: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
             path: {
                 /** @description The workspace's id or its name. */
                 ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                record: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplainRequest"];
+            };
+        };
         responses: {
-            /** @description The record. */
+            /** @description The explanation. */
             200: {
                 headers: {
                     /** @description The request's support id. */
@@ -6662,7 +6859,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuditEntry"];
+                    "application/json": components["schemas"]["Explanation"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -7417,6 +7614,133 @@ export interface operations {
             };
         };
     };
+    list_grants: {
+        parameters: {
+            query: {
+                /** @description The object, `<kind>/<id>`. */
+                object: string;
+                /** @description Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise. */
+                grantee?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grants. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectGrants"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_grants: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantChange"];
+            };
+        };
+        responses: {
+            /** @description The object's grants. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectGrants"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_grants: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantChange"];
+            };
+        };
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_home: {
         parameters: {
             query?: never;
@@ -7982,6 +8306,97 @@ export interface operations {
             };
         };
     };
+    list_role_bindings: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["RoleBinding"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_role_binding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Roles"];
+            };
+        };
+        responses: {
+            /** @description The binding. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleBinding"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     install_samples: {
         parameters: {
             query?: never;
@@ -8365,6 +8780,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Setting"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_shared: {
+        parameters: {
+            query: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order granted_at, id. */
+                page_token?: string;
+                /** @description `with_me`: the rows granted to the caller or its teams; `by_me`: the rows the caller granted. */
+                direction: "with_me" | "by_me";
+                /** @description Only objects of this kind. */
+                kind?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedPage"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
