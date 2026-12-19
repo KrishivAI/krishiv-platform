@@ -16,6 +16,7 @@
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -25,6 +26,12 @@
   const object = createQuery(() => dashboardQuery(ws, id));
   const phone = new MediaQuery("(max-width: 767px)");
   const missing = $derived(object.error instanceof ApiError && object.error.status === 404);
+  // An open editor holds what is not saved yet: it stays when the right ends, and the save says what the server said.
+  let opened = $state("");
+  const canEdit = $derived(opened === `${ws}/${id}` || (object.data !== undefined && may(object.data, "WRITE")));
+  $effect(() => {
+    if (canEdit) opened = `${ws}/${id}`;
+  });
   const title = $derived(object.data ? readDashboard(object.data.document).title || object.data.name : undefined);
 </script>
 
@@ -43,6 +50,9 @@
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" actions={toList} />
   {:else if !object.data}
     <ErrorState error={object.error} onRetry={() => object.refetch()} />
+  {:else if !canEdit}
+    <div class="k-page-head"><h1>{title ?? m.title()}</h1></div>
+    <Empty title={e.readerTitle()} body={e.readerBody()} icon="lock" actions={toRead} />
   {:else if phone.current}
     <div class="k-page-head"><h1>{title ? e.editTitle({ title }) : m.title()}</h1></div>
     <Empty title={e.narrowTitle()} body={e.narrowBody()} icon="dash" actions={toRead} />

@@ -21,6 +21,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { startedText } from "#lib/queries/model.ts";
   import { meQuery } from "#lib/session.ts";
+  import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -82,7 +83,9 @@
         <h1>{title}</h1>
         <p class="sub">
           {d.compute ? m.runsOn({ compute: d.compute }) : m.runsOnDefault()}
-          {isMe(object.data.created_by, me.data?.id) ? m.ownedByYou() : m.ownedBy({ owner: object.data.created_by.id })}
+          {isMe(object.data.created_by, me.data?.id)
+            ? m.ownedByYou()
+            : m.ownedBy({ owner: object.data.created_by.name })}
           {#if run.data && !run.isPlaceholderData}
             {m.updatedAt({ time: startedText(new Date(run.dataUpdatedAt).toISOString(), now, locale()) })}
           {/if}
@@ -96,7 +99,7 @@
           </button>
         {/if}
         <!-- A phone reads dashboards; it has no room to place panels. -->
-        {#if !phone.current}
+        {#if !phone.current && may(object.data, "WRITE")}
           <a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws, dashboard: id })}>
             {m.edit()}
           </a>

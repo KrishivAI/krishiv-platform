@@ -19863,9 +19863,16 @@
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
           }
         },
-        "required": ["id", "name", "title", "created_by", "created_at", "updated_at", "version"],
+        "required": ["id", "name", "title", "created_by", "created_at", "updated_at", "version", "privileges"],
         "type": "object"
       },
       "ErrorEnvelope": {
@@ -19910,9 +19917,16 @@
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
           }
         },
-        "required": ["id", "name", "document", "created_by", "created_at", "updated_at", "version"],
+        "required": ["id", "name", "document", "created_by", "created_at", "updated_at", "version", "privileges"],
         "type": "object"
       },
       "RunDashboard": {
@@ -19973,9 +19987,13 @@
           "kind": {
             "description": "`person`, `service` or `agent`.",
             "type": "string"
+          },
+          "name": {
+            "description": "The display name; the id again when the principal is gone.",
+            "type": "string"
           }
         },
-        "required": ["kind", "id"],
+        "required": ["kind", "id", "name"],
         "type": "object"
       },
       "PanelRun": {
@@ -20032,9 +20050,16 @@
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
           }
         },
-        "required": ["id", "name", "document", "created_by", "created_at", "updated_at", "version"],
+        "required": ["id", "name", "document", "created_by", "created_at", "updated_at", "version", "privileges"],
         "type": "object"
       },
       "RestoreVersion": {
@@ -20458,6 +20483,19 @@
         },
         "required": ["name", "document"],
         "type": "object"
+      },
+      "ObjectPrivilege": {
+        "anyOf": [
+          {
+            "enum": ["READ", "WRITE", "MANAGE"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What the caller may do with an object.",
+        "x-krishiv-open": true
       }
     }
   }

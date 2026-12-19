@@ -93,6 +93,8 @@ export const queryLabel = (): string => msg("dashboards-edit", "queryLabel", "Sa
 export const rangeLabel = (): string => msg("dashboards-edit", "rangeLabel", "Time range");
 export const rangeNone = (): string => msg("dashboards-edit", "rangeNone", "None");
 export const read = (): string => msg("dashboards-edit", "read", "Open the dashboard");
+export const readerBody = (): string => msg("dashboards-edit", "readerBody", "You can read it. To change it, ask its owner or a workspace admin for the right to edit.");
+export const readerTitle = (): string => msg("dashboards-edit", "readerTitle", "You cannot change this dashboard");
 export const refresh1 = (): string => msg("dashboards-edit", "refresh1", "Every minute");
 export const refresh15 = (): string => msg("dashboards-edit", "refresh15", "Every 15 minutes");
 export const refresh5 = (): string => msg("dashboards-edit", "refresh5", "Every 5 minutes");
