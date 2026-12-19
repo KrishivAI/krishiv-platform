@@ -10827,6 +10827,488 @@
         }
       }
     },
+    "/api/v1/w/{ws}/projects": {
+      "get": {
+        "operationId": "list_project_targets",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`. Items come in the order project, target.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectTargetItem"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of targets.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The projects and targets the caller may use, one item for each target; for an admin all of them. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}": {
+      "get": {
+        "operationId": "get_project_target",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectTarget"
+                }
+              }
+            },
+            "description": "The target.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One target with its current deployment; for an admin also who has a row of it. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments": {
+      "get": {
+        "operationId": "list_project_deployments",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`. Items come in the order created_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectDeployment"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of deployments.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The deployments of a target without their resources, newest first. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}": {
+      "get": {
+        "operationId": "get_project_deployment",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The deployment's id.",
+            "in": "path",
+            "name": "deployment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeploymentDetail"
+                }
+              }
+            },
+            "description": "The deployment.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One deployment of a target, with how far each of its resources is. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle": {
+      "get": {
+        "operationId": "get_project_deployment_bundle",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The deployment's id.",
+            "in": "path",
+            "name": "deployment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-tar": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The tar.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The files of a deployment, as the tar that was uploaded. `410` once they were removed to make room. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
     "/api/v1/w/{ws}/lookup": {
       "get": {
         "operationId": "lookup_name",
@@ -18349,6 +18831,335 @@
           }
         },
         "required": ["items"]
+      },
+      "ProjectPrincipal": {
+        "description": "A person or service principal of a project.",
+        "properties": {
+          "id": {
+            "description": "`usr_…` or `sp_…`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "active": {
+            "description": "Whether it may still sign in. The runs of a deployment whose people are not may fail.",
+            "type": "boolean"
+          }
+        },
+        "required": ["id", "name", "active"],
+        "type": "object"
+      },
+      "ProjectTargetItem": {
+        "description": "A target of a project, as the list shows it.",
+        "properties": {
+          "project": {
+            "description": "The project's name.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The target's name.",
+            "type": "string"
+          },
+          "per_person": {
+            "description": "Whether each person has a row of their own (`isolate: per-user`).",
+            "type": "boolean"
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPrincipal",
+                "description": "The owner: of a per-person target the caller, or null if they have no row yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current_deployment": {
+            "description": "The id of the current deployment: of the caller's own row on a per-person target. It may still be applying, or have ended partly applied or cancelled. Null before the first.",
+            "type": ["string", "null"]
+          },
+          "people": {
+            "description": "For an admin, on a per-person target: how many people have a row.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "inactive_people": {
+            "description": "For an admin, on a per-person target: how many of them are no longer active.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          }
+        },
+        "required": ["project", "target", "per_person", "owner", "current_deployment", "people", "inactive_people"],
+        "type": "object"
+      },
+      "ProjectTarget": {
+        "description": "A target of a project.",
+        "properties": {
+          "project": {
+            "description": "The project's name.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The target's name.",
+            "type": "string"
+          },
+          "per_person": {
+            "description": "Whether each person has a row of their own (`isolate: per-user`).",
+            "type": "boolean"
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPrincipal",
+                "description": "The owner of the row."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDeployment",
+                "description": "The deployment in force. Null before the first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "people": {
+            "description": "For an admin, on a per-person target: who has a row, by name, at most 1000.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectTargetPerson"
+            },
+            "type": ["array", "null"]
+          },
+          "people_truncated": {
+            "description": "Whether there are more people than `people` holds.",
+            "type": "boolean"
+          }
+        },
+        "required": ["project", "target", "per_person", "owner", "current", "people", "people_truncated"],
+        "type": "object"
+      },
+      "ProjectTargetPerson": {
+        "description": "A person with a row of a per-person target.",
+        "properties": {
+          "person": {
+            "$ref": "#/components/schemas/ProjectPrincipal",
+            "description": "Who."
+          },
+          "current_deployment": {
+            "description": "The id of their current deployment, which may still be applying or have ended partly applied or cancelled.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["person", "current_deployment"],
+        "type": "object"
+      },
+      "ProjectDeployment": {
+        "description": "A deployment of a target.",
+        "properties": {
+          "id": {
+            "description": "The deployment's id.",
+            "type": "string"
+          },
+          "version": {
+            "description": "`sha256:` and the hash of the bundle.",
+            "type": "string"
+          },
+          "previous": {
+            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "`applying`, `done`, `partial`, `cancelled` or `superseded`.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "How its own apply ended: `done`, `partial`, `cancelled`, or `applying` while it goes on.",
+            "type": "string"
+          },
+          "stored": {
+            "description": "Whether its files and resources are still stored, so that a rollback can go back to it.",
+            "type": "boolean"
+          },
+          "by": {
+            "description": "The name of who deployed it.",
+            "type": "string"
+          },
+          "by_id": {
+            "description": "The id of who deployed it.",
+            "type": "string"
+          },
+          "run_as": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPrincipal",
+                "description": "Who its jobs run as; null: who deployed it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_to": {
+            "description": "For a rollback, the deployment it went back to.",
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "description": "When it was made (RFC 3339).",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "When its apply ended.",
+            "type": ["string", "null"]
+          },
+          "cancel_asked": {
+            "description": "Whether its cancel was asked for.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "previous",
+          "state",
+          "outcome",
+          "stored",
+          "by",
+          "by_id",
+          "run_as",
+          "rollback_to",
+          "created_at",
+          "ended_at",
+          "cancel_asked"
+        ],
+        "type": "object"
+      },
+      "ProjectDeploymentDetail": {
+        "description": "A deployment with its resources.",
+        "properties": {
+          "id": {
+            "description": "The deployment's id.",
+            "type": "string"
+          },
+          "version": {
+            "description": "`sha256:` and the hash of the bundle.",
+            "type": "string"
+          },
+          "previous": {
+            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "`applying`, `done`, `partial`, `cancelled` or `superseded`.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "How its own apply ended: `done`, `partial`, `cancelled`, or `applying` while it goes on.",
+            "type": "string"
+          },
+          "stored": {
+            "description": "Whether its files and resources are still stored, so that a rollback can go back to it.",
+            "type": "boolean"
+          },
+          "by": {
+            "description": "The name of who deployed it.",
+            "type": "string"
+          },
+          "by_id": {
+            "description": "The id of who deployed it.",
+            "type": "string"
+          },
+          "run_as": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPrincipal",
+                "description": "Who its jobs run as; null: who deployed it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_to": {
+            "description": "For a rollback, the deployment it went back to.",
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "description": "When it was made (RFC 3339).",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "When its apply ended.",
+            "type": ["string", "null"]
+          },
+          "cancel_asked": {
+            "description": "Whether its cancel was asked for.",
+            "type": "boolean"
+          },
+          "resources": {
+            "description": "Its resources, in the order they are applied.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDeploymentResource"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "previous",
+          "state",
+          "outcome",
+          "stored",
+          "by",
+          "by_id",
+          "run_as",
+          "rollback_to",
+          "created_at",
+          "ended_at",
+          "cancel_asked",
+          "resources"
+        ],
+        "type": "object"
+      },
+      "ProjectDeploymentResource": {
+        "description": "How far one resource of a deployment is.",
+        "properties": {
+          "address": {
+            "description": "`kind/name`.",
+            "type": "string"
+          },
+          "action": {
+            "description": "`create`, `update` or `delete`.",
+            "type": "string"
+          },
+          "object_id": {
+            "description": "The object it made or changed: `job_…` for a job, `tbl_…` for a table.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "`pending`, `done`, `failed` or `not_run`.",
+            "type": "string"
+          },
+          "error": {
+            "description": "What went wrong.",
+            "type": ["string", "null"]
+          },
+          "error_class": {
+            "description": "The error's class.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["address", "action", "object_id", "state", "error", "error_class"],
+        "type": "object"
       },
       "RunComparison": {
         "description": "`GET /runs/{run}/comparison?with={run}`: two runs side by side.",

@@ -17,6 +17,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { isManaged } from "#lib/jobs/managed.ts";
   import {
     definitionText,
     lastRun,
@@ -31,7 +32,7 @@
   } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobQuery, jobRunsQuery, jobVersionsQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
-  import { keys } from "#lib/query.ts";
+  import { jobKeys } from "#lib/jobs/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -137,12 +138,12 @@
         queued = done.run.id;
         given = undefined;
       }
-      if (done.job) client.setQueryData(keys.job(ws, name), done.job);
+      if (done.job) client.setQueryData(jobKeys.job(ws, name), done.job);
     },
     onError: (error: unknown, verb: Verb) => (failed = { verb, error }),
     onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.jobRuns(ws, j?.id ?? "") });
-      void client.invalidateQueries({ queryKey: keys.jobs(ws) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, j?.id ?? "") });
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
     },
   }));
   const failedTitle = (verb: Verb) =>
@@ -188,6 +189,7 @@
         <h1>{j.name}</h1>
         <p class="sub qy-head-line">
           {#if j.paused}<span class="k-badge">{m.paused()}</span>{/if}
+          {#if isManaged(j)}<span class="k-badge">{m.managed()}</span>{/if}
           {#if last}
             {@const v = runStateView(last.state)}
             <span class={badgeClass(v.tone)}>{v.word}</span>

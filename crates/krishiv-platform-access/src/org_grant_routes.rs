@@ -22,6 +22,8 @@
 //! `MANAGE`, never served from rule 8's cache. `POST` answers the object's grants after the change (`200`),
 //! `DELETE` `204`.
 //!
+//! A write that was allowed and then fails leaves one `failed` record ([`Attempt`]).
+//!
 //! **The answer** ([`ObjectGrants`]): no owner, no warnings, each row `direct`, by `(granted_at, id)`;
 //! `?grantee=` keeps the rows of that principal and of the teams it is in.
 
@@ -31,15 +33,16 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use krishiv_platform_api::{ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::{
+    ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError, RouteEntry,
+};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, RecordTable, write_record,
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use krishiv_platform_types::{
-    ApiError, ErrorCode, PlatformId, ServicePrincipalId, SupportId, TeamId,
-};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, ServicePrincipalId, TeamId};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -381,17 +384,55 @@ impl OrgGrantRoutes {
     async fn change(
         &self,
         caller: Caller,
-        support: Option<String>,
+        recorder: &Recorder,
         body: GrantChange,
-        add: bool,
+        entry: &'static RouteEntry,
     ) -> Result<Response, ApiError> {
         let object = org_object_of(&body.object)?;
         check_verbs(&body)?;
-        grantee_of(&body.grantee, "grantee")?;
+        let grantee = grantee_of(&body.grantee, "grantee")?;
         let mut tx = self.begin(caller.org_id).await?;
         Self::exists(&mut tx, object).await?;
-        let grantee = grantee_in(&mut tx, &body.grantee, "grantee").await?;
-        let principal = principal_party(&mut tx, caller.principal_id).await?;
+        let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+        let add = std::ptr::eq(entry, &grants::ORG_GRANT_ADD);
+        let made =
+            Self::write_change(attempt.tx(), caller, recorder, object, &body.grantee, add).await;
+        if let Err(error) = &made
+            && error.class() == Some(AGENT_GRANT_NOT_ALLOWED)
+        {
+            drop(attempt);
+            self.refused(caller, recorder, object).await?;
+            return made;
+        }
+        let on = Changed {
+            table: RecordTable::Organization,
+            object: Object {
+                kind: object.kind.word(),
+                id: Some(&object.wire()),
+                name: None,
+            },
+            changes: &[],
+            details: &[("grantee_id", &grantee.to_string()), ("verbs", MANAGE)],
+            compute_id: None,
+        };
+        attempt
+            .end(recorder, entry, &on, made.map_err(HttpError))
+            .await
+            .map_err(|e| e.0)
+    }
+
+    /// Adds or removes `MANAGE` on `object` for the principal `grantee` (a wire id) in `tx`, with its record, and
+    /// gives the route's answer. The caller commits.
+    async fn write_change(
+        tx: &mut TenantTx,
+        caller: Caller,
+        recorder: &Recorder,
+        object: OrgObject,
+        grantee: &str,
+        add: bool,
+    ) -> Result<Response, ApiError> {
+        let grantee = grantee_in(tx, grantee, "grantee").await?;
+        let principal = principal_party(tx, caller.principal_id).await?;
         let mut record = AuditRecord::new(
             Uuid::nil(),
             RecordTable::Organization,
@@ -403,9 +444,9 @@ impl OrgGrantRoutes {
             name: None,
             kind: principal.1,
         });
-        record.support_id = support.as_deref();
-        let written = org_grant_write(
-            &mut tx,
+        recorder.fill(&mut record);
+        org_grant_write(
+            tx,
             &OrgGrantWrite {
                 object,
                 grantee,
@@ -414,34 +455,25 @@ impl OrgGrantRoutes {
                 record,
             },
         )
-        .await;
-        match written {
-            Ok(_) => {}
-            Err(OrgWriteError::Agent) => {
-                drop(tx);
-                self.refused(caller, support.as_deref(), object).await?;
-                return Err(ApiError::new(
-                    ErrorCode::InvalidRequest,
-                    "An agent is never granted MANAGE.",
-                )
-                .with_class(AGENT_GRANT_NOT_ALLOWED, None));
-            }
-            Err(OrgWriteError::NoGrantee(_)) => {
-                return Err(ApiError::invalid_fields(
-                    "The grantee is not a principal of the organization.",
-                    vec![problem("grantee", "no such principal")],
-                ));
-            }
-            Err(OrgWriteError::Store(e)) => return Err(failure(&e)),
-        }
+        .await
+        .map_err(|error| match error {
+            OrgWriteError::Agent => ApiError::new(
+                ErrorCode::InvalidRequest,
+                "An agent is never granted MANAGE.",
+            )
+            .with_class(AGENT_GRANT_NOT_ALLOWED, None),
+            OrgWriteError::NoGrantee(_) => ApiError::invalid_fields(
+                "The grantee is not a principal of the organization.",
+                vec![problem("grantee", "no such principal")],
+            ),
+            OrgWriteError::Store(e) => failure(&e),
+        })?;
         if !add {
-            tx.commit().await.map_err(|e| failure(&e))?;
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
-        let answer = object_grants(&mut tx, object, None)
+        let answer = object_grants(tx, object, None)
             .await
             .map_err(|e| failure(&e))?;
-        tx.commit().await.map_err(|e| failure(&e))?;
         Ok((StatusCode::OK, axum::Json(answer)).into_response())
     }
 
@@ -449,7 +481,7 @@ impl OrgGrantRoutes {
     async fn refused(
         &self,
         caller: Caller,
-        support: Option<&str>,
+        recorder: &Recorder,
         object: OrgObject,
     ) -> Result<(), ApiError> {
         let mut tx = self.begin(caller.org_id).await?;
@@ -475,7 +507,7 @@ impl OrgGrantRoutes {
             name: None,
         });
         record.privilege = Some(MANAGE);
-        record.support_id = support;
+        recorder.fill(&mut record);
         write_denied(&mut tx, &record, denial_minute(self.clock.as_ref())).await?;
         tx.commit().await.map_err(|e| failure(&e))
     }
@@ -506,11 +538,10 @@ where
         .mount(
             &grants::ORG_GRANT_ADD,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  recorder: Recorder,
                   ApiJson(body): ApiJson<GrantChange>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
-                add.change(caller, support, body, true)
+                add.change(caller, &recorder, body, &grants::ORG_GRANT_ADD)
                     .await
                     .map_err(HttpError)
             },
@@ -518,12 +549,11 @@ where
         .mount(
             &grants::ORG_GRANT_REMOVE,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  recorder: Recorder,
                   ApiJson(body): ApiJson<GrantChange>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
                 remove
-                    .change(caller, support, body, false)
+                    .change(caller, &recorder, body, &grants::ORG_GRANT_REMOVE)
                     .await
                     .map_err(HttpError)
             },

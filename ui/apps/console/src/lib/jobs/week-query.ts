@@ -2,14 +2,14 @@
 // Copyright 2026 Krishiv AI
 // The Schedule page's query, on its own so the other jobs pages do not load it.
 import { api, body } from "#lib/api/client.ts";
-import { keys } from "#lib/query.ts";
+import { jobKeys } from "#lib/jobs/keys.ts";
 import type { JobFire } from "./model.ts";
 
 export type FirePage = { items: JobFire[]; next_page_token?: string | null };
 
 /** All the jobs' fires between two instants, 1,000 at a time: the Schedule page's week. A `from` in the past is now. */
 export const weekFiresQuery = (ws: string, from: string, to: string) => ({
-  queryKey: [...keys.jobFires(ws), from, to] as const,
+  queryKey: [...jobKeys.jobFires(ws), from, to] as const,
   queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<FirePage> =>
     body(
       await api.GET("/api/v1/w/{ws}/jobs/fires", {

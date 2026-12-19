@@ -8,6 +8,7 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 
 use axum::Router;
 use axum::body::Body;
@@ -59,13 +60,27 @@ impl AccessCheck for AdminOnly {
     }
 }
 
-/// A client whose discovery answers for `https://acme.okta.com` only; `:test` uses the trait's default probe.
+/// A client whose discovery answers for `https://acme.okta.com` only; `:test` uses the trait's default probe. Each
+/// discovery counts the transactions that are open while it runs.
 #[derive(Debug)]
-struct Discovers;
+struct Discovers {
+    admin: tokio::sync::Mutex<sqlx::PgConnection>,
+    asked: AtomicU32,
+    open: AtomicI64,
+}
 
 impl OidcClient for Discovers {
     fn authorization_endpoint<'a>(&'a self, issuer: &'a str) -> ClientFuture<'a, String> {
         Box::pin(async move {
+            let open: Result<i64, _> = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND state LIKE 'idle in transaction%'",
+            )
+            .fetch_one(&mut *self.admin.lock().await)
+            .await;
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            // A count that cannot be read fails the test too.
+            self.open.fetch_add(open.unwrap_or(1), Ordering::SeqCst);
             if issuer == "https://acme.okta.com" {
                 Ok(format!("{issuer}/authorize"))
             } else {
@@ -82,6 +97,7 @@ impl OidcClient for Discovers {
 struct World {
     db: TestDb,
     app: Router,
+    client: Arc<Discovers>,
     org: Uuid,
     asha: Uuid,
 }
@@ -115,8 +131,13 @@ impl World {
         let (org, asha) = (made.org_id, made.principal_id);
         made.tx.commit().await?;
 
+        let client = Arc::new(Discovers {
+            admin: tokio::sync::Mutex::new(db.connect_admin().await?),
+            asked: AtomicU32::new(0),
+            open: AtomicI64::new(0),
+        });
         let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
-            .with_oidc(Arc::new(Discovers));
+            .with_oidc(client.clone());
         let table = RouteTable::new(oidc_provider_routes::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
         let clock = Arc::new(ManualClock::at(Timestamp::now()));
@@ -128,7 +149,13 @@ impl World {
                 authenticate,
             ));
         let app = oidc_provider_routes::mount(router)?.finish(api, FrameConfig::default())?;
-        Ok(Self { db, app, org, asha })
+        Ok(Self {
+            db,
+            app,
+            client,
+            org,
+            asha,
+        })
     }
 
     /// A token of Asha's with `scope`; its text.
@@ -221,14 +248,32 @@ impl World {
         })
     }
 
-    /// `(object_id, object_name, details)` of the organization's audit records with `action`, oldest first.
+    /// `(object_id, object_name, details)` of the organization's allowed audit records with `action`, oldest first.
     async fn records(
         &self,
         action: &str,
     ) -> Result<Vec<(Option<String>, Option<String>, Option<Value>)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows = sqlx::query_as(
-            "SELECT object_id, object_name, details FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT object_id, object_name, details FROM org_audit_records WHERE action = $1 AND outcome = 'allowed' ORDER BY at, id",
+        )
+        .bind(action)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows)
+    }
+
+    /// `(outcome, reason_class, object_id)` of the organization's audit records with `action` that are not allowed
+    /// ones, oldest first.
+    async fn refusals(
+        &self,
+        action: &str,
+    ) -> Result<Vec<(String, Option<String>, Option<String>)>, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let rows = sqlx::query_as(
+            "SELECT outcome, reason_class, object_id FROM org_audit_records \
+             WHERE action = $1 AND outcome <> 'allowed' ORDER BY at, id",
         )
         .bind(action)
         .fetch_all(&mut *tx)
@@ -434,6 +479,26 @@ async fn an_admin_adds_reads_pages_changes_and_deletes_providers() -> TestResult
     let deleted = world.records("oidc_provider.delete").await?;
     assert_eq!(deleted.len(), 1);
     assert_eq!(deleted[0].0.as_deref(), Some(okta_id.as_str()));
+
+    // One failed record a refused change; nothing of the change is left.
+    let failed = |reason: &str, id: Option<&str>| {
+        (
+            "failed".to_owned(),
+            Some(reason.to_owned()),
+            id.map(str::to_owned),
+        )
+    };
+    assert_eq!(
+        world.refusals("oidc_provider.create").await?,
+        [failed(ISSUER_TAKEN, None), failed("invalid_request", None)]
+    );
+    for action in ["oidc_provider.update", "oidc_provider.delete"] {
+        assert_eq!(
+            world.refusals(action).await?,
+            [failed("conflict", Some(&okta_id))],
+            "{action}"
+        );
+    }
     Ok(())
 }
 
@@ -497,6 +562,11 @@ async fn under_oidc_only_the_answer_names_the_admins_left_without_a_way_in() -> 
     assert_eq!(still.etag.as_deref(), Some("\"1\""));
     assert!(world.records("oidc_provider.update").await?.is_empty());
     assert!(world.records("oidc_provider.delete").await?.is_empty());
+    for action in ["oidc_provider.update", "oidc_provider.delete"] {
+        let refused = world.refusals(action).await?;
+        assert_eq!(refused.len(), 1, "{action}: {refused:?}");
+        assert_eq!(refused[0].1.as_deref(), Some(ADMINS_WOULD_LOSE_ACCESS));
+    }
     Ok(())
 }
 
@@ -673,6 +743,9 @@ async fn a_test_runs_the_probe_changes_nothing_and_is_recorded() -> TestResult {
         .await?;
     assert_eq!(down.status, StatusCode::OK, "{}", down.body);
     assert_eq!(down.body["checks"][0]["outcome"], json!("unreachable"));
+    // The provider may take long to answer: no transaction, and so no pooled connection, waits for it.
+    assert_eq!(world.client.asked.load(Ordering::SeqCst), 2);
+    assert_eq!(world.client.open.load(Ordering::SeqCst), 0);
 
     let records = world.records("oidc_provider.test").await?;
     assert_eq!(records.len(), 2);

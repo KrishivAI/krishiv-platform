@@ -29,10 +29,12 @@ use std::time::{Duration, SystemTime};
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
+use axum::http::uri::PathAndQuery;
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::FrameConfig;
+use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
 use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
@@ -40,12 +42,20 @@ use krishiv_platform_computes::statement_api::{
     ConnectEngine, EngineFailure, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE, StatementEngine,
     Submission, Submitted, Target,
 };
-use krishiv_platform_engine_client::TlsMaterial;
+use krishiv_platform_engine_client::client::{ACT_AS_GROUPS, ACT_AS_USER};
+use krishiv_platform_engine_client::codec::ProstCodec;
+use krishiv_platform_engine_client::proto::{
+    ExecutePlanRequest, ExecutePlanResponse, Plan, Relation, Sql, UserContext,
+};
+use krishiv_platform_engine_client::{CLIENT_TYPE, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS,
+    Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP, WRITES_GROUP,
 };
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
+use tonic::client::Grpc;
+use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
+use tower::ServiceExt as _;
 use uuid::Uuid;
 
 use crate::compute_internal::{ICEBERG_ROOT, router_over};
@@ -56,6 +66,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const MEMBER: &str = "member-1";
 const LONG: Duration = Duration::from_secs(60);
+/// The engine's class of a refusal by role or by the allowed folders.
+const NO_PERMISSION: &str = "KRISHIV_INSUFFICIENT_PERMISSIONS";
 
 /// Removes the folder when the test ends.
 struct Folder(PathBuf);
@@ -385,83 +397,229 @@ async fn run_at(
     }
 }
 
+/// A workspace with its storage, the compute-internal listener and a started member engine.
+struct Lab {
+    asha: Uuid,
+    member: Uuid,
+    /// The managed root's folder.
+    lake: PathBuf,
+    /// The listener's routes, called here without the network.
+    router: axum::Router,
+    token: String,
+    /// The prefix of the first of the catalogs asked for.
+    prefix: String,
+    refusals: Refusals,
+    authority: Authority,
+    server: Server,
+    _base: Folder,
+    _db: krishiv_platform_testkit::TestDb,
+}
+
+impl Lab {
+    /// With the managed catalogs `catalogs`, and the sample installed as asha when `samples`.
+    async fn new(catalogs: &[&str], samples: bool) -> Result<Self, Box<dyn Error>> {
+        let db = krishiv_platform_testkit::TestDb::new().await?;
+        let (org, ws, asha, member) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        world(&db, org, ws, asha, member).await?;
+        let mut ids = Vec::new();
+        let mut tx = db.store.workspace(org, ws).await?;
+        for name in catalogs {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), $3, lower($3), 'managed', $4, $4) RETURNING id",
+            )
+            .bind(org)
+            .bind(ws)
+            .bind(name)
+            .bind(asha)
+            .fetch_one(&mut *tx)
+            .await?;
+            ids.push(id);
+        }
+        tx.commit().await?;
+        let base = Folder(std::env::temp_dir().join(format!("krishiv-e5-{}", Uuid::new_v4())));
+        let (lake, bundle_dir, engine_dir) = (
+            base.0.join("lake"),
+            base.0.join("bundle"),
+            base.0.join("engine"),
+        );
+        for dir in [&lake, &bundle_dir, &engine_dir] {
+            std::fs::create_dir_all(dir)?;
+        }
+        // The managed root must be its owner's only (`StorageRoot::prepare`).
+        std::fs::set_permissions(&lake, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+
+        // The managed folder, the samples installed into it as asha, and the listener over the same state.
+        let root = StorageRoot::parse(&format!("file://{}", lake.display()))?;
+        root.prepare()?;
+        let commits = ManagedCommits::new(&root);
+        let writes = Arc::new(commits.writes());
+        let state = iceberg_state(db.store.clone(), Arc::new(commits));
+        if samples {
+            bundle(&bundle_dir)?;
+            let data = DirBundle::open(&bundle_dir, writes)?;
+            let caller = Caller {
+                org_id: org,
+                principal_id: asha,
+            };
+            install(&state, &caller, ws, Uuid::nil(), &data, "e5", None)
+                .await
+                .map_err(|f| format!("install: {:?}", f.error))?;
+        }
+        // The member's token, minted as the compute loop mints it, and the production verifier holding the
+        // signer's key (what `PlatformKeys::run` loads once the compute loop has published it).
+        let keys_dir = base.0.join("keys");
+        std::fs::create_dir_all(&keys_dir)?;
+        std::fs::set_permissions(
+            &keys_dir,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )?;
+        let (signer, _) = Signer::load_or_create(&keys_dir, SystemTime::now())?;
+        let token = signer.compute_internal_token(org, ws, member, SystemTime::now())?;
+        let keys = PlatformKeys::new();
+        let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
+        assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
+        let refusals = Refusals::default();
+        let router = router_over(state, keys, FrameConfig::default())?;
+        let address = listen(router.clone(), &refusals).await?;
+
+        // The member's settings, as the spec resolver makes them (its managed folder made first).
+        let mut folder = root
+            .folder()
+            .join("o")
+            .join(org.to_string())
+            .join("w")
+            .join(ws.to_string());
+        std::fs::create_dir_all(&folder)?;
+        folder.push("");
+        let names: Vec<String> = catalogs.iter().map(|&c| c.to_owned()).collect();
+        let made = catalog_settings(&CatalogInputs {
+            iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
+            workspace_name: "w",
+            catalogs: &names,
+            managed_folder: &folder,
+        })?;
+        let authority = Authority::create("e5-test", SystemTime::now())?;
+        let server = start(&authority, &engine_dir, made.settings, &token).await?;
+        Ok(Self {
+            asha,
+            member,
+            lake,
+            router,
+            token: token.to_string(),
+            prefix: ids.first().map_or_else(String::new, |&catalog_id| {
+                Prefix {
+                    workspace_id: ws,
+                    catalog_id,
+                }
+                .encode()
+            }),
+            refusals,
+            authority,
+            server,
+            _base: base,
+            _db: db,
+        })
+    }
+
+    /// `POST`s `body` to `path` of the first catalog's Iceberg routes as asha.
+    async fn post(&self, path: &str, body: &serde_json::Value) -> TestResult {
+        let request = Request::post(format!("{ICEBERG_ROOT}/v1/{}{path}", self.prefix))
+            .header("authorization", format!("Bearer {}", self.token))
+            .header("x-krishiv-act-as-user", self.asha.to_string())
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))?;
+        let answer = self.router.clone().oneshot(request).await?;
+        let status = answer.status();
+        let text = axum::body::to_bytes(answer.into_body(), 1 << 20).await?;
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(format!("POST {path}: {status} {}", String::from_utf8_lossy(&text)).into())
+        }
+    }
+
+    /// Runs `text` as asha in `group`, in a plain session: not the read-only one every production call asks for.
+    /// `Err` holds the engine's refusal, or the error the statement ended with.
+    async fn plain(&self, group: &str, text: &str) -> Result<Result<(), String>, Box<dyn Error>> {
+        let program = self
+            .authority
+            .issue_program(ROLE_STATEMENTS, SystemTime::now())?;
+        let channel = Endpoint::from_shared(format!("https://{}", self.server.address))?
+            .tls_config(
+                ClientTlsConfig::new()
+                    .ca_certificate(Certificate::from_pem(self.authority.root_pem()))
+                    .identity(Identity::from_pem(&program.chain_pem, &*program.key_pem))
+                    .domain_name(MEMBER),
+            )?
+            .connect()
+            .await?;
+        let mut grpc = Grpc::new(channel);
+        grpc.ready().await?;
+        let mut request = tonic::Request::new(ExecutePlanRequest {
+            session_id: Uuid::new_v4().to_string(),
+            user_context: Some(UserContext {
+                user_id: self.asha.to_string(),
+                user_name: String::new(),
+            }),
+            plan: Some(Plan {
+                root: Some(Relation {
+                    sql: Some(Sql {
+                        query: text.to_owned(),
+                    }),
+                    catalog: None,
+                }),
+            }),
+            client_type: Some(CLIENT_TYPE.to_owned()),
+            request_options: Vec::new(),
+            operation_id: Some(Uuid::new_v4().to_string()),
+        });
+        let metadata = request.metadata_mut();
+        metadata.insert(ACT_AS_USER, self.asha.to_string().parse()?);
+        metadata.insert(ACT_AS_GROUPS, group.parse()?);
+        let answer = grpc
+            .server_streaming(
+                request,
+                PathAndQuery::from_static("/spark.connect.SparkConnectService/ExecutePlan"),
+                ProstCodec::<ExecutePlanRequest, ExecutePlanResponse>::default(),
+            )
+            .await;
+        let mut stream = match answer {
+            Ok(answer) => answer.into_inner(),
+            Err(status) => return Ok(Err(status.message().to_owned())),
+        };
+        loop {
+            match stream.message().await {
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(Ok(())),
+                Err(status) => return Ok(Err(status.message().to_owned())),
+            }
+        }
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(&self.server.log).unwrap_or_default()
+    }
+}
+
 /// A started member reads the installed sample through the listener as its statement's owner; another
 /// principal (no open statement on the member) is refused by the listener, so the engine refuses the
 /// statement in analysis with the catalog's failure.
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and tpchgen-cli"]
 async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult {
-    let db = krishiv_platform_testkit::TestDb::new().await?;
-    let (org, ws, asha, member) = (
-        Uuid::new_v4(),
-        Uuid::new_v4(),
-        Uuid::new_v4(),
-        Uuid::new_v4(),
-    );
-    world(&db, org, ws, asha, member).await?;
-    let base = Folder(std::env::temp_dir().join(format!("krishiv-e5-{}", Uuid::new_v4())));
-    let (lake, samples, engine_dir) = (
-        base.0.join("lake"),
-        base.0.join("bundle"),
-        base.0.join("engine"),
-    );
-    for dir in [&lake, &samples, &engine_dir] {
-        std::fs::create_dir_all(dir)?;
-    }
-    // The managed root must be its owner's only (`StorageRoot::prepare`).
-    std::fs::set_permissions(&lake, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    bundle(&samples)?;
-
-    // The managed folder, the samples installed into it as asha, and the listener over the same state.
-    let root = StorageRoot::parse(&format!("file://{}", lake.display()))?;
-    root.prepare()?;
-    let commits = ManagedCommits::new(&root);
-    let data = DirBundle::open(&samples, Arc::new(commits.writes()))?;
-    let state = iceberg_state(db.store.clone(), Arc::new(commits));
-    let caller = Caller {
-        org_id: org,
-        principal_id: asha,
-    };
-    install(&state, &caller, ws, Uuid::nil(), &data, "e5", None)
-        .await
-        .map_err(|f| format!("install: {:?}", f.error))?;
-    // The member's token, minted as the compute loop mints it, and the production verifier holding the signer's
-    // key (what `PlatformKeys::run` loads once the compute loop has published it).
-    let keys_dir = base.0.join("keys");
-    std::fs::create_dir_all(&keys_dir)?;
-    std::fs::set_permissions(
-        &keys_dir,
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-    )?;
-    let (signer, _) = Signer::load_or_create(&keys_dir, SystemTime::now())?;
-    let token = signer.compute_internal_token(org, ws, member, SystemTime::now())?;
-    let keys = PlatformKeys::new();
-    let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
-    assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
-    let refusals = Refusals::default();
-    let address = listen(router_over(state, keys, FrameConfig::default())?, &refusals).await?;
-
-    // The member's settings, as the spec resolver makes them (its managed folder made first).
-    let mut folder = root
-        .folder()
-        .join("o")
-        .join(org.to_string())
-        .join("w")
-        .join(ws.to_string());
-    std::fs::create_dir_all(&folder)?;
-    folder.push("");
-    let made = catalog_settings(&CatalogInputs {
-        iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
-        workspace_name: "w",
-        catalogs: &[],
-        managed_folder: &folder,
-    })?;
-    let authority = Authority::create("e5-test", SystemTime::now())?;
-    let server = start(&authority, &engine_dir, made.settings, &token).await?;
+    let lab = Lab::new(&[], true).await?;
+    let (server, authority, refusals) = (&lab.server, &lab.authority, &lab.refusals);
+    let (asha, member) = (lab.asha, lab.member);
 
     let end = run(
-        &authority,
-        &server,
+        authority,
+        server,
         member,
         asha,
         "SELECT assert_true(count(*) = 25) FROM samples.tpch.nation",
@@ -475,8 +633,8 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
     );
     // The rows themselves, from the managed folder's Parquet: a join of two sample tables.
     let end = run(
-        &authority,
-        &server,
+        authority,
+        server,
         member,
         asha,
         "SELECT assert_true(count(*) = 5) FROM samples.tpch.region r \
@@ -499,7 +657,7 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
         "SELECT * FROM samples.tpch.nation LIMIT 10",
         "EXPLAIN SELECT * FROM samples.tpch.nation",
     ] {
-        let end = run(&authority, &server, member, asha, text).await?;
+        let end = run(authority, server, member, asha, text).await?;
         assert!(
             matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
             "{text}: {end:?}\n{}",
@@ -519,7 +677,7 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
         (Some("samples"), Some("tpch"), "SELECT count(*) FROM nation"),
         (None, Some("default"), "SELECT 1"),
     ] {
-        let end = run_at(&authority, &server, member, asha, text, catalog, schema).await?;
+        let end = run_at(authority, server, member, asha, text, catalog, schema).await?;
         let Outcome::Refused(failure) = &end else {
             return Err(format!("{catalog:?} {schema:?} {text}: {end:?}").into());
         };
@@ -530,10 +688,10 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
         );
     }
     // The same table's files by their path, which the member itself may read, are not the person's to read.
-    let file = parquet_under(&lake)?;
+    let file = parquet_under(&lab.lake)?;
     for path in [file.as_path(), file.parent().unwrap_or(&file)] {
         let text = format!("SELECT count(*) FROM parquet.`{}`", path.display());
-        let end = run(&authority, &server, member, asha, &text).await?;
+        let end = run(authority, server, member, asha, &text).await?;
         let Outcome::Refused(failure) = &end else {
             return Err(format!("{text} ran: {end:?}").into());
         };
@@ -543,8 +701,8 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
     let taken = || std::mem::take(&mut *refusals.lock().unwrap_or_else(PoisonError::into_inner));
     taken();
     let end = run(
-        &authority,
-        &server,
+        authority,
+        server,
         member,
         Uuid::new_v4(),
         "SELECT count(*) FROM samples.tpch.nation",
@@ -563,5 +721,68 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
         "{answers:?}\n{}",
         log()
     );
+    Ok(())
+}
+
+/// What a statement that may write needs from a member, on an engine as `platformd` configures it: the engine role of
+/// [`WRITES_GROUP`] and `option.write`. The group of every statement today cannot write, also in a session that is
+/// not read-only. The plain sessions here are this test's own: no production call opens one. `INSERT` into a declared
+/// catalog needs engine PR #1267 (0.4.0): the pinned 0.3.2 answers `KRISHIV_UNSUPPORTED_FEATURE`.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn only_the_writes_group_writes_and_only_through_the_workspace_s_catalog() -> TestResult {
+    let lab = Lab::new(&["lab"], false).await?;
+    lab.post("/namespaces", &serde_json::json!({"namespace": ["n"]}))
+        .await?;
+    lab.post(
+        "/namespaces/n/tables",
+        &serde_json::json!({"name": "t", "schema": {"type": "struct", "schema-id": 0, "fields": [
+            {"id": 1, "name": "a", "required": false, "type": "long"},
+            {"id": 2, "name": "b", "required": false, "type": "string"}]}}),
+    )
+    .await?;
+
+    let insert = "INSERT INTO lab.n.t VALUES (1, 'x'), (2, 'y')";
+    let refused = lab.plain(STATEMENTS_GROUP, insert).await?;
+    let Err(message) = &refused else {
+        return Err("the statements group wrote".into());
+    };
+    assert!(message.contains(NO_PERMISSION), "{message}\n{}", lab.log());
+    // The statement path's own session refuses it before any role is asked.
+    let end = run(&lab.authority, &lab.server, lab.member, lab.asha, insert).await?;
+    let Outcome::Refused(failure) = &end else {
+        return Err(format!("a read-only session wrote: {end:?}").into());
+    };
+    assert_eq!(failure.class, READ_ONLY, "{end:?}");
+
+    let wrote = lab.plain(WRITES_GROUP, insert).await?;
+    assert_eq!(wrote, Ok(()), "{}", lab.log());
+    // Read as every statement reads: exactly the one insert's rows.
+    let end = run(
+        &lab.authority,
+        &lab.server,
+        lab.member,
+        lab.asha,
+        "SELECT assert_true(count(*) = 2 AND sum(a) = 3 AND max(b) = 'y') FROM lab.n.t",
+    )
+    .await?;
+    assert!(
+        matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
+        "{end:?}\n{}",
+        lab.log()
+    );
+
+    // The engine's own catalog keeps its tables outside the workspace's folder, the one root the member may use.
+    for text in [
+        "CREATE TABLE spark_catalog.default.mine USING parquet AS SELECT 1 AS a",
+        "CREATE TABLE spark_catalog.default.mine (a INT) USING parquet",
+    ] {
+        let end = lab.plain(WRITES_GROUP, text).await?;
+        assert!(
+            end.as_ref().is_err_and(|m| m.contains(NO_PERMISSION)),
+            "{text}: {end:?}\n{}",
+            lab.log()
+        );
+    }
     Ok(())
 }
