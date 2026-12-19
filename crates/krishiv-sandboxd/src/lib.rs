@@ -108,6 +108,8 @@ fn run(file: &Path) -> u8 {
 }
 
 fn own_path() -> Result<PathBuf, String> {
+    // From the kernel's `/proc/self/exe`, read before any user code runs.
+    // nosemgrep: rust.lang.security.current-exe.current-exe
     std::env::current_exe().map_err(|e| format!("the agent's own program cannot be found: {e}"))
 }
 

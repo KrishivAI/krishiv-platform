@@ -21,6 +21,15 @@ pub(crate) const NAME: &str = "sbx_test";
 const BOOTSTRAP: &str = "bootstrap-credential";
 const CONTROL: &str = "control-credential";
 const PATIENCE: Duration = Duration::from_secs(30);
+/// The agent starts no program while it holds a descriptor somebody else left open, and a CI runner leaves one. So
+/// this closes all but the first three, then becomes the program of its arguments.
+const ONLY_THREE_DESCRIPTORS: &str = r#"
+for entry in /proc/self/fd/*; do
+    fd=${entry##*/}
+    if [ "$fd" -gt 2 ]; then eval "exec $fd>&-"; fi
+done
+exec "$@"
+"#;
 
 pub(crate) fn now_ms() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
@@ -210,7 +219,9 @@ impl Sandbox {
         };
         change(&mut config);
         std::fs::write(at("agent.json"), serde_json::to_vec(&config).unwrap()).unwrap();
-        let agent = Command::new(env!("CARGO_BIN_EXE_krishiv-sandboxd"))
+        let agent = Command::new("bash")
+            .args(["-c", ONLY_THREE_DESCRIPTORS, "bash"])
+            .arg(env!("CARGO_BIN_EXE_krishiv-sandboxd"))
             .arg("run")
             .arg(at("agent.json"))
             .env("FROM_AGENT", "a variable of the agent")
