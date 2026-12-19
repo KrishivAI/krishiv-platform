@@ -200,7 +200,8 @@ fn member_endpoints(
     };
     //  "TLS in both forms": the member's own leaf under the install authority for `local` and `docker`; the
     // other backends' roots are defined with them.
-    let tls_root = matches!(backend, "local" | "docker").then_some(TlsRoot::Platform);
+    let tls_root =
+        matches!(backend, "local" | "docker" | "kubernetes").then_some(TlsRoot::Platform);
     Ok((
         Endpoints {
             spark_connect,

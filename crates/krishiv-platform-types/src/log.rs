@@ -313,6 +313,7 @@ pub const LOG_FIELDS: &[LogField] = &[
         "The kind of sandbox backend: a fixed word of ours.",
     ),
     field("class", FieldSource::Event, "The engine's error class."),
+    field("task", FieldSource::Event, "The queue task's name."),
     field(
         "cause",
         FieldSource::Event,

@@ -23,13 +23,13 @@ use krishiv_sandbox_protocol::{
     Bytes, DataReply, DataRequest, Exec, OpenData, Opened, Refusal, RefusalCode, check_argv,
     check_env,
 };
-use tokio::net::unix::OwnedReadHalf;
 use tokio::net::unix::pipe;
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::agent::{Agent, FIRST_FRAME, version};
 use crate::channel::{ChannelError, Reader, Writer, refusal};
 use crate::files;
+use crate::listen::Incoming;
 
 /// How long an open connection has to say what it wants.
 const REQUEST: Duration = Duration::from_secs(60);
@@ -69,7 +69,7 @@ impl From<ChannelError> for Failed {
 /// Answers one connection.
 pub(crate) async fn serve(
     agent: &Arc<Agent>,
-    reader: &mut Reader<OwnedReadHalf>,
+    reader: &mut Reader<Incoming>,
     writer: Writer,
     opening: OwnedSemaphorePermit,
 ) {
@@ -82,7 +82,7 @@ pub(crate) async fn serve(
 
 async fn operation(
     agent: &Arc<Agent>,
-    reader: &mut Reader<OwnedReadHalf>,
+    reader: &mut Reader<Incoming>,
     writer: &Writer,
     opening: OwnedSemaphorePermit,
 ) -> Result<(), Failed> {
@@ -111,7 +111,8 @@ async fn operation(
     }
 }
 
-/// The data channel has no credential of its own: the socket's peer check lets in the platform only.
+/// The data channel has no credential of its own: the socket's peer check or the caller's certificate let in the
+/// platform only.
 fn admit(agent: &Agent, open: &OpenData) -> Result<u16, Refusal> {
     if open.sandbox != agent.config().sandbox {
         return Err(refusal(
@@ -124,7 +125,7 @@ fn admit(agent: &Agent, open: &OpenData) -> Result<u16, Refusal> {
 
 async fn run(
     agent: &Arc<Agent>,
-    reader: &mut Reader<OwnedReadHalf>,
+    reader: &mut Reader<Incoming>,
     writer: &Writer,
     exec: Exec,
 ) -> Result<(), Failed> {
@@ -271,7 +272,7 @@ impl Input {
     }
 
     /// Passes the caller's pieces on. Ends only when the caller is gone or breaks the protocol.
-    async fn feed(&mut self, reader: &mut Reader<OwnedReadHalf>) -> Failed {
+    async fn feed(&mut self, reader: &mut Reader<Incoming>) -> Failed {
         loop {
             if self.ended && self.queue.is_empty() {
                 self.pipe = None;
@@ -294,7 +295,7 @@ impl Input {
                 },
                 () = writable(self.pipe.as_ref()), if waits => self.write(),
                 () = tokio::time::sleep(CHECK), if full => {
-                    if reader.is_closed().await {
+                    if reader.is_closed() {
                         return Failed::Gone;
                     }
                 }

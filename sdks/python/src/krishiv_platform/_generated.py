@@ -48,6 +48,13 @@ class CatalogColumn(TypedDict):
     type: Required[str]
 
 
+class CatalogCreate(TypedDict):
+    """`POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root."""
+
+    comment: NotRequired[Union[str, None]]
+    name: Required[str]
+
+
 class CatalogItem(TypedDict):
     """`GET /catalogs` item: a catalog the caller may `USE`."""
 
@@ -285,6 +292,15 @@ class DeviceStart(TypedDict):
     """`POST /api/v1/auth/device`: the CLI asks for a device code (RFC 8628 section 3.1)."""
 
     client_name: Required[str]
+
+
+class DropAnswer(TypedDict):
+    """`DELETE /{catalogs|schemas|objects}/{id}` answer: what was dropped."""
+
+    full_name: Required[str]
+    id: Required[str]
+    in_trash: Required[bool]
+    kind: Required["SecurableKind"]
 
 
 class DroppedList(TypedDict):
@@ -553,7 +569,7 @@ class Member(TypedDict):
 
 
 class Named(TypedDict):
-    """The body that makes or renames a team, a service principal or an organization (a merge patch for a rename)."""
+    """The body that makes or renames a team or a service principal (a merge patch for a rename)."""
 
     name: Required[str]
 
@@ -918,9 +934,17 @@ class RunRequest(TypedDict):
     catalog: NotRequired[Union[str, None]]
     compute: Required[str]
     parameters: NotRequired[Union[dict[str, Any], None]]
+    positional_parameters: NotRequired[Union[list[Any], None]]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
+
+
+class SchemaCreate(TypedDict):
+    """`POST /catalogs/{cat}/schemas` body: a new schema."""
+
+    comment: NotRequired[Union[str, None]]
+    name: Required[str]
 
 
 class SchemaItem(TypedDict):
@@ -1277,6 +1301,7 @@ __all__ = [
     "AuditActions",
     "AuditFieldInfo",
     "CatalogColumn",
+    "CatalogCreate",
     "CatalogItem",
     "ClientConsent",
     "ClientDecided",
@@ -1301,6 +1326,7 @@ __all__ = [
     "DeviceCode",
     "DeviceRequest",
     "DeviceStart",
+    "DropAnswer",
     "DroppedList",
     "DroppedObject",
     "Endpoints",
@@ -1389,6 +1415,7 @@ __all__ = [
     "RoleBinding",
     "Roles",
     "RunRequest",
+    "SchemaCreate",
     "SchemaItem",
     "SecondStepKind",
     "Secret",
@@ -1450,9 +1477,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
+    "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_team": ("POST", "/api/v1/org/teams"),
@@ -1470,6 +1499,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
+    "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
+    "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
@@ -1523,7 +1555,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_teams": ("GET", "/api/v1/org/teams"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
+    "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
     "purge_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:purge"),
     "purge_object": ("POST", "/api/v1/w/{ws}/objects/{id}:purge"),
     "purge_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:purge"),
@@ -1535,6 +1569,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
+    "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),

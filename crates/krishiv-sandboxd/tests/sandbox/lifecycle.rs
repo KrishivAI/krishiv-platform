@@ -2,12 +2,13 @@
 // Copyright 2026 Krishiv AI
 //! Start, stop, the deadline, and what is known after the end.
 
+use std::io::{PipeReader, Read as _};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use krishiv_sandbox_protocol::{
-    Bytes, ControlReply, ControlRequest, End, RefusalCode, SandboxCommand, SetDeadline, Stop,
-    UserState,
+    Bytes, ControlReply, ControlRequest, End, EndRecord, RefusalCode, SandboxCommand, SetDeadline,
+    Stop, UserState,
 };
 
 use crate::support::{
@@ -202,6 +203,76 @@ fn the_deadline_holds_against_user_code_that_takes_the_processor() {
     assert!((0..15_000).contains(&late), "{late} ms late");
 }
 
+/// Every record the agent sent, once it and all that could hold the pipe have ended.
+fn records(mut pipe: PipeReader) -> Vec<EndRecord> {
+    let mut bytes = Vec::new();
+    pipe.read_to_end(&mut bytes).unwrap();
+    let (records, rest) = bytes.as_chunks::<{ EndRecord::LEN }>();
+    assert!(rest.is_empty());
+    records
+        .iter()
+        .map(|b| EndRecord::decode(b).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_end_is_recorded_on_the_pipe_once() {
+    let from = now_ms();
+    let script = "readlink /proc/self/fd/0 > input; exit 7";
+    let (mut sandbox, mut control, pipe) = Sandbox::with_record(script);
+    assert_eq!(control.wait_end(), End::Exited(7));
+    // The user code does not have the pipe.
+    let input = std::fs::read_to_string(sandbox.path("home/input")).unwrap();
+    assert_eq!(input, "/dev/null\n");
+    // The deadline passes after the command's end: the record stays the command's.
+    let at_ms = now_ms();
+    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    assert_eq!(sandbox.exit().code(), Some(124));
+    let records = records(pipe);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].end, End::Exited(7));
+    assert!((from..=now_ms()).contains(&records[0].at_ms));
+}
+
+#[test]
+fn a_passed_deadline_is_recorded() {
+    let (mut sandbox, mut control, pipe) = Sandbox::with_record("sleep 300");
+    let at_ms = now_ms() + 100;
+    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    assert_eq!(sandbox.exit().code(), Some(124));
+    let ends: Vec<End> = records(pipe).iter().map(|r| r.end).collect();
+    assert_eq!(ends, [End::Deadline]);
+}
+
+#[test]
+fn the_record_goes_to_a_file_of_the_agents_folder() {
+    let mut sandbox = Sandbox::start(|c| {
+        c.end_file = c.home.parent().map(|root| root.join("end"));
+        c.command = Some(SandboxCommand {
+            argv: sh("exit 7"),
+            is_work: true,
+        });
+    });
+    let file = sandbox.path("end");
+    let mut control = sandbox.first_control();
+    control.give_identity();
+    assert_eq!(control.wait_end(), End::Exited(7));
+    let record = std::fs::read(&file).unwrap().try_into().unwrap();
+    assert_eq!(EndRecord::decode(&record).unwrap().end, End::Exited(7));
+    // The deadline passes after that: the record stays the command's.
+    let at_ms = now_ms();
+    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    assert_eq!(sandbox.exit().code(), Some(124));
+    assert_eq!(std::fs::read(&file).unwrap(), record);
+}
+
+#[test]
+fn an_agent_without_the_promised_pipe_does_not_start() {
+    let mut sandbox =
+        Sandbox::start_with(Stdio::null(), Stdio::inherit(), |c| c.end_on_stdin = true);
+    assert_eq!(sandbox.exit().code(), Some(3));
+}
+
 /// Sets the deadline to a moment from now, and checks that the agent ends with the exit code of the deadline.
 fn pass_the_deadline(sandbox: &mut Sandbox, control: &mut Connection) {
     // Late enough for the answer.
@@ -233,7 +304,7 @@ fn fill(waits: &str) -> String {
 /// The deadline of a sandbox whose command has this program and a pipe as its standard error.
 fn deadline_with_a_pipe(program: &str, reader_stays: bool) {
     let (reader, writer) = std::io::pipe().unwrap();
-    let mut sandbox = Sandbox::start_with(Stdio::from(writer), |c| {
+    let mut sandbox = Sandbox::start_with(Stdio::null(), writer.into(), |c| {
         c.command = Some(SandboxCommand {
             argv: python(program),
             is_work: true,
