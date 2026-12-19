@@ -1385,6 +1385,10 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
     (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${NB_FILE}:snapshot`,
+    (route) => route.fulfill({ status: 404, json: { error: { code: "not_found", message: "no snapshot" } } }),
+  );
 
   async function reply(route: Route, method: string, url: URL) {
     const override = overrides[`${method} ${url.pathname}`];

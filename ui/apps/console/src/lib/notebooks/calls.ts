@@ -273,6 +273,39 @@ export async function downloadWithMyOutputs(file: string, ticket: string): Promi
   return res.blob();
 }
 
+/** The notebook's results snapshot as the relay answers it (`snapshot.ts` reads it); `undefined` when there is none. */
+export async function readSnapshot(file: string, ticket: string): Promise<unknown> {
+  try {
+    const res = await dataPlane(
+      `${relayPath(file)}:snapshot`,
+      ticket,
+      { method: "GET", headers: { Accept: "application/json" } },
+      { scheme: "Bearer" },
+    );
+    return await res.json();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return undefined;
+    throw e;
+  }
+}
+
+/**
+ * "Share results": copies the caller's stored outputs as the notebook's snapshot, in place of an earlier one (an
+ * `edit` ticket). `403` when the person may not write the file or the workspace does not allow snapshots.
+ */
+export async function saveSnapshot(file: string, ticket: string): Promise<void> {
+  await dataPlane(`${relayPath(file)}:snapshot`, ticket, { method: "PUT" }, { scheme: "Bearer" });
+}
+
+/** Turns the snapshot off (an `edit` ticket); one already off is as asked. */
+export async function deleteSnapshot(file: string, ticket: string): Promise<void> {
+  try {
+    await dataPlane(`${relayPath(file)}:snapshot`, ticket, { method: "DELETE" }, { scheme: "Bearer" });
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+  }
+}
+
 export type FileVersion = components["schemas"]["FileVersionEntry"];
 
 /** A restore over a head that moved since the page read it (catalog: `409`, class `KRISHIV_FILE_CHANGED`). */

@@ -28,6 +28,13 @@
 .nb-alert p {
   margin: 4px 0 0;
 }
+.nb-noteline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0;
+}
 .nb-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -78,6 +85,7 @@
 }
 .nb-cell-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 4px 8px;

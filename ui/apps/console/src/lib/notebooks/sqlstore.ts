@@ -187,7 +187,7 @@ export type StoredSql = {
 export const isSqlCell = (c: StoredCell): boolean => !isKernelCell(c) && c.state !== undefined;
 
 /** Reads a stored SQL cell's output; what it does not know is left out, never run or drawn as anything but text. */
-export function storedSql(c: StoredCell): StoredSql {
+export function storedSql(c: Pick<StoredCell, "outputs" | "too_large">): StoredSql {
   const r: StoredSql = { partial: false, cancelled: false, tooLarge: c.too_large === true };
   for (const o of c.outputs as Record<string, unknown>[]) {
     if (o.output_type === "error") {

@@ -92,7 +92,7 @@ export function fileOutputs(doc: unknown, loadIds?: readonly string[]): Record<s
     let items: OutputItem[] = [];
     for (const o of c.outputs) {
       const item = itemOfStored(o);
-      if (item) items = push(items, item);
+      if (item) items = joinItems(items, item);
     }
     if (items.length > 0) found[id] = items;
   });
@@ -136,7 +136,7 @@ export function itemOfMessage(msg: OutputMessage): OutputItem | undefined {
 }
 
 /** Appends `item`, joining a stream to the stream before it as Jupyter does. */
-function push(items: OutputItem[], item: OutputItem): OutputItem[] {
+export function joinItems(items: OutputItem[], item: OutputItem): OutputItem[] {
   const last = items.at(-1);
   if (
     item.type === "stream" &&
@@ -157,7 +157,7 @@ function show(out: CellOutput, item: OutputItem | undefined, clear: Clear): Cell
   if (clear === "wait") return { ...out, clearNext: true };
   if (!item) return out;
   const items = out.clearNext ? [] : out.items;
-  return { ...out, items: push(items, item), clearNext: false };
+  return { ...out, items: joinItems(items, item), clearNext: false };
 }
 
 /** What the page must do after a message: nothing, or read the cell's stored object again. */
@@ -285,7 +285,7 @@ function readOver(out: CellOutput, obj: StoredObject | undefined, table?: CellTa
   let items: OutputItem[] = [];
   for (const o of obj.outputs) {
     const item = itemOfStored(o);
-    if (item) items = push(items, item);
+    if (item) items = joinItems(items, item);
   }
   let seq = obj.seq;
   // The earlier shown run's lines stay, marked; the kept lines of the object's run above its number follow it.
@@ -295,7 +295,7 @@ function readOver(out: CellOutput, obj: StoredObject | undefined, table?: CellTa
     .sort((a, b) => a.n.seq - b.n.seq);
   for (const k of after) {
     if (k.n.seq !== seq + 1) break;
-    items = push(items, k.item);
+    items = joinItems(items, k.item);
     seq = k.n.seq;
   }
   return {

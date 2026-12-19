@@ -8,12 +8,15 @@
      cell runs as a statement of its own, on the compute of the picker, and the page stores its result on the relay
      (`#lib/notebooks/sqlstore.ts`). Python cells run on the session's kernel over the relay's socket
      (`#lib/notebooks/pykernel.svelte.ts`). "Versions" (piece 4) lists the kept versions, opens one
-     read-only and restores it as a new head, with the head's token as `if_version`. -->
+     read-only and restores it as a new head, with the head's token as `if_version`. The results
+     snapshot (`#lib/notebooks/snapshot.ts`) is one person's results, shared with everyone who may read the file: shown
+     to a reader where they have none of their own, and shared, updated and turned off by an editor. -->
 <script lang="ts">
   import "#lib/notebooks/notebook.css";
   import { onDestroy, tick, untrack } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import Confirm from "#lib/computes/Confirm.svelte";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import Dropdown from "#lib/frame/Dropdown.svelte";
@@ -35,11 +38,14 @@
     switchCompute,
     CELL_RUNNING,
     clearOutputs,
+    deleteSnapshot,
     downloadWithMyOutputs,
     FILE_CHANGED,
     isNamed,
+    readSnapshot,
     readVersion,
     restoreVersion,
+    saveSnapshot,
     TICKET_RENEW_MS,
     VERSION_GONE,
     writeSqlOutput,
@@ -83,6 +89,7 @@
     type StoredRun,
     type StoreNote,
   } from "#lib/notebooks/sqlstore.ts";
+  import { isStale, readSnapshotDoc, type Snapshot } from "#lib/notebooks/snapshot.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -217,7 +224,11 @@
   let hashes = $state<Record<string, string>>({});
   $effect(() => {
     for (const c of nb?.cells ?? []) {
-      const want = py?.outputs[c.id]?.sourceHash ?? runs[c.id]?.sourceHash ?? sqlStored[c.id]?.source_hash;
+      const want =
+        py?.outputs[c.id]?.sourceHash ??
+        runs[c.id]?.sourceHash ??
+        sqlStored[c.id]?.source_hash ??
+        snap?.cells[c.id]?.sourceHash;
       if (want === undefined) continue;
       const src = c.source;
       void sourceHash(src).then((h) => {
@@ -284,6 +295,87 @@
       setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch {
       outputNote = m.downloadFailed();
+    }
+  }
+
+  // The results snapshot: read at each open, shown at once to a reader and on "Show" to an editor.
+  let snap = $state<Snapshot>();
+  let snapError = $state(false);
+  let snapPicked = $state<boolean>();
+  let snapAsk = $state<"share" | "off">("share");
+  let snapOpen = $state(false);
+  let snapBusy = $state(false);
+  const snapShown = $derived(snapPicked ?? (right === "read" || nb?.readOnly !== undefined));
+  const snapWho = $derived.by(() => snap && { name: snap.by ?? m.unknownWriter(), time: versionTime(snap.at) });
+
+  async function loadSnapshot(): Promise<void> {
+    const no = loadNo;
+    snapError = false;
+    try {
+      const doc = await readSnapshot(file, ticket);
+      if (gone || no !== loadNo) return;
+      const s = readSnapshotDoc(doc);
+      // An answer that cannot be read is an error, not "nobody shared results".
+      if (doc !== undefined && !s) snapError = true;
+      else snap = s;
+    } catch {
+      // An earlier read's snapshot stands.
+      if (!gone && no === loadNo) snapError = true;
+    }
+  }
+
+  const isRunning = (id: string): boolean =>
+    runs[id]?.busy === true || py?.runs[id]?.state === "waiting" || py?.runs[id]?.state === "running";
+  /** The person has a result of their own in this cell, or one on its way: it goes before the snapshot's. */
+  const hasOwn = (id: string): boolean =>
+    isRunning(id) || runs[id] !== undefined || sqlStored[id] !== undefined || py?.outputs[id]?.execution !== undefined;
+
+  function askSnapshot(what: "share" | "off"): void {
+    outputNote = undefined;
+    const ids = nb?.cells.map((c) => c.id) ?? [];
+    if (what === "share" && ids.some(isRunning)) outputNote = m.snapRunning();
+    else if (what === "share" && !ids.some(hasOwn)) outputNote = m.snapNone();
+    else {
+      snapAsk = what;
+      snapOpen = true;
+    }
+  }
+
+  /** Shares the person's results as they are stored now, over the file as saved, so the cells' hashes are its own. */
+  async function shareSnapshot(): Promise<void> {
+    const had = snap !== undefined;
+    snapBusy = true;
+    try {
+      await saver?.flush();
+      if (saver?.stopped) return;
+      if (saver && saver.state.kind !== "saved") {
+        outputNote = m.snapUnsaved();
+        return;
+      }
+      await saveSnapshot(file, ticket);
+      outputNote = m.snapShared();
+      await loadSnapshot();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 403) outputNote = m.snapForbidden();
+      else outputNote = had ? m.snapUpdateFailed() : m.snapShareFailed();
+    } finally {
+      snapBusy = false;
+      snapOpen = false;
+    }
+  }
+
+  async function stopSnapshot(): Promise<void> {
+    snapBusy = true;
+    try {
+      await deleteSnapshot(file, ticket);
+      snap = undefined;
+      snapPicked = undefined;
+      outputNote = m.snapStopped();
+    } catch (e) {
+      outputNote = e instanceof ApiError && e.status === 403 ? m.snapForbidden() : m.snapOffFailed();
+    } finally {
+      snapBusy = false;
+      snapOpen = false;
     }
   }
 
@@ -391,6 +483,9 @@
       void py.showStored();
       void refreshSession();
       loadNo++;
+      snap = undefined;
+      snapPicked = undefined;
+      void loadSnapshot();
       nb = readNotebook(doc.notebook, {
         bytes: doc.size,
         storedOutputs: doc.stored_outputs,
@@ -875,6 +970,29 @@
         {/each}
       </ol>
     {:else}
+      {#if snapWho}
+        <div class="k-callout nb-note nb-snap" role="note">
+          <Icon name="hist" />
+          <div>
+            <p class="nb-noteline">
+              <strong>{m.snapTitle(snapWho)}</strong>
+              <button type="button" class="k-btn k-btn--sm" onclick={() => (snapPicked = !snapShown)}>
+                {snapShown ? m.snapHide() : m.snapShow()}
+              </button>
+            </p>
+            <p class="nb-quiet">{m.snapNote()}</p>
+          </div>
+        </div>
+      {/if}
+      {#if snapError}
+        <div class="k-callout nb-note" role="status">
+          <Icon name="info" />
+          <p class="nb-noteline">
+            <span>{m.snapReadFailed()}</span>
+            <button type="button" class="k-btn k-btn--sm" onclick={() => void loadSnapshot()}>{m.tryAgain()}</button>
+          </p>
+        </div>
+      {/if}
       <div class="nb-toolbar" role="toolbar" aria-label={m.toolbar()}>
         {#if noCompute}
           <span class="nb-nocompute" title={m.noComputeTitle()}>{m.noCompute()}</span>
@@ -932,6 +1050,30 @@
             >
               {m.versions()}
             </button>
+            {#if editable}
+              <button
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  askSnapshot("share");
+                }}
+              >
+                {snap ? m.snapUpdate() : m.snapShare()}
+              </button>
+              {#if snap}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onclick={() => {
+                    close();
+                    askSnapshot("off");
+                  }}
+                >
+                  {m.snapOff()}
+                </button>
+              {/if}
+            {/if}
           {/snippet}
         </Dropdown>
       </div>
@@ -1076,6 +1218,21 @@
                   sessionState={r?.statement?.state === "succeeded" && startsSessionState(r.source ?? c.source)}
                 />
               {/if}
+              {#if snapShown && snap?.cells[c.id] && !hasOwn(c.id)}
+                {@const s = snap.cells[c.id]}
+                {@const label = m.result({ n: i + 1 })}
+                {#if s?.sql && c.kind === "sql"}
+                  <SqlOutput {ws} stored={s.sql} {label} from={m.snapFrom()} earlier={isStale(s, hashes[c.id])} />
+                {:else if s?.python && c.kind === "python"}
+                  <PyOutput
+                    out={s.python}
+                    run={undefined}
+                    {label}
+                    note={m.snapFrom()}
+                    earlier={isStale(s, hashes[c.id])}
+                  />
+                {/if}
+              {/if}
             </li>
           {/each}
         </ol>
@@ -1083,3 +1240,20 @@
     {/if}
   {/if}
 </div>
+
+<Confirm
+  bind:open={snapOpen}
+  title={snapAsk === "off" ? m.snapOffTitle() : snap ? m.snapUpdateTitle() : m.snapShareTitle()}
+  action={snapAsk === "off" ? m.snapOff() : snap ? m.snapUpdate() : m.snapShare()}
+  danger={snapAsk === "off"}
+  busy={snapBusy}
+  onconfirm={() => void (snapAsk === "off" ? stopSnapshot() : shareSnapshot())}
+>
+  {#if snapAsk === "off"}
+    {#if snapWho}<p>{m.snapOffBody(snapWho)}</p>{/if}
+  {:else}
+    <p>{m.snapWho()}</p>
+    <p>{m.snapStays()}</p>
+    {#if snapWho}<p>{m.snapReplaces(snapWho)}</p>{/if}
+  {/if}
+</Confirm>

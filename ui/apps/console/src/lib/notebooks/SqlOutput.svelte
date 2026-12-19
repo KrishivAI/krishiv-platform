@@ -18,6 +18,7 @@
     stored,
     label,
     earlier = false,
+    from,
     note,
     sessionState = false,
   }: {
@@ -28,6 +29,8 @@
     label: string;
     /** The output ran another version of the cell's source. */
     earlier?: boolean;
+    /** Where the result comes from, said above it. */
+    from?: string;
     note?: StoreNote | "not-kept";
     /** The run set something that ended with its statement. */
     sessionState?: boolean;
@@ -84,6 +87,7 @@
       {/if}
     </p>
   {/if}
+  {#if from}<p class="nb-quiet nb-from">{from}</p>{/if}
   {#if earlier}<p class="nb-quiet nb-earlier">{m.earlierVersion()}</p>{/if}
   {#if note === "not-kept"}
     <p class="nb-quiet">{m.sqlNotKept()}</p>
