@@ -110,6 +110,7 @@ impl World {
             settings: Ok(WorkspaceSettings {
                 network: WorkspaceNetwork::Open,
                 image: None,
+                min_isolation: None,
                 idle_limit: Some(Duration::from_secs(600)),
                 limits: SessionLimits {
                     owner: 10,

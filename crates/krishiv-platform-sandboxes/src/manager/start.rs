@@ -177,7 +177,8 @@ impl Inner {
             egress: &spec.egress,
             lifetime: Duration::try_from(lifetime).unwrap_or_default(),
         };
-        let why = match choose(&self.parts.config.policy, &need, &candidates) {
+        let policy = self.parts.config.policy.raised(work.settings.min_isolation);
+        let why = match choose(&policy, &need, &candidates) {
             Ok(chosen) => {
                 let (index, _, caps) = &answers[chosen];
                 let own = match caps.image {

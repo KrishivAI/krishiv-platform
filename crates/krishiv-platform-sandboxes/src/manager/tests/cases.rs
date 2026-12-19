@@ -444,6 +444,22 @@ async fn a_backend_that_is_too_weak_is_never_used() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_backend_weaker_than_the_workspace_asks_for_is_never_used() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    if let Ok(settings) = &mut bench.world.state().settings {
+        settings.min_isolation = Some(Isolation::Microvm);
+    }
+    let request = bench.task();
+    let key = request.key();
+    manager.create(request).await?;
+    let view = bench.until(&manager, key, SandboxState::Refused).await?;
+    assert_eq!(class(&view), Some("KRISHIV_SANDBOX_NO_BACKEND"));
+    assert!(bench.world.state().specs.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn sessions_past_the_limit_are_refused_and_tasks_are_not() -> TestResult {
     let bench = Bench::new().await?;
     let manager = bench.manager();

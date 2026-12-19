@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::RequestedBy;
-use krishiv_platform_sandbox_backend::{Endpoint, Image};
+use krishiv_platform_sandbox_backend::{Endpoint, Image, Isolation};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{OrgId, WorkspaceId};
 use krishiv_sandbox_protocol::{Credential, FileName, PutIdentity, Sensitive, Status};
@@ -95,6 +95,8 @@ pub struct WorkspaceSettings {
     pub network: WorkspaceNetwork,
     /// Its image. The backend's own without one.
     pub image: Option<Image>,
+    /// The least isolation class it accepts. It can raise the install's, never lower it.
+    pub min_isolation: Option<Isolation>,
     /// How long a session may idle.
     pub idle_limit: Option<Duration>,
     /// How many sessions may live at once.

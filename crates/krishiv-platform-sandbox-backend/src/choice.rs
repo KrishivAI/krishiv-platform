@@ -38,6 +38,15 @@ impl Policy {
         }
     }
 
+    /// This policy with a workspace's own least class on top: it can raise the install's, never lower it.
+    #[must_use]
+    pub fn raised(self, workspace: Option<Isolation>) -> Self {
+        Self {
+            min_isolation: self.min_isolation.max(workspace),
+            ..self
+        }
+    }
+
     /// The least class accepted. Without a setting: `none` on a single-person install,
     /// [`Self::MULTI_PERSON_FLOOR`] on any other. A setting can raise the floor, never lower it.
     #[must_use]
@@ -354,6 +363,22 @@ mod tests {
         }];
         assert!(choose(&policy, &need(Some(ImageKind::Host)), &silent).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_workspace_raises_the_least_class_and_never_lowers_it() {
+        for install in [InstallKind::SinglePerson, InstallKind::MultiPerson] {
+            let sets = || std::iter::once(None).chain(Isolation::ALL.iter().copied().map(Some));
+            for set in sets() {
+                let policy = Policy::new(install, set);
+                assert_eq!(policy.raised(None), policy);
+                for own in sets() {
+                    let raised = policy.raised(own).least_isolation();
+                    let wanted = own.unwrap_or(Isolation::None);
+                    assert_eq!(raised, policy.least_isolation().max(wanted));
+                }
+            }
+        }
     }
 
     #[test]

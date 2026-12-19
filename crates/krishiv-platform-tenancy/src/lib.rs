@@ -11,6 +11,7 @@ pub mod label;
 pub mod names;
 pub mod org;
 pub mod runner;
+pub mod sandbox_settings;
 pub mod settings;
 pub mod workspaces;
 
