@@ -22,7 +22,7 @@
 //! (`krishiv_platform_auto_step_errors_total`); the next compute goes on.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
@@ -48,6 +48,11 @@ pub const LOOKBACK: SignedDuration = SignedDuration::from_hours(7 * 24);
 pub const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// Decisions removed per housekeeping step.
 const REMOVED: i64 = 5_000;
+/// Computes stepped per fenced housekeeping transaction: the steps run while that transaction waits, so a batch stays
+/// well inside its idle limit (the 30 s lease) even when every step waits out [`LOCK_WAIT`] (review of #158, P3 4).
+pub const BATCH: i64 = 10;
+/// How long a step waits for a lock (the claim row, the compute) before it fails and the next compute goes on.
+const LOCK_WAIT: &str = "1s";
 
 /// What one step changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +112,8 @@ pub struct AutoSteps {
     allowance: SignedDuration,
     metrics: Option<Arc<Metrics>>,
     enforced: bool,
+    /// The last compute of the batch before, while a pass is under way.
+    after: Arc<Mutex<Option<ComputeKey>>>,
 }
 
 impl std::fmt::Debug for AutoSteps {
@@ -137,7 +144,7 @@ pub fn auto_work(
 impl AutoSteps {
     /// The loop over `store`.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         store: Store,
         idle: IdleRange,
         allowance: SignedDuration,
@@ -149,6 +156,7 @@ impl AutoSteps {
             allowance,
             metrics,
             enforced: false,
+            after: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -173,13 +181,21 @@ impl AutoSteps {
             )
     }
 
-    /// The computes in mode `auto`, across organizations, by workspace.
-    async fn computes(tx: &mut CrossOrgTx) -> Result<Vec<ComputeKey>, StoreError> {
+    /// The next [`BATCH`] computes in mode `auto` after `after`, across organizations, by workspace.
+    async fn computes(
+        tx: &mut CrossOrgTx,
+        after: Option<ComputeKey>,
+    ) -> Result<Vec<ComputeKey>, StoreError> {
         hold(tx, "", "").await?;
         let rows = sqlx::query!(
             "SELECT org_id, workspace_id, id FROM computes \
              WHERE mode = 'auto' AND deleted_at IS NULL \
-             ORDER BY org_id, workspace_id, id",
+               AND ($1::uuid IS NULL OR (org_id, workspace_id, id) > ($1, $2, $3)) \
+             ORDER BY org_id, workspace_id, id LIMIT $4",
+            after.map(|k| k.org_id),
+            after.map(|k| k.workspace_id),
+            after.map(|k| k.compute_id),
+            BATCH,
         )
         .fetch_all(&mut **tx)
         .await?;
@@ -193,9 +209,16 @@ impl AutoSteps {
             .collect())
     }
 
+    /// One batch of steps; [`Step::More`] while a full batch was read, so the next batch gets a fresh fenced
+    /// transaction.
     async fn run_all(&self, tx: &mut CrossOrgTx, now: Timestamp) -> Result<Step, StoreError> {
         let mut windows = Windows::new();
-        for key in Self::computes(tx).await? {
+        let after = *self.after.lock().unwrap_or_else(PoisonError::into_inner);
+        let batch = Self::computes(tx, after).await?;
+        let full = i64::try_from(batch.len()).unwrap_or(i64::MAX) >= BATCH;
+        *self.after.lock().unwrap_or_else(PoisonError::into_inner) =
+            if full { batch.last().copied() } else { None };
+        for key in batch {
             match self.step(&key, now).await {
                 Ok(Some(d)) => self.decided(d),
                 Ok(None) => {}
@@ -212,7 +235,7 @@ impl AutoSteps {
                 Err(e) => self.failed(&key, &e),
             }
         }
-        Ok(Step::Done)
+        Ok(if full { Step::More } else { Step::Done })
     }
 
     fn decided(&self, d: Decision) {
@@ -260,6 +283,7 @@ impl AutoSteps {
         tx.rollback().await?;
 
         let mut tx = self.store.workspace(key.org_id, key.workspace_id).await?;
+        lock_wait(&mut tx).await?;
         if !lock_claim(&mut tx, key).await? {
             tx.rollback().await?;
             return Ok(ConcurrencyStep::Nothing);
@@ -349,14 +373,15 @@ impl AutoSteps {
         now: Timestamp,
     ) -> Result<Option<Decision>, StoreError> {
         let mut tx = self.store.workspace(key.org_id, key.workspace_id).await?;
-        let decision = self.decide(&mut tx, key, now).await?;
-        if let Some(d) = decision {
-            write(&mut tx, key, d, now, &signals_of(d)).await?;
+        lock_wait(&mut tx).await?;
+        let decided = self.decide(&mut tx, key, now).await?;
+        if let Some((d, signals)) = &decided {
+            write(&mut tx, key, *d, now, signals).await?;
             tx.commit().await?;
         } else {
             tx.rollback().await?;
         }
-        Ok(decision)
+        Ok(decided.map(|(d, _)| d))
     }
 
     async fn decide(
@@ -364,7 +389,7 @@ impl AutoSteps {
         tx: &mut TenantTx,
         key: &ComputeKey,
         now: Timestamp,
-    ) -> Result<Option<Decision>, StoreError> {
+    ) -> Result<Option<(Decision, serde_json::Value)>, StoreError> {
         if !lock_claim(tx, key).await? {
             return Ok(None);
         }
@@ -390,16 +415,33 @@ impl AutoSteps {
             return Ok(None);
         }
         let install_max = self.idle.max();
+        let Some(in_effect) = auto.idle_timeout(Some(own)) else {
+            return Ok(None);
+        };
+        // What the reads put in effect once Auto's value is `v`: the step writes that value, so a decision always
+        // has its effect and the next step does not write it again (review of #158, P3 3).
+        let effect = |v: u32| {
+            let mut after = auto.clone();
+            after.values.idle_timeout = Some(auto_idle::clamp(v, &auto.bounds, own, install_max));
+            after.idle_timeout(Some(own)).unwrap_or(in_effect)
+        };
         // A value Auto wrote above a lowered install maximum is cut at once, outside the interval. A person's own
-        // timeout above it is the upgrade check's to list.
+        // timeout above it, and their `idle_timeout_min_s` above it, are the upgrade check's to list: the cut stops
+        // at the minimum.
         if let Some(stored) = auto.values.idle_timeout
             && stored > install_max
         {
-            return Ok(Some(Decision {
-                knob: Knob::IdleTimeout,
-                from: stored,
-                to: install_max,
-                reason: Reason::InstallMax,
+            let to = effect(install_max);
+            return Ok((to < in_effect).then(|| {
+                (
+                    Decision {
+                        knob: Knob::IdleTimeout,
+                        from: in_effect,
+                        to,
+                        reason: Reason::InstallMax,
+                    },
+                    json!({ "from_s": in_effect, "to_s": to, "stored_s": stored, "install_max_s": install_max }),
+                )
             }));
         }
         let last = last_change(tx, key, Knob::IdleTimeout).await?;
@@ -412,9 +454,6 @@ impl AutoSteps {
             .flatten()
             .max()
             .unwrap_or(reset);
-        let Some(in_effect) = auto.idle_timeout(Some(own)) else {
-            return Ok(None);
-        };
         let rows = intervals(tx, key, since).await?;
         let outcomes: Vec<Outcome> = auto_idle::stops(
             &rows,
@@ -426,16 +465,35 @@ impl AutoSteps {
         .into_iter()
         .map(|(_, o)| o)
         .collect();
-        let Some((wanted, reason)) = auto_idle::wanted(in_effect, &outcomes) else {
-            return Ok(None);
-        };
-        let to = auto_idle::clamp(wanted, &auto.bounds, own, install_max);
-        Ok((to != in_effect).then_some(Decision {
-            knob: Knob::IdleTimeout,
-            from: in_effect,
-            to,
-            reason,
-        }))
+        // A move counts only in its own direction: a return never shortens and unused stops never lengthen (review of
+        // #158, P3 2). A return the bounds leave no room for gives way to the unused stops after it (P3 1).
+        Ok(auto_idle::wanted(in_effect, &outcomes)
+            .into_iter()
+            .find_map(|(wanted, reason)| {
+                let to = effect(wanted);
+                let ahead = match reason {
+                    Reason::Returned => to > in_effect,
+                    _ => to < in_effect,
+                };
+                ahead.then(|| {
+                    let count = |o: Outcome| outcomes.iter().filter(|x| **x == o).count();
+                    (
+                        Decision {
+                            knob: Knob::IdleTimeout,
+                            from: in_effect,
+                            to,
+                            reason,
+                        },
+                        json!({
+                            "from_s": in_effect,
+                            "to_s": to,
+                            "stops_returned": count(Outcome::Returned),
+                            "stops_unused": count(Outcome::Unused),
+                            "stops_pending": count(Outcome::Pending),
+                        }),
+                    )
+                })
+            }))
     }
 }
 
@@ -452,6 +510,17 @@ enum Gate {
         own: Option<u32>,
         bounds: Bounds,
     },
+}
+
+/// Sets the transaction's [`LOCK_WAIT`].
+async fn lock_wait(tx: &mut TenantTx) -> Result<(), StoreError> {
+    sqlx::query!(
+        "SELECT set_config('lock_timeout', $1, true) AS \"set!\"",
+        LOCK_WAIT
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Locks the compute's claim row, first: the lock order of a `PATCH` and of the pass. False when there is none.
@@ -549,11 +618,6 @@ async fn workspace_windows(
         .into_iter()
         .map(|(id, (e, l))| (id, Window::of(&e, &l, now)))
         .collect())
-}
-
-/// The decision's aggregates: the move only, no query, statement or principal.
-fn signals_of(d: Decision) -> serde_json::Value {
-    json!({ "from_s": d.from, "to_s": d.to })
 }
 
 fn time(us: i64) -> Result<Timestamp, StoreError> {

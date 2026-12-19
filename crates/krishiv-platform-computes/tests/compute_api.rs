@@ -2861,4 +2861,163 @@ mod auto_loop {
         );
         Ok(())
     }
+
+    /// Three stops, each a person's start of a new member at `HH:00` ended by an idle stop at `HH:30`.
+    async fn stops_at(w: &World, key: &ComputeKey, hours: &[&str]) -> TestResult {
+        for h in hours {
+            let from = format!("2026-12-10T{h}:00:00Z");
+            let to = format!("2026-12-10T{h}:30:00Z");
+            interval(w, key, &from, Some(&to), "person").await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_return_at_the_ceiling_gives_way_to_the_unused_stops_after_it() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'h').await?;
+        // A stop at 08:30 that someone came back after at 08:31; then three stops no one came back after.
+        interval(
+            &w,
+            &key,
+            "2026-12-10T08:00:00Z",
+            Some("2026-12-10T08:30:00Z"),
+            "person",
+        )
+        .await?;
+        interval(
+            &w,
+            &key,
+            "2026-12-10T08:31:00Z",
+            Some("2026-12-10T09:00:00Z"),
+            "person",
+        )
+        .await?;
+        stops_at(&w, &key, &["10", "11"]).await?;
+        // The return asks for 900 s, but the ceiling is the compute's own 600 s: it gives way to the unused stops.
+        let d = steps(&w, 86_400)?
+            .step(&key, at("2026-12-10T12:00:00Z")?)
+            .await?
+            .ok_or("a decision")?;
+        assert_eq!((d.from, d.to, d.reason), (600, 450, Reason::Unused));
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        let signals = &page["items"][0]["signals"];
+        assert_eq!(
+            (&signals["stops_returned"], &signals["stops_unused"]),
+            (&serde_json::json!(1), &serde_json::json!(3)),
+            "{page}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_return_never_lowers_a_persons_timeout_above_a_lowered_install_maximum() -> TestResult
+    {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'i').await?;
+        interval(
+            &w,
+            &key,
+            "2026-12-10T08:00:00Z",
+            Some("2026-12-10T08:30:00Z"),
+            "person",
+        )
+        .await?;
+        interval(&w, &key, "2026-12-10T08:31:00Z", None, "person").await?;
+        // The compute's own 600 s, the install's maximum lowered to 300 s, no value of Auto's: nothing.
+        assert_eq!(
+            steps(&w, 300)?
+                .step(&key, at("2026-12-10T09:00:00Z")?)
+                .await?,
+            None
+        );
+        assert_eq!(stored(&w, &key).await?.0, serde_json::json!({}));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_repair_stops_at_the_minimum_and_is_not_written_twice() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'j').await?;
+        w.exec(
+            "UPDATE computes SET auto_bounds = '{\"idle_timeout_min_s\": 400}', \
+                    auto_values = '{\"idle_timeout\": 500}' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.compute_id,
+        )
+        .await?;
+        // The install's maximum lowered to 300 s, under the compute's minimum of 400 s: Auto's 500 s goes down to
+        // the minimum, which is what the reads put in effect.
+        let d = steps(&w, 300)?
+            .step(&key, at("2026-12-10T09:00:00Z")?)
+            .await?
+            .ok_or("a repair")?;
+        assert_eq!((d.from, d.to, d.reason), (500, 400, Reason::InstallMax));
+        let (status, _, c) = w.read(&format!("{}/etl", w.base())).await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        assert_eq!(c["effective"]["idle_timeout"], 400, "{c}");
+        assert_eq!(
+            steps(&w, 300)?
+                .step(&key, at("2026-12-10T09:01:00Z")?)
+                .await?,
+            None
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_loop_works_in_batches_and_a_locked_compute_fails_alone() -> TestResult {
+        use krishiv_platform_computes::auto_loop::BATCH;
+        use krishiv_platform_store::queue::housekeeping::Step;
+
+        let w = World::new().await?;
+        let mut keys = Vec::new();
+        for (n, label) in ('k'..='z').take(usize::try_from(BATCH)? + 1).enumerate() {
+            keys.push(auto_compute(&w, &format!("c{n}"), label).await?);
+        }
+        let metrics = Arc::new(Metrics::new());
+        let loop_ = AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        );
+        let now = at("2026-12-10T11:00:00Z")?;
+        let mut tx = w.db.store.cross_organization().await?;
+        assert_eq!(loop_.run(&mut tx, now).await?, Step::More);
+        assert_eq!(loop_.run(&mut tx, now).await?, Step::Done);
+        // A pass starts again from the first compute.
+        assert_eq!(loop_.run(&mut tx, now).await?, Step::More);
+        tx.rollback().await?;
+
+        // One compute's claim row held by another transaction: its step fails after the lock timeout, counted, and
+        // the next compute's step still runs.
+        let (held, other) = (keys[0], keys[1]);
+        stops_at(&w, &other, &["08", "09", "10"]).await?;
+        let mut holder = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query("SELECT 1 FROM compute_claims WHERE compute_id = $1 FOR UPDATE")
+            .bind(held.compute_id)
+            .execute(&mut *holder)
+            .await?;
+        let fresh = AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        );
+        let mut tx = w.db.store.cross_organization().await?;
+        while fresh.run(&mut tx, now).await? == Step::More {}
+        tx.rollback().await?;
+        holder.rollback().await?;
+        assert_eq!(
+            stored(&w, &other).await?.0,
+            serde_json::json!({ "idle_timeout": 450 })
+        );
+        let text = metrics.render();
+        assert!(
+            text.contains("krishiv_platform_auto_step_errors_total 1"),
+            "{text}"
+        );
+        Ok(())
+    }
 }
