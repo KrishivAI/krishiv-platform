@@ -223,6 +223,49 @@
         ],
         "type": "object"
       },
+      "CompleteRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files:complete`. `Idempotency-Key` required.",
+        "properties": {
+          "handle": {
+            "$ref": "#/components/schemas/FileWriteHandleId",
+            "description": "The upload's handle."
+          },
+          "parts": {
+            "description": "Every declared part, in order. Their checksums are the ones `files:upload` declared.",
+            "items": {
+              "$ref": "#/components/schemas/CompletedPart"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "handle",
+          "parts"
+        ],
+        "type": "object"
+      },
+      "CompletedPart": {
+        "additionalProperties": false,
+        "description": "One stored part, as the store answered its `PUT`.",
+        "properties": {
+          "etag": {
+            "description": "The `ETag` header of the part's `PUT`, with its quotes. A browser reads it only when the store's CORS rules\nexpose `ETag`.",
+            "type": "string"
+          },
+          "number": {
+            "description": "The part's number.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "etag"
+        ],
+        "type": "object"
+      },
       "Compute": {
         "description": "A compute (`GET /computes/{compute}`, each item of `GET /computes`).",
         "properties": {
@@ -845,6 +888,61 @@
         },
         "type": "object"
       },
+      "DeleteAnswer": {
+        "description": "The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which\nan undelete (`:restore` with `file_id`) names.",
+        "properties": {
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
+          },
+          "version": {
+            "description": "The deleted row's token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "version"
+        ],
+        "type": "object"
+      },
+      "DeletedFile": {
+        "description": "A deleted file of the path: what an undelete (`:restore` with `file_id`) names.",
+        "properties": {
+          "deleted_at": {
+            "description": "RFC 3339.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
+          },
+          "more_versions": {
+            "description": "Whether it has more versions than these.",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "The deleted row's token, the undelete's `if_version`.",
+            "type": "string"
+          },
+          "versions": {
+            "description": "Its newest versions whose bytes are still held, newest first, at most 100; none when it cannot come back.",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "file_id",
+          "version",
+          "deleted_at",
+          "versions",
+          "more_versions"
+        ],
+        "type": "object"
+      },
       "Deprecated": {
         "description": "A deprecated operation.",
         "properties": {
@@ -1334,6 +1432,168 @@
         ],
         "type": "object"
       },
+      "FileEntry": {
+        "description": "A file as a list or a completed upload shows it.",
+        "properties": {
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
+          },
+          "modified_at": {
+            "description": "RFC 3339.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "modified_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "The principal that wrote the current version, with its name; absent for bytes written outside the platform."
+          },
+          "path": {
+            "description": "The path in the volume.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The current version's token (`If-Match` / `if_version` of the next write).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "file_id",
+          "size",
+          "version",
+          "modified_at"
+        ],
+        "type": "object"
+      },
+      "FileId": {
+        "description": "A file id.",
+        "examples": [
+          "fil_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^fil_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "FileList": {
+        "description": "`GET /volumes/{vol}/files?prefix=&delimiter=&page_token=&page_size=`: cursor-paged by path (TA4.3); `.staging/`\nand `.versions/` never shown. Without `delimiter` every file under the prefix, flat. With `delimiter=/` (the only\none) one level: the files directly under the prefix and its `folders`, which page together in one byte order, so\n`page_size` counts both.",
+        "properties": {
+          "files": {
+            "description": "The page.",
+            "items": {
+              "$ref": "#/components/schemas/FileEntry"
+            },
+            "type": "array"
+          },
+          "folders": {
+            "description": "With `delimiter=/`: the page's folders, each the path from the volume's root with its final `/`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The next page's token; absent on the last page."
+          }
+        },
+        "required": [
+          "files"
+        ],
+        "type": "object"
+      },
+      "FileRead": {
+        "description": "The answer to `GET /volumes/{vol}/files/{path}` (`{path}` is one percent-encoded segment): the file, and\nwhere its bytes are. No content passes through this API.",
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/FileEntry",
+            "description": "The file as it was when the URL was made."
+          },
+          "url": {
+            "description": "`GET` it with no credentials: the store sends the bytes as a download. It reads this one object for at most 15\nminutes, maybe less; anyone who has it can use it. A write to the file may end it sooner (`404`) or make it\nread the new bytes: ask again for another.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "url"
+        ],
+        "type": "object"
+      },
+      "FileVersionEntry": {
+        "description": "A version of a file whose bytes are still held.",
+        "properties": {
+          "committed_at": {
+            "description": "RFC 3339.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VersionKind",
+            "description": "What made it."
+          },
+          "size": {
+            "description": "Bytes; absent when they were not recorded.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The version's name, which `:restore` takes: `s<number>`, or `x<store version id>` for an outside write found\nonly in the store's history.",
+            "type": "string"
+          },
+          "written_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "The principal that wrote it, with its name; absent for bytes written outside the platform."
+          }
+        },
+        "required": [
+          "version",
+          "kind",
+          "committed_at"
+        ],
+        "type": "object"
+      },
+      "FileVersionList": {
+        "description": "The answer to `GET /volumes/{vol}/files/{path}/versions`: the versions of the file at the path or, with\n`deleted=true`, the files deleted there. `page_size` counts the one it lists.",
+        "properties": {
+          "deleted": {
+            "description": "With `deleted=true`: the files deleted at the path, the newest delete first.",
+            "items": {
+              "$ref": "#/components/schemas/DeletedFile"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The next page's token; absent on the last page."
+          },
+          "versions": {
+            "description": "The live file's versions, newest first; empty with `deleted=true`.",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "type": "object"
+      },
+      "FileWriteHandleId": {
+        "description": "A file write handle id.",
+        "examples": [
+          "fwh_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^fwh_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
       "FirstStep": {
         "description": "One first step.",
         "properties": {
@@ -1490,6 +1750,20 @@
           }
         ],
         "description": "One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job)."
+      },
+      "HandleRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files:abort`. `Idempotency-Key` required.",
+        "properties": {
+          "handle": {
+            "$ref": "#/components/schemas/FileWriteHandleId",
+            "description": "The upload's handle."
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "type": "object"
       },
       "HomeBody": {
         "description": "The answer of `GET /api/v1/w/{ws}/home`.",
@@ -3565,6 +3839,8 @@
                   "catalog",
                   "table",
                   "volume",
+                  "file",
+                  "file write handle",
                   "statement",
                   "compute",
                   "sandbox",
@@ -3583,6 +3859,29 @@
         "required": [
           "type",
           "id"
+        ],
+        "type": "object"
+      },
+      "RestoreRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with\n`file_id`, brings back a file deleted at the path.",
+        "properties": {
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The deleted file to bring back."
+          },
+          "if_version": {
+            "description": "The file's `version` as the caller read it; with `file_id`, the deleted file's.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version's name, as `list_file_versions` gives it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "if_version"
         ],
         "type": "object"
       },
@@ -4567,6 +4866,136 @@
         },
         "type": "object"
       },
+      "UploadAnswer": {
+        "description": "The answer to `files:upload`: `201`.",
+        "properties": {
+          "expires_at": {
+            "description": "When the handle ends, RFC 3339 (24 h after the start; housekeeping aborts it then). The parts' URLs end\nsooner.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id (kept across moves)."
+          },
+          "handle": {
+            "$ref": "#/components/schemas/FileWriteHandleId",
+            "description": "The upload's handle: `:complete`, `:abort` and the resume read name it."
+          },
+          "parts": {
+            "description": "One URL per declared part.",
+            "items": {
+              "$ref": "#/components/schemas/UploadPartUrl"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "handle",
+          "file_id",
+          "expires_at",
+          "parts"
+        ],
+        "type": "object"
+      },
+      "UploadPart": {
+        "additionalProperties": false,
+        "description": "One declared part of an upload.",
+        "properties": {
+          "number": {
+            "description": "1..n, no gap.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sha256": {
+            "description": "SHA-256, base64.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "size",
+          "sha256"
+        ],
+        "type": "object"
+      },
+      "UploadPartUrl": {
+        "description": "A part's URL: `PUT` the part's bytes there with exactly `headers`.",
+        "properties": {
+          "headers": {
+            "description": "The headers to send, signed with the URL (`content-length`, `x-amz-checksum-sha256`).",
+            "items": {
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "number": {
+            "description": "The part's number.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "url": {
+            "description": "The URL: pre-signed for the store's public address, or the file proxy's. Never on the console's own origin,\nso the console's `connect-src` names that host.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "url",
+          "headers"
+        ],
+        "type": "object"
+      },
+      "UploadRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files:upload`. `Idempotency-Key` required.",
+        "properties": {
+          "if_version": {
+            "description": "The version token the upload replaces; absent for a new file.",
+            "type": "string"
+          },
+          "parts": {
+            "description": "The parts, in order.",
+            "items": {
+              "$ref": "#/components/schemas/UploadPart"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "The file's path in the volume.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The file's size: at most 5 GB.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "parts"
+        ],
+        "type": "object"
+      },
       "UsageBasis": {
         "anyOf": [
           {
@@ -4692,6 +5121,22 @@
           "deprecated"
         ],
         "type": "object"
+      },
+      "VersionKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "save",
+              "outside"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How a version came to be.",
+        "x-krishiv-open": true
       },
       "WireState": {
         "anyOf": [
@@ -14233,6 +14678,885 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files": {
+      "get": {
+        "operationId": "list_files",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the paths that start with this text.",
+            "in": "query",
+            "name": "prefix",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `/`, one level: the files directly under `prefix`, and its folders.",
+            "in": "query",
+            "name": "delimiter",
+            "required": false,
+            "schema": {
+              "enum": [
+                "/"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "The most files and folders of one page.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_page_token` of the page before.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileList"
+                }
+              }
+            },
+            "description": "A page of files, and of folders with `delimiter=/`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The files of a volume by path, flat or one level at a time.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "read"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}": {
+      "delete": {
+        "operationId": "delete_file",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` of the file as the caller read it.",
+            "in": "query",
+            "name": "if_version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAnswer"
+                }
+              }
+            },
+            "description": "The file's id and its new token, which an undelete names.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The file was changed since `if_version`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a file; its versions are kept as the volume's rules say.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
+        }
+      },
+      "get": {
+        "operationId": "read_file",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRead"
+                }
+              }
+            },
+            "description": "The file and its URL.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This install's storage gives no URLs.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A file of a volume, with a URL to download it from for a few minutes.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "read"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions": {
+      "get": {
+        "operationId": "list_file_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `true`, the files deleted at the path, in place of the live file's versions.",
+            "in": "query",
+            "name": "deleted",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "The most versions, or deleted files, of one page.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_page_token` of the page before.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionList"
+                }
+              }
+            },
+            "description": "A page of versions, or of deleted files with `deleted=true`, newest first.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The versions of a file whose bytes are still held, or the files deleted at its path.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "read"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
+      "post": {
+        "operationId": "restore_file",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileEntry"
+                }
+              }
+            },
+            "description": "The file.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The file was changed since `if_version`, the version's bytes are no longer held, the volume keeps no versions, or the delete has not finished.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes an earlier version of a file its current one, or brings back a deleted file.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files:abort": {
+      "post": {
+        "operationId": "abort_file_upload",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The upload has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload had ended already, or became the file.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends an upload and removes its parts.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files:complete": {
+      "post": {
+        "operationId": "complete_file_upload",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileEntry"
+                }
+              }
+            },
+            "description": "The file.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The file was changed since the upload began, or the upload has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes the uploaded parts the file's current version.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files:upload": {
+      "post": {
+        "operationId": "start_file_upload",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadAnswer"
+                }
+              }
+            },
+            "description": "The upload's handle and its parts' URLs.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The file was changed since `if_version`, or this install's storage takes no uploads.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Starts an upload of one file in declared parts, each with a URL to send it to.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
         }
       }
     }

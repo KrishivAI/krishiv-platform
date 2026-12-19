@@ -39,6 +39,7 @@ const TYPED: &[&str] = &[
     "enum",
     "items",
     "oneOf",
+    "prefixItems",
     "properties",
     "required",
     "type",
@@ -311,9 +312,18 @@ fn simple(name: &str, schema: &Map<String, Value>, at: &str) -> Result<String, S
         "integer" => "int".to_owned(),
         "number" => "float".to_owned(),
         "null" => "None".to_owned(),
-        "array" => match schema.get("items") {
-            Some(items) => format!("list[{}]", type_of(object(items, at)?, at)?),
-            None => "list[Any]".to_owned(),
+        "array" => match (schema.get("prefixItems"), schema.get("items")) {
+            // A tuple: JSON decodes it to a list, so it is a list of any of its positions' types.
+            (Some(Value::Array(prefix)), None | Some(Value::Bool(false))) => {
+                let types = prefix
+                    .iter()
+                    .map(|p| type_of(object(p, at)?, at))
+                    .collect::<Result<Vec<_>, _>>()?;
+                format!("list[{}]", union(types))
+            }
+            (Some(_), _) => return Err(format!("{at}: `prefixItems` in a shape with no type")),
+            (None, Some(items)) => format!("list[{}]", type_of(object(items, at)?, at)?),
+            (None, None) => "list[Any]".to_owned(),
         },
         "object" => match schema.get("additionalProperties") {
             Some(values @ Value::Object(map)) if !map.is_empty() => {

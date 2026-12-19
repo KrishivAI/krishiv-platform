@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use krishiv_platform_api::{Audit, Credential, RouteEntry};
@@ -26,6 +27,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     AuditRecords, PlatformId as _, SessionId, TokenId, WorkspaceId, audit_action,
 };
+use platformd::managed::StorageRoot;
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -74,6 +76,8 @@ struct World {
     public: SocketAddr,
     stop: oneshot::Sender<()>,
     task: JoinHandle<Result<(), ServeError>>,
+    /// The storage root.
+    folder: PathBuf,
     seen: BTreeSet<Uuid>,
     calls: u32,
 }
@@ -104,6 +108,7 @@ impl World {
             .ok_or("setup makes the default workspace")?;
         made.tx.commit().await?;
         let any: SocketAddr = "127.0.0.1:0".parse()?;
+        let folder = std::env::temp_dir().join(format!("platformd-audit-{}", Uuid::new_v4()));
         let started = start(&ServeConfig {
             app: db.options(Role::App),
             cross_org: db.options(Role::CrossOrg),
@@ -119,7 +124,7 @@ impl World {
             compute_internal: None,
             authority_dir: None,
             computes: None,
-            storage_root: None,
+            storage_root: Some(StorageRoot::parse(&format!("file://{}", folder.display()))?),
             samples_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
@@ -138,6 +143,7 @@ impl World {
             public,
             stop,
             task,
+            folder,
             seen: BTreeSet::new(),
             calls: 0,
         };
@@ -148,6 +154,7 @@ impl World {
     async fn stop(self) -> TestResult {
         let _ = self.stop.send(());
         tokio::time::timeout(Duration::from_secs(30), self.task).await???;
+        std::fs::remove_dir_all(&self.folder)?;
         Ok(())
     }
 
@@ -286,7 +293,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 58;
+const OPERATIONS: usize = 64;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -296,6 +303,10 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
     let all = operations();
     assert_eq!(all.len(), OPERATIONS);
     for (operation, entry) in all {
+        // A read token may read a file, so this caller is not refused it.
+        if operation == "read_file" {
+            continue;
+        }
         let path = w.path(entry, "any");
         let (status, body) = w
             .send(
@@ -491,6 +502,17 @@ const DIRECTORY: [&str; 18] = [
     "update_person",
     "update_service_principal",
     "update_team",
+];
+
+/// The operations on a volume's files, which have no call here: a folder install takes no upload, so there is no file
+/// to call them on. The catalog crate's route tests hold the records of their allowed and failed calls.
+const FILES: [&str; 6] = [
+    "abort_file_upload",
+    "complete_file_upload",
+    "delete_file",
+    "read_file",
+    "restore_file",
+    "start_file_upload",
 ];
 
 #[tokio::test]
@@ -704,7 +726,12 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     let without = |called: &BTreeSet<&'static str>| -> Vec<&str> {
         operations()
             .into_keys()
-            .filter(|o| !called.contains(o) && !DIRECTORY.contains(o) && !CATALOG.contains(o))
+            .filter(|o| {
+                !called.contains(o)
+                    && !DIRECTORY.contains(o)
+                    && !FILES.contains(o)
+                    && !CATALOG.contains(o)
+            })
             .collect()
     };
     assert_eq!(without(&run.allowed), WITHOUT_ALLOWED);

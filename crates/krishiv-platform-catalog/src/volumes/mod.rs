@@ -2,12 +2,27 @@
 // Copyright 2026 Krishiv AI
 //! Volumes and their files.
 
+pub mod api;
 pub mod commit_read;
+pub mod copy_loop;
 pub mod copy_mark;
 pub mod copy_worker;
+pub mod create;
+pub mod files;
 pub mod handles;
+pub mod hidden;
 pub mod path;
+mod records;
+pub mod restore;
+pub mod restore_route;
+pub mod route;
 pub mod staging;
+pub mod staging_sweep;
+mod sweep_lease;
+pub mod upload_route;
+pub mod upload_sweep;
 pub mod uploads;
+pub mod versions;
+pub mod versions_route;
 
 pub use path::{FilePath, VolumePath, VolumePathError};

@@ -91,6 +91,9 @@ pub enum ConsoleError {
     /// The hash list is missing or malformed.
     #[error("the console build's {HASHES_FILE}: {0}")]
     Hashes(String),
+    /// An origin for `connect-src` is not `http(s)://host[:port]` ([`Console::connecting_to`]).
+    #[error("`{0}` is not an origin the console's policy can name")]
+    Origin(String),
     /// A compiled-in file has a name no address can reach ([`Console::compiled`]).
     #[error(
         "the console build's file `{0}` has a name the server cannot serve (plain characters only)"
@@ -200,6 +203,32 @@ impl Console {
                 "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             ),
         }
+    }
+
+    /// The console with `origin` (`http(s)://host[:port]`) beside its own in the policy's `connect-src`: the object
+    /// store's public address, where the page sends a file's parts. A binary without the console has no page to
+    /// connect from, so its policy stays.
+    ///
+    /// # Errors
+    /// [`ConsoleError::Origin`] when `origin` is not one plain origin.
+    pub fn connecting_to(mut self, origin: &str) -> Result<Self, ConsoleError> {
+        let refused = || ConsoleError::Origin(origin.to_owned());
+        let plain = origin
+            .strip_prefix("https://")
+            .or_else(|| origin.strip_prefix("http://"))
+            .is_some_and(|host| {
+                !host.is_empty()
+                    && host
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b))
+            });
+        if !plain {
+            return Err(refused());
+        }
+        let policy = self.policy.to_str().map_err(|_| refused())?;
+        let policy = policy.replacen(CONNECT_SELF, &format!("{CONNECT_SELF} {origin}"), 1);
+        self.policy = HeaderValue::from_str(&policy).map_err(|_| refused())?;
+        Ok(self)
     }
 
     /// Whether the console's files are present (not [`Console::missing`]).
@@ -375,10 +404,14 @@ fn content_type(path: &str) -> HeaderValue {
     })
 }
 
-/// The console's policy header (the same as `scripts/serve.js`) with the build's script hashes.
+/// The policy's `connect-src` before an origin is added to it.
+const CONNECT_SELF: &str = "connect-src 'self'";
+
+/// The console's policy header (TA5.2, TA5.12; the same as `scripts/serve.js`) with the build's script hashes.
 ///
-/// Not yet here, as no page needs them today: `report-to` for violations, and the configured origins of TA5.12
-/// rule 1 (queue row W3-f in `queue-opus-platform.md`).
+/// Not yet here, as no page needs them today: `report-to` for violations (needs TA5.2's reporting endpoint), and
+/// the other configured origins of TA5.12 rule 1 (`connect-src` names the console's own origin and the object store's
+/// public address, [`Console::connecting_to`], until TA5.13's ticketed data-plane hosts exist; queue row W3-f in `queue-opus-platform.md`).
 fn policy(hashes_json: &[u8]) -> Result<HeaderValue, ConsoleError> {
     #[derive(serde::Deserialize)]
     struct Hashes {
@@ -412,7 +445,7 @@ fn policy(hashes_json: &[u8]) -> Result<HeaderValue, ConsoleError> {
         "style-src 'self'".to_owned(),
         "img-src 'self' blob:".to_owned(),
         "font-src 'self'".to_owned(),
-        "connect-src 'self'".to_owned(),
+        CONNECT_SELF.to_owned(),
         "manifest-src 'self'".to_owned(),
         // U5 plans the graph layout in a Web Worker from our own origin.
         "worker-src 'self'".to_owned(),
@@ -477,6 +510,46 @@ mod tests {
         match Console::compiled(FILES) {
             Ok(console) => console.serve(api()),
             Err(e) => unreachable!("a whole build: {e}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_policy_names_the_object_store_beside_the_console() {
+        let build = || Console::compiled(FILES).unwrap_or_else(|_| Console::missing());
+        let policy = async |console: Console| {
+            let (_, headers, _) = call(&console.serve(api()), Method::GET, "/").await;
+            header(&headers, "content-security-policy").to_owned()
+        };
+        let own = policy(build()).await;
+        assert!(own.contains("; connect-src 'self'; "), "{own}");
+        match build().connecting_to("http://localhost:8473") {
+            Ok(console) => {
+                let with_store = policy(console).await;
+                assert!(
+                    with_store.contains("; connect-src 'self' http://localhost:8473; "),
+                    "{with_store}"
+                );
+            }
+            Err(e) => unreachable!("an origin: {e}"),
+        }
+        match Console::missing().connecting_to("https://files.example.com") {
+            Ok(console) => assert_eq!(policy(console).await, policy(Console::missing()).await),
+            Err(e) => unreachable!("an origin: {e}"),
+        }
+        for bad in [
+            "",
+            "https://",
+            "files.example.com",
+            "ftp://a",
+            "https://a b",
+            "https://a; script-src *",
+            "https://a/b",
+            "https://*",
+        ] {
+            assert!(
+                matches!(build().connecting_to(bad), Err(ConsoleError::Origin(o)) if o == bad),
+                "{bad}"
+            );
         }
     }
 

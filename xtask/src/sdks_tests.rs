@@ -93,3 +93,17 @@ fn a_shape_that_would_be_typed_wrongly_is_an_error() {
     let beside = module(json!({"A": {"properties": {}, "allOf": []}}));
     assert_eq!(beside, Err("A: `properties` beside `allOf`".to_owned()));
 }
+
+#[test]
+fn a_tuple_is_a_list_of_its_positions_types() -> Result<(), String> {
+    let pair = |a: &str, b: &str| json!({"A": {"type": "array", "items": false, "prefixItems": [{"type": a}, {"type": b}]}});
+    assert!(module(pair("string", "string"))?.contains("A: TypeAlias = list[str]\n"));
+    assert!(module(pair("string", "integer"))?.contains("A: TypeAlias = list[Union[str, int]]\n"));
+    let open =
+        module(json!({"A": {"type": "array", "items": {"type": "string"}, "prefixItems": []}}));
+    assert_eq!(
+        open,
+        Err("A: `prefixItems` in a shape with no type".to_owned())
+    );
+    Ok(())
+}

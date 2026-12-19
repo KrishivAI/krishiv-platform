@@ -79,8 +79,9 @@ fn the_registry_names_only_operations_that_make_the_action() {
 /// the projects routes (`krishiv-platform-projects`), whose own route tests hold their records. The list only shrinks.
 const NOT_SERVED_YET: [&str; 1] = ["get_project_deployment_bundle"];
 
-/// The path parameters whose value no record may hold: a code is a secret.
-const SECRET_PARAMS: [&str; 2] = ["code", "user_code"];
+/// The path parameters whose value no denied record may hold: a code is a secret, and a file's path is text of the
+/// caller's, so the record names its volume.
+const SECRET_PARAMS: [&str; 3] = ["code", "path", "user_code"];
 
 #[test]
 fn every_path_parameter_is_an_object_a_denied_record_may_name_or_a_secret() {

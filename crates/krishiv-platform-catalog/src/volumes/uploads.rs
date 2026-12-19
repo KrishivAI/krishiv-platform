@@ -15,17 +15,22 @@
 //! A crash between the store's start and recording the id leaves an upload nobody can name: the bucket's
 //! `AbortIncompleteMultipartUpload` lifecycle rule removes it (a deployment requirement).
 
+use crate::volumes::records;
+use crate::volumes::upload_route::START_UPLOAD;
+use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_types::ApiError;
 use std::time::Duration;
 
 use krishiv_platform_ext::storage::{
     AccessMode, Caller, KeyRequest, MAX_PART_URL_SECS, MAX_UPLOAD_BYTES, PartSpec, PartUrl, Prefix,
     StorageBackend, StorageError, UploadedPart, checksum,
 };
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{PersonId, PlatformId, PrincipalKind, ServicePrincipalId, VolumeId};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+use crate::quota;
 use crate::volumes::commit_read::{self, CommitError, Target};
 use crate::volumes::handles::{self, Committed, Cut, Handle, HandleError};
 use crate::volumes::path::FilePath;
@@ -92,6 +97,12 @@ pub enum PlanError {
     Undeclared {
         /// The number asked for.
         number: u16,
+        /// The parts declared.
+        count: usize,
+    },
+    /// A completion that does not name the declared parts 1..n, each once and in order.
+    #[error("the completion does not name the upload's {count} parts in order")]
+    PartsNamed {
         /// The parts declared.
         count: usize,
     },
@@ -199,6 +210,9 @@ pub enum UploadError {
     /// The database failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The call's audit record was not written, so nothing changed.
+    #[error("the audit record was not written")]
+    Record(Box<ApiError>),
 }
 
 impl From<sqlx::Error> for UploadError {
@@ -215,7 +229,7 @@ impl UploadError {
             Self::Handle(e) => e.class(),
             Self::Plan(e) => Some(e.class()),
             Self::Commit(e) => e.class(),
-            Self::Storage(_) | Self::Store(_) => None,
+            Self::Storage(_) | Self::Store(_) | Self::Record(_) => None,
         }
     }
 }
@@ -306,7 +320,7 @@ pub struct Started {
 /// before the id was recorded gets its upload aborted and answers [`HandleError::Ended`].
 ///
 /// # Errors
-/// The cut's refusals ([`handles::cut`]); [`HandleError::Ended`]; the store or the database failed.
+/// The cut's refusals ([`handles::cut`]); [`HandleError::OverQuota`]; [`HandleError::Ended`]; the store or the database failed.
 pub async fn start<B: StorageBackend>(
     store: &Store,
     org_id: Uuid,
@@ -314,6 +328,18 @@ pub async fn start<B: StorageBackend>(
     backend: &B,
     start: &Start<'_>,
     asker: &Asker<'_>,
+) -> Result<Started, UploadError> {
+    start_recorded(store, (org_id, workspace_id), backend, start, asker, None).await
+}
+
+/// [`start`], with `recorder`'s `file.upload` record written in the transaction that cuts the handle.
+pub(crate) async fn start_recorded<B: StorageBackend>(
+    store: &Store,
+    (org_id, workspace_id): (Uuid, Uuid),
+    backend: &B,
+    start: &Start<'_>,
+    asker: &Asker<'_>,
+    recorder: Option<&Recorder>,
 ) -> Result<Started, UploadError> {
     let cut = Cut {
         volume_id: start.volume_id,
@@ -324,7 +350,25 @@ pub async fn start<B: StorageBackend>(
         lifetime: UPLOAD_LIFETIME,
     };
     let mut tx = store.workspace(org_id, workspace_id).await?;
+    // A first check, before anything is sent; the commit's decides. A replaced head's bytes are known only there.
+    if !start.replace_head
+        && let Some(schema) = quota::read_of(&mut tx, start.volume_id).await?
+    {
+        schema
+            .admit(i64::try_from(start.plan.size()).unwrap_or(i64::MAX))
+            .map_err(HandleError::from)?;
+    }
     let handle = handles::cut_capped(&mut tx, &cut, UPLOAD_LIFETIME).await?;
+    if let Some(recorder) = recorder {
+        let of = records::Of {
+            volume_id: start.volume_id,
+            file_id: Some(handle.file_id),
+            path: Some(start.path.as_str()),
+        };
+        records::changed(&mut tx, recorder, &START_UPLOAD, of)
+            .await
+            .map_err(|e| UploadError::Record(Box::new(e)))?;
+    }
     tx.commit().await?;
     let at = Target {
         org_id,
@@ -394,12 +438,54 @@ pub async fn part_url<B: StorageBackend>(
     let open = open_upload(store, at, asker.principal_id, false).await?;
     let spec = open.declared(part)?;
     let (request, key) = key_request(at, open.volume_id, &open.staging_key, asker)?;
-    // The handle is open, so a second is left.
-    let secs = u32::try_from(open.secs_left.clamp(1, i64::from(MAX_PART_URL_SECS)))
-        .unwrap_or(MAX_PART_URL_SECS);
     Ok(backend
-        .part_url(&request, &key, &open.upload_id, &spec, secs)
+        .part_url(&request, &key, &open.upload_id, &spec, open.url_secs())
         .await?)
+}
+
+/// [`part_url`] of every declared part, in order, from one read of the upload.
+///
+/// # Errors
+/// As [`part_url`], but for [`PlanError::Undeclared`].
+pub async fn part_urls<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    asker: &Asker<'_>,
+) -> Result<Vec<(u16, PartUrl)>, UploadError> {
+    let open = open_upload(store, at, asker.principal_id, false).await?;
+    let (request, key) = key_request(at, open.volume_id, &open.staging_key, asker)?;
+    let secs = open.url_secs();
+    let mut urls = Vec::with_capacity(open.part_sizes.len());
+    for number in open.numbers() {
+        let spec = open.declared(number)?;
+        let url = backend
+            .part_url(&request, &key, &open.upload_id, &spec, secs)
+            .await?;
+        urls.push((number, url));
+    }
+    Ok(urls)
+}
+
+/// The file of the volume's handle `handle_id`, for a call that names the handle alone; `None` when the volume has
+/// no such handle.
+///
+/// # Errors
+/// The database failed.
+pub async fn file_of(
+    conn: &mut PgConnection,
+    volume_id: Uuid,
+    handle_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT h.file_id FROM file_write_handles h \
+         JOIN volume_files f ON (f.org_id, f.workspace_id, f.id) = (h.org_id, h.workspace_id, h.file_id) \
+         WHERE h.id = $1 AND f.volume_id = $2",
+    )
+    .bind(handle_id)
+    .bind(volume_id)
+    .fetch_optional(conn)
+    .await
 }
 
 /// Sends declared part `part` through the backend itself (a store with no URLs of its own: the folder store),
@@ -453,13 +539,14 @@ pub async fn complete<B: StorageBackend>(
     complete_within(store, backend, at, asker, parts, MAX_UPLOAD_BYTES).await
 }
 
-/// Completes the upload from `parts`, then makes the commit, refusing a file over `limit` bytes (at most
-/// [`MAX_UPLOAD_BYTES`]). A completion whose answer was lost, an upload the store no longer knows, or a staging
-/// key that exists already (S3 and MinIO answer a repeated completion's `If-None-Match: *` with `412` before they
-/// look at the upload id: an earlier call completed it and its answer was lost) goes on to the commit: its read of
-/// the staging key decides, as for any `412` on the handle's own create-only key. A staged object that can never
-/// commit (over the limit, another write since the cut, or no checksum) ends the handle and is deleted (when that
-/// delete fails, housekeeping's removal of an ended handle's staging object does it).
+/// Completes the upload from `parts`, then makes the commit, refusing a file over `limit`
+/// bytes (at most [`MAX_UPLOAD_BYTES`]). A completion whose answer was lost, an upload the store no longer
+/// knows, or a staging key that exists already (S3 and MinIO answer a repeated completion's `If-None-Match: *`
+/// with `412` before they look at the upload id: an earlier call completed it and its answer was lost) goes on to
+/// the commit: its read of the staging key decides, as for any `412` on the handle's own create-only key
+/// A staged object that can never commit (over the limit, another write since the
+/// cut, or no checksum) or is over the schema's quota ends the handle and is deleted (when that delete fails, housekeeping's removal of an ended
+/// handle's staging object does it).
 ///
 /// # Errors
 /// [`HandleError::Absent`], [`HandleError::Ended`]; the store's refusal of `parts`; the commit's refusals,
@@ -474,6 +561,39 @@ pub async fn complete_within<B: StorageBackend>(
     limit: u64,
 ) -> Result<Committed, UploadError> {
     let open = open_upload(store, at, asker.principal_id, false).await?;
+    let (tx, committed) = finish(store, backend, at, asker, &open, parts, limit).await?;
+    tx.commit().await?;
+    Ok(committed)
+}
+
+/// [`complete`] from the parts' numbers and `ETag`s alone (the declared checksums complete them), with the commit's
+/// transaction still open, so the route stores its answer with the change. Dropped, nothing is committed and a
+/// repeated completion goes on from the staged object.
+///
+/// # Errors
+/// As [`complete`]; [`PlanError::PartsNamed`] unless `etags` names the declared parts 1..n in order.
+pub async fn complete_open<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    asker: &Asker<'_>,
+    etags: &[(u16, String)],
+) -> Result<(TenantTx, Committed), UploadError> {
+    let open = open_upload(store, at, asker.principal_id, false).await?;
+    let parts = open.named(etags)?;
+    finish(store, backend, at, asker, &open, &parts, MAX_UPLOAD_BYTES).await
+}
+
+/// The store's completion and the commit, its transaction left open.
+async fn finish<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    asker: &Asker<'_>,
+    open: &OpenUpload,
+    parts: &[UploadedPart],
+    limit: u64,
+) -> Result<(TenantTx, Committed), UploadError> {
     let (request, key) = key_request(at, open.volume_id, &open.staging_key, asker)?;
     match backend
         .complete_upload(&request, &key, &open.upload_id, parts)
@@ -484,14 +604,16 @@ pub async fn complete_within<B: StorageBackend>(
         Err(e) => return Err(e.into()),
     }
     let limit = limit.min(MAX_UPLOAD_BYTES);
-    match commit_read::commit_checked(store, backend, at, Some(limit)).await {
-        Ok(committed) => Ok(committed),
+    match commit_read::commit_open(store, backend, at, Some(limit)).await {
+        Ok(done) => Ok(done),
         Err(
             refused @ (CommitError::TooLarge { .. }
-            | CommitError::Handle(HandleError::Changed | HandleError::ChecksumMissing)),
+            | CommitError::Handle(
+                HandleError::Changed | HandleError::ChecksumMissing | HandleError::OverQuota(_),
+            )),
         ) => {
-            // The staged object can never commit: end the handle (a no-op when another call ended it) and
-            // delete the object. Best-effort: an ended handle's staging object is housekeeping's to remove when
+            // The staged object can never commit, or would park bytes the quota does not admit: end the handle
+            // (a no-op when another call ended it) and delete the object. Best-effort: an ended handle's staging object is housekeeping's to remove when
             // this fails.
             end_handle(store, at).await?;
             let _: Result<(), StorageError> = backend.delete(&key).await;
@@ -512,6 +634,24 @@ pub async fn abort<B: StorageBackend>(
     at: &Target,
     asker: &Asker<'_>,
 ) -> Result<(), UploadError> {
+    abort_open(store, backend, at, asker)
+        .await?
+        .commit()
+        .await?;
+    Ok(())
+}
+
+/// [`abort`] with the transaction that ends the handle still open, so the route stores its answer with it. Dropped,
+/// the handle stays open with its upload gone from the store, and a repeated abort ends it.
+///
+/// # Errors
+/// As [`abort`].
+pub async fn abort_open<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    asker: &Asker<'_>,
+) -> Result<TenantTx, UploadError> {
     let open = open_upload(store, at, asker.principal_id, true).await?;
     let (request, key) = key_request(at, open.volume_id, &open.staging_key, asker)?;
     backend
@@ -519,8 +659,9 @@ pub async fn abort<B: StorageBackend>(
         .await?;
     // A `:complete` that committed between the read and here leaves no open handle: the file is live, so the
     // caller is told the handle ended, not that the upload was aborted.
-    if end_handle(store, at).await? {
-        Ok(())
+    let mut tx = store.workspace(at.org_id, at.workspace_id).await?;
+    if handles::void(&mut tx, at.handle_id).await? {
+        Ok(tx)
     } else {
         Err(HandleError::Ended.into())
     }
@@ -611,6 +752,36 @@ struct OpenUpload {
 }
 
 impl OpenUpload {
+    /// How long a part's URL is asked to live: the handle is open, so a second is left.
+    fn url_secs(&self) -> u32 {
+        u32::try_from(self.secs_left.clamp(1, i64::from(MAX_PART_URL_SECS)))
+            .unwrap_or(MAX_PART_URL_SECS)
+    }
+
+    /// The declared parts' numbers, 1..n (n is at most [`MAX_PLAN_PARTS`]).
+    fn numbers(&self) -> impl Iterator<Item = u16> + use<> {
+        1..=u16::try_from(self.part_sizes.len()).unwrap_or(u16::MAX)
+    }
+
+    /// The parts a completion names by their `ETag`s, with the declared checksums.
+    fn named(&self, etags: &[(u16, String)]) -> Result<Vec<UploadedPart>, PlanError> {
+        if !etags.iter().map(|(number, _)| *number).eq(self.numbers()) {
+            return Err(PlanError::PartsNamed {
+                count: self.part_sizes.len(),
+            });
+        }
+        etags
+            .iter()
+            .map(|(number, etag)| {
+                Ok(UploadedPart {
+                    number: *number,
+                    etag: etag.clone(),
+                    checksum_sha256: self.declared(*number)?.checksum_sha256,
+                })
+            })
+            .collect()
+    }
+
     /// Declared part `number`: [`PlanError::Undeclared`] outside 1..n.
     fn declared(&self, number: u16) -> Result<PartSpec, PlanError> {
         let undeclared = PlanError::Undeclared {

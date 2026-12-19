@@ -4,3 +4,7 @@
 - Added: the id kinds `vol_` (volume) and `tbl_` (table).
 - Fixed: the S3 `sts` key mode accepts every id prefix (`sp_`, `team_` were refused) and cuts the `AssumeRole`
   session name at 64 characters.
+- Added: `GET .../files/{path}/versions`, the versions of a file whose bytes are still held, or with `deleted=true` the files
+  deleted at the path.
+- Added: `POST .../files/{path}:restore`: an earlier version of a file becomes its current one again, or with `file_id` a
+  deleted file comes back at its path.

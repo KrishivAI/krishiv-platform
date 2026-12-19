@@ -28,6 +28,7 @@ use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::home::{Home, mount_home};
+use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -40,6 +41,9 @@ use krishiv_platform_catalog::api::trash_routes;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
 use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_catalog::volumes::route::{self as volume_routes, Files, mount_files};
+use krishiv_platform_ext::storage::checksum;
+use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
 use krishiv_platform_identity::routes::{self, AuthApi};
@@ -51,8 +55,9 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
     OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId,
-    WorkspaceId,
+    VolumeId, WorkspaceId,
 };
+use platformd::volume_access::PublicCheck;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -83,6 +88,9 @@ enum Class {
     /// A pending device sign-in request by its user code: the other organization's is absent
     /// ([`the_other_organizations_device_request_is_absent`]).
     Device,
+    /// Files of a volume by its id: the other organization's volume is absent, in either workspace
+    /// ([`the_other_organizations_volume_files_are_absent`], over `serve`'s own access check).
+    VolumeFiles,
     /// In the table, served by no module yet (its handler is another row's); the reason names the row.
     NotServed(&'static str),
     /// Served by `platformd`'s own router, but not mounted by this suite, so its tenant isolation is not tested
@@ -216,6 +224,15 @@ const CLASSES: &[(&str, Class)] = &[
     (
         "/api/v1/w/{ws}/principals",
         Class::NotServed("workspace principals, ID1-5"),
+    ),
+    ("/api/v1/w/{ws}/volumes/{vol}/files", Class::VolumeFiles),
+    (
+        "/api/v1/w/{ws}/volumes/{vol}/files/{path}",
+        Class::VolumeFiles,
+    ),
+    (
+        "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions",
+        Class::VolumeFiles,
     ),
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
@@ -647,7 +664,8 @@ impl World {
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
-            .header(header::AUTHORIZATION, format!("Bearer {}", who.token));
+            .header(header::AUTHORIZATION, format!("Bearer {}", who.token))
+            .header("Idempotency-Key", Uuid::new_v4().to_string());
         let body = match body {
             Some(b) => {
                 request = request.header(header::CONTENT_TYPE, "application/json");
@@ -778,6 +796,130 @@ async fn the_other_organizations_device_request_is_absent() -> TestResult {
             (status, error_shape(&theirs)),
             (absent_status, error_shape(&absent))
         );
+    }
+    Ok(())
+}
+
+/// A volume of `side` that its admin owns, holding one file `<org>.csv`; the volume's id.
+async fn volume_with_a_file(db: &TestDb, side: &Side) -> Result<Uuid, Box<dyn Error>> {
+    let (catalog, schema, volume) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    for (sql, binds) in [
+        (
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, $3, 'c', 'c', 'managed', $4, $4)",
+            vec![side.org, side.ws, catalog, side.admin],
+        ),
+        (
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+            vec![side.org, side.ws, schema, catalog, side.admin],
+        ),
+        (
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 'volume', 'volume', 'v', 'v', $5, $5)",
+            vec![side.org, side.ws, volume, schema, side.admin],
+        ),
+        (
+            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+             VALUES ($1, $2, $3, 'managed', 'w/v/1/', true, $4)",
+            vec![side.org, side.ws, volume, side.admin],
+        ),
+        (
+            "INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token, version_seq, \
+             head_object, head_written_by, size) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $1::text || '.csv', $1, 1, 'w/v/1/f', $4, 1)",
+            vec![side.org, side.ws, volume, side.admin],
+        ),
+    ] {
+        exec(db, side.org, Some(side.ws), sql, &binds).await?;
+    }
+    Ok(volume)
+}
+
+/// The files of a volume, over the access check `serve` uses: the other organization's volume answers as an absent
+/// one does, under its own workspace and under the caller's, to a list, a read, a delete, an upload's start and a restore.
+#[tokio::test]
+async fn the_other_organizations_volume_files_are_absent() -> TestResult {
+    let mut w = world().await?;
+    let tested = CLASSES
+        .iter()
+        .filter(|(_, c)| *c == Class::VolumeFiles)
+        .count();
+    assert_eq!(tested, 3, "the volume file GETs served");
+    let api = AuthApi::new(w.db.store.clone(), "krishiv.example.com", "0.1.0");
+    let table = RouteTable::new(volume_routes::entries()).map_err(|p| format!("{p:?}"))?;
+    let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
+        .access(Arc::new(PublicCheck::new(&w.db.store)))
+        .idempotency(Idempotency::new(w.db.store.clone(), Arc::new(SystemClock)))
+        .authenticate(axum::middleware::from_fn_with_state(
+            api.clone(),
+            authenticate,
+        ));
+    // Nothing here reaches the store: a folder gives no URL of a file that is there (`409`).
+    let backend = Arc::new(FolderBackend::new("/nonexistent/krishiv-isolation"));
+    let files = Files::new(w.db.store.clone(), backend);
+    w.app = mount_files(router, &files)?.finish(api, FrameConfig::default())?;
+
+    let volumes = [
+        volume_with_a_file(&w.db, &w.a).await?,
+        volume_with_a_file(&w.db, &w.b).await?,
+    ];
+    for ((me, other), (mine, theirs)) in w
+        .pairs()
+        .into_iter()
+        .zip([(volumes[0], volumes[1]), (volumes[1], volumes[0])])
+    {
+        let files = |ws: &Side, volume: Uuid| {
+            format!(
+                "/api/v1/w/{}/volumes/{}/files",
+                ws.ws_id(),
+                VolumeId::from_uuid(volume)
+            )
+        };
+        let (status, own) = w.send(me, "GET", &files(me, mine), None).await?;
+        assert_eq!(status, StatusCode::OK, "{own}");
+        assert_own_only(&own, me, other, "the caller's files");
+        let name = format!("{}.csv", me.org);
+        let (status, own) = w
+            .send(me, "GET", &format!("{}/{name}", files(me, mine)), None)
+            .await?;
+        assert_eq!(status, StatusCode::CONFLICT, "the file is there: {own}");
+
+        let name = format!("{}.csv", other.org);
+        let upload = json!({"path": "a.csv", "size": 1,
+            "parts": [{"number": 1, "size": 1, "sha256": checksum::full_sha256(b"1")}]});
+        let restore = json!({"version": "s1", "if_version": other.org});
+        for (method, rest, body) in [
+            ("GET", String::new(), None),
+            ("GET", format!("/{name}"), None),
+            ("GET", format!("/{name}/versions"), None),
+            ("GET", format!("/{name}/versions?deleted=true"), None),
+            ("DELETE", format!("/{name}?if_version={}", other.org), None),
+            ("POST", ":upload".to_owned(), Some(upload)),
+            ("POST", format!("/{name}:restore"), Some(restore)),
+        ] {
+            let mut shapes = Vec::new();
+            for (ws, volume) in [(other, theirs), (me, theirs), (me, Uuid::new_v4())] {
+                let uri = format!("{}{rest}", files(ws, volume));
+                let (status, answer) = w.send(me, method, &uri, body.clone()).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
+                assert!(leaks(&answer, other).is_empty(), "{method} {uri}: {answer}");
+                shapes.push(error_shape(&answer));
+            }
+            assert!(
+                shapes.iter().all(|s| *s == shapes[0]),
+                "{method}: {shapes:?}"
+            );
+        }
+        let mut tx = w.db.store.workspace(other.org, other.ws).await?;
+        let live: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM volume_files WHERE volume_id = $1 AND deleted_at IS NULL",
+        )
+        .bind(theirs)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        assert_eq!(live, 1, "the other side's file is untouched");
     }
     Ok(())
 }

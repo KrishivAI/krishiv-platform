@@ -36,6 +36,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PersonId, PlatformId as _, WorkspaceId};
 use platformd::init::{self, parse_args};
 use platformd::managed::StorageRoot;
+use platformd::object_store::ObjectStoreConfig;
 use platformd::serve::{
     CONSOLE_FILES, RELEASE, ServeConfig, ServeError, Started, public_entries, start,
 };
@@ -289,7 +290,14 @@ async fn a_wrong_role_stops_the_start_before_any_bind() -> TestResult {
 #[tokio::test]
 async fn serves_ready_then_shuts_down() -> TestResult {
     let db = TestDb::new().await?;
-    let running = run(start(&config(&db)?).await?)?;
+    // With a storage root, so every entry is mounted (the volumes' files need a store).
+    let base = std::env::temp_dir().join(format!("krishiv-ready-{}", Uuid::new_v4()));
+    let mut with_root = config(&db)?;
+    with_root.storage_root = Some(StorageRoot::parse(&format!(
+        "file://{}",
+        base.join("lake").display()
+    ))?);
+    let running = run(start(&with_root).await?)?;
     let (ops, public) = (running.ops, running.public);
 
     assert_eq!(get(ops, "/livez").await?.0, 200);
@@ -353,7 +361,9 @@ async fn serves_ready_then_shuts_down() -> TestResult {
         assert_eq!(status, 405, "TRACE {path}: {body}");
     }
 
-    running.stop().await
+    running.stop().await?;
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
 }
 
 /// The compute-internal listener (J6-E4): bound when its address is set, its Iceberg root closed (`401`
@@ -455,6 +465,15 @@ async fn serves_a_console_directory_and_refuses_a_broken_one() -> TestResult {
 
     let mut with_dir = config(&db)?;
     with_dir.console_dir = Some(base.clone());
+    with_dir.object_store = Some(ObjectStoreConfig {
+        endpoint: "http://minio:9000".to_owned(),
+        public_endpoint: Some("https://files.krishiv.test".to_owned()),
+        bucket: "krishiv".to_owned(),
+        make_bucket: false,
+        region: "us-east-1".to_owned(),
+        access_key_id: "id".to_owned(),
+        secret_access_key: "secret".to_owned(),
+    });
     let running = run(start(&with_dir).await?)?;
     let public = running.public;
     let (status, body) = get(public, "/w/default/queries").await?;
@@ -462,6 +481,11 @@ async fn serves_a_console_directory_and_refuses_a_broken_one() -> TestResult {
     assert!(body.ends_with("<!doctype html><p>dir console"), "{body}");
     let whole = get_whole(public, "/w/default/queries").await?;
     assert!(whole.contains("script-src 'self' 'sha256-aaaa'"), "{whole}");
+    // The page sends a file's parts to the store's public address.
+    assert!(
+        whole.contains("; connect-src 'self' https://files.krishiv.test; "),
+        "{whole}"
+    );
     assert!(whole.contains("cache-control: no-cache"), "{whole}");
     let whole = get_whole(public, "/_app/immutable/a.js").await?;
     assert!(whole.starts_with("http/1.1 200"), "{whole}");
