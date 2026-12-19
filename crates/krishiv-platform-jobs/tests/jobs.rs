@@ -7,6 +7,7 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -14,10 +15,14 @@ use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::openapi::{Surface, document_text};
+use krishiv_platform_api::placement::{
+    ComputePlacement, HeldCompute, HeldFuture, PlaceFuture, PlacementRequest, ReleaseFuture,
+};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_jobs::feed::FeedHold;
 use krishiv_platform_jobs::fires::{fire_entries, mount_fires};
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
+use krishiv_platform_jobs::loops::{Loops, Periods, Report};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
 use krishiv_platform_jobs::trigger;
 use krishiv_platform_store::outbox::Hold as _;
@@ -1833,6 +1838,28 @@ async fn an_ended_run_starts_the_job_that_follows_it_once() -> Result<(), Box<dy
         [format!("{ended} 1")]
     );
 
+    let uri = format!("/api/v1/w/{}/runs?trigger=job_finished", f.ws);
+    let listed = send(&owner, "GET", &uri, None, None).await?.body;
+    assert_eq!(
+        listed["items"][0]["trigger_ref"],
+        json!({"runs": [ended], "more": 0}),
+        "{listed}"
+    );
+    // A shape this release does not know reads as absent, and the list still answers.
+    exec(
+        &f,
+        "UPDATE runs SET trigger_ref = jsonb_build_object('v', 2, 'was', trigger_ref) WHERE trigger_ref IS NOT NULL",
+    )
+    .await?;
+    let listed = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert_eq!(listed.body["items"][0]["trigger_ref"], Value::Null);
+    exec(
+        &f,
+        "UPDATE runs SET trigger_ref = trigger_ref->'was' WHERE trigger_ref IS NOT NULL",
+    )
+    .await?;
+
     // The run has not started: what ends now joins it, also two runs at once.
     nightly_ends(&owner, &f, &mut relay).await?;
     nightly_ends(&owner, &f, &mut relay).await?;
@@ -1927,6 +1954,148 @@ async fn an_edit_loses_no_event_and_a_pause_takes_none() -> Result<(), Box<dyn E
     nightly_ends(&owner, &f, &mut relay).await?;
     trigger_pass(&f).await?;
     assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    Ok(())
+}
+
+/// The trigger that follows a job: its id, the job it follows and its place.
+const FOLLOWS: &str = "SELECT concat_ws(' ', id, upstream_job_id, feed_position) FROM job_triggers \
+                       WHERE kind = 'job_finished'";
+
+#[tokio::test]
+async fn a_trigger_follows_its_job_after_a_rename_whoever_edits_the_rest()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let first = created(&owner, &jobs, sql_job("nightly")).await?;
+    let report = created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    let follows = texts(&f, FOLLOWS).await?;
+    let save = async |definition: &Value, version: u32| {
+        let uri = format!("{jobs}/report");
+        let body = json!({ "definition": definition });
+        let tag = format!("\"{version}\"");
+        send(&owner, "PATCH", &uri, Some(body), Some(&tag)).await
+    };
+    let rename = json!({"name": "nightly_v1"});
+    let r = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/nightly"),
+        Some(rename),
+        Some("\"1\""),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    // Nobody has the name now; then another job has it.
+    let mut definition = report["definition"].clone();
+    definition["timeout_seconds"] = json!(600);
+    let r = save(&definition, 1).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(texts(&f, FOLLOWS).await?, follows);
+    let second = created(&owner, &jobs, sql_job("nightly")).await?;
+    definition["timeout_seconds"] = json!(700);
+    let r = save(&definition, 2).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(texts(&f, FOLLOWS).await?, follows);
+
+    // Who may change the job but not read the followed one changes the rest of it.
+    exec(
+        &f,
+        "UPDATE jobs SET owner_principal = gen_random_uuid() WHERE name = 'nightly_v1'",
+    )
+    .await?;
+    definition["timeout_seconds"] = json!(800);
+    let r = save(&definition, 3).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(texts(&f, FOLLOWS).await?, follows);
+
+    // A `job` that changed is looked up, and so is the name of a job that was deleted.
+    definition["triggers"][0]["job"] = second["id"].clone();
+    let r = save(&definition, 4).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let upstream = "SELECT upstream_job_id::text FROM job_triggers WHERE kind = 'job_finished'";
+    let id_of = "SELECT id::text FROM jobs WHERE name = 'nightly'";
+    assert_ne!(first["id"], second["id"]);
+    assert_eq!(texts(&f, upstream).await?, texts(&f, id_of).await?);
+    let deleted = send(
+        &owner,
+        "DELETE",
+        &format!("{jobs}/nightly"),
+        None,
+        Some("\"1\""),
+    )
+    .await?;
+    assert!(deleted.status.is_success(), "{}", deleted.body);
+    let r = save(&definition, 5).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_DEFINITION_INVALID");
+    Ok(())
+}
+
+/// What the outbox's removal does when it has passed every event there is.
+async fn events_removed(f: &Fixture) -> Result<(), Box<dyn Error>> {
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::raw_sql(
+        "UPDATE outbox_floor SET (removed_through, removing_through) = \
+             (SELECT max(position), max(position) FROM outbox); \
+         DELETE FROM outbox WHERE position IS NOT NULL",
+    )
+    .execute(&mut admin)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn events_removed_before_they_were_read_leave_one_skipped_run() -> Result<(), Box<dyn Error>>
+{
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    created(&owner, &jobs, after("quiet", "nightly", &["succeeded"])).await?;
+    let runs = "SELECT concat_ws(' ', job_name, state, skip_reason, trigger_ref->'runs') \
+                FROM runs WHERE trigger_kind = 'job_finished' ORDER BY id";
+
+    // An event that was read and then removed was not missed.
+    let read = nightly_ends(&owner, &f, &mut relay).await?;
+    trigger_pass(&f).await?;
+    events_removed(&f).await?;
+    let pass = trigger_pass(&f).await?;
+    assert!(pass.fired.is_empty() && pass.failed.is_empty(), "{pass:?}");
+    let mut want = vec![format!("report queued [\"{read}\"]")];
+    assert_eq!(texts(&f, runs).await?, want);
+    exec(
+        &f,
+        "UPDATE runs SET state = 'running' WHERE trigger_kind = 'job_finished'",
+    )
+    .await?;
+    want[0] = format!("report running [\"{read}\"]");
+
+    // Two that were not: one run names both, and the one still there starts its own.
+    let lost = [
+        nightly_ends(&owner, &f, &mut relay).await?,
+        nightly_ends(&owner, &f, &mut relay).await?,
+    ];
+    events_removed(&f).await?;
+    let kept = nightly_ends(&owner, &f, &mut relay).await?;
+    let pass = trigger_pass(&f).await?;
+    assert!(pass.failed.is_empty(), "{pass:?}");
+    assert_eq!(pass.fired.len(), 1, "the quiet trigger missed nothing");
+    assert_eq!(pass.fired[0].1.missed, 1);
+    want.push(format!(
+        "report skipped missed_window [\"{}\", \"{}\"]",
+        lost[0], lost[1]
+    ));
+    want.push(format!("report queued [\"{kept}\"]"));
+    assert_eq!(texts(&f, runs).await?, want);
+
+    assert!(trigger_pass(&f).await?.fired.is_empty());
+    assert_eq!(texts(&f, runs).await?, want);
+    let behind = "SELECT t.id::text FROM job_triggers t, outbox_floor f WHERE t.feed_position < f.removed_through";
+    assert!(texts(&f, behind).await?.is_empty());
     Ok(())
 }
 
@@ -2038,5 +2207,95 @@ async fn an_event_is_held_until_its_run_is_written() -> Result<(), Box<dyn Error
     assert!(trigger_pass(&f).await?.fired.is_empty());
     assert!(texts(&f, position).await?[0].parse::<i64>()? >= read[0].parse()?);
     assert_eq!(texts(&f, FOLLOWING).await?.len(), 1);
+    Ok(())
+}
+
+/// A placement no run of these tests gets to.
+struct NoCompute;
+
+impl ComputePlacement for NoCompute {
+    fn place<'a>(&'a self, _: &'a PlacementRequest) -> PlaceFuture<'a> {
+        Box::pin(std::future::pending())
+    }
+
+    fn held(&self) -> HeldFuture<'_> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn release<'a>(&'a self, _: &'a HeldCompute) -> ReleaseFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Waits until the metric `trigger.lag` is as `wanted`.
+async fn lag_becomes(f: &Fixture, wanted: fn(f64) -> bool) -> Result<(), Box<dyn Error>> {
+    let mut last = None;
+    for _ in 0..1000 {
+        last = f
+            .metrics
+            .render()
+            .lines()
+            .find_map(|l| l.strip_prefix("krishiv_platform_jobs_trigger_lag_seconds "))
+            .map(str::parse)
+            .transpose()?;
+        if last.is_some_and(wanted) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Err(format!("the lag stays {last:?}").into())
+}
+
+#[tokio::test]
+async fn a_stamped_event_wakes_the_trigger_loop_and_one_not_read_is_its_lag()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    let (passed, mut passes) = tokio::sync::mpsc::unbounded_channel();
+    let hour = Duration::from_secs(3600);
+    let loops = Loops {
+        periods: Periods {
+            trigger: hour,
+            dispatch: hour,
+            reaper: Duration::from_millis(50),
+            sweeper: hour,
+        },
+        ..Loops::new(
+            f.db.store.clone(),
+            Arc::new(NoCompute),
+            Vec::new(),
+            Arc::new(move |report| {
+                if matches!(report, Report::Trigger(Ok(_))) {
+                    let _ = passed.send(());
+                }
+            }),
+            Arc::clone(&f.metrics),
+        )
+    };
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let serving = tokio::spawn(loops.serve(async {
+        let _ = stopped.await;
+    }));
+    // The first tick's pass; the next tick is an hour away.
+    passes.recv().await.ok_or("the loops ended")?;
+    lag_becomes(&f, |s| s == 0.0).await?;
+
+    // Ended, but the relay has given the event no position: it cannot be read, and it is late.
+    let run = new_run(&owner, &jobs).await?;
+    let cancel = format!("/api/v1/w/{}/runs/{run}:cancel", f.ws);
+    let ended = send(&owner, "POST", &cancel, None, None).await?;
+    assert!(ended.status.is_success(), "{} {}", ended.status, ended.body);
+    lag_becomes(&f, |s| s > 0.0).await?;
+    assert!(texts(&f, FOLLOWING).await?.is_empty());
+
+    relay.pass().await?;
+    lag_becomes(&f, |s| s == 0.0).await?;
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
+    let _ = stop.send(());
+    tokio::time::timeout(Duration::from_secs(30), serving).await??;
     Ok(())
 }

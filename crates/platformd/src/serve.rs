@@ -195,7 +195,7 @@ pub const PUBLIC_TRUSTED_NETWORKS: &str = "KRISHIV_PUBLIC_TRUSTED_NETWORKS";
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
 /// Connections of each cross-organization pool: the housekeeping loop's and the operations' `LISTEN` hold one
-/// each for the life of the process.
+/// each for the life of the process; the jobs loops, once started here, hold two more.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);

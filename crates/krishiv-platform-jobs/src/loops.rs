@@ -27,11 +27,12 @@ use std::time::Duration;
 
 use krishiv_platform_api::placement::ComputePlacement;
 use krishiv_platform_store::listen::Wakes;
+use krishiv_platform_store::outbox::STAMPED;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use tokio::sync::watch;
 use tokio::task::{Id, JoinError, JoinSet};
-use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval, sleep, timeout};
 use uuid::Uuid;
 
 use crate::dispatch::{Claim, Dispatch, EXECUTOR_SLOTS, WORKSPACE_RUNNING};
@@ -41,7 +42,67 @@ use crate::model::TaskKind;
 use crate::reaper::{Confirm, Confirmed, Reaper, Taken, Work};
 use crate::scheduler::{AttemptKey, Holder, RENEW_EVERY, RUN_READY, database_now};
 use crate::sweeper::{CLOSE, CLOSING, Owed, Sweeper};
-use crate::{dispatch, reaper, sweeper, trigger};
+use crate::{dispatch, feed, reaper, sweeper, trigger};
+
+/// The least time between two passes of the Trigger loop.
+const WAKE_GAP: Duration = Duration::from_millis(100);
+
+/// When the Trigger loop passes: at its tick, the guarantee, and at a wake, the gap after the last pass at the earliest.
+///
+/// Every stamped event of the install wakes the loop, and a pass searches the whole install. So while wakes come without
+/// a pause and the passes are of no use, the gap doubles from [`WAKE_GAP`] up to the tick. It is short again after a
+/// pass that was of use, and after a quiet moment: a tick that found no wake, or a wake that came no sooner than the gap
+/// after the rest. A wake during a pass or a rest is one without a pause.
+#[derive(Debug)]
+struct Pace {
+    tick: Interval,
+    longest: Duration,
+    gap: Duration,
+    /// Whether the last wait was a quiet moment.
+    quiet: bool,
+}
+
+impl Pace {
+    fn new(period: Duration) -> Self {
+        let mut tick = interval(period);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        Self {
+            tick,
+            longest: period.max(WAKE_GAP),
+            gap: WAKE_GAP,
+            quiet: true,
+        }
+    }
+
+    /// Waits until the next pass is due. A `wake` goes before the tick: after a long rest both are ready, and only a tick
+    /// with no wake beside it is a quiet moment.
+    async fn wait(&mut self, wake: impl Future<Output = ()>) {
+        let start = Instant::now();
+        self.quiet = tokio::select! {
+            biased;
+            () = wake => start.elapsed() >= self.gap,
+            _ = self.tick.tick() => true,
+        };
+    }
+
+    /// Rests after a pass, which was of use or not ([`of_use`]).
+    async fn rest(&mut self, of_use: bool) {
+        self.gap = if of_use || self.quiet {
+            WAKE_GAP
+        } else {
+            (self.gap * 2).min(self.longest)
+        };
+        sleep(self.gap).await;
+    }
+}
+
+/// Whether a pass was worth its search: it fired, and nothing failed. A trigger that fails at every pass therefore slows
+/// the wakes of a busy install down to the tick, for every organization: its repeats must not cost a pass every
+/// [`WAKE_GAP`].
+fn of_use(pass: &Result<trigger::Pass, StoreError>) -> bool {
+    pass.as_ref()
+        .is_ok_and(|p| !p.fired.is_empty() && p.failed.is_empty())
+}
 
 /// The future a [`TaskRunner`] call answers with.
 pub type RunnerFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -64,7 +125,7 @@ pub trait TaskRunner: Send + Sync + 'static {
 /// How often the loops run.
 #[derive(Debug, Clone, Copy)]
 pub struct Periods {
-    /// Trigger's.
+    /// Trigger's, when no event wakes it.
     pub trigger: Duration,
     /// Dispatch's, when nothing wakes it.
     pub dispatch: Duration,
@@ -112,6 +173,8 @@ pub enum Report<'a> {
     ClosePanicked(&'a JoinError),
     /// The waiting runs were not counted; the metric keeps its last numbers.
     Waiting(&'a StoreError),
+    /// The event triggers' lag was not read; the metric keeps its last number.
+    Lag(&'a StoreError),
     /// A lease was not given back at the stop; it lapses.
     GiveBack(&'a AttemptKey, &'a StoreError),
 }
@@ -245,19 +308,25 @@ impl Loops {
 
     async fn trigger(&self, stop: impl Future<Output = ()>) {
         let mut stop = std::pin::pin!(stop);
-        let mut tick = interval(self.periods.trigger);
-        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // Not a notification of the run's end: an event is read by its position, which the relay gives it later.
+        let wakes = Wakes::start(&self.store, STAMPED, self.periods.trigger).await;
+        let mut pace = Pace::new(self.periods.trigger);
         loop {
             tokio::select! {
                 biased;
                 () = &mut stop => return,
-                _ = tick.tick() => {}
+                () = pace.wait(wakes.notified()) => {}
             }
             let pass = match database_now(&self.store).await {
                 Ok(now) => trigger::pass(&self.store, &self.metrics, now).await,
                 Err(error) => Err(error),
             };
             (self.observe)(Report::Trigger(&pass));
+            tokio::select! {
+                biased;
+                () = &mut stop => return,
+                () = pace.rest(of_use(&pass)) => {}
+            }
         }
     }
 
@@ -304,6 +373,10 @@ impl Loops {
                 match waiting(&self.store).await {
                     Ok(by_reason) => self.metrics.job_runs_waiting(by_reason),
                     Err(e) => (self.observe)(Report::Waiting(&e)),
+                }
+                match feed::lag(&self.store).await {
+                    Ok(behind) => self.metrics.job_trigger_lag(behind),
+                    Err(e) => (self.observe)(Report::Lag(&e)),
                 }
                 for taken in pass.taken {
                     match taken {
@@ -503,6 +576,8 @@ impl Loops {
 mod tests {
     use std::sync::{Mutex, PoisonError};
 
+    use tokio::sync::Notify;
+
     use super::*;
 
     fn held(task: &str) -> Held {
@@ -519,6 +594,76 @@ mod tests {
             },
             lease_epoch: 1,
         }
+    }
+
+    const TICK: Duration = Duration::from_secs(1);
+
+    /// Passes of no use, each with a wake that came during the rest before it; answers the gaps after them.
+    async fn burst(pace: &mut Pace, wakes: &Notify, passes: usize) -> Vec<u128> {
+        let mut gaps = Vec::new();
+        for _ in 0..passes {
+            wakes.notify_one();
+            pace.wait(wakes.notified()).await;
+            pace.rest(false).await;
+            gaps.push(pace.gap.as_millis());
+        }
+        gaps
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_burst_of_useless_passes_slows_to_the_tick_and_a_quiet_tick_makes_the_wake_quick_again()
+     {
+        let wakes = Notify::new();
+        let mut pace = Pace::new(TICK);
+        pace.wait(wakes.notified()).await;
+        pace.rest(false).await;
+        assert_eq!(pace.gap, WAKE_GAP, "the first tick");
+        assert_eq!(
+            burst(&mut pace, &wakes, 5).await,
+            [200, 400, 800, 1000, 1000]
+        );
+
+        // No wake any more, and every pass fails: the gap is short from the first tick on, and the ticks keep their time.
+        let start = Instant::now();
+        for _ in 0..10 {
+            pace.wait(wakes.notified()).await;
+            pace.rest(of_use(&Err(sqlx::Error::PoolClosed.into())))
+                .await;
+            assert_eq!(pace.gap, WAKE_GAP);
+        }
+        let took = start.elapsed();
+        assert!(took > TICK * 9 && took < TICK * 10, "{took:?}");
+
+        // The next event is taken when it comes, not at the tick.
+        let start = Instant::now();
+        let event = async {
+            sleep(Duration::from_millis(300)).await;
+            wakes.notify_one();
+        };
+        tokio::join!(pace.wait(wakes.notified()), event);
+        assert!(start.elapsed() < Duration::from_millis(310));
+        pace.rest(false).await;
+        assert_eq!(pace.gap, WAKE_GAP, "it came after a pause");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tick_inside_a_long_gap_is_quiet_and_a_useful_pass_ends_a_burst() {
+        let wakes = Notify::new();
+        let mut pace = Pace::new(TICK);
+        assert_eq!(burst(&mut pace, &wakes, 3).await, [200, 400, 800]);
+        pace.wait(wakes.notified()).await;
+        pace.rest(false).await;
+        assert_eq!(pace.gap, WAKE_GAP);
+
+        assert_eq!(burst(&mut pace, &wakes, 2).await, [200, 400]);
+        wakes.notify_one();
+        pace.wait(wakes.notified()).await;
+        pace.rest(true).await;
+        assert_eq!(pace.gap, WAKE_GAP);
+
+        // A tick shorter than the least gap does not shorten it.
+        let mut quick = Pace::new(Duration::from_millis(20));
+        assert_eq!(burst(&mut quick, &wakes, 2).await, [100, 100]);
     }
 
     /// Current-thread runtime: each yield runs the spawned tasks up to their next wait.

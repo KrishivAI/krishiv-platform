@@ -30,5 +30,5 @@ uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
 krishiv-platform-testkit = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 tower = { workspace = true, features = ["util"] }

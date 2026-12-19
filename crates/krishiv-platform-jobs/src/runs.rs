@@ -278,12 +278,12 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
     let state: String = r.try_get("state").map_err(get)?;
     let wait: Option<String> = r.try_get("wait_reason").map_err(get)?;
     let parameters: String = r.try_get("parameters").map_err(get)?;
+    let trigger_ref: Option<String> = r.try_get("trigger_ref").map_err(get)?;
     let actor: Option<Uuid> = r.try_get("actor_principal").map_err(get)?;
     let actor_kind: Option<String> = r.try_get("actor_kind").map_err(get)?;
     let actor_name: Option<String> = r.try_get("actor_name").map_err(get)?;
     let repair: i32 = r.try_get("repair_pass").map_err(get)?;
     let queued: i64 = r.try_get("queued_us").map_err(get)?;
-    let trigger_ref: Option<String> = r.try_get("trigger_ref").map_err(get)?;
     let run = Run {
         id: RunId::from_uuid(id).to_string(),
         job_id: JobId::from_uuid(r.try_get("job_id").map_err(get)?).to_string(),

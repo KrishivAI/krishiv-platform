@@ -658,6 +658,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (feed_position)",
         why: "the Trigger loop: an event trigger's consumption",
     },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_read_at)",
+        why: "the Trigger loop: when an event trigger last read",
+    },
 ];
 
 /// Column grants of the cross-organization role on a tenant table beyond the helper's defaults, one entry per
