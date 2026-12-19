@@ -13851,8 +13851,8 @@
             "type": ["string", "null"]
           },
           "member_id": {
-            "description": "The compute member (process) it ran in.",
-            "type": "string"
+            "description": "The compute member (process) it ran in; absent until a member sent its first event of the query.",
+            "type": ["string", "null"]
           },
           "peak_memory_bytes": {
             "description": "The most memory it held.",
@@ -13949,7 +13949,7 @@
             "type": ["integer", "null"]
           }
         },
-        "required": ["id", "phase", "query_id", "compute_id", "session_id", "member_id", "state", "source"],
+        "required": ["id", "phase", "query_id", "compute_id", "session_id", "state", "source"],
         "type": "object"
       },
       "CompleteRequest": {

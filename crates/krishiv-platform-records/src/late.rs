@@ -279,7 +279,10 @@ async fn history(tx: &mut TenantTx, record: Record) -> Result<Option<Ended>, Sto
     .await?;
     let Some(row) = row else { return Ok(None) };
     let compute = Uuid::parse_str(row.try_get("compute_id")?);
-    let member = Uuid::parse_str(row.try_get("member_id")?);
+    let Some(member) = row.try_get::<Option<&str>, _>("member_id")? else {
+        return Ok(None);
+    };
+    let member = Uuid::parse_str(member);
     let (Ok(compute), Ok(member)) = (compute, member) else {
         return Ok(None);
     };

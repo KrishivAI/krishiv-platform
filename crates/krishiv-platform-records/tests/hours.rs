@@ -1040,6 +1040,19 @@ async fn a_record_that_is_worked_off_twice_is_paid_once() -> TestResult {
     Ok(())
 }
 
+/// A record of no member has no hour that could be charged; it holds up no other record.
+#[tokio::test]
+async fn a_late_record_without_a_member_is_paid_nothing() -> TestResult {
+    let f = Fixture::new().await?;
+    let old = lost_hour(&f).await?;
+    f.ended("a", old, old + 30 * MINUTE, 1, json!({})).await?;
+    f.sql("UPDATE query_history SET member_id = NULL").await?;
+    f.ended("b", old, old + 20 * MINUTE, 1, json!({})).await?;
+    pay(&f).await?;
+    assert_eq!(corrections(&f).await?, pair("b", true, 20, old));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_record_that_an_hours_split_had_is_not_late() -> TestResult {
     let f = Fixture::new().await?;
