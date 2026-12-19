@@ -49,6 +49,7 @@ use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::statement_api::{StatementApi, StatementEngine};
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_records::queries::{ManagedComputes, ManagedFuture};
+use krishiv_platform_sandboxes::sandbox_api::SandboxApi;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use uuid::Uuid;
@@ -56,13 +57,14 @@ use uuid::Uuid;
 use crate::grant_gate::GrantGate;
 use crate::statement_access::DecisionStatements;
 
-/// What the public router's handlers share: the store (tenancy, operations), the statement routes' state and
-/// the compute routes' ([`crate::computes_mount`]).
+/// What the public router's handlers share: the store (tenancy, operations), the statement routes' state, the
+/// compute routes' ([`crate::computes_mount`]) and the sandbox routes' ([`crate::sandboxes_mount`]).
 #[derive(Debug, Clone)]
 pub(crate) struct PublicState {
     store: Store,
     statements: StatementApi,
     computes: ComputeApi,
+    sandboxes: SandboxApi,
     auth: AuthApi,
 }
 
@@ -72,6 +74,7 @@ impl PublicState {
         store: Store,
         auth: AuthApi,
         computes: ComputeApi,
+        sandboxes: SandboxApi,
         engine: Arc<dyn StatementEngine>,
     ) -> Self {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -85,6 +88,7 @@ impl PublicState {
             store,
             statements,
             computes,
+            sandboxes,
             auth,
         }
     }
@@ -111,6 +115,12 @@ impl FromRef<PublicState> for StatementApi {
 impl FromRef<PublicState> for ComputeApi {
     fn from_ref(state: &PublicState) -> Self {
         state.computes.clone()
+    }
+}
+
+impl FromRef<PublicState> for SandboxApi {
+    fn from_ref(state: &PublicState) -> Self {
+        state.sandboxes.clone()
     }
 }
 

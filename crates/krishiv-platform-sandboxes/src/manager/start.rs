@@ -114,7 +114,8 @@ impl Inner {
                 fenced.take(Event::Ready).await?;
                 fenced.open_interval().await?;
                 let look_at = after(self.now(), LOOK_EVERY);
-                fenced.finish(look_at).await?;
+                let row = fenced.finish(look_at).await?;
+                self.count_start(&row);
                 self.renewals.put(&row, renew_at, epoch);
                 Ok(())
             }

@@ -20,6 +20,7 @@ jiff = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-platform-store = { workspace = true }
+krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-types = { workspace = true }
 krishiv-sandbox-protocol = { workspace = true }
 rustls = { workspace = true }

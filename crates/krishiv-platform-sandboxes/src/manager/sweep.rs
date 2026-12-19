@@ -24,7 +24,7 @@ const LIST_LIMIT: Duration = Duration::from_secs(30);
 const DESTROY_LIMIT: Duration = Duration::from_secs(20);
 
 impl Inner {
-    /// One sweep. Answers how many sandboxes without a row it destroyed.
+    /// One sweep, and the count of what runs. Answers how many sandboxes without a row it destroyed.
     pub(super) async fn sweep(&self) -> usize {
         let mut orphans = 0;
         for backend in &self.parts.backends {
@@ -42,6 +42,10 @@ impl Inner {
         {
             tracing::warn!(cause = %store_cause(&error), "old sandboxes were not deleted");
         }
+        self.parts
+            .metrics
+            .sandbox_orphans(u64::try_from(orphans).unwrap_or(u64::MAX));
+        self.count_active().await;
         orphans
     }
 

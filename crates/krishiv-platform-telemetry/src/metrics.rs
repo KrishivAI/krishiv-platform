@@ -15,6 +15,10 @@ use std::fmt::Write as _;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+mod sandbox;
+
+pub use sandbox::{SANDBOX_ACTIVE, SANDBOX_ORPHANS, SANDBOX_START_DURATION, SANDBOX_STOPS};
+
 /// The content type of [`Metrics::render`]'s text: Prometheus text exposition 0.0.4.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -63,6 +67,12 @@ pub enum Label {
     Backend,
     /// How something ended.
     Result,
+    /// What a sandbox is for.
+    Profile,
+    /// Which way something was made.
+    Path,
+    /// Why something stopped.
+    Reason,
 }
 
 impl Label {
@@ -77,6 +87,9 @@ impl Label {
             Self::Role => "role",
             Self::Backend => "backend",
             Self::Result => "result",
+            Self::Profile => "profile",
+            Self::Path => "path",
+            Self::Reason => "reason",
         }
     }
 }
@@ -143,6 +156,10 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUEST_DURATION,
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
+    &SANDBOX_ACTIVE,
+    &SANDBOX_START_DURATION,
+    &SANDBOX_STOPS,
+    &SANDBOX_ORPHANS,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -158,6 +175,23 @@ struct Distribution {
     sum: f64,
 }
 
+impl Distribution {
+    fn observe(&mut self, took: Duration) {
+        let seconds = took.as_secs_f64();
+        for (bucket, _) in self
+            .buckets
+            .iter_mut()
+            .zip(BUCKETS)
+            .filter(|(_, bound)| seconds <= **bound)
+            .take(1)
+        {
+            *bucket += 1;
+        }
+        self.count += 1;
+        self.sum += seconds;
+    }
+}
+
 /// The series of the request metrics: the counter is the histogram's count, so the two never disagree.
 /// By route first, so a request of a known route allocates nothing.
 type Requests = BTreeMap<String, BTreeMap<MethodCode, Distribution>>;
@@ -167,6 +201,7 @@ type Requests = BTreeMap<String, BTreeMap<MethodCode, Distribution>>;
 pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
+    sandboxes: Mutex<sandbox::Sandboxes>,
 }
 
 /// The install authority's series.
@@ -211,18 +246,12 @@ impl Metrics {
         code: &'static str,
         took: Duration,
     ) {
-        let seconds = took.as_secs_f64();
         let mut requests = self.requests();
         let by_route = match requests.get_mut(route) {
             Some(by_route) => by_route,
             None => requests.entry(route.to_owned()).or_default(),
         };
-        let series = by_route.entry((method, code)).or_default();
-        if let Some(bucket) = BUCKETS.iter().position(|bound| seconds <= *bound) {
-            series.buckets[bucket] += 1;
-        }
-        series.count += 1;
-        series.sum += seconds;
+        by_route.entry((method, code)).or_default().observe(took);
     }
 
     /// The Prometheus text of every metric that has a series.
@@ -244,6 +273,7 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {end}", def.name);
         }
+        self.render_sandboxes(&mut out);
         out
     }
 
@@ -268,29 +298,29 @@ impl Metrics {
         header(out, &HTTP_REQUEST_DURATION);
         for (key, series) in series_of() {
             let labels = label_text(HTTP_REQUEST_DURATION.labels, &key);
-            let bucket = format!("{name}_bucket");
-            let mut below = 0;
-            for (bound, count) in BUCKETS.iter().zip(series.buckets) {
-                below += count;
-                let with_bound = format!("{labels},le=\"{bound}\"");
-                line(out, &bucket, &with_bound, &below.to_string());
-            }
-            let all = format!("{labels},le=\"+Inf\"");
-            line(out, &bucket, &all, &series.count.to_string());
-            line(
-                out,
-                &format!("{name}_sum"),
-                &labels,
-                &series.sum.to_string(),
-            );
-            line(
-                out,
-                &format!("{name}_count"),
-                &labels,
-                &series.count.to_string(),
-            );
+            histogram(out, name, &labels, series);
         }
     }
+}
+
+/// The lines of one series of a histogram: the cumulative buckets, the sum and the count.
+fn histogram(out: &mut String, name: &str, labels: &str, series: &Distribution) {
+    let bucket = format!("{name}_bucket");
+    let mut below = 0;
+    for (bound, count) in BUCKETS.iter().zip(series.buckets) {
+        below += count;
+        let with_bound = format!("{labels},le=\"{bound}\"");
+        line(out, &bucket, &with_bound, &below.to_string());
+    }
+    let all = format!("{labels},le=\"+Inf\"");
+    line(out, &bucket, &all, &series.count.to_string());
+    line(out, &format!("{name}_sum"), labels, &series.sum.to_string());
+    line(
+        out,
+        &format!("{name}_count"),
+        labels,
+        &series.count.to_string(),
+    );
 }
 
 /// The `# HELP` and `# TYPE` lines.
@@ -369,11 +399,17 @@ mod tests {
                 "{}",
                 def.name
             );
-            let unit = match def.kind {
-                MetricKind::Counter => "_total",
-                MetricKind::Histogram | MetricKind::Gauge => "_seconds",
+            // A gauge is a time or a count, and a count's unit is what is counted.
+            let units: &[&str] = match def.kind {
+                MetricKind::Counter => &["_total"],
+                MetricKind::Histogram => &["_seconds"],
+                MetricKind::Gauge => &["_seconds", "_sandboxes"],
             };
-            assert!(def.name.ends_with(unit), "{}", def.name);
+            assert!(
+                units.iter().any(|unit| def.name.ends_with(unit)),
+                "{}",
+                def.name
+            );
             assert!(
                 !def.help.is_empty() && !def.help.contains('|'),
                 "{}",
@@ -410,6 +446,9 @@ mod tests {
             Label::Role,
             Label::Backend,
             Label::Result,
+            Label::Profile,
+            Label::Path,
+            Label::Reason,
         ]
         .map(Label::name);
         assert_eq!(
@@ -421,7 +460,10 @@ mod tests {
                 "code",
                 "role",
                 "backend",
-                "result"
+                "result",
+                "profile",
+                "path",
+                "reason"
             ]
         );
     }

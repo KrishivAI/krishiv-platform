@@ -137,6 +137,20 @@ const CLASSES: &[(&str, Class)] = &[
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
         ),
     ),
+    (
+        "/api/v1/w/{ws}/sandboxes",
+        Class::NotInSuite(
+            "sandboxes, the sandbox list (platformd's `sandboxes_mount`): this suite's router state does not hold \
+             the sandbox API; the sandboxes crate's API tests ask for another workspace's sandbox",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/sandboxes/{sandbox}",
+        Class::NotInSuite(
+            "sandboxes, one sandbox (platformd's `sandboxes_mount`): this suite's router state does not hold \
+             the sandbox API; the sandboxes crate's API tests ask for another workspace's sandbox",
+        ),
+    ),
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),

@@ -1,0 +1,7 @@
+- API: `GET /api/v1/w/{ws}/sandboxes` lists the caller's sandboxes (every sandbox for who manages the workspace),
+  `GET …/sandboxes/{sandbox}` shows one, and `POST …/sandboxes/{sandbox}:stop` stops it and answers with an operation.
+  The lists stay empty for now: no server starts a sandbox yet.
+- The workspace setting `sandbox.min_isolation` raises the weakest isolation that a sandbox of the workspace may have.
+- Metrics: the active sandboxes, the time a start takes, the stops by reason, and the sandboxes found without a row.
+- Internal: the identity directory of a sandbox, and a stop of the sandboxes of a removed owner.
+- Upgrade: a migration adds a column to the empty table of the sandboxes.

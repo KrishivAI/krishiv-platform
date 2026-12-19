@@ -94,7 +94,8 @@ impl Inner {
             Ok(UserState::Ready | UserState::Ended) => {
                 fenced.take(Event::Ready).await?;
                 fenced.open_interval().await?;
-                self.release(fenced).await?;
+                let row = fenced.finish(self.now()).await?;
+                self.count_start(&row);
                 Ok(None)
             }
             Ok(UserState::Waiting) => {
@@ -339,7 +340,8 @@ impl Inner {
                 .await?;
         }
         fenced.take(Event::Destroyed).await?;
-        fenced.finish(now).await?;
+        let row = fenced.finish(now).await?;
+        self.count_stop(&row);
         self.renewals.forget(row.key.id);
         Ok(())
     }

@@ -6,6 +6,7 @@
 //! agent with a transaction open. What only this process knows is the start's secrets: a start that its manager does
 //! not finish has failed, and the loop of any manager says so.
 
+mod counts;
 mod look;
 mod revocations;
 mod start;
@@ -25,6 +26,7 @@ use krishiv_platform_sandbox_backend::{
     Profile, SandboxSpec,
 };
 use krishiv_platform_store::Store;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, FieldProblem, Secret};
@@ -86,6 +88,8 @@ pub struct Parts {
     pub settings: Arc<dyn Settings>,
     /// The time.
     pub clock: Arc<dyn Clock>,
+    /// The process's metrics.
+    pub metrics: Arc<Metrics>,
     /// The install's key for control credentials.
     pub control_key: ControlKey,
     /// The key's id, which each row records.

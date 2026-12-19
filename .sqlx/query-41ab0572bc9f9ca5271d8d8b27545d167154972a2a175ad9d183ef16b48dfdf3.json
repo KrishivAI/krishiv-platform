@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT profile, owner_principal_id, requested_by::text AS \"requested_by!\", compute_id, cpu_millis,\n               memory_bytes, disk_bytes, state, (extract(epoch FROM state_since) * 1000000)::bigint AS \"state_since!\",\n               stop_reason, problem_class, problem, end_kind, end_value,\n               (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at, backend,\n               backend_ref::text AS backend_ref, channel_endpoint, control_key_id,\n               (extract(epoch FROM lease_until) * 1000000)::bigint AS \"lease_until!\",\n               (extract(epoch FROM last_keep_at) * 1000000)::bigint AS last_keep_at,\n               (extract(epoch FROM last_activity_at) * 1000000)::bigint AS \"last_activity_at!\", idle_limit_s,\n               (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS \"hard_limit_at!\", hard_limit_is_deadline,\n               operation_id\n           FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "query": "SELECT profile, owner_principal_id, requested_by::text AS \"requested_by!\", compute_id, cpu_millis,\n               memory_bytes, disk_bytes, state, (extract(epoch FROM state_since) * 1000000)::bigint AS \"state_since!\",\n               stop_reason, problem_class, problem, end_kind, end_value,\n               (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at, backend,\n               backend_ref::text AS backend_ref, channel_endpoint, control_key_id,\n               (extract(epoch FROM lease_until) * 1000000)::bigint AS \"lease_until!\",\n               (extract(epoch FROM last_keep_at) * 1000000)::bigint AS last_keep_at,\n               (extract(epoch FROM last_activity_at) * 1000000)::bigint AS \"last_activity_at!\", idle_limit_s,\n               (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS \"hard_limit_at!\", hard_limit_is_deadline,\n               (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", operation_id\n           FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
   "describe": {
     "columns": [
       {
@@ -240,6 +240,12 @@
       },
       {
         "ordinal": 25,
+        "name": "created_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 26,
         "name": "operation_id",
         "type_info": "Uuid",
         "origin": {
@@ -283,8 +289,9 @@
       true,
       null,
       false,
+      null,
       true
     ]
   },
-  "hash": "16bf00429410916b9f74f854cd83c9aa14dedfbf02760d59232df7bb18d869d8"
+  "hash": "41ab0572bc9f9ca5271d8d8b27545d167154972a2a175ad9d183ef16b48dfdf3"
 }

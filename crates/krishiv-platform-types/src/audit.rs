@@ -238,6 +238,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    starting("sandbox.stop", &["stop_sandbox"], "sandbox.stop"),
     action("schema.create", &["create_schema"]),
     action("schema.drop", &["drop_schema"]),
     action("schema.purge", &["purge_schema"]),
@@ -395,7 +396,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 6);
+        assert_eq!(starts, 7);
     }
 
     #[test]

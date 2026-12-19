@@ -93,6 +93,8 @@ pub struct Row {
     pub hard_limit_at: Timestamp,
     /// Whether that is the task's own timeout.
     pub deadline: bool,
+    /// When it was asked for.
+    pub created_at: Timestamp,
     /// The operation of the person who asked it to stop.
     pub operation: Option<OperationId>,
 }
@@ -145,7 +147,7 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
                (extract(epoch FROM last_keep_at) * 1000000)::bigint AS last_keep_at,
                (extract(epoch FROM last_activity_at) * 1000000)::bigint AS "last_activity_at!", idle_limit_s,
                (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS "hard_limit_at!", hard_limit_is_deadline,
-               operation_id
+               (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at!", operation_id
            FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3"#,
         key.org.as_uuid(),
         key.workspace.as_uuid(),
@@ -202,6 +204,7 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
             .transpose()?,
         hard_limit_at: time(r.hard_limit_at)?,
         deadline: r.hard_limit_is_deadline,
+        created_at: time(r.created_at)?,
         operation: r.operation_id.map(OperationId::from_uuid),
     }))
 }
@@ -305,7 +308,7 @@ pub const fn profile_word(profile: Profile) -> &'static str {
     }
 }
 
-fn parse_profile(word: &str) -> Result<Profile, StoreError> {
+pub(crate) fn parse_profile(word: &str) -> Result<Profile, StoreError> {
     [Profile::Session, Profile::Task]
         .into_iter()
         .find(|p| profile_word(*p) == word)

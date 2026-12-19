@@ -619,6 +619,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
+    entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(query_entries());
     entries
 }
@@ -809,8 +810,8 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         },
     )?;
     let public_table = RouteTable::new(public_entries()).map_err(ServeError::Table)?;
-    // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
-    // which the housekeeping loop's runner ends (see `Started::run`).
+    // No operation kind is registered, so none can be cancelled: `workspace.create` is ended by the housekeeping
+    // loop's runner (see `Started::run`), and a sandbox's stop by the sandbox manager.
     let operations = Operations::new(store.clone()).listen().await;
     // With no backend configured a compute is still made for `local`, and stays stopped.
     let backend = config
@@ -824,6 +825,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
+    let sandboxes = crate::sandboxes_mount::api(&store, Arc::clone(&clock));
     // Setup's redeem also makes the compute `default` (I12).
     let auth = AuthApi::new(
         store.clone(),
@@ -893,6 +895,8 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
     let router = krishiv_platform_computes::compute_api::mount(router)?;
+    // The sandbox routes: one's own sandboxes, and every one of a workspace for its admin (see `sandboxes_mount`).
+    let router = krishiv_platform_sandboxes::sandbox_api::mount(router)?;
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
     let router = mount_home(router, &home)?;
@@ -975,7 +979,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let public_router = mount_operations(router, &operations)?
         .protocol(iceberg)?
         .finish(
-            PublicState::new(store.clone(), auth, computes, Arc::clone(&engine)),
+            PublicState::new(
+                store.clone(),
+                auth,
+                computes,
+                sandboxes,
+                Arc::clone(&engine),
+            ),
             frame,
         )?;
     let console = match &config.console_dir {

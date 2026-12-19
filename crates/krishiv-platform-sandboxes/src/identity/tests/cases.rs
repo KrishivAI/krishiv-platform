@@ -111,6 +111,7 @@ fn row(by: &RequestedBy, backend: &str) -> Row {
         idle_limit: None,
         hard_limit_at: NOW,
         deadline: false,
+        created_at: NOW,
         operation: None,
     }
 }

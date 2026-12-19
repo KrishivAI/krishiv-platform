@@ -882,6 +882,31 @@ pub async fn live_of(store: &Store, ids: &[SandboxId]) -> Result<BTreeSet<Sandbo
     Ok(live.into_iter().map(SandboxId::from_uuid).collect())
 }
 
+/// How many sandboxes of this database hold something at a backend, by profile and backend.
+///
+/// # Errors
+/// [`StoreError`].
+pub async fn active(store: &Store) -> Result<Vec<(Profile, String, u64)>, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let rows = sqlx::query!(
+        r#"SELECT profile, backend AS "backend!", count(*) AS "count!" FROM sandboxes
+           WHERE state NOT IN ('destroyed', 'refused') AND backend IS NOT NULL
+           GROUP BY profile, backend"#,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    rows.into_iter()
+        .map(|r| {
+            Ok((
+                row::parse_profile(&r.profile)?,
+                r.backend,
+                r.count.unsigned_abs(),
+            ))
+        })
+        .collect()
+}
+
 /// Deletes up to `limit` rows that were over before `before`, and answers how many it deleted. A row that still holds
 /// a local user stays. The metered intervals stay.
 ///

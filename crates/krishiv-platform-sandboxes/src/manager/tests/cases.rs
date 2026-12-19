@@ -18,6 +18,7 @@ use krishiv_platform_sandbox_backend::{
     InstallId, InstallKind, IpRange, Isolation, ObservedState, Policy, Profile, SandboxError,
     SandboxSize,
 };
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
     ApiError, ComputeId, ErrorCode, JobId, OrgId, PersonId, PlatformId, RunId, SandboxId, Secret,
@@ -48,6 +49,7 @@ struct Bench {
     db: TestDb,
     clock: Arc<ManualClock>,
     world: World,
+    metrics: Arc<Metrics>,
     org: OrgId,
     workspace: WorkspaceId,
 }
@@ -61,6 +63,7 @@ impl Bench {
             db,
             clock: Arc::new(ManualClock::at(now)),
             world: World::new(now),
+            metrics: Arc::new(Metrics::new()),
             org,
             workspace,
         })
@@ -75,6 +78,7 @@ impl Bench {
             identities: Arc::new(FakeIdentities(self.world.clone())),
             settings: Arc::new(FakeSettings(self.world.clone())),
             clock: self.clock.clone(),
+            metrics: self.metrics.clone(),
             control_key: ControlKey::new(&Zeroizing::new([7; 32])),
             control_key_id: Uuid::from_u128(7),
             config: Config {
@@ -1028,5 +1032,40 @@ async fn the_sweep_deletes_old_rows_and_keeps_their_usage() -> TestResult {
     let error = refused(manager.get(key).await)?;
     assert_eq!(error.code(), ErrorCode::NotFound);
     assert_eq!(bench.intervals().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_metrics_say_what_runs_how_it_started_and_why_it_stopped() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    orphan(&bench, INSTALL, 4000);
+    manager.0.sweep().await;
+    let text = bench.metrics.render();
+    let backend = bench.row(key).await?.backend.ok_or("no backend")?;
+    let active = format!(
+        "krishiv_platform_sandbox_active_sandboxes{{profile=\"task\",backend=\"{backend}\"}}"
+    );
+    for line in [
+        format!("{active} 1\n"),
+        "krishiv_platform_sandbox_start_duration_seconds_count{profile=\"task\",path=\"cold\"} 1\n"
+            .to_owned(),
+        "krishiv_platform_sandbox_orphans_total 1\n".to_owned(),
+    ] {
+        assert!(text.contains(&line), "{line} is not in {text}");
+    }
+    assert!(!text.contains("sandbox_stops_total{"), "{text}");
+
+    manager.stop(key, StopReason::Owner).await?;
+    pass(&manager).await?;
+    manager.0.sweep().await;
+    let text = bench.metrics.render();
+    for line in [
+        format!("{active} 0\n"),
+        "krishiv_platform_sandbox_stops_total{reason=\"owner\"} 1\n".to_owned(),
+    ] {
+        assert!(text.contains(&line), "{line} is not in {text}");
+    }
     Ok(())
 }

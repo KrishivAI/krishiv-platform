@@ -26,6 +26,7 @@ pub mod object_store;
 pub mod probe;
 pub mod program_engine;
 pub mod run_as;
+mod sandboxes_mount;
 pub mod serve;
 pub mod setup;
 mod statement_access;
@@ -44,6 +45,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
+    entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());

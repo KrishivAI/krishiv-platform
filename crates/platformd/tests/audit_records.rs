@@ -24,8 +24,8 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    AuditRecords, PersonId, PlatformId as _, ServicePrincipalId, SessionId, TeamId, TokenId,
-    WorkspaceId, audit_action,
+    AuditRecords, PersonId, PlatformId as _, SandboxId, ServicePrincipalId, SessionId, TeamId,
+    TokenId, WorkspaceId, audit_action,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -287,7 +287,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 73;
+const OPERATIONS: usize = 74;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -438,7 +438,7 @@ const WITHOUT_ALLOWED: [&str; 6] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 9] = [
+const WITHOUT_FAILED: [&str; 10] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
@@ -454,6 +454,8 @@ const WITHOUT_FAILED: [&str; 9] = [
     "explain_access",
     // Fails only of an error of ours.
     "revoke_my_sessions",
+    // `404` for a sandbox that is not there or that the caller may not stop; else only an error of ours.
+    "stop_sandbox",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
 ];
@@ -683,6 +685,23 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         .execute(&mut admin)
         .await?;
     run.made("install_samples", to("")).await?;
+
+    // A sandbox that is gone already, so its stop has nothing to wait for.
+    let sandbox = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, \
+         memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at, state) \
+         VALUES ($1, $2, $3, 'session', $4, jsonb_build_object('kind', 'notebook', 'session', $3::text), 1000, \
+         1073741824, 1073741824, '{}', now(), now(), 'destroyed')",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(sandbox)
+    .bind(run.w.person)
+    .execute(&mut admin)
+    .await?;
+    let sandbox = SandboxId::from_uuid(sandbox).to_string();
+    run.made("stop_sandbox", to(&sandbox)).await?;
 
     // Who may do what, for Ravi and the team Data, neither of them in the workspace.
     let (ravi, data) = (Uuid::now_v7(), Uuid::now_v7());

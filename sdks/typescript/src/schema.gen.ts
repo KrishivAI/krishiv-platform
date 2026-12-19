@@ -1466,6 +1466,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/sandboxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's sandboxes, newest first: the caller's own, or all of them for who manages the workspace. */
+        get: operations["list_sandboxes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/sandboxes/{sandbox}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One sandbox. */
+        get: operations["get_sandbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/sandboxes/{sandbox}:stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop a sandbox. Its code is ended and its files are deleted; the operation ends when it is gone. */
+        post: operations["stop_sandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/schemas/{sch}": {
         parameters: {
             query?: never;
@@ -3248,6 +3299,107 @@ export interface components {
              * @description Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
              */
             wait_timeout?: number | null;
+        };
+        /** @description One sandbox: an isolated place where a person's code runs. */
+        Sandbox: {
+            /** @description The compute its engine client reaches; null when it has none. */
+            compute_id?: string | null;
+            /**
+             * Format: int64
+             * @description Its share of processors, in thousandths of one.
+             */
+            cpu_millis: number;
+            /** @description When it was asked for, RFC 3339. */
+            created_at: string;
+            /**
+             * Format: int64
+             * @description The disk it may fill, in bytes.
+             */
+            disk_bytes: number;
+            end?: components["schemas"]["SandboxEnd"] | null;
+            /** @description When it was gone, RFC 3339; null before that. */
+            finished_at?: string | null;
+            /** @description Its id, `sbx_…`. */
+            id: string;
+            /** @description When its code last did something, RFC 3339; null before it runs. */
+            last_activity_at?: string | null;
+            /**
+             * Format: int64
+             * @description The memory it may use, in bytes.
+             */
+            memory_bytes: number;
+            /** @description Whose rights its code has. */
+            owner: components["schemas"]["SandboxPrincipal"];
+            problem?: components["schemas"]["SandboxTrouble"] | null;
+            /** @description `session` (a notebook's kernels) or `task` (one attempt of a run's task). */
+            profile: string;
+            /** @description What it was made for. */
+            requested_by: components["schemas"]["SandboxFor"];
+            /** @description `requested`, `starting`, `running`, `stopping`, `destroyed`, `refused` or `failed`. */
+            state: string;
+            /** @description Since when it is in that state, RFC 3339. */
+            state_since: string;
+            /**
+             * @description Why it was stopped: `idle`, `lifetime`, `deadline`, `lease`, `owner`, `admin` or `backend_lost`; null when
+             *     nothing stopped it.
+             */
+            stop_reason?: string | null;
+        };
+        /** @description How a sandbox's code ended. */
+        SandboxEnd: {
+            /** @description The kind of end: `exited` and `signalled` have a value. */
+            kind: string;
+            /**
+             * Format: int32
+             * @description The exit code or the signal's number.
+             */
+            value?: number | null;
+        };
+        /** @description What a sandbox was made for. */
+        SandboxFor: {
+            /**
+             * Format: int64
+             * @description The attempt in the pass, from 1.
+             */
+            attempt?: number | null;
+            /** @description A run's job. */
+            job_id?: string | null;
+            /** @description `notebook`, `run` or `git_operation`. */
+            kind: string;
+            /**
+             * Format: int64
+             * @description The run's repair pass, 0 for the run itself.
+             */
+            repair_pass?: number | null;
+            /** @description The run. */
+            run_id?: string | null;
+            /** @description A notebook's session. */
+            session_id?: string | null;
+            /** @description The key of the run's task in its job. */
+            task?: string | null;
+        };
+        /** @description One page of a workspace's sandboxes. */
+        SandboxList: {
+            /** @description The sandboxes, newest first. */
+            items: components["schemas"]["Sandbox"][];
+            /** @description The token of the next page; null on the last one. */
+            next_page_token?: string | null;
+        };
+        /** @description Whose rights a sandbox's code has. */
+        SandboxPrincipal: {
+            /** @description Its id, `usr_…` or `sp_…`. */
+            id: string;
+            /** @description `person` or `service_principal`. */
+            kind: string;
+            /** @description Its name; null when it was removed. */
+            name?: string | null;
+        };
+        /** @description What went wrong with a sandbox. */
+        SandboxTrouble: {
+            /** @description The problem's stable class, `KRISHIV_SANDBOX_…`. */
+            class: string;
+            /** @description The problem in words. */
+            message: string;
         };
         /** @description `POST /catalogs/{cat}/schemas` body: a new schema. */
         SchemaCreate: {
@@ -8990,6 +9142,134 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_sandboxes: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at descending, id. */
+                page_token?: string;
+                /** @description Only sandboxes of this profile: a notebook's `session` or a run's `task`. */
+                profile?: "session" | "task";
+                /** @description Only sandboxes whose code runs with the rights of this person or service principal, by its id. */
+                owner?: string;
+                /** @description Only sandboxes in this state. */
+                state?: "requested" | "starting" | "running" | "stopping" | "destroyed" | "refused" | "failed";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of sandboxes. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_sandbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sandbox: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    stop_sandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sandbox: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stop's operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

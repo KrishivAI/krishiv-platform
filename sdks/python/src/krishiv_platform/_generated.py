@@ -902,6 +902,70 @@ class RunRequest(TypedDict):
     wait_timeout: NotRequired[Union[int, None]]
 
 
+class Sandbox(TypedDict):
+    """One sandbox: an isolated place where a person's code runs."""
+
+    compute_id: NotRequired[Union[str, None]]
+    cpu_millis: Required[int]
+    created_at: Required[str]
+    disk_bytes: Required[int]
+    end: NotRequired[Union["SandboxEnd", None]]
+    finished_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    last_activity_at: NotRequired[Union[str, None]]
+    memory_bytes: Required[int]
+    owner: Required["SandboxPrincipal"]
+    problem: NotRequired[Union["SandboxTrouble", None]]
+    profile: Required[str]
+    requested_by: Required["SandboxFor"]
+    state: Required[str]
+    state_since: Required[str]
+    stop_reason: NotRequired[Union[str, None]]
+
+
+class SandboxEnd(TypedDict):
+    """How a sandbox's code ended."""
+
+    kind: Required[str]
+    value: NotRequired[Union[int, None]]
+
+
+class SandboxFor(TypedDict):
+    """What a sandbox was made for."""
+
+    attempt: NotRequired[Union[int, None]]
+    job_id: NotRequired[Union[str, None]]
+    kind: Required[str]
+    repair_pass: NotRequired[Union[int, None]]
+    run_id: NotRequired[Union[str, None]]
+    session_id: NotRequired[Union[str, None]]
+    task: NotRequired[Union[str, None]]
+
+
+class SandboxList(TypedDict):
+    """One page of a workspace's sandboxes."""
+
+    items: Required[list["Sandbox"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
+class SandboxPrincipal(TypedDict):
+    """Whose rights a sandbox's code has."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[Union[str, None]]
+
+
+SandboxTrouble = TypedDict(
+    "SandboxTrouble",
+    {
+        "class": "Required[str]",
+        "message": "Required[str]",
+    },
+)
+
+
 class SchemaCreate(TypedDict):
     """`POST /catalogs/{cat}/schemas` body: a new schema."""
 
@@ -1370,6 +1434,12 @@ __all__ = [
     "RoleBinding",
     "Roles",
     "RunRequest",
+    "Sandbox",
+    "SandboxEnd",
+    "SandboxFor",
+    "SandboxList",
+    "SandboxPrincipal",
+    "SandboxTrouble",
     "SchemaCreate",
     "SchemaItem",
     "SecondStepKind",
@@ -1469,6 +1539,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization": ("GET", "/api/v1/org"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
+    "get_sandbox": ("GET", "/api/v1/w/{ws}/sandboxes/{sandbox}"),
     "get_schema": ("GET", "/api/v1/w/{ws}/schemas/{sch}"),
     "get_service_principal": ("GET", "/api/v1/org/service-principals/{service_principal}"),
     "get_setup_link": ("GET", "/api/v1/auth/setup/{code}"),
@@ -1498,6 +1569,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
     "list_role_bindings": ("GET", "/api/v1/w/{ws}/role-bindings"),
+    "list_sandboxes": ("GET", "/api/v1/w/{ws}/sandboxes"),
     "list_schemas": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "list_service_principals": ("GET", "/api/v1/org/service-principals"),
     "list_service_tokens": ("GET", "/api/v1/org/service-principals/{service_principal}/tokens"),
@@ -1540,6 +1612,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
+    "stop_sandbox": ("POST", "/api/v1/w/{ws}/sandboxes/{sandbox}:stop"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
