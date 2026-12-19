@@ -168,8 +168,118 @@ message! {
 }
 
 message! {
-    /// `spark.connect.Relation`: the `rel_type` arms `sql` and `catalog`.
+    /// `Read.DataSource`: files read by path, which only a load's plan does ([`crate::load`]).
+    DataSource {
+        /// The format's name.
+        format: Option<String> = 1 optional string,
+        /// The reader's options.
+        options: BTreeMap<String, String> = 3 map string,
+        /// The files.
+        paths: Vec<String> = 4 repeated string,
+    }
+}
+
+message! {
+    /// `spark.connect.Read`: only the `read_type` arm `data_source`.
+    Read {
+        /// `data_source = 2`.
+        data_source: Option<DataSource> = 2 optional message,
+    }
+}
+
+message! {
+    /// `Expression.UnresolvedAttribute`.
+    UnresolvedAttribute {
+        /// The name as Spark's parser reads one: quoted.
+        unparsed_identifier: String = 1 scalar string,
+    }
+}
+
+message! {
+    /// `Expression.Alias`.
+    Alias {
+        /// What is named.
+        expr: Option<Box<Expression>> = 1 optional message,
+        /// The name's parts, as they are.
+        name: Vec<String> = 2 repeated string,
+    }
+}
+
+message! {
+    /// `Expression.Cast`, to a type by its text.
+    Cast {
+        /// What is cast.
+        expr: Option<Box<Expression>> = 1 optional message,
+        /// The type, in Spark's DDL words.
+        type_str: Option<String> = 3 optional string,
+        /// `EvalMode`: 2 ANSI (a value that does not fit fails), 3 TRY (it becomes NULL).
+        eval_mode: i32 = 4 scalar int32,
+    }
+}
+
+message! {
+    /// `spark.connect.Expression`: the `expr_type` arms a load uses.
+    Expression {
+        /// `unresolved_attribute = 2`.
+        unresolved_attribute: Option<UnresolvedAttribute> = 2 optional message,
+        /// `alias = 6`.
+        alias: Option<Alias> = 6 optional message,
+        /// `cast = 7`.
+        cast: Option<Cast> = 7 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.Project`.
+    Project {
+        /// The rows.
+        input: Option<Box<Relation>> = 1 optional message,
+        /// The columns.
+        expressions: Vec<Expression> = 3 repeated message,
+    }
+}
+
+message! {
+    /// `spark.connect.Limit`.
+    Limit {
+        /// The rows.
+        input: Option<Box<Relation>> = 1 optional message,
+        /// The most rows.
+        limit: i32 = 2 scalar int32,
+    }
+}
+
+message! {
+    /// `spark.connect.WriteOperationV2`.
+    WriteOperationV2 {
+        /// The rows to write.
+        input: Option<Relation> = 1 optional message,
+        /// The table, as Spark's parser reads a name: each part quoted.
+        table_name: String = 2 scalar string,
+        /// The write's options.
+        options: BTreeMap<String, String> = 5 map string,
+        /// `Mode`: 4 is append.
+        mode: i32 = 7 scalar int32,
+    }
+}
+
+message! {
+    /// `spark.connect.Command`: only the `command_type` arm `write_operation_v2`.
+    Command {
+        /// `write_operation_v2 = 4`.
+        write_operation_v2: Option<WriteOperationV2> = 4 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.Relation`: the `rel_type` arms this client sends.
     Relation {
+        /// `read = 2`.
+        read: Option<Read> = 2 optional message,
+        /// `project = 3`.
+        project: Option<Project> = 3 optional message,
+        /// `limit = 8`.
+        limit: Option<Limit> = 8 optional message,
         /// `sql = 10`.
         sql: Option<Sql> = 10 optional message,
         /// `catalog = 200`.
@@ -178,10 +288,12 @@ message! {
 }
 
 message! {
-    /// `spark.connect.Plan`: only the `op_type` arm `root`.
+    /// `spark.connect.Plan`: the `op_type` arms `root` and `command`.
     Plan {
         /// `root = 1`.
         root: Option<Relation> = 1 optional message,
+        /// `command = 2`.
+        command: Option<Command> = 2 optional message,
     }
 }
 
@@ -686,6 +798,7 @@ mod tests {
                 user_name: String::new(),
             }),
             plan: Some(Plan {
+                command: None,
                 root: Some(Relation {
                     sql: Some(Sql {
                         query: "SELECT 1".into(),
@@ -705,6 +818,7 @@ mod tests {
         assert_eq!(ExecutePlanRequest::decode(bytes.as_slice())?, request);
         // plan = 3 { root = 1 { sql = 10 (0x52) { query = 1 } } }.
         let plan = Plan {
+            command: None,
             root: Some(Relation {
                 sql: Some(Sql { query: "x".into() }),
                 ..Default::default()

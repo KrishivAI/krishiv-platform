@@ -600,8 +600,9 @@ impl Lab {
                     sql: Some(Sql {
                         query: text.to_owned(),
                     }),
-                    catalog: None,
+                    ..Relation::default()
                 }),
+                command: None,
             }),
             client_type: Some(CLIENT_TYPE.to_owned()),
             request_options: Vec::new(),

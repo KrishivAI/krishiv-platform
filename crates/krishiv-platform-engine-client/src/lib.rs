@@ -20,6 +20,7 @@ pub mod client;
 pub mod codec;
 #[cfg(feature = "fake")]
 pub mod fake;
+pub mod load;
 pub mod proto;
 
 pub use admin::{AdminClient, Version};

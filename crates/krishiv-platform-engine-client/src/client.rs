@@ -438,7 +438,7 @@ impl EngineClient {
             sql: Some(Sql {
                 query: sql.to_owned(),
             }),
-            catalog: None,
+            ..Relation::default()
         };
         self.execute(ids, relation, reattachable).await
     }
@@ -454,12 +454,12 @@ impl EngineClient {
         catalog: &str,
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
         let relation = Relation {
-            sql: None,
             catalog: Some(Catalog {
                 set_current_catalog: Some(SetCurrentCatalog {
                     catalog_name: catalog.to_owned(),
                 }),
             }),
+            ..Relation::default()
         };
         self.execute(ids, relation, false).await
     }
@@ -496,6 +496,7 @@ impl EngineClient {
             user_context: ids.user(),
             plan: Some(Plan {
                 root: Some(relation),
+                command: None,
             }),
             client_type: Some(CLIENT_TYPE.to_owned()),
             request_options,
