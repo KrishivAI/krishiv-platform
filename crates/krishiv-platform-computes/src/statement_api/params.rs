@@ -33,7 +33,7 @@ const MAX_NAME_LEN: usize = 128;
 const MAX_ARRAY_DEPTH: usize = 4;
 
 /// The request's parameters, checked; the text of a refusal names the parameter.
-pub(super) fn parse(raw: Option<&WireParameters>) -> Result<Parameters, String> {
+pub(super) fn parse(raw: Option<WireParameters<'_>>) -> Result<Parameters, String> {
     let Some(raw) = raw else {
         return Ok(Parameters::None);
     };
@@ -45,7 +45,7 @@ pub(super) fn parse(raw: Option<&WireParameters>) -> Result<Parameters, String> 
     let mut budget = MAX_VALUES;
     match raw {
         WireParameters::Named(map) if map.is_empty() => Ok(Parameters::None),
-        WireParameters::Positional(list) if list.is_empty() => Ok(Parameters::None),
+        WireParameters::Positional([]) => Ok(Parameters::None),
         WireParameters::Named(map) => {
             let mut out = Vec::with_capacity(map.len());
             for (name, value) in map {
@@ -500,8 +500,11 @@ mod tests {
     use super::*;
 
     fn named(v: Value) -> Result<Parameters, String> {
-        let wire: WireParameters = serde_json::from_value(v).map_err(|e| e.to_string())?;
-        parse(Some(&wire))
+        match &v {
+            Value::Object(map) => parse(Some(WireParameters::Named(map))),
+            Value::Array(list) => parse(Some(WireParameters::Positional(list))),
+            other => Err(format!("not parameters: {other}")),
+        }
     }
 
     fn one(v: Value) -> Result<ParamValue, String> {

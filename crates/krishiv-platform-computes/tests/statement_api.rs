@@ -728,7 +728,7 @@ async fn parameters_reach_the_submit_and_are_part_of_the_request() -> TestResult
     // Positional values bind `?` in order.
     let (status, body) = w
         .run(
-            json!({"text": "SELECT ?, ?", "compute": "etl", "parameters": ["a", null]}),
+            json!({"text": "SELECT ?, ?", "compute": "etl", "positional_parameters": ["a", null]}),
             None,
         )
         .await?;
@@ -785,10 +785,29 @@ async fn refusals_before_any_row() -> TestResult {
             None,
         )
         .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an object: {body}");
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT ?", "compute": "etl", "parameters": [1]}),
+            None,
+        )
+        .await?;
     assert_eq!(
         status,
         StatusCode::BAD_REQUEST,
-        "an object or an array: {body}"
+        "by position is `positional_parameters`: {body}"
+    );
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT :a", "compute": "etl", "parameters": {"a": 1}, "positional_parameters": [1]}),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("`parameters`") && message.contains("`positional_parameters`"),
+        "both fields named: {body}"
     );
     let (status, body) = w
         .run(
