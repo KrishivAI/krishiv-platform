@@ -26,7 +26,6 @@ export const factSchedule = (): string => msg("alerts-detail", "factSchedule", "
 export const factHold = (): string => msg("alerts-detail", "factHold", "Triggers after");
 export const factNoData = (): string => msg("alerts-detail", "factNoData", "Without data");
 export const factPanel = (): string => msg("alerts-detail", "factPanel", "Made for");
-export const factQuery = (): string => msg("alerts-detail", "factQuery", "Saved query");
 export const factParameters = (): string => msg("alerts-detail", "factParameters", "Parameters");
 export const panelOf = (values: { dashboard: string | number }): string => msg("alerts-detail", "panelOf", "A panel of {dashboard}", values);
 export const noneYet = (): string => msg("alerts-detail", "noneYet", "Never");
