@@ -1205,8 +1205,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     ]
 }
 
-/// Mounts the reads of live securables, the lookup, a table's commits and the writes of live securables
-/// ([`writes`]) on `router`. The router needs the access check and, for the requests' keys, the idempotency
+/// Mounts the reads of live securables, the lookup, a table's commits and the writes of live securables on
+/// `router`. The router needs the access check and, for the requests' keys, the idempotency
 /// middleware.
 ///
 /// # Errors
