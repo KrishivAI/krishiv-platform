@@ -9,6 +9,9 @@ migration `jobs_core`.
  and the moves between states (`can_move_to`).
 - `src/definition.rs`: `JobDefinition` (unknown keys refused), `check()` → `Problem`s with JSON pointers; a cycle
   is `cycle: true` (`KRISHIV_JOB_CYCLE`).
+- `file_arrived` (also `src/feed.rs`): reads `file.written` events of the watched volume; `volume_ref` and
+  `volume_prefix` are found at the save through `krishiv_platform_api::volumes::VolumeReader` (`platformd`'s
+  `JobVolumes`), which is asked again at every fire.
 - `src/feed.rs`: the `job_finished` trigger: reads the outbox's `run.state` rows after `feed_position`, joins events
   to a run that has not started, and holds the outbox rows still to read (`FeedHold`).
 - `src/cron.rs`: the one cron evaluator (`Schedule::parse`, `next_after`, `Dst`) over jiff's built-in zone database.

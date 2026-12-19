@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The Trigger loop's event triggers: a run of a job ends, and a `job_finished` trigger that follows the job
-//! starts a run of its own.
+//! The Trigger loop's event triggers: a run of a job ends and a `job_finished` trigger that follows the job starts a
+//! run of its own, or a file is written under a folder a `file_arrived` trigger watches.
 //!
 //! The events are the outbox's `run.state` rows, read in the relay's order. A trigger's `feed_position` moves in the
 //! transaction that starts its run, so an event starts a run once, with any number of copies, and an event written
@@ -10,6 +10,10 @@
 //! **Joining.** Events read together start one run. Events that arrive while a run of the trigger has not started join
 //! it: its `trigger_ref` and its timeline name them. While a run of the job is running, the new one waits for it (the
 //! overlap policy `queue`), so an event is not lost to a busy job.
+//!
+//! **Files.** A trigger starts at most one run in its `min_interval_seconds`; files that arrive sooner wait in the
+//! outbox. The right to read the volume is asked at every fire: without it the run is `skipped` and names no file.
+//! Files whose event was removed unread, after a stop of a day, leave no run.
 //!
 //! **How far back.** [`FeedHold`] keeps the events a trigger has still to read, up to the outbox's
 //! [`KEEP_AT_MOST`](krishiv_platform_store::outbox::KEEP_AT_MOST). Events older than that, after a stop as long, start
@@ -21,18 +25,22 @@
 use std::time::Duration;
 
 use jiff::Timestamp;
+use krishiv_platform_api::Caller;
+use krishiv_platform_api::volumes::VolumeReader;
 use krishiv_platform_store::outbox::Hold;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
-use krishiv_platform_types::{PlatformId, RunId};
+use krishiv_platform_types::{PlatformId, RunId, VolumeId};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::metrics::seconds;
 use crate::model::{OverlapPolicy, RunState, TriggerKind};
-use crate::trigger::{Fired, JobOf, MISSED_WINDOW, NewRun, TriggerKey, event, lock_job, skipped};
+use crate::trigger::{
+    Fired, JobOf, MISSED_WINDOW, NewRun, TriggerKey, VOLUME_NOT_READABLE, event, lock_job, skipped,
+};
 
 /// Most events one fire reads. The rest is read by the next pass.
 const BATCH: i64 = 1_000;
@@ -45,10 +53,16 @@ const MAX_NAMED: usize = 100;
 const PAGE: i64 = 200;
 
 /// The events (`o`, with their run `r`) that trigger `t` starts a run for, read or not.
-const FOR_TRIGGER: &str = "FROM outbox o JOIN runs r ON r.org_id = o.org_id AND r.workspace_id = o.workspace_id \
-                                                    AND r.id = o.subject_id \
+const FOR_TRIGGER: &str = "FROM outbox o LEFT JOIN runs r ON r.org_id = o.org_id \
+                                 AND r.workspace_id = o.workspace_id AND r.id = o.subject_id \
      WHERE o.org_id = t.org_id AND o.workspace_id = t.workspace_id \
-       AND o.type = 'run.state' AND r.job_id = t.upstream_job_id AND t.spec->'states' ? (o.data->>'state')";
+       AND ((t.kind = 'job_finished' AND o.type = 'run.state' AND r.job_id = t.upstream_job_id \
+             AND t.spec->'states' ? (o.data->>'state')) \
+         OR (t.kind = 'file_arrived' AND o.type = 'file.written' AND o.data->>'volume_id' = t.volume_ref))";
+
+/// The outbox event of a file that is now at its path, with `volume_id` (`vol_…`) and `path` (inside the volume) in
+/// its data. The module that holds the volumes writes it when the copy at the path is recorded.
+pub const FILE_WRITTEN: &str = "file.written";
 
 /// One page of the event triggers after `after` with something to read, or whose place the outbox's removal has
 /// passed, in every organization.
@@ -56,7 +70,7 @@ pub(crate) async fn due(store: &Store, after: Uuid) -> Result<Vec<TriggerKey>, S
     let mut tx = store.cross_organization().await?;
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT t.org_id, t.workspace_id, t.job_id, t.id FROM job_triggers t \
-         WHERE t.enabled AND t.kind = 'job_finished' AND t.feed_position IS NOT NULL AND t.id > $1 \
+         WHERE t.enabled AND t.kind IN ('job_finished', 'file_arrived') AND t.feed_position IS NOT NULL AND t.id > $1 \
            AND (t.feed_position < (SELECT removed_through FROM outbox_floor) \
                 OR EXISTS (SELECT 1 {FOR_TRIGGER} AND o.position > t.feed_position) \
                 OR t.feed_position + $2 < (SELECT max(o.position) FROM outbox o \
@@ -89,7 +103,7 @@ pub(crate) async fn lag(store: &Store) -> Result<Duration, StoreError> {
         "SELECT extract(epoch FROM clock_timestamp() - min(first.written))::float8 FROM job_triggers t \
          CROSS JOIN LATERAL (SELECT min(o.created_at) AS written {FOR_TRIGGER} \
                              AND (o.position > t.feed_position OR o.position IS NULL)) first \
-         WHERE t.enabled AND t.kind = 'job_finished' AND t.feed_position IS NOT NULL"
+         WHERE t.enabled AND t.kind IN ('job_finished', 'file_arrived') AND t.feed_position IS NOT NULL"
     )))
     .fetch_one(&mut *tx)
     .await?;
@@ -105,6 +119,8 @@ struct Batch {
     ended: Vec<Uuid>,
     /// The runs whose end would have, had the event not been removed before it was read.
     missed: Vec<Uuid>,
+    /// The files under the trigger's volume, as paths in it, each once, in the order they were written.
+    files: Vec<String>,
 }
 
 impl Batch {
@@ -112,7 +128,9 @@ impl Batch {
         let rows = sqlx::query(
             "SELECT o.position, o.subject_id, \
                     coalesce(o.type = 'run.state' AND r.job_id = t.upstream_job_id \
-                             AND t.spec->'states' ? (o.data->>'state'), false) AS ours \
+                             AND t.spec->'states' ? (o.data->>'state'), false) AS ours, \
+                    CASE WHEN o.type = 'file.written' AND o.data->>'volume_id' = t.volume_ref \
+                         THEN o.data->>'path' END AS file \
              FROM job_triggers t \
              JOIN outbox o ON o.org_id = t.org_id AND o.workspace_id = t.workspace_id \
                           AND o.position > t.feed_position \
@@ -124,7 +142,13 @@ impl Batch {
         .fetch_all(&mut **tx)
         .await?;
         let mut ended: Vec<Uuid> = Vec::new();
+        let mut files: Vec<String> = Vec::new();
         for row in &rows {
+            if let Some(file) = row.try_get::<Option<String>, _>("file")?
+                && !files.contains(&file)
+            {
+                files.push(file);
+            }
             if row.try_get("ours")? {
                 ended.push(row.try_get("subject_id")?);
             }
@@ -149,6 +173,7 @@ impl Batch {
             through,
             ended,
             missed,
+            files,
         }))
     }
 
@@ -174,20 +199,138 @@ impl Batch {
     }
 }
 
-/// Adds `ended` to a run's `trigger_ref`: the first [`MAX_NAMED`] in the order they ended, the rest as a number.
-fn refer(before: Option<&Value>, ended: &[Uuid]) -> Value {
-    let mut runs = before
-        .and_then(|b| b["runs"].as_array().cloned())
-        .unwrap_or_default();
+/// Adds `new` to the list `list` (`runs` or `files`) of a run's `trigger_ref`: the first [`MAX_NAMED`] in the order
+/// they came, the rest as a number. A name the list has already is not added again.
+fn refer(before: Option<&Value>, list: &str, new: &[String]) -> Value {
+    let named = |key: &str| {
+        before
+            .and_then(|b| b[key].as_array().cloned())
+            .unwrap_or_default()
+    };
+    let mut runs = named("runs");
+    let mut files = named("files");
     let mut more = before.and_then(|b| b["more"].as_u64()).unwrap_or(0);
-    for run in ended {
-        if runs.len() < MAX_NAMED {
-            runs.push(json!(RunId::from_uuid(*run).to_string()));
+    let into = if list == "files" {
+        &mut files
+    } else {
+        &mut runs
+    };
+    for name in new {
+        let name = json!(name);
+        if into.contains(&name) {
+            continue;
+        }
+        if into.len() < MAX_NAMED {
+            into.push(name);
         } else {
             more += 1;
         }
     }
-    json!({ "runs": runs, "more": more })
+    let mut referred = json!({ "runs": runs, "more": more });
+    if !files.is_empty() {
+        referred["files"] = json!(files);
+    }
+    referred
+}
+
+fn run_ids(runs: &[Uuid]) -> Vec<String> {
+    runs.iter()
+        .map(|run| RunId::from_uuid(*run).to_string())
+        .collect()
+}
+
+/// What an event trigger's row says about itself.
+struct Watching {
+    kind: TriggerKind,
+    prefix: String,
+    volume: Option<String>,
+    glob: Option<String>,
+    interval: i64,
+}
+
+impl Watching {
+    fn read(row: &sqlx::postgres::PgRow) -> Result<Self, StoreError> {
+        let kind: String = row.try_get("kind")?;
+        let spec: Value = row.try_get("spec")?;
+        Ok(Self {
+            kind: if kind == "file_arrived" {
+                TriggerKind::FileArrived
+            } else {
+                TriggerKind::JobFinished
+            },
+            prefix: row
+                .try_get::<Option<String>, _>("volume_prefix")?
+                .unwrap_or_default(),
+            volume: row.try_get("volume_ref")?,
+            glob: spec["glob"].as_str().map(str::to_owned),
+            interval: spec["min_interval_seconds"].as_i64().unwrap_or_default(),
+        })
+    }
+
+    /// Whether the file at `path` of the volume is one this trigger starts for.
+    fn wants(&self, path: &str) -> bool {
+        let below = if self.prefix.is_empty() {
+            Some(path)
+        } else {
+            path.strip_prefix(&self.prefix)
+                .and_then(|rest| rest.strip_prefix('/'))
+        };
+        below.is_some_and(|below| {
+            self.glob
+                .as_deref()
+                .is_none_or(|glob| glob_matches(glob, below))
+        })
+    }
+}
+
+/// Whether `path` matches `glob`: `?` is one character and `*` any number of them within a folder, `**` any number
+/// across folders, and `**/` also none.
+fn glob_matches(glob: &str, path: &str) -> bool {
+    let glob: Vec<char> = glob.chars().collect();
+    let path: Vec<char> = path.chars().collect();
+    // `at[j]`: the glob read so far matches the first `j` characters of the path.
+    let mut at = vec![false; path.len() + 1];
+    at[0] = true;
+    let mut i = 0;
+    while i < glob.len() {
+        let mut next = vec![false; path.len() + 1];
+        if glob[i] == '*' {
+            let deep = glob.get(i + 1) == Some(&'*');
+            let folders = deep && glob.get(i + 2) == Some(&'/');
+            let mut open = false;
+            for j in 0..=path.len() {
+                if folders {
+                    // Nothing, or anything that ends at a `/`.
+                    next[j] = at[j] || (open && path[j - 1] == '/');
+                } else {
+                    if j > 0 && !deep && path[j - 1] == '/' {
+                        open = false;
+                    }
+                    next[j] = open || at[j];
+                }
+                open |= at[j];
+            }
+            i += if folders {
+                3
+            } else if deep {
+                2
+            } else {
+                1
+            };
+        } else {
+            for j in 1..=path.len() {
+                let one = if glob[i] == '?' {
+                    path[j - 1] != '/'
+                } else {
+                    path[j - 1] == glob[i]
+                };
+                next[j] = at[j - 1] && one;
+            }
+            i += 1;
+        }
+        at = next;
+    }
+    at[path.len()]
 }
 
 /// Reads the next events of one trigger: starts a run for those it follows, or adds them to its run that has not
@@ -196,6 +339,7 @@ fn refer(before: Option<&Value>, ended: &[Uuid]) -> Value {
 pub(crate) async fn fire(
     store: &Store,
     metrics: &Metrics,
+    volumes: &dyn VolumeReader,
     key: &TriggerKey,
 ) -> Result<Option<Fired>, StoreError> {
     let mut tx = key.holder().begin(store).await?;
@@ -203,28 +347,35 @@ pub(crate) async fn fire(
         tx.rollback().await?;
         return Ok(None);
     }
-    let locked: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM job_triggers WHERE id = $1 AND enabled AND kind = 'job_finished' \
+    let locked = sqlx::query(
+        "SELECT kind, spec, volume_ref, volume_prefix FROM job_triggers \
+         WHERE id = $1 AND enabled AND kind IN ('job_finished', 'file_arrived') \
            AND feed_position IS NOT NULL FOR UPDATE SKIP LOCKED",
     )
     .bind(key.trigger_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let batch = match locked {
-        Some(_) => Batch::read(&mut tx, key).await?,
+    let found = match locked {
+        Some(row) => {
+            let watching = Watching::read(&row)?;
+            Batch::read(&mut tx, key)
+                .await?
+                .map(|batch| (watching, batch))
+        }
         None => None,
     };
-    let Some(batch) = batch else {
+    let Some((watching, batch)) = found else {
         tx.rollback().await?;
         return Ok(None);
     };
+    let kind = watching.kind;
     let mut run_ends = Vec::new();
     let mut missed = 0;
     if !batch.missed.is_empty() {
         let new = NewRun {
-            kind: TriggerKind::JobFinished,
+            kind,
             at: None,
-            trigger_ref: Some(refer(None, &batch.missed)),
+            trigger_ref: Some(refer(None, "runs", &run_ids(&batch.missed))),
             skip: Some(MISSED_WINDOW),
             overlap_outcome: None,
         };
@@ -232,44 +383,116 @@ pub(crate) async fn fire(
             .await?
             .insert(&mut tx, key, &new)
             .await?;
-        run_ends.push(skipped(TriggerKind::JobFinished));
+        run_ends.push(skipped(kind));
         missed = 1;
     }
-    let run = if batch.ended.is_empty() {
-        None
-    } else if let Some(run) = join(&mut tx, key, &batch.ended).await? {
-        Some((run, RunState::Queued))
+    let (list, came) = if kind == TriggerKind::FileArrived {
+        let files = batch.files.iter().filter(|f| watching.wants(f));
+        ("files", files.cloned().collect())
     } else {
-        let job = job_of(&mut tx, key).await?;
-        let (skip, overlap_outcome) = job
-            .overlap(&mut tx, key, OverlapPolicy::Queue, &mut run_ends)
-            .await?;
-        let new = NewRun {
-            kind: TriggerKind::JobFinished,
-            at: None,
-            trigger_ref: Some(refer(None, &batch.ended)),
-            skip,
-            overlap_outcome,
-        };
-        let state = new.state();
-        if skip.is_some() {
-            run_ends.push(skipped(TriggerKind::JobFinished));
-        }
-        job.insert(&mut tx, key, &new).await?.map(|id| (id, state))
+        ("runs", run_ids(&batch.ended))
     };
+    let mut run = None;
+    if !came.is_empty() {
+        // Asked at every fire, for the principal the run would act as: the right may be gone since the save.
+        let readable = match &watching.volume {
+            Some(volume) => may_read(volumes, &mut tx, key, volume).await?,
+            None => true,
+        };
+        if !readable {
+            // No file is named: the job's readers may not read them either.
+            let new = NewRun {
+                kind,
+                at: None,
+                trigger_ref: None,
+                skip: Some(VOLUME_NOT_READABLE),
+                overlap_outcome: None,
+            };
+            let id = job_of(&mut tx, key)
+                .await?
+                .insert(&mut tx, key, &new)
+                .await?;
+            run_ends.push(skipped(kind));
+            run = id.map(|id| (id, RunState::Skipped));
+        } else if let Some(joined) = join(&mut tx, key, list, &came).await? {
+            run = Some((joined, RunState::Queued));
+        } else if too_soon(&mut tx, key, watching.interval).await? {
+            // Nothing is consumed: the files stay to be read once the interval has passed.
+            tx.rollback().await?;
+            return Ok(None);
+        } else {
+            let job = job_of(&mut tx, key).await?;
+            let (skip, overlap_outcome) = job
+                .overlap(&mut tx, key, OverlapPolicy::Queue, &mut run_ends)
+                .await?;
+            let new = NewRun {
+                kind,
+                at: None,
+                trigger_ref: Some(refer(None, list, &came)),
+                skip,
+                overlap_outcome,
+            };
+            let state = new.state();
+            if skip.is_some() {
+                run_ends.push(skipped(kind));
+            }
+            run = job.insert(&mut tx, key, &new).await?.map(|id| (id, state));
+        }
+    }
     // The clock after the read, not the transaction's start: a run whose event was read ended before this.
     sqlx::query(
         "UPDATE job_triggers SET feed_position = $2, feed_read_at = clock_timestamp() WHERE id = $1",
     )
-        .bind(key.trigger_id)
-        .bind(batch.through)
-        .execute(&mut *tx)
-        .await?;
+    .bind(key.trigger_id)
+    .bind(batch.through)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     for end in run_ends {
         end.count(metrics);
     }
     Ok((run.is_some() || missed > 0).then_some(Fired { run, missed }))
+}
+
+/// Whether the principal the job runs as may read the watched volume.
+async fn may_read(
+    volumes: &dyn VolumeReader,
+    tx: &mut CrossOrgTx,
+    key: &TriggerKey,
+    volume: &str,
+) -> Result<bool, StoreError> {
+    let unreadable = || {
+        StoreError::Refused(format!(
+            "jobs: trigger {}: the volume's access could not be read",
+            key.trigger_id
+        ))
+    };
+    let volume = volume.parse::<VolumeId>().map_err(|_| unreadable())?;
+    let caller = Caller {
+        org_id: key.org_id,
+        principal_id: job_of(tx, key).await?.run_as,
+    };
+    volumes
+        .may_read(&caller, key.workspace_id, volume.as_uuid())
+        .await
+        .map_err(|_| unreadable())
+}
+
+/// Whether the trigger's last run is younger than `interval` seconds.
+async fn too_soon(
+    tx: &mut CrossOrgTx,
+    key: &TriggerKey,
+    interval: i64,
+) -> Result<bool, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = $1 AND trigger_id = $2 \
+                        AND queued_at > clock_timestamp() - make_interval(secs => $3::float8))",
+    )
+    .bind(key.job_id)
+    .bind(key.trigger_id)
+    .bind(interval)
+    .fetch_one(&mut **tx)
+    .await?)
 }
 
 async fn job_of(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<JobOf, StoreError> {
@@ -286,7 +509,8 @@ async fn job_of(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<JobOf, StoreErr
 async fn join(
     tx: &mut CrossOrgTx,
     key: &TriggerKey,
-    ended: &[Uuid],
+    list: &str,
+    came: &[String],
 ) -> Result<Option<Uuid>, StoreError> {
     let Some(row) = sqlx::query(
         "SELECT id, trigger_ref FROM runs \
@@ -304,10 +528,10 @@ async fn join(
     let before: Option<Value> = row.try_get("trigger_ref")?;
     sqlx::query("UPDATE runs SET trigger_ref = $2 WHERE id = $1")
         .bind(run)
-        .bind(refer(before.as_ref(), ended))
+        .bind(refer(before.as_ref(), list, came))
         .execute(&mut **tx)
         .await?;
-    let detail = json!({ "trigger_ref": refer(None, ended) });
+    let detail = json!({ "trigger_ref": refer(None, list, came) });
     event(tx, key, run, "run.joined", detail).await?;
     Ok(Some(run))
 }
@@ -329,7 +553,7 @@ impl Hold for FeedHold {
                 "SELECT min(first.position) FROM job_triggers t \
                  CROSS JOIN LATERAL (SELECT min(o.position) AS position {FOR_TRIGGER} \
                                      AND o.position > t.feed_position) first \
-                 WHERE t.enabled AND t.kind = 'job_finished' AND t.feed_position IS NOT NULL"
+                 WHERE t.enabled AND t.kind IN ('job_finished', 'file_arrived') AND t.feed_position IS NOT NULL"
             )))
             .fetch_one(&mut **tx)
             .await?;
@@ -343,14 +567,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_reference_names_a_hundred_runs_and_counts_the_rest() {
-        let ids: Vec<Uuid> = (0..70).map(|_| Uuid::now_v7()).collect();
-        let once = refer(None, &ids);
+    fn a_reference_names_a_hundred_and_counts_the_rest() {
+        let ids: Vec<String> = (0..70).map(|i| format!("run_{i}")).collect();
+        let once = refer(None, "runs", &ids);
         assert_eq!(once["runs"].as_array().map(Vec::len), Some(70));
         assert_eq!(once["more"], 0);
-        let twice = refer(Some(&once), &ids);
+        assert_eq!(once.get("files"), None);
+        let later: Vec<String> = (70..140).map(|i| format!("run_{i}")).collect();
+        let twice = refer(Some(&once), "runs", &later);
         assert_eq!(twice["runs"].as_array().map(Vec::len), Some(MAX_NAMED));
         assert_eq!(twice["more"], 40);
         assert_eq!(twice["runs"][0], once["runs"][0]);
+        // A file written twice is named once.
+        let files = refer(None, "files", &["a.csv".to_owned()]);
+        let again = refer(
+            Some(&files),
+            "files",
+            &["a.csv".to_owned(), "b.csv".to_owned()],
+        );
+        assert_eq!(again["files"], json!(["a.csv", "b.csv"]));
+    }
+
+    #[test]
+    fn a_glob_keeps_a_star_in_its_folder_and_lets_two_cross_them() {
+        for (glob, path, matches) in [
+            ("*.csv", "a.csv", true),
+            ("*.csv", "in/a.csv", false),
+            ("**.csv", "in/a.csv", true),
+            ("**/*.csv", "a.csv", true),
+            ("**/*.csv", "in/day/a.csv", true),
+            ("**/a.csv", "ba.csv", false),
+            ("in/**", "in/x/y", true),
+            ("in/*", "in/x/y", false),
+            ("day-?.csv", "day-1.csv", true),
+            ("day-?.csv", "day-12.csv", false),
+            ("a?b", "a/b", false),
+            ("a*", "a", true),
+            ("", "a", false),
+        ] {
+            assert_eq!(glob_matches(glob, path), matches, "{glob} {path}");
+        }
+    }
+
+    #[test]
+    fn a_folder_watches_what_is_below_it_and_not_its_neighbours() {
+        let watching = Watching {
+            kind: TriggerKind::FileArrived,
+            prefix: "in".to_owned(),
+            volume: None,
+            glob: Some("*.csv".to_owned()),
+            interval: 60,
+        };
+        assert!(watching.wants("in/a.csv"));
+        for path in ["in.csv", "inbox/a.csv", "in/a.txt", "in/x/a.csv", "a.csv"] {
+            assert!(!watching.wants(path), "{path}");
+        }
     }
 }

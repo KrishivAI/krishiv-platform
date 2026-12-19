@@ -7,6 +7,7 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -20,6 +21,7 @@ use krishiv_platform_api::page::encode;
 use krishiv_platform_api::placement::{
     ComputePlacement, HeldCompute, HeldFuture, PlaceFuture, PlacementRequest, ReleaseFuture,
 };
+use krishiv_platform_api::volumes::{NoVolumes, VolumeFuture, VolumeReader, WatchedVolume};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_jobs::OWNED_KINDS;
 use krishiv_platform_jobs::feed::FeedHold;
@@ -31,10 +33,11 @@ use krishiv_platform_jobs::trigger;
 use krishiv_platform_store::outbox::Hold as _;
 use krishiv_platform_store::outbox::relay::Relay;
 use krishiv_platform_store::owned;
+use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{PersonId, PlatformId, RunId, WorkspaceId};
+use krishiv_platform_types::{PersonId, PlatformId, RunId, VolumeId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -127,7 +130,7 @@ fn app(
     caller: &Caller,
     holds: &'static [&'static str],
 ) -> Result<Router, Box<dyn Error>> {
-    app_with(f, caller, holds, None)
+    app_with(f, caller, holds, None, Arc::new(NoVolumes))
 }
 
 /// [`app`], with the idempotency cache in front of the routes when `keys` is given.
@@ -136,6 +139,7 @@ fn app_with(
     caller: &Caller,
     holds: &'static [&'static str],
     keys: Option<Idempotency>,
+    volumes: Arc<dyn VolumeReader>,
 ) -> Result<Router, Box<dyn Error>> {
     let mut entries = job_entries();
     entries.extend(run_entries());
@@ -153,7 +157,8 @@ fn app_with(
         f.db.store.clone(),
         Arc::new(Holds(holds)),
         Arc::clone(&f.metrics),
-    );
+    )
+    .with_volumes(volumes);
     let router = mount_fires(mount_runs(mount_jobs(router, &jobs)?, &jobs)?, &jobs)?;
     Ok(router.finish((), FrameConfig::default())?)
 }
@@ -1611,7 +1616,7 @@ async fn a_repeat_is_the_cached_answer_first_and_the_run_it_made_after()
     let f = fixture().await?;
     let clock = Arc::new(ManualClock::at(jiff::Timestamp::now()));
     let keys = Idempotency::new(f.db.store.clone(), clock);
-    let owner = app_with(&f, &f.owner, &[], Some(keys))?;
+    let owner = app_with(&f, &f.owner, &[], Some(keys), Arc::new(NoVolumes))?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     created(&owner, &jobs, sql_job("Nightly")).await?;
     let uri = format!("{jobs}/nightly:run");
@@ -2452,5 +2457,172 @@ async fn a_stamped_event_wakes_the_trigger_loop_and_one_not_read_is_its_lag()
     assert_eq!(texts(&f, FOLLOWING).await?, ["report queued 1"]);
     let _ = stop.send(());
     tokio::time::timeout(Duration::from_secs(30), serving).await??;
+    Ok(())
+}
+
+/// One volume, `/Volumes/c/s/v`, that its asker reads while `open`.
+struct OneVolume {
+    id: Uuid,
+    open: AtomicBool,
+}
+
+impl OneVolume {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            id: Uuid::now_v7(),
+            open: AtomicBool::new(true),
+        })
+    }
+}
+
+impl VolumeReader for OneVolume {
+    fn resolve<'a>(
+        &'a self,
+        _: &'a Caller,
+        _: Uuid,
+        path: &'a str,
+    ) -> VolumeFuture<'a, Option<WatchedVolume>> {
+        let found = path
+            .strip_prefix("/Volumes/c/s/v")
+            .filter(|_| self.open.load(Ordering::SeqCst))
+            .map(|folder| WatchedVolume {
+                volume_id: self.id,
+                prefix: folder.trim_matches('/').to_owned(),
+            });
+        Box::pin(async move { Ok(found) })
+    }
+
+    fn may_read<'a>(&'a self, _: &'a Caller, _: Uuid, volume_id: Uuid) -> VolumeFuture<'a, bool> {
+        let readable = volume_id == self.id && self.open.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(readable) })
+    }
+}
+
+/// The event the volumes' copy worker writes when a file is at its path, with a position.
+async fn written(
+    f: &Fixture,
+    relay: &mut Relay,
+    volume: Uuid,
+    path: &str,
+) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    let volume = VolumeId::from_uuid(volume).to_string();
+    let event = NewEvent {
+        id: Uuid::now_v7(),
+        kind: "file.written".to_owned(),
+        workspace_id: Some(f.workspace),
+        subject_type: "file".to_owned(),
+        subject_id: Uuid::now_v7(),
+        seq: 1,
+        actor: "{}".to_owned(),
+        data: json!({ "volume_id": volume, "path": path, "version_seq": 1 }).to_string(),
+        schema: 1,
+    };
+    outbox::append(&mut tx, &event).await?;
+    tx.commit().await?;
+    relay.pass().await?;
+    Ok(())
+}
+
+fn on_files(name: &str, path: &str) -> Value {
+    let mut job = sql_job(name);
+    job["definition"]["triggers"] =
+        json!([{"kind": "file_arrived", "path": path, "glob": "*.csv"}]);
+    job
+}
+
+async fn file_pass(f: &Fixture, volumes: &OneVolume) -> Result<trigger::Pass, Box<dyn Error>> {
+    let pass = trigger::pass_with(&f.db.store, &f.metrics, volumes, jiff::Timestamp::now()).await?;
+    assert!(pass.failed.is_empty(), "{:?}", pass.failed);
+    Ok(pass)
+}
+
+/// The runs files started, oldest first: the state, why it was skipped and the files it names.
+const FILE_RUNS: &str = "SELECT concat_ws(' ', state, skip_reason, trigger_ref->>'files') \
+                         FROM runs WHERE trigger_kind = 'file_arrived' ORDER BY id";
+
+#[tokio::test]
+async fn a_written_file_starts_one_run_at_most_once_an_interval() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, on_files("load", "/Volumes/c/s/v/in")).await?;
+
+    // Another folder, another kind of file and another volume start nothing.
+    written(&f, &mut relay, volumes.id, "out/a.csv").await?;
+    written(&f, &mut relay, volumes.id, "in/a.txt").await?;
+    written(&f, &mut relay, Uuid::now_v7(), "in/a.csv").await?;
+    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
+    assert!(texts(&f, FILE_RUNS).await?.is_empty());
+
+    written(&f, &mut relay, volumes.id, "in/a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FILE_RUNS).await?, [r#"queued ["in/a.csv"]"#]);
+    // What arrives while the run is queued joins it, also inside the interval.
+    written(&f, &mut relay, volumes.id, "in/b.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(
+        texts(&f, FILE_RUNS).await?,
+        [r#"queued ["in/a.csv", "in/b.csv"]"#]
+    );
+
+    // Once it has ended, the next file waits for the interval and is not lost.
+    exec(&f, "UPDATE runs SET state = 'succeeded', ended_at = now()").await?;
+    written(&f, &mut relay, volumes.id, "in/c.csv").await?;
+    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
+    assert_eq!(texts(&f, FILE_RUNS).await?.len(), 1);
+    exec(
+        &f,
+        "UPDATE runs SET queued_at = queued_at - interval '61 seconds'",
+    )
+    .await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FILE_RUNS).await?[1], r#"queued ["in/c.csv"]"#);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_right_to_read_the_volume_is_asked_at_the_save_and_at_every_fire()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    let load = created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
+
+    // A volume that is not there, one the caller may not read and no volumes at all answer the same.
+    let refusal = |answer: Answer| {
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+        answer.body["error"]["details"].clone()
+    };
+    let missing = on_files("other", "/Volumes/c/s/nothing");
+    let missing = refusal(send(&owner, "POST", &jobs, Some(missing), None).await?);
+    let unwired = app(&f, &f.owner, &[])?;
+    let unwired_answer = on_files("other", "/Volumes/c/s/v");
+    let unwired_answer = refusal(send(&unwired, "POST", &jobs, Some(unwired_answer), None).await?);
+    assert_eq!(missing, unwired_answer);
+    assert_eq!(missing[0]["field"], "/definition/triggers/0/path");
+
+    volumes.open.store(false, Ordering::SeqCst);
+    let closed = on_files("other", "/Volumes/c/s/v");
+    assert_eq!(
+        refusal(send(&owner, "POST", &jobs, Some(closed), None).await?),
+        missing
+    );
+    // A path the job has already is asked about again.
+    let again = json!({ "definition": on_files("load", "/Volumes/c/s/v")["definition"] });
+    let path = format!("{jobs}/load");
+    let version = load["version"].as_u64().ok_or("no version")?;
+    let tag = format!("\"{version}\"");
+    let patched = send(&owner, "PATCH", &path, Some(again), Some(&tag)).await?;
+    assert_eq!(refusal(patched), missing);
+
+    written(&f, &mut relay, volumes.id, "a.csv").await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    // Skipped, and no file is named.
+    assert_eq!(texts(&f, FILE_RUNS).await?, ["skipped volume_not_readable"]);
     Ok(())
 }

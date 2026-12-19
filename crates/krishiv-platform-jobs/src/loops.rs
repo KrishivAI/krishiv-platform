@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_api::placement::ComputePlacement;
+use krishiv_platform_api::volumes::{NoVolumes, VolumeReader};
 use krishiv_platform_store::listen::Wakes;
 use krishiv_platform_store::outbox::STAMPED;
 use krishiv_platform_store::{Store, StoreError};
@@ -202,6 +203,8 @@ pub struct Loops {
     pub copy: Uuid,
     /// Chooses each run's compute.
     pub placement: Arc<dyn ComputePlacement>,
+    /// Answers who may read a volume, for `file_arrived` triggers; [`Loops::new`] sets one that lets nobody.
+    pub volumes: Arc<dyn VolumeReader>,
     /// The runners, one per kind this copy executes.
     pub runners: Vec<Arc<dyn TaskRunner>>,
     /// Most attempts this copy holds at once.
@@ -287,6 +290,7 @@ impl Loops {
             store,
             copy,
             placement,
+            volumes: Arc::new(NoVolumes),
             runners,
             slots: EXECUTOR_SLOTS,
             workspace_running: WORKSPACE_RUNNING,
@@ -331,7 +335,9 @@ impl Loops {
                 () = pace.wait(wakes.notified()) => {}
             }
             let pass = match database_now(&self.store).await {
-                Ok(now) => trigger::pass(&self.store, &self.metrics, now).await,
+                Ok(now) => {
+                    trigger::pass_with(&self.store, &self.metrics, self.volumes.as_ref(), now).await
+                }
                 Err(error) => Err(error),
             };
             (self.observe)(Report::Trigger(&pass));

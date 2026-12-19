@@ -1130,7 +1130,8 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(&metrics),
-    );
+    )
+    .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())));
     let router = krishiv_platform_jobs::mount(router, &jobs)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
     let projects = Projects::new(
