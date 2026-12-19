@@ -902,8 +902,9 @@ fn a_push_to_main_starts_neither_the_rust_nor_the_ui_jobs() {
         .split_once("elif [ \"$EVENT\" = push ]; then")
         .and_then(|(_, rest)| rest.split_once("else"))
         .map(|(branch, _)| branch)
-        .unwrap();
+        .unwrap_or_default();
     assert!(push.contains("rust=false\\nui=false\\n"), "{push}");
+    // A job or a condition that is missing is empty here, so its assertion fails.
     // Every job that a push must not start asks one of those outputs.
     for job in [
         "rust",
@@ -915,11 +916,11 @@ fn a_push_to_main_starts_neither_the_rust_nor_the_ui_jobs() {
         "osv",
         "ui",
     ] {
-        let body = ci.split_once(&format!("\n  {job}:\n")).unwrap().1;
+        let (_, body) = ci.split_once(&format!("\n  {job}:\n")).unwrap_or_default();
         let condition = body
             .lines()
             .find_map(|l| l.strip_prefix("    if: "))
-            .unwrap();
+            .unwrap_or_default();
         assert!(
             ["rust", "ui", "heavy"]
                 .iter()
