@@ -215,6 +215,12 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
              VALUES ($1, $2, 'history', 30, 'p-1')",
             "INSERT INTO system_exports (org_id, workspace_id, table_name, position) \
              VALUES ($1, $2, 'query_history', 1)",
+            "INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             history_order, cause, rule, rules_version, facts) \
+             VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}')",
+            "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             due_at) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), now())",
+            "INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ($1, $2)",
         ] {
             sqlx::query(statement)
                 .bind(org)
@@ -557,6 +563,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),
     ("ingest_positions", "org_id", "stream = 'renamed'"),
+    ("query_diagnoses", "org_id", "rule = 'renamed'"),
+    ("query_diagnoses_due", "org_id", "tries = 1"),
+    ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
     ("audit_records", "org_id", "object_name = 'renamed'"),
     ("org_audit_records", "org_id", "object_name = 'renamed'"),
     ("audit_denial_counts", "org_id", "name = 'renamed'"),

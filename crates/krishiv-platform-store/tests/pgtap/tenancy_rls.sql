@@ -17,7 +17,8 @@
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
 -- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
--- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression), and
+-- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression; on
+-- `query_diagnoses_due` the owner's `owner_insert` for both functions' queue, the same expression), and
 -- the position role reads
 -- nothing, unless it is `positioned` (`position_apply`, the testkit's `POSITIONED`): then it also has the position
 -- role's `position_read` and `position_stamp`, the application role inserts content columns only and updates or
@@ -432,6 +433,20 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position) '
          'VALUES ({org}, ''cmp-1'', ''mem-1'', gen_random_uuid()::text, ''{"line": 1}'')',
          'updated_at = now()', false, NULL, false, NULL),
+        -- A query's stored diagnosis, its queue and the workspace's first pass (OP-1 piece 6): not positioned.
+        ('query_diagnoses', 'org_id', 'workspace',
+         'INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, '
+         'history_order, cause, rule, rules_version, facts) VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', '
+         'gen_random_uuid()::text, now(), 1, ''unknown'', ''none'', 1, ''{}'')',
+         'rule = ''renamed''', false, NULL, false, NULL),
+        ('query_diagnoses_due', 'org_id', 'workspace',
+         'INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at) '
+         'VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', gen_random_uuid()::text, now(), now())',
+         'tries = 1', false, NULL, false, NULL),
+        ('query_diagnoses_first_pass', 'org_id', 'workspace',
+         'INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ({org}, {ws}) '
+         'ON CONFLICT (org_id, workspace_id) DO UPDATE SET began_at = now()',
+         'began_at = now()', false, NULL, false, NULL),
         ('audit_records', 'org_id', 'workspace',
          'INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) '
          'VALUES ({org}, {ws}, now(), gen_random_uuid(), ''platform'', ''job.create'', ''allowed'')',
@@ -797,6 +812,15 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position)
     SELECT tap_tests.id(o), 'cmp-1', 'mem-1', 'events', '{"line": 7}' FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, history_order,
+                                 cause, rule, rules_version, facts)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), now()
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO query_diagnoses_first_pass (org_id, workspace_id)
+    SELECT tap_tests.id(o), tap_tests.id(w) FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome)
     SELECT tap_tests.id(o), tap_tests.id(w), now(), gen_random_uuid(), 'platform', 'job.create', 'allowed'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
@@ -944,6 +968,17 @@ BEGIN
         RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_select'),
                        (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
                        tbl || ': owner_select reaches the holder''s rows only, tenancy''s expression');
+    ELSIF tbl = 'query_diagnoses_due' THEN
+        -- The table `query_history_end()` and `query_history_rewrite()` queue into (OP-1 piece 6; the testkit's
+        -- `OWNER_POLICIES`): the owner's insert only.
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'owner_insert'],
+                                 tbl || ': exactly the two policies and the owner''s insert');
+        RETURN NEXT policy_roles_are('public', tbl, 'owner_insert', ARRAY['krishiv_platform_owner'],
+                                     tbl || ': owner_insert is the migration owner''s only');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_insert', 'INSERT', tbl || ': owner_insert only inserts');
+        RETURN NEXT is((SELECT with_check FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_insert'),
+                       (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
+                       tbl || ': owner_insert reaches the holder''s rows only, tenancy''s expression');
     ELSE
         RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org'], tbl || ': exactly the two policies');
     END IF;
