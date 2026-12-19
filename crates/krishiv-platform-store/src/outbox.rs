@@ -333,42 +333,46 @@ pub async fn read_after(
     }
     let events = rows
         .into_iter()
-        .map(|r| {
-            Ok(Event {
-                position: r.position,
-                id: r.id,
-                kind: r.kind,
-                time: Timestamp::from_microsecond(r.time_us).map_err(|e| {
-                    StoreError::Refused(format!("outbox: event {} has no valid time: {e}", r.id))
-                })?,
-                org_id: r.org_id,
-                workspace_id: r.workspace_id,
-                subject_type: r.subject_type,
-                subject_id: r.subject_id,
-                seq: r.seq,
-                actor: r.actor,
-                data: r.data,
-                schema: r.schema,
-            })
-        })
+        .map(Row::event)
         .collect::<Result<Vec<_>, StoreError>>()?;
     Ok(Read::Events(events))
 }
 
-/// A row of [`read_after`]'s queries.
-struct Row {
-    position: i64,
-    id: Uuid,
-    kind: String,
-    time_us: i64,
-    org_id: Uuid,
-    workspace_id: Option<Uuid>,
-    subject_type: String,
-    subject_id: Uuid,
-    seq: i64,
-    actor: String,
-    data: String,
-    schema: i32,
+/// A stamped outbox row as a query reads it.
+pub(crate) struct Row {
+    pub(crate) position: i64,
+    pub(crate) id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) time_us: i64,
+    pub(crate) org_id: Uuid,
+    pub(crate) workspace_id: Option<Uuid>,
+    pub(crate) subject_type: String,
+    pub(crate) subject_id: Uuid,
+    pub(crate) seq: i64,
+    pub(crate) actor: String,
+    pub(crate) data: String,
+    pub(crate) schema: i32,
+}
+
+impl Row {
+    pub(crate) fn event(self) -> Result<Event, StoreError> {
+        Ok(Event {
+            position: self.position,
+            id: self.id,
+            kind: self.kind,
+            time: Timestamp::from_microsecond(self.time_us).map_err(|e| {
+                StoreError::Refused(format!("outbox: event {} has no valid time: {e}", self.id))
+            })?,
+            org_id: self.org_id,
+            workspace_id: self.workspace_id,
+            subject_type: self.subject_type,
+            subject_id: self.subject_id,
+            seq: self.seq,
+            actor: self.actor,
+            data: self.data,
+            schema: self.schema,
+        })
+    }
 }
 
 /// A subscriber that may hold rows back from removal: the webhooks of phase 2 (D 4 a), whose `active` endpoints

@@ -2286,6 +2286,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-dataplane"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "krishiv-notebook-format",
+ "krishiv-platform-http",
+ "krishiv-platform-kernel-relay",
+ "krishiv-platform-telemetry",
+ "krishiv-platform-types",
+ "p256",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "krishiv-notebook-format"
 version = "0.1.0"
 dependencies = [
@@ -2301,6 +2324,7 @@ dependencies = [
 name = "krishiv-operator"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "k8s-openapi",
  "krishiv-platform-compute-backend",
  "krishiv-platform-compute-kubernetes",
@@ -2313,6 +2337,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "toml",
 ]
 
@@ -2629,11 +2654,20 @@ dependencies = [
 name = "krishiv-platform-kernel-relay"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "http-body-util",
  "krishiv-notebook-format",
+ "krishiv-platform-http",
+ "krishiv-platform-types",
+ "p256",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
+ "tower",
+ "uuid",
 ]
 
 [[package]]
@@ -2674,11 +2708,13 @@ name = "krishiv-platform-outbound"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "hmac",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
  "rustls",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -2843,6 +2879,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -3634,6 +3671,7 @@ name = "platformd"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "http",
  "jiff 0.2.46",
  "krishiv-platform-access",
  "krishiv-platform-api",
@@ -3641,6 +3679,7 @@ dependencies = [
  "krishiv-platform-computes",
  "krishiv-platform-engine-client",
  "krishiv-platform-ext",
+ "krishiv-platform-http",
  "krishiv-platform-identity",
  "krishiv-platform-mcp",
  "krishiv-platform-outbound",
