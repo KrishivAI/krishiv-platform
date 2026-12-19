@@ -23,6 +23,7 @@ use krishiv_platform_jobs::sweeper::Sweeper;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 mod common;
@@ -55,14 +56,20 @@ struct Engine {
     /// The engine's side each close named.
     closes: Vec<Option<EngineSession>>,
     never_closes: bool,
+    /// The next open answers only after this is notified.
+    open_waits: Option<Arc<Notify>>,
 }
 
 #[derive(Default)]
-struct Fake(Mutex<Engine>);
+struct Fake {
+    engine: Mutex<Engine>,
+    /// Lets an open that waits answer.
+    go: Arc<Notify>,
+}
 
 impl Fake {
     fn lock(&self) -> MutexGuard<'_, Engine> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.engine.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn calls(&self) -> Vec<String> {
@@ -81,17 +88,23 @@ fn side(session: &TaskSession) -> EngineSession {
 impl TaskSessions for Fake {
     fn open<'a>(&'a self, session: &'a TaskSession) -> SessionFuture<'a, OpenAnswer> {
         Box::pin(async {
-            let mut engine = self.lock();
-            engine.calls.push("open".to_owned());
-            if engine.silent > 0 {
-                engine.silent -= 1;
-                return OpenAnswer::NoAnswer;
+            let waits = {
+                let mut engine = self.lock();
+                engine.calls.push("open".to_owned());
+                if engine.silent > 0 {
+                    engine.silent -= 1;
+                    return OpenAnswer::NoAnswer;
+                }
+                if engine.closed.contains(&session.session_id) {
+                    return OpenAnswer::Gone;
+                }
+                engine.sessions.push(session.clone());
+                engine.open.insert(session.session_id);
+                engine.open_waits.take()
+            };
+            if let Some(go) = waits {
+                go.notified().await;
             }
-            if engine.closed.contains(&session.session_id) {
-                return OpenAnswer::Gone;
-            }
-            engine.sessions.push(session.clone());
-            engine.open.insert(session.session_id);
             OpenAnswer::Open(side(session))
         })
     }
@@ -497,6 +510,62 @@ async fn a_take_over_follows_the_running_statement_and_the_old_holder_stops() ->
     );
     assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 cancelled"]);
     assert_eq!(texts(&db, w, STATEMENTS).await?, ["0 succeeded"]);
+    Ok(())
+}
+
+/// The open's answer comes after the take-over: its store is refused by the fence, and no statement follows.
+#[tokio::test]
+async fn an_open_answered_after_a_take_over_stores_and_sends_nothing() -> TestResult {
+    let (db, w) = run(json!([statements("a", &["A"])])).await?;
+    let engine = Fake::default();
+    engine.lock().open_waits = Some(Arc::clone(&engine.go));
+    let a = claim_one(&db).await?;
+    // No renewal in between: only the store of the open's answer meets the fence.
+    let mut first = task(&db, &engine);
+    first.timing.renew_every = Duration::from_secs(30);
+    let (left, _) = beside(first.run(&a), async {
+        called(&engine, "open").await?;
+        let taken = take_over(&db, w).await?;
+        engine.go.notify_one();
+        Ok(taken)
+    })
+    .await?;
+    assert_eq!(left, Left::TakenOver);
+    assert_eq!(engine.calls(), ["open"]);
+    let stored = "SELECT (engine_server_session_id IS NULL)::text FROM task_attempts";
+    assert_eq!(texts(&db, w, stored).await?, ["true"]);
+    Ok(())
+}
+
+/// The stored side is replaced by what the new holder's open answers, and the old holder sends nothing.
+#[tokio::test]
+async fn a_take_over_before_the_first_statement_opens_again() -> TestResult {
+    let (db, w) = run(json!([statements("a", &["A"])])).await?;
+    let engine = Fake::default();
+    engine.lock().open_waits = Some(Arc::clone(&engine.go));
+    let a = claim_one(&db).await?;
+    let first = task(&db, &engine);
+    let (left, taken) = beside(first.run(&a), async {
+        called(&engine, "open").await?;
+        take_over(&db, w).await
+    })
+    .await?;
+    assert_eq!(left, Left::TakenOver);
+    assert_eq!(engine.calls(), ["open"], "the old holder sends nothing");
+    exec(
+        &db,
+        w,
+        "UPDATE task_attempts SET engine_server_session_id = 'old', engine_member_id = gen_random_uuid()",
+    )
+    .await?;
+    assert_eq!(other(&db, &engine).run(&taken).await, Left::Ended);
+    assert_eq!(engine.calls(), ["open", "open", "run A", "close"]);
+    let session = a.engine_session_id.ok_or("no session")?;
+    assert_eq!(
+        texts(&db, w, "SELECT engine_server_session_id FROM task_attempts").await?,
+        [format!("own-{session}")]
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["succeeded t"]);
     Ok(())
 }
 
