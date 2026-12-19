@@ -91,6 +91,15 @@ impl fmt::Debug for KubeApi {
 }
 
 impl KubeApi {
+    /// The APIs of `namespace` through the client of the environment: the pod's service account, or the kubeconfig.
+    /// `platformd` takes `kube` through this crate only (TA3.8).
+    ///
+    /// # Errors
+    /// No cluster configuration was found, or the client could not be made from it.
+    pub async fn connect(namespace: &str) -> Result<Self, kube::Error> {
+        Ok(Self::new(Client::try_default().await?, namespace))
+    }
+
     /// The APIs of `namespace` through `client`.
     #[must_use]
     pub fn new(client: Client, namespace: &str) -> Self {

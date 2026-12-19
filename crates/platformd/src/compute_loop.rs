@@ -558,11 +558,10 @@ async fn start(
             }))
         }
         Computes::Kubernetes(computes) => {
-            let client = kube::Client::try_default()
+            let config = computes.kubernetes.clone();
+            let cluster = KubeApi::connect(&config.namespace)
                 .await
                 .map_err(|e| format!("the kubernetes client: {e}"))?;
-            let config = computes.kubernetes.clone();
-            let cluster = KubeApi::new(client, &config.namespace);
             Backend::Kubernetes(Box::new(KubernetesBackend::new(
                 config,
                 install,
