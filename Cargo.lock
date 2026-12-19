@@ -3512,7 +3512,6 @@ dependencies = [
  "krishiv-platform-tenancy",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
- "kube",
  "rustix",
  "rustls",
  "serde",

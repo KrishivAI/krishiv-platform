@@ -16,7 +16,6 @@ console = []
 [dependencies]
 axum = { workspace = true }
 jiff = { workspace = true }
-kube = { workspace = true }
 krishiv-platform-access = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
