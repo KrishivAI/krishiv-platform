@@ -15087,6 +15087,11 @@
       "ChainLink": {
         "description": "One link of a decision's chain: the grant, where it sits and how the principal holds it.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends by itself, if it has an end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "held_by": {
             "description": "How it is held: `direct`, `team`, `role`, `owner`; or `missing`.",
             "type": "string"
@@ -15253,6 +15258,11 @@
       "Grant": {
         "description": "One row of an object's grants.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends by itself; absent for one without an end. An inherited row shows its parent's end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "grantee": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The grantee."
@@ -15277,6 +15287,11 @@
         "additionalProperties": false,
         "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
         "properties": {
+          "expires_at": {
+            "description": "For `POST`: when the grant ends, a time in the future. Absent leaves an existing row's end as it is (a new\nrow has none), `null` removes it. Not for `MANAGE`.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
           "grantee": {
             "description": "The grantee's id.",
             "type": "string"
