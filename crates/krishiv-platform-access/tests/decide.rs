@@ -771,6 +771,42 @@ async fn a_manage_holder_reaches_its_team_and_service_principal_routes_only() ->
 }
 
 #[tokio::test]
+async fn no_row_makes_an_agent_more_than_a_viewer() -> TestResult {
+    let w = world().await?;
+    let db = &w._db;
+    let check = RoleCheck::new(db.store.clone());
+    let at = [("ws".to_owned(), WorkspaceId::from_uuid(w.ws).to_string())];
+    for (kind, held) in [("agent", false), ("service", true)] {
+        let id = Uuid::new_v4();
+        let sql = match kind {
+            "agent" => {
+                "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'agent', $2::text, $2::text)"
+            }
+            _ => {
+                "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'service', $2::text, $2::text)"
+            }
+        };
+        exec(db, w.org, None, sql, &[w.org, id]).await?;
+        let caller = Caller {
+            org_id: w.org,
+            principal_id: id,
+        };
+        role(db, w.org, w.ws, id, "admin").await?;
+        for verb in ["use", "manage"] {
+            let holds = check.holds(&caller, verb, "workspace", &at).await?;
+            assert_eq!(holds, held, "{kind} {verb} as an admin");
+        }
+        role(db, w.org, w.ws, id, "viewer").await?;
+        assert!(check.holds(&caller, "use", "workspace", &at).await?);
+        assert_eq!(
+            check.holds(&caller, "manage", "workspace", &at).await?,
+            held
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn holds_answers_the_workspace_rule_without_a_decision() -> TestResult {
     let w = world().await?;
     let db = &w._db;

@@ -169,7 +169,8 @@ fn refusal(refused: Refused) -> HttpError {
             )
             .with_class(PRINCIPAL_IN_USE, None)
             .with_hint(if tables.contains(&"agents") {
-                "Give the team's agents another owner and remove its organization role, then delete the team."
+                "Give the team's agents another owner and remove its organization role, then delete the team. An agent \
+                 that was deleted while the team owned it counts too: the team stays until its record is purged."
             } else {
                 "Remove the team's organization role on the Organization page, then delete the team."
             })

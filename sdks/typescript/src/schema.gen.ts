@@ -549,7 +549,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Gives an agent another owner. A suspended agent stays suspended; the owner it has already is answered as it is, with no record. */
+        /** Gives an agent another owner and ends its credentials and tokens, which the owner before may know. A suspended agent stays suspended; the owner it has already is answered as it is, with nothing ended and no record. */
         post: operations["transfer_agent"];
         delete?: never;
         options?: never;

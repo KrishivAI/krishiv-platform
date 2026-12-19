@@ -741,6 +741,23 @@ async fn a_transfer_gives_the_agent_another_owner() -> TestResult {
     let agent = w.agent("Support", person(zoe)).await?;
     let uri = format!("{}:transfer", agent.uri);
     let hers = w.session(zoe).await?;
+    let credentials = format!("{}/credentials", agent.uri);
+    let made = w
+        .call(&hers, "POST", &credentials, None, Some(json!({})))
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let ws = w.workspace("sales").await?;
+    w.admit(ws, &agent).await?;
+    w.mcp_token(ws, agent.id).await?;
+    let live = "SELECT count(*) FROM agent_credentials \
+                WHERE org_id = $1 AND agent_id = $2 AND revoked_at IS NULL";
+    // The owner it has already: nothing ends.
+    let kept = w
+        .call(&t, "POST", &uri, None, Some(json!({"owner": person(zoe)})))
+        .await?;
+    assert_eq!(kept.etag.as_deref(), Some("\"1\""));
+    assert_eq!(w.count(None, live, agent.id).await?, 1);
+    assert_eq!(w.count(Some(ws), TOKENS, agent.id).await?, 1);
     let moved = w
         .call(&t, "POST", &uri, None, Some(json!({"owner": team(data)})))
         .await?;
@@ -749,6 +766,10 @@ async fn a_transfer_gives_the_agent_another_owner() -> TestResult {
     assert_eq!(moved.etag.as_deref(), Some("\"2\""));
     let lost = w.call(&hers, "GET", &agent.uri, None, None).await?;
     assert_eq!(lost.status, StatusCode::NOT_FOUND);
+    // The secret she knows signs nothing in, and the agent stays in its workspace.
+    assert_eq!(w.count(None, live, agent.id).await?, 0);
+    assert_eq!(w.count(Some(ws), TOKENS, agent.id).await?, 0);
+    assert_eq!(w.count(Some(ws), ROLES, agent.id).await?, 1);
     let same = w
         .call(&t, "POST", &uri, None, Some(json!({"owner": team(data)})))
         .await?;
@@ -931,9 +952,26 @@ async fn an_agent_is_admitted_as_a_viewer_and_leaves_with_its_tokens_and_grants(
     assert_eq!(twice.status, StatusCode::NOT_FOUND);
     assert_eq!(w.version(ws).await?, before + 2);
 
-    // It comes back with no limits of its own.
+    // It comes back with no limits of its own, but a compute may still hold its token from before, for an hour.
     w.admit(ws, &agent).await?;
-    assert_eq!(w.count(Some(ws), LIMITS, agent.id).await?, 0);
+    let held = "SELECT count(*) FROM agent_workspace_limits \
+                WHERE org_id = $1 AND agent_id = $2 AND leaves_at > now() + interval '50 minutes' \
+                  AND max_concurrent IS NULL AND version = 1";
+    assert_eq!(w.count(Some(ws), held, agent.id).await?, 1);
+    assert_eq!(w.count(Some(ws), LIMITS, agent.id).await?, 1);
+    // With no token left it comes back to nothing.
+    let home = format!("{}/{}", in_ws(other), agent.wire);
+    w.exec(
+        Some(other),
+        "DELETE FROM mcp_token_ids WHERE org_id = $1 AND principal_id = $2",
+        &[w.org, agent.id],
+    )
+    .await?;
+    assert_eq!(w.count(Some(other), TOKENS, agent.id).await?, 0);
+    w.call(&t, "DELETE", &home, None, None).await?;
+    assert_eq!(w.count(Some(other), LEAVING, agent.id).await?, 1);
+    w.admit(other, &agent).await?;
+    assert_eq!(w.count(Some(other), LIMITS, agent.id).await?, 0);
 
     let actions: Vec<String> = w
         .workspace_records(ws)
@@ -1065,6 +1103,31 @@ async fn a_team_that_owns_an_agent_is_not_deleted() -> TestResult {
         .call(&t, "DELETE", &uri, read.etag.as_deref(), None)
         .await?;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_team_whose_agent_was_deleted_stays_with_its_record() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let data = w.principal("team", "Data").await?;
+    let agent = w.agent("Reports", team(data)).await?;
+    let gone = w
+        .call(&t, "DELETE", &agent.uri, Some("\"1\""), None)
+        .await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    let uri = format!("/api/v1/org/teams/{}", TeamId::from_uuid(data));
+    let read = w.call(&t, "GET", &uri, None, None).await?;
+    let held = w
+        .call(&t, "DELETE", &uri, read.etag.as_deref(), None)
+        .await?;
+    assert_eq!(held.status, StatusCode::CONFLICT, "{}", held.body);
+    let hint = held.body["error"]["hint"].as_str().unwrap_or_default();
+    assert!(
+        hint.contains("was deleted while the team owned it"),
+        "{}",
+        held.body
+    );
     Ok(())
 }
 

@@ -150,8 +150,9 @@ pub static AGENT_TRANSFER: RouteEntry = RouteEntry::new(
 .phase(1)
 .doc(Doc {
     operation_id: "transfer_agent",
-    summary: "Gives an agent another owner. A suspended agent stays suspended; the owner it has already is answered \
-              as it is, with no record.",
+    summary: "Gives an agent another owner and ends its credentials and tokens, which the owner before may know. A \
+              suspended agent stays suspended; the owner it has already is answered as it is, with nothing ended and \
+              no record.",
     request: Some(schema::<TransferAgent>),
     answers: &[Answer::json(200, "The agent.", schema::<Agent>)],
 });
@@ -328,6 +329,20 @@ async fn standing(
         .await
         .map_err(|e| store_failure(&e))?
         .ok_or_else(not_found)
+}
+
+/// [`standing`] for a change, read once the agent's row is locked: a transfer that commits first has taken the old
+/// owner's standing away.
+async fn standing_to_change(
+    tx: &mut TenantTx,
+    signed: &Signed,
+    id: ServicePrincipalId,
+) -> Result<Standing, HttpError> {
+    agent::locked(tx, signed.org_id, id)
+        .await
+        .map_err(|e| store_failure(&e))?
+        .ok_or_else(not_found)?;
+    standing(tx, signed, id).await
 }
 
 fn failure(failure: Failure) -> HttpError {
@@ -551,7 +566,7 @@ async fn update(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        standing(tx, &context.signed, id).await?;
+        standing_to_change(tx, &context.signed, id).await?;
         let (agent, wrote) = done(agent::update(tx, org_id, id, &body, &if_match).await)?;
         if wrote {
             context
@@ -735,7 +750,7 @@ async fn create_credential(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        standing(tx, &context.signed, id).await?;
+        standing_to_change(tx, &context.signed, id).await?;
         let made = done(
             agent::create_credential(tx, org_id, id, body.expires_at, context.signed.principal_id)
                 .await,
@@ -780,7 +795,7 @@ async fn delete_credential(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        standing(tx, &context.signed, id).await?;
+        standing_to_change(tx, &context.signed, id).await?;
         if !agent::delete_credential(tx, org_id, id, credential)
             .await
             .map_err(|e| store_failure(&e))?
