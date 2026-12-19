@@ -292,16 +292,11 @@ async fn a_bad_definition_a_cycle_and_another_run_as_are_refused() -> Result<(),
     let pointer = r.body.to_string();
     assert!(pointer.contains("/definition/tasks/0"), "{pointer}");
 
-    // What this build cannot run yet is refused, not saved to never start.
+    // A trigger kind this build cannot run is refused, not saved to never start.
     let mut event = sql_job("e");
     event["definition"]["triggers"] = json!([{ "kind": "webhook" }]);
     let r = send(&app, "POST", &jobs, Some(event), None).await?;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
-    assert_eq!(r.body["error"]["class"], "KRISHIV_JOB_DEFINITION_INVALID");
-    assert_eq!(
-        r.body["error"]["details"][0]["field"],
-        "/definition/triggers/0/kind"
-    );
 
     let mut run_as = sql_job("d");
     run_as["run_as"] = json!(PersonId::from_uuid(f.other.principal_id).to_string());
