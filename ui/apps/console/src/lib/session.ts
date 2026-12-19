@@ -27,6 +27,8 @@ export interface Capabilities {
   menu: string[];
   /** The kinds the caller may create; `query` for whoever may open the SQL page. */
   create: string[];
+  /** The kinds this release can create and the caller may not. A kind in neither list is not in this release. */
+  refused: string[];
   /** The computes whose queries of everyone the caller may read. Absent: none. */
   monitor?: string[];
 }
@@ -38,6 +40,7 @@ export const capabilitiesOf = ({ verbs, pages, monitor }: components["schemas"][
     ...(pages.includes("sql") ? ["query"] : []),
     ...Object.keys(verbs).filter((kind) => verbs[kind]?.includes("CREATE")),
   ],
+  refused: Object.keys(verbs).filter((kind) => !verbs[kind]?.includes("CREATE")),
   ...(monitor && { monitor }),
 });
 

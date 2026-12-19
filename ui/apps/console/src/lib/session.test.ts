@@ -35,6 +35,7 @@ it("the capability report gives the menu its pages and the New menu the kinds wi
   expect(capabilitiesOf({ verbs, pages: ["home", "sql"], closed })).toEqual({
     menu: ["home", "sql"],
     create: ["query", "compute"],
+    refused: ["table"],
   });
 });
 
@@ -42,6 +43,7 @@ it("without the SQL page there is no new query, and the monitored computes are p
   expect(capabilitiesOf({ verbs: {}, pages: ["home"], closed: [], monitor: ["etl-m"] })).toEqual({
     menu: ["home"],
     create: [],
+    refused: [],
     monitor: ["etl-m"],
   });
 });

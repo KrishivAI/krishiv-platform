@@ -30,7 +30,7 @@ use crate::grant_routes::{signed_in, workspace_of};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CapabilityReport {
     /// By object kind, the verbs the caller holds on a new object of it in this workspace: `CREATE` today. A kind the
-    /// caller may not create is absent.
+    /// caller may not create has an empty list. A kind that this release cannot create is absent.
     pub verbs: BTreeMap<String, Vec<String>>,
     /// The console pages that are open to the caller, in menu order.
     pub pages: Vec<String>,
@@ -170,11 +170,12 @@ impl Capabilities {
             });
         }
         for (kind, entry) in self.creates {
-            if asked.admits(entry).await? {
-                report
-                    .verbs
-                    .insert((*kind).to_owned(), vec!["CREATE".to_owned()]);
-            }
+            let held = if asked.admits(entry).await? {
+                vec!["CREATE".to_owned()]
+            } else {
+                Vec::new()
+            };
+            report.verbs.insert((*kind).to_owned(), held);
         }
         Ok(report)
     }

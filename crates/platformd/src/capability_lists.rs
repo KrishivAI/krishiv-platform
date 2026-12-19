@@ -6,7 +6,11 @@
 
 use krishiv_platform_access::capabilities::{Create, Page};
 
-/// The console's workspace pages in menu order; a page without a route is not in this release.
+/// The console's workspace pages in menu order, the only list of them on the server.
+///
+/// A page with `None` is closed by phase. It opens when its routes are mounted **and** its console page is written:
+/// the change that brings the second of the two names the page's list route here, and the test below fails until it
+/// does. The comment at each closed page says what it waits for.
 pub(crate) const PAGES: &[Page] = &[
     ("home", Some(&krishiv_platform_api::home::GET_HOME)),
     (
@@ -14,8 +18,11 @@ pub(crate) const PAGES: &[Page] = &[
         Some(&krishiv_platform_catalog::api::routes::CATALOGS),
     ),
     ("sql", Some(&krishiv_platform_computes::statement_api::RUN)),
+    // The routes for files in volumes (pull requests 25 and 28), the file actions (92), and a page at `/files`.
     ("files", None),
+    // `serve` mounts the job routes and runs the scheduler; the page is written.
     ("jobs", None),
+    // Neither routes nor a page yet.
     ("pipelines", None),
     (
         "computes",
@@ -26,6 +33,7 @@ pub(crate) const PAGES: &[Page] = &[
         Some(&krishiv_platform_records::queries::LIST_QUERIES),
     ),
     ("access", Some(&krishiv_platform_access::roles::BINDINGS)),
+    // `GET /w/{ws}/audit` (pull request 82) and the page (155).
     ("audit", None),
     ("usage", Some(&krishiv_platform_api::usage::GET_USAGE)),
     (
@@ -37,3 +45,67 @@ pub(crate) const PAGES: &[Page] = &[
 /// The kinds created directly in a workspace.
 pub(crate) const CREATES: &[Create] =
     &[("compute", &krishiv_platform_computes::compute_api::CREATE)];
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::PAGES;
+
+    /// What the routes of a page closed by phase begin with, below `/api/v1/w/{ws}`.
+    const CLOSED_ROUTES: &[(&str, &str)] = &[
+        ("files", "/volumes/{vol}/files"),
+        ("jobs", "/jobs"),
+        ("pipelines", "/pipelines"),
+        ("audit", "/audit"),
+    ];
+
+    /// Whether `path` is `/api/v1/w/{ws}` + `under`, or lies below it.
+    fn is_under(path: &str, under: &str) -> bool {
+        path.strip_prefix("/api/v1/w/{ws}")
+            .and_then(|rest| rest.strip_prefix(under))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', ':']))
+    }
+
+    #[test]
+    fn a_route_is_matched_by_whole_segments() {
+        assert!(is_under("/api/v1/w/{ws}/jobs", "/jobs"));
+        assert!(is_under("/api/v1/w/{ws}/jobs/{job}:cancel", "/jobs"));
+        assert!(!is_under("/api/v1/w/{ws}/jobs-archive", "/jobs"));
+        assert!(!is_under("/api/v1/org/audit", "/audit"));
+    }
+
+    /// A page whose routes are served and whose console page exists is no longer closed by phase.
+    #[test]
+    fn no_finished_page_stays_closed_by_phase() {
+        let console = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ui/apps/console/src/routes/(app)/w/[ws]");
+        assert!(
+            console.join("computes/+page.svelte").is_file(),
+            "{console:?}"
+        );
+        let served = crate::served_entries();
+        // The check reads something: an open page's route is found the same way.
+        assert!(served.iter().any(|e| is_under(e.path, "/computes")));
+
+        let closed: Vec<&str> = PAGES
+            .iter()
+            .filter(|(_, route)| route.is_none())
+            .map(|(page, _)| *page)
+            .collect();
+        let listed: Vec<&str> = CLOSED_ROUTES.iter().map(|(page, _)| *page).collect();
+        assert_eq!(
+            closed, listed,
+            "CLOSED_ROUTES names the pages closed by phase"
+        );
+
+        for (page, under) in CLOSED_ROUTES {
+            let mounted = served.iter().any(|e| is_under(e.path, under));
+            let written = console.join(page).join("+page.svelte").is_file();
+            assert!(
+                !(mounted && written),
+                "the routes and the console page of `{page}` are both there: name its list route in PAGES"
+            );
+        }
+    }
+}

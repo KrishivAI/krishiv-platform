@@ -66,13 +66,14 @@ exist. A grant on a child does not make its parent visible.
 }
 ```
 
-- `verbs` names the kinds of object you may create directly in the workspace.
+- `verbs` names the kinds of object that can be created directly in the workspace, each with `CREATE` when you may create
+  one and an empty list when you may not. A kind that this release cannot create is not listed.
 - `pages` names the console pages that are open to you.
 - `closed` names every other page with a reason: `role` (your roles, or the scope of your token, do not cover it) or
   `phase` (this release does not have it yet). Later releases may add reasons.
 
-Each call makes the decision again, with the same rule as the routes themselves. A page or a kind is listed only when the
-route behind it would admit you. An open page can still show less to you than to an admin: for example, `queries` shows
+Each call makes the decision again, with the same rule as the routes themselves. A page is open, and a kind has
+`CREATE`, only when the route behind it would admit you. An open page can still show less to you than to an admin: for example, `queries` shows
 your own queries and those on computes that you manage.
 
 An organization admin who is not a member of the workspace gets the pages that manage it (`access`, `settings`). Anyone

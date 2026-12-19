@@ -274,8 +274,12 @@ impl World {
         for (kind, entry) in CREATES {
             let admitted = self.call(entry, &ws, Some(who), token).await?.0 == StatusCode::OK;
             assert_eq!(
-                report["verbs"].get(*kind).is_some(),
-                admitted,
+                report["verbs"][*kind],
+                if admitted {
+                    json!(["CREATE"])
+                } else {
+                    json!([])
+                },
                 "kind {kind}: {report}"
             );
         }
@@ -303,7 +307,7 @@ fn expected(verbs: &Value, look: bool, manage: bool) -> Value {
 async fn each_role_gets_the_pages_and_kinds_its_routes_admit() -> TestResult {
     let w = world().await?;
     let creates = json!({"compute": ["CREATE"]});
-    let nothing = json!({});
+    let nothing = json!({"compute": []});
     for (name, verbs, manages) in [
         ("admin", &creates, true),
         ("operator", &creates, false),
@@ -335,7 +339,10 @@ async fn an_organization_admin_who_is_no_member_gets_the_managing_pages() -> Tes
         &[w.org, who],
     )
     .await?;
-    assert_eq!(w.report(who, &[]).await?, expected(&json!({}), false, true));
+    assert_eq!(
+        w.report(who, &[]).await?,
+        expected(&json!({"compute": []}), false, true)
+    );
     Ok(())
 }
 
@@ -369,7 +376,7 @@ async fn a_token_gets_no_more_than_its_scope_and_workspaces() -> TestResult {
     let (here, other) = (w.ws.to_string(), w.other_ws.to_string());
     assert_eq!(
         w.report(who, &[("x-scope", "read")]).await?,
-        expected(&json!({}), true, true)
+        expected(&json!({"compute": []}), true, true)
     );
     assert_eq!(
         w.report(who, &[("x-scope", "write"), ("x-limit", &here)])

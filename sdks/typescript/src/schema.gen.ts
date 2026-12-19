@@ -1712,7 +1712,7 @@ export interface components {
             pages: string[];
             /**
              * @description By object kind, the verbs the caller holds on a new object of it in this workspace: `CREATE` today. A kind the
-             *     caller may not create is absent.
+             *     caller may not create has an empty list. A kind that this release cannot create is absent.
              */
             verbs: {
                 [key: string]: string[];
