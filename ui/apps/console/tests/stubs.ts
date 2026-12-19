@@ -1368,7 +1368,6 @@ export const NOTEBOOK_SESSION = {
   id: "nbs_1",
   file_id: NB_FILE,
   compute: "default",
-  connect_session_id: "cs-7f3a",
   kernels: [],
   created_at: NOW,
 };
@@ -1715,7 +1714,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   );
   await page.route(
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
-    (route) => route.fulfill({ json: { cells: [] } }),
+    (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
   async function reply(route: Route, method: string, url: URL) {

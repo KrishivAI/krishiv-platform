@@ -8476,7 +8476,7 @@
     "/api/v1/w/{ws}/notebook-sessions": {
       "post": {
         "operationId": "create_notebook_session",
-        "summary": "The caller's session for one notebook: the compute its SQL and Python cells run on and the Connect session they share. Idempotent per person and file: a second call answers the same session. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "summary": "The caller's session for one notebook: the compute its SQL and Python cells run on. SQL cells and the kernel share no engine session. Idempotent per person and file: a second call answers the same session.",
         "parameters": [
           {
             "description": "The workspace's id or its name.",
@@ -8522,10 +8522,10 @@
         }
       }
     },
-    "/api/v1/w/{ws}/notebook-sessions/{s}": {
+    "/api/v1/w/{ws}/notebook-sessions/{session}": {
       "get": {
         "operationId": "get_notebook_session",
-        "summary": "The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404; the page reads both the same way. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "summary": "The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404; the page reads both the same way.",
         "parameters": [
           {
             "description": "The workspace's id or its name.",
@@ -8539,7 +8539,7 @@
           {
             "description": "The notebook session's id.",
             "in": "path",
-            "name": "s",
+            "name": "session",
             "required": true,
             "schema": {
               "type": "string"
@@ -8571,7 +8571,7 @@
       },
       "patch": {
         "operationId": "switch_notebook_compute",
-        "summary": "Moves the session to another compute: a new Connect session, so temporary views and settings are gone. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "summary": "Moves the session to another compute: temporary views and settings are gone.",
         "parameters": [
           {
             "description": "The workspace's id or its name.",
@@ -8585,7 +8585,7 @@
           {
             "description": "The notebook session's id.",
             "in": "path",
-            "name": "s",
+            "name": "session",
             "required": true,
             "schema": {
               "type": "string"
@@ -8627,7 +8627,7 @@
       },
       "delete": {
         "operationId": "delete_notebook_session",
-        "summary": "Ends the session and stops its kernels. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "summary": "Ends the session and stops its kernels.",
         "parameters": [
           {
             "description": "The workspace's id or its name.",
@@ -8641,7 +8641,7 @@
           {
             "description": "The notebook session's id.",
             "in": "path",
-            "name": "s",
+            "name": "session",
             "required": true,
             "schema": {
               "type": "string"
@@ -8665,68 +8665,10 @@
         }
       }
     },
-    "/api/v1/w/{ws}/notebook-sessions/{s}:rotate-connect-session": {
-      "post": {
-        "operationId": "rotate_connect_session",
-        "summary": "After the engine ended the Connect session for being idle: a compare-and-set from `old`, so callers at the same time end with one new id. Not yet served: the notebooks backend's shape as the console proposes it.",
-        "parameters": [
-          {
-            "description": "The workspace's id or its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The notebook session's id.",
-            "in": "path",
-            "name": "s",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RotateConnectSession"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The current Connect session.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConnectSessionId"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/notebook-sessions/{s}/kernels/{k}:stop": {
+    "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop": {
       "post": {
         "operationId": "stop_kernel",
-        "summary": "Stops one kernel of the session now; its outputs and the file stay. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "summary": "Stops one kernel of the session now; its outputs and the file stay.",
         "parameters": [
           {
             "description": "The workspace's id or its name.",
@@ -8740,7 +8682,7 @@
           {
             "description": "The notebook session's id.",
             "in": "path",
-            "name": "s",
+            "name": "session",
             "required": true,
             "schema": {
               "type": "string"
@@ -8749,7 +8691,7 @@
           {
             "description": "The kernel's id.",
             "in": "path",
-            "name": "k",
+            "name": "kernel",
             "required": true,
             "schema": {
               "type": "string"
@@ -8783,7 +8725,7 @@
     "/api/v1/w/{ws}/notebook-tickets": {
       "post": {
         "operationId": "create_notebook_ticket",
-        "summary": "A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "summary": "A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands.",
         "parameters": [
           {
             "description": "The workspace's id or its name.",
@@ -8842,7 +8784,7 @@
     "/api/v1/w/{ws}/notebook-presence/{file}": {
       "get": {
         "operationId": "get_notebook_presence",
-        "summary": "Who is editing the notebook and since when; no content. 404 without read access to the file. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "summary": "Who is editing the notebook and since when; no content. 404 without read access to the file.",
         "parameters": [
           {
             "description": "The workspace's id or its name.",
@@ -8888,7 +8830,7 @@
       },
       "delete": {
         "operationId": "release_notebook_presence",
-        "summary": "Gives up the caller's own editing row. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "summary": "Gives up the caller's own editing row.",
         "parameters": [
           {
             "description": "The workspace's id or its name.",
@@ -17692,29 +17634,9 @@
           }
         }
       },
-      "RotateConnectSession": {
-        "type": "object",
-        "required": ["old"],
-        "additionalProperties": false,
-        "properties": {
-          "old": {
-            "type": "string",
-            "description": "The Connect session id the engine ended."
-          }
-        }
-      },
-      "ConnectSessionId": {
-        "type": "object",
-        "required": ["connect_session_id"],
-        "properties": {
-          "connect_session_id": {
-            "type": "string"
-          }
-        }
-      },
       "NotebookSession": {
         "type": "object",
-        "required": ["id", "file_id", "compute", "connect_session_id", "kernels", "created_at"],
+        "required": ["id", "file_id", "kernels", "created_at"],
         "properties": {
           "id": {
             "type": "string"
@@ -17724,11 +17646,7 @@
           },
           "compute": {
             "type": "string",
-            "description": "The compute's name."
-          },
-          "connect_session_id": {
-            "type": "string",
-            "description": "SQL cells send it with each statement; Python cells share it."
+            "description": "The compute's name. Absent when the compute no longer exists."
           },
           "kernels": {
             "type": "array",
@@ -17798,15 +17716,11 @@
       },
       "NotebookTicketRequest": {
         "type": "object",
-        "required": ["right"],
+        "required": ["file_id", "right"],
         "additionalProperties": false,
         "properties": {
           "file_id": {
             "type": "string"
-          },
-          "git_copy_id": {
-            "type": "string",
-            "description": "Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`)."
           },
           "right": {
             "type": "string",
@@ -20582,10 +20496,6 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 30
-          },
-          "session_id": {
-            "type": "string",
-            "description": "A notebook session's Connect session id (`NotebookSession.connect_session_id`): the statement runs in that engine session, beside the notebook's Python cells. Not yet served: the console's proposal."
           }
         }
       },
