@@ -31,5 +31,6 @@ mod store;
 pub use error::StoreError;
 pub use listen::{OnPayload, Wakes};
 pub use store::{
-    AUTHORITY_FINGERPRINT_KEY, CrossOrgTx, HousekeepingTx, PositionTx, Store, StoreConfig, TenantTx,
+    AUTHORITY_FINGERPRINT_KEY, CrossOrgTx, HousekeepingTx, PoolFigures, PositionTx, Store,
+    StoreConfig, TenantTx,
 };

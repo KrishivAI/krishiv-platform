@@ -26,6 +26,7 @@ mod router;
 pub mod run_as;
 pub mod sandboxes;
 pub mod serve;
+pub mod system_health;
 pub mod usage;
 
 pub use krishiv_platform_http::{KeptBudget, TraceContext};

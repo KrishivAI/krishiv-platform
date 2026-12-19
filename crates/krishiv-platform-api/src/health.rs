@@ -15,7 +15,8 @@
 //! - The page's state is the worst of its parts', where `unavailable` does not count; when every part is
 //!   `unavailable` (or there is none), the page is `unavailable`.
 //! - Parts hold numbers, fixed words and error classes: no names and no text. **The answer is the same for every
-//!   member**, so [`Health`] keeps it for [`CACHE_FOR`] for each workspace.
+//!   member**, so [`Health`] keeps it for [`CACHE_FOR`] for each workspace, and reads each workspace's once at a
+//!   time (the callers that arrive meanwhile take its answer).
 //!
 //! The parts on main: `computes` (the compute manager's) and `queries` (records', over `records::figures`). Alerts,
 //! jobs, pipelines and cost add theirs with their modules.
@@ -23,6 +24,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
+use std::hash::Hash;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -33,6 +35,7 @@ use jiff::Timestamp;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
 use serde::{Serialize, Serializer};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::caller::Caller;
@@ -105,6 +108,36 @@ pub enum PartReason {
     Failures,
     /// A compute failed.
     ComputeFailed,
+    /// System health, `database`: no connection of the app pool came within the part's time.
+    PoolFull,
+    /// System health, `database`: `SELECT 1` took 200 ms or more.
+    Slow,
+    /// System health, `database`: the schema is older than this binary's release.
+    MigrationsBehind,
+    /// System health, `database`: the schema no longer serves this binary's release.
+    BinaryTooOld,
+    /// System health: the setting the part reads is unset.
+    NotConfigured,
+    /// System health, `storage`: the storage root cannot be written.
+    NotWritable,
+    /// System health, `storage`: the storage root is not a folder (or is a symbolic link).
+    NotAFolder,
+    /// System health, `storage`: the storage root is another folder than the one `platformd` started with.
+    Replaced,
+    /// System health, `storage`: the disk or the quota holding the storage root is full.
+    Full,
+    /// System health, `signing_key`: no install authority is held yet.
+    NotInstalled,
+    /// System health, `signing_key`: the issuing certificates end soon and were not renewed.
+    RenewalDue,
+    /// System health, `signing_key`: the issuing certificates have ended.
+    Expired,
+    /// System health, `collector`: this process runs no collector.
+    NotRunning,
+    /// System health, `disk`: less free space than the attention limits.
+    Low,
+    /// System health, `disk`: less free space than the failing limits.
+    VeryLow,
 }
 
 /// An error class and how many failed queries had it.
@@ -129,6 +162,10 @@ pub struct PartReport {
     /// The window its counts cover (ISO 8601, `PT24H`); absent for a count of now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<String>,
+    /// What to do about it, when it is not `ok` (system health only): a setting, a command or a log word to look
+    /// for, never a value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
     /// Its counts, by name; absent when it is `unavailable`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub counts: BTreeMap<String, i64>,
@@ -148,6 +185,7 @@ impl PartReport {
             part: part.to_owned(),
             state,
             reason: None,
+            fix: None,
             window: None,
             counts: BTreeMap::new(),
             queue_wait_p95_ms: None,
@@ -177,7 +215,7 @@ pub struct HealthBody {
     pub parts: Vec<PartReport>,
 }
 
-fn rfc3339<S: Serializer>(at: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn rfc3339<S: Serializer>(at: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
     s.collect_str(at)
 }
 
@@ -221,15 +259,56 @@ fn timed_out(error: &StoreError) -> bool {
     }
 }
 
-type Kept = HashMap<(Uuid, Uuid), (Instant, HealthBody)>;
+/// A read kept by its key: one read at a time for each key, its answer kept for `keep_for`.
+type Cell<V> = Arc<OnceCell<(Instant, V)>>;
+
+/// **Single flight with a cache.** For each key one read runs at a time: a caller that arrives while it runs waits
+/// for it and takes its answer (when the caller running it goes away, a waiter runs it). The answer is then kept for
+/// `keep_for`; zero keeps none past the callers already waiting.
+#[derive(Debug)]
+pub(crate) struct Flights<K, V> {
+    keep_for: Duration,
+    cells: Mutex<HashMap<K, Cell<V>>>,
+}
+
+impl<K: Eq + Hash + Clone, V: Clone> Flights<K, V> {
+    pub(crate) fn new(keep_for: Duration) -> Self {
+        Self {
+            keep_for,
+            cells: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The kept answer of `key` while it is fresh, the running read's once it ends, else `read`'s.
+    pub(crate) async fn get<F, Fut>(&self, key: K, read: F) -> V
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = V>,
+    {
+        let cell = {
+            let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
+            let keep_for = self.keep_for;
+            // An ended read past its time goes; a running one stays, so the callers still to come join it.
+            cells.retain(|_, cell| {
+                cell.get()
+                    .is_none_or(|(at, _)| now.duration_since(*at) < keep_for)
+            });
+            Arc::clone(cells.entry(key).or_default())
+        };
+        let (_, value) = cell
+            .get_or_init(|| async { (Instant::now(), read().await) })
+            .await;
+        value.clone()
+    }
+}
 
 /// The health resource: the store, the modules' parts and the answers kept for [`CACHE_FOR`].
 #[derive(Debug, Clone)]
 pub struct Health {
     store: Store,
     parts: Vec<Arc<dyn HealthPart>>,
-    keep_for: Duration,
-    kept: Arc<Mutex<Kept>>,
+    kept: Arc<Flights<(Uuid, Uuid), HealthBody>>,
 }
 
 impl Health {
@@ -239,8 +318,7 @@ impl Health {
         Self {
             store,
             parts: Vec::new(),
-            keep_for: CACHE_FOR,
-            kept: Arc::new(Mutex::new(HashMap::new())),
+            kept: Arc::new(Flights::new(CACHE_FOR)),
         }
     }
 
@@ -253,32 +331,17 @@ impl Health {
 
     /// Keeps each answer for `keep_for` instead of [`CACHE_FOR`] (zero keeps none; for tests).
     #[must_use]
-    pub const fn keep_for(mut self, keep_for: Duration) -> Self {
-        self.keep_for = keep_for;
+    pub fn keep_for(mut self, keep_for: Duration) -> Self {
+        self.kept = Arc::new(Flights::new(keep_for));
         self
     }
 
-    /// The health of the workspace `ws` of `org_id`: the kept answer while it is fresh, else read again.
+    /// The health of the workspace `ws` of `org_id`: the kept answer while it is fresh, else read again; one read
+    /// at a time for each workspace, which the callers that arrive while it runs wait for.
     pub async fn read(&self, org_id: Uuid, ws: WorkspaceId) -> HealthBody {
-        let key = (org_id, ws.as_uuid());
-        if let Some(body) = self.fresh(key) {
-            return body;
-        }
-        let body = self.read_parts(org_id, ws).await;
-        if !self.keep_for.is_zero() {
-            let now = Instant::now();
-            let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-            kept.retain(|_, (at, _)| now.duration_since(*at) < self.keep_for);
-            kept.insert(key, (now, body.clone()));
-        }
-        body
-    }
-
-    fn fresh(&self, key: (Uuid, Uuid)) -> Option<HealthBody> {
-        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.get(&key)
-            .filter(|(at, _)| at.elapsed() < self.keep_for)
-            .map(|(_, body)| body.clone())
+        self.kept
+            .get((org_id, ws.as_uuid()), || self.read_parts(org_id, ws))
+            .await
     }
 
     async fn read_parts(&self, org_id: Uuid, ws: WorkspaceId) -> HealthBody {
@@ -358,7 +421,7 @@ fn workspace_of(text: &str) -> Result<WorkspaceId, ApiError> {
         .map_err(|_| ApiError::not_found().with_cause(crate::not_a_workspace_id(text)))
 }
 
-fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
+pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
         .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
@@ -438,6 +501,44 @@ mod tests {
         assert_eq!(v["checked_at"], "1970-01-01T00:00:00Z");
         assert_eq!(v["state"], "ok");
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_read_at_a_time_for_a_key_and_its_waiters_take_its_answer() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let flights = Arc::new(Flights::<u8, usize>::new(Duration::ZERO));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let call = |flights: Arc<Flights<u8, usize>>| {
+            let reads = Arc::clone(&reads);
+            let gate = Arc::clone(&gate);
+            tokio::spawn(async move {
+                flights
+                    .get(1, || async move {
+                        gate.notified().await;
+                        reads.fetch_add(1, Ordering::SeqCst) + 1
+                    })
+                    .await
+            })
+        };
+        let first = call(Arc::clone(&flights));
+        let second = call(Arc::clone(&flights));
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        gate.notify_one();
+        assert_eq!(first.await.ok(), Some(1));
+        assert_eq!(second.await.ok(), Some(1));
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        // Nothing kept with zero: the next caller reads again.
+        assert_eq!(flights.get(1, || async { 7 }).await, 7);
+    }
+
+    #[tokio::test]
+    async fn a_kept_answer_is_given_until_it_is_old() {
+        let flights = Flights::<u8, u8>::new(Duration::from_secs(60));
+        assert_eq!(flights.get(1, || async { 1 }).await, 1);
+        assert_eq!(flights.get(1, || async { 2 }).await, 1);
+        assert_eq!(flights.get(2, || async { 3 }).await, 3);
     }
 
     #[test]

@@ -273,8 +273,20 @@ async fn queue_wait_p95_and_top_failures() -> TestResult {
         )
         .await?;
     }
+    // Text that is no error class, however frequent or however long, is not shown.
+    let long = "L".repeat(129);
+    let not_classes = [
+        "not a class",
+        "not a class",
+        "not a class",
+        "not a class",
+        "x.y",
+    ];
     for (i, class) in ["B", "A", "B", "C", "A", "B", "D", "E", "F"]
         .iter()
+        .copied()
+        .chain(not_classes)
+        .chain([long.as_str(); 4])
         .enumerate()
     {
         let q = format!("e{i}");

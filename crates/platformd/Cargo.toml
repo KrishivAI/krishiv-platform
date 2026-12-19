@@ -31,6 +31,7 @@ krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-tenancy = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 rustix = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
@@ -44,6 +45,7 @@ krishiv-platform-testkit = { workspace = true }
 krishiv-platform-types = { workspace = true }
 rustls = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }
 

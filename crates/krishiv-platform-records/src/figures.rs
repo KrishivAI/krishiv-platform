@@ -40,6 +40,14 @@ pub const OVERDUE_GRACE: SignedDuration = SignedDuration::from_mins(3);
 /// How many error classes [`QueryFigures::top_failures`] holds at most.
 pub const TOP_FAILURES: i64 = 5;
 
+/// The longest error class [`QueryFigures::top_failures`] shows.
+pub const ERROR_CLASS_MAX: i32 = 128;
+
+/// A well-formed error class (`DIVIDE_BY_ZERO`, `INVALID_ARRAY_INDEX.IN_ELEMENT_AT`). The class comes from the
+/// engine's event as text; one that is not of this form, or longer than [`ERROR_CLASS_MAX`], is not shown (its end
+/// still counts as failed).
+pub const ERROR_CLASS_FORM: &str = "^[A-Z][A-Z0-9_]*(\\.[A-Z0-9_]+)*$";
+
 /// The figures of the queries that ended in a window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueryFigures {
@@ -55,7 +63,8 @@ pub struct QueryFigures {
     pub undiagnosed: i64,
     /// The 95th percentile of the queue wait of the ends that have one, in milliseconds.
     pub queue_wait_p95_ms: Option<i64>,
-    /// The most frequent error classes of the failed ends, the most frequent first, then by class.
+    /// The most frequent well-formed error classes of the failed ends ([`ERROR_CLASS_FORM`]), the most frequent
+    /// first, then by class.
     pub top_failures: Vec<(String, i64)>,
 }
 
@@ -133,11 +142,14 @@ pub async fn query_figures(
            AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
            AND ended_at >= now() - make_interval(secs => $2) \
            AND state = 'failed' AND error_class IS NOT NULL \
+           AND length(error_class) <= $4 AND error_class ~ $5 \
          GROUP BY error_class ORDER BY count(*) DESC, error_class LIMIT $3",
     )
     .bind(org_id)
     .bind(window_s)
     .bind(TOP_FAILURES)
+    .bind(ERROR_CLASS_MAX)
+    .bind(ERROR_CLASS_FORM)
     .fetch_all(&mut **tx)
     .await?;
     let (finished, failed, cancelled, not_own, undiagnosed, queue_wait_p95_ms) = counts;

@@ -70,6 +70,9 @@ use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
 };
+use krishiv_platform_api::system_health::{
+    SystemHealth, mount_system_health, system_health_entries,
+};
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
     ApiRouter, FrameConfig, Listener, Metrics, MountError, Protocol, RouteEntry, RouteProblem,
@@ -127,6 +130,9 @@ use crate::log_text::log_error;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::ProgramEngine;
+use crate::system_health::{
+    CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
+};
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -597,6 +603,8 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    // Self-hosted only: the open edition's binary is the one that mounts it.
+    entries.extend(system_health_entries());
     entries
 }
 
@@ -850,12 +858,18 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = mount_usage(router, &usage)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
+    let mut kept_root = None;
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
         match (&config.storage_root, &config.samples_dir) {
             (Some(root), samples_dir) => {
                 root.prepare()
                     .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
                 log("storage", &format!("managed root {root:?}"));
+                // The system health's storage part checks later that the root is still this folder.
+                kept_root = Some(
+                    KeptRoot::at_start(root.folder())
+                        .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
+                );
                 let commits = ManagedCommits::new(root);
                 let bundle: Arc<dyn SampleData> = match samples_dir {
                     Some(dir) => {
@@ -900,6 +914,19 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let router = mount_samples(router, &samples)?;
+    // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
+    let disk_folders = kept_root
+        .as_ref()
+        .map(|r: &KeptRoot| r.folder().to_owned())
+        .into_iter()
+        .chain(config.authority_dir.clone());
+    let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
+        .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
+        .part(Arc::new(StoragePart::new(kept_root.clone())))
+        .part(Arc::new(SigningKeyPart::new(authority.clone())))
+        .part(Arc::new(CollectorPart))
+        .part(Arc::new(DiskPart::new(disk_folders)));
+    let router = mount_system_health(router, &system_health)?;
     let iceberg = Protocol::new(
         ICEBERG_ROOT,
         mounts::iceberg(iceberg_state.clone()),

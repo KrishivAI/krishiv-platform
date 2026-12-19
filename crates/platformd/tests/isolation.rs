@@ -198,6 +198,12 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/org/settings/{key}",
         Class::NotServed("organization settings, TN1-1 part c"),
     ),
+    (
+        "/api/v1/org/system/health",
+        // An organization admin's page of the install's own state (no object of any organization), mounted by
+        // `serve` only; its refusals are in `tests/system_health.rs`.
+        Class::NotInSuite("system health, OP1-c2: the install's state, no organization's object"),
+    ),
     ("/api/v1/org/role-bindings", Class::Org),
     ("/api/v1/org/grants", Class::Org),
     (
