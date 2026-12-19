@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -53,6 +53,14 @@ pub struct AgentConfig {
     /// The sandbox's cgroup (v2), where the agent can see one: it tells a kill for memory from another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cgroup: Option<PathBuf>,
+    /// The agent's standard input is the writing end of a pipe, and the agent sends one [`crate::EndRecord`] there when
+    /// the command ends or the deadline passes.
+    #[serde(default)]
+    pub end_on_stdin: bool,
+    /// The file the same record goes to instead, for a launcher that reads it once the agent is gone. It appears whole
+    /// or not at all. Its folder exists, and the user code must not be able to open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_file: Option<PathBuf>,
 }
 
 /// Where an agent listens.
@@ -71,8 +79,12 @@ pub enum Endpoint {
     /// The manager derived the agent's key itself, and it sends nothing to a listener that shows
     /// another one. The agent lets a caller in by the one URI name in the certificate it shows.
     Tls {
-        /// The address and port.
+        /// The address and port. An address of all zeros goes with `toward` only.
         address: SocketAddr,
+        /// For a launcher that cannot know the sandbox's address beforehand: a neighbour on the sandbox's network. The
+        /// agent takes the address it would reach that neighbour from, so that it never listens on every address.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toward: Option<IpAddr>,
         /// The agent's own certificate, as PEM.
         certificate: String,
         /// Its private key, as PEM (PKCS#8).
@@ -159,6 +171,12 @@ pub enum ConfigError {
     /// Two values that have to differ are the same.
     #[error("{0} and {1} are the same")]
     Same(&'static str, &'static str),
+    /// Two fields that exclude each other are both there.
+    #[error("{0} and {1} exclude each other")]
+    Both(&'static str, &'static str),
+    /// The agent would listen on every address, or has two ways to choose one.
+    #[error("endpoint.address and endpoint.toward do not name one address together")]
+    Address,
 }
 
 impl AgentConfig {
@@ -188,6 +206,7 @@ impl AgentConfig {
             }
             Endpoint::Tls {
                 address,
+                toward,
                 certificate,
                 key,
                 client_ca,
@@ -198,6 +217,14 @@ impl AgentConfig {
                 // A port the kernel chooses would be one that nobody knows.
                 if address.port() == 0 {
                     return Err(ConfigError::Empty("endpoint.address"));
+                }
+                let open = address.ip().to_canonical().is_unspecified();
+                // The neighbour has to be one address, of the family the agent is to listen in.
+                let fits = toward.is_none_or(|t| {
+                    !t.is_unspecified() && !t.is_multicast() && t.is_ipv4() == address.is_ipv4()
+                });
+                if open != toward.is_some() || !fits {
+                    return Err(ConfigError::Address);
                 }
                 for (name, value) in [
                     ("endpoint.certificate", certificate.as_str()),
@@ -225,6 +252,10 @@ impl AgentConfig {
         absolute("limits.write", &self.limits.write)?;
         absolute("helper", [&self.helper])?;
         absolute("cgroup", &self.cgroup)?;
+        absolute("end_file", &self.end_file)?;
+        if self.end_on_stdin && self.end_file.is_some() {
+            return Err(ConfigError::Both("end_on_stdin", "end_file"));
+        }
         if self.user.is_some_and(|u| u.uid == 0 || u.gid == 0) {
             return Err(ConfigError::Root);
         }
@@ -285,6 +316,7 @@ impl fmt::Debug for AgentConfig {
             .field("env", &self.env.keys().collect::<Vec<_>>())
             .field("deadline_ms", &self.deadline_ms)
             .field("limits", &self.limits)
+            .field("end_on_stdin", &self.end_on_stdin)
             .finish_non_exhaustive()
     }
 }
@@ -334,12 +366,15 @@ mod tests {
             },
             helper: "/krishiv/krishiv-sandbox-files".into(),
             cgroup: None,
+            end_on_stdin: false,
+            end_file: None,
         }
     }
 
     fn over_tls() -> Endpoint {
         Endpoint::Tls {
             address: "10.0.0.2:7443".parse().unwrap(),
+            toward: None,
             certificate: "certificate".into(),
             key: Sensitive::new("secret-key"),
             client_ca: "authority".into(),
@@ -381,6 +416,38 @@ mod tests {
         let mut c = config();
         c.endpoint = serde_json::from_value(v).unwrap();
         assert_eq!(c.check(), Err(ConfigError::Empty("endpoint.address")));
+    }
+
+    #[test]
+    fn it_listens_on_one_address_only() {
+        let check = |address: &str, toward: Option<&str>| {
+            let mut v = serde_json::to_value(over_tls()).unwrap();
+            v["tls"]["address"] = address.into();
+            if let Some(toward) = toward {
+                v["tls"]["toward"] = toward.into();
+            }
+            let mut c = config();
+            c.endpoint = serde_json::from_value(v).unwrap();
+            c.check()
+        };
+        assert_eq!(check("10.0.0.2:7443", None), Ok(()));
+        assert_eq!(check("0.0.0.0:7443", Some("10.0.0.1")), Ok(()));
+        assert_eq!(check("[::]:7443", Some("fd00::1")), Ok(()));
+        for (address, toward) in [
+            ("0.0.0.0:7443", None),
+            ("[::]:7443", None),
+            ("[::ffff:0.0.0.0]:7443", None),
+            ("10.0.0.2:7443", Some("10.0.0.1")),
+            ("0.0.0.0:7443", Some("0.0.0.0")),
+            ("0.0.0.0:7443", Some("224.0.0.1")),
+            ("0.0.0.0:7443", Some("fd00::1")),
+        ] {
+            assert_eq!(
+                check(address, toward),
+                Err(ConfigError::Address),
+                "{address} {toward:?}"
+            );
+        }
     }
 
     #[test]
@@ -440,6 +507,17 @@ mod tests {
                 is_work: false
             })),
             ConfigError::Empty("command.argv")
+        );
+        assert_eq!(
+            check(|c| c.end_file = Some("end".into())),
+            ConfigError::Relative("end_file")
+        );
+        assert_eq!(
+            check(|c| {
+                c.end_on_stdin = true;
+                c.end_file = Some("/run/end".into());
+            }),
+            ConfigError::Both("end_on_stdin", "end_file")
         );
         assert_eq!(
             check(|c| drop(c.env.insert("A=B".into(), String::new()))),

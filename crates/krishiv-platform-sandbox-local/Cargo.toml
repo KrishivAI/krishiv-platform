@@ -1,0 +1,41 @@
+[package]
+name = "krishiv-platform-sandbox-local"
+description = "The local-process sandbox backend: each sandbox is an agent process on platformd's machine, in a delegated cgroup where there is one (sandboxes spec 5, layer 3; no store)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# The programs the tests start, built beside them: the agent, its helper and the log writer.
+[[example]]
+name = "sandbox-test-agent"
+
+[[example]]
+name = "sandbox-test-files"
+
+[[example]]
+name = "sandbox-test-logwriter"
+
+[dependencies]
+jiff = { workspace = true }
+krishiv-platform-backend-common = { workspace = true }
+krishiv-platform-logring = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-platform-types = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
+rustix = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+krishiv-platform-sandbox-conformance = { workspace = true }
+krishiv-sandboxd = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
