@@ -662,12 +662,140 @@ class PersonPatch(TypedDict):
     name: NotRequired[str]
 
 
+class PlanChange(TypedDict):
+    """One change of a plan."""
+
+    action: Required[str]
+    address: Required[str]
+    fields: NotRequired[list[str]]
+
+
+class PlanDrift(TypedDict):
+    """A difference that no deployment made."""
+
+    address: Required[str]
+    field: NotRequired[Union[str, None]]
+    kept: Required[bool]
+
+
+PlanIdentity = TypedDict(
+    "PlanIdentity",
+    {
+        "address": "Required[str]",
+        "from": "Required[str]",
+        "to": "Required[str]",
+    },
+)
+
+
+class PlanRequest(TypedDict):
+    """The body of `deployments:plan`: a project, or a rollback alone."""
+
+    bundle: NotRequired[Union[str, None]]
+    isolate: NotRequired[Union[str, None]]
+    params: NotRequired[Union[dict[str, str], None]]
+    resources: NotRequired[Union[list["ResourceBody"], None]]
+    rollback: NotRequired[Union[dict[str, Any], None]]
+    run_as: NotRequired[Union[str, None]]
+
+
 class PrincipalRef(TypedDict):
     """A principal by kind and id."""
 
     id: Required[str]
     kind: Required["PrincipalKind"]
     name: NotRequired[str]
+
+
+class ProjectDeployment(TypedDict):
+    """One deployment."""
+
+    by: Required[str]
+    by_id: Required[str]
+    cancel_asked: Required[bool]
+    created_at: Required[str]
+    ended_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    outcome: Required[str]
+    previous: NotRequired[Union[str, None]]
+    rollback_to: NotRequired[Union[str, None]]
+    run_as: NotRequired[Union["ProjectPrincipal", None]]
+    state: Required[str]
+    stored: Required[bool]
+    version: Required[str]
+
+
+class ProjectDeploymentDetail(ProjectDeployment):
+    """One deployment with how far each resource is."""
+
+    resources: Required[list["ProjectDeploymentResource"]]
+
+
+class ProjectDeploymentResource(TypedDict):
+    """One resource of a deployment."""
+
+    action: Required[str]
+    address: Required[str]
+    error: NotRequired[Union[str, None]]
+    error_class: NotRequired[Union[str, None]]
+    object_id: NotRequired[Union[str, None]]
+    state: Required[str]
+
+
+class ProjectPlan(TypedDict):
+    """A plan, as `deployments:plan` answers it."""
+
+    base: NotRequired[Union[str, None]]
+    base_deployment: NotRequired[Union[str, None]]
+    changes: Required[list["PlanChange"]]
+    drift: Required[list["PlanDrift"]]
+    expires_at: Required[str]
+    id: Required[str]
+    identities: Required[list["PlanIdentity"]]
+    kept: Required[list[str]]
+    rollback_to: NotRequired[Union[str, None]]
+    target: Required[str]
+    unchanged: Required[bool]
+    version: Required[str]
+
+
+class ProjectPrincipal(TypedDict):
+    """A person or service principal, as these answers name one."""
+
+    active: Required[bool]
+    id: Required[str]
+    name: Required[str]
+
+
+class ProjectTarget(TypedDict):
+    """One target."""
+
+    current: NotRequired[Union["ProjectDeployment", None]]
+    owner: NotRequired[Union["ProjectPrincipal", None]]
+    people: NotRequired[Union[list["ProjectTargetPerson"], None]]
+    people_truncated: Required[bool]
+    per_person: Required[bool]
+    project: Required[str]
+    target: Required[str]
+
+
+class ProjectTargetItem(TypedDict):
+    """A target in the list of projects."""
+
+    current_deployment: NotRequired[Union[str, None]]
+    inactive_people: NotRequired[Union[int, None]]
+    owner: NotRequired[Union["ProjectPrincipal", None]]
+    people: NotRequired[Union[int, None]]
+    per_person: Required[bool]
+    project: Required[str]
+    target: Required[str]
+
+
+class ProjectTargetPerson(TypedDict):
+    """One person's row of a per-person target."""
+
+    current_deployment: NotRequired[Union[str, None]]
+    person: Required["ProjectPrincipal"]
 
 
 class ProviderCheck(TypedDict):
@@ -751,6 +879,13 @@ class RepairRun(TypedDict):
 
     tasks: NotRequired[Union[list[str], None]]
     version: NotRequired["RepairVersion"]
+
+
+class ResourceBody(TypedDict):
+    """One resolved resource."""
+
+    address: Required[str]
+    spec: Required[dict[str, Any]]
 
 
 class ResourceRef(TypedDict):
@@ -951,6 +1086,12 @@ class StatementsCapability(TypedDict):
 
     available: Required[bool]
     reason: NotRequired[Union["StatementsUnavailable", None]]
+
+
+class SuffixBody(TypedDict):
+    """The answer of [`MAKE_SUFFIX`]."""
+
+    suffix: Required[str]
 
 
 class Team(TypedDict):
@@ -1209,9 +1350,21 @@ __all__ = [
     "PersonId",
     "PersonPatch",
     "PersonState",
+    "PlanChange",
+    "PlanDrift",
+    "PlanIdentity",
+    "PlanRequest",
     "PrincipalKind",
     "PrincipalRef",
     "Privilege",
+    "ProjectDeployment",
+    "ProjectDeploymentDetail",
+    "ProjectDeploymentResource",
+    "ProjectPlan",
+    "ProjectPrincipal",
+    "ProjectTarget",
+    "ProjectTargetItem",
+    "ProjectTargetPerson",
     "ProviderCheck",
     "ProviderTest",
     "QueryPhase",
@@ -1222,6 +1375,7 @@ __all__ = [
     "Redirect",
     "RepairRun",
     "RepairVersion",
+    "ResourceBody",
     "ResourceRef",
     "ResultColumn",
     "ResultLimits",
@@ -1250,6 +1404,7 @@ __all__ = [
     "StatementPosition",
     "StatementsCapability",
     "StatementsUnavailable",
+    "SuffixBody",
     "SupportId",
     "Team",
     "TeamId",
@@ -1316,6 +1471,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
+    "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
+    "get_project_deployment_bundle": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle"),
+    "get_project_target": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
     "get_service_principal": ("GET", "/api/v1/org/service-principals/{service_principal}"),
@@ -1341,6 +1499,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_oidc_providers": ("GET", "/api/v1/org/oidc-providers"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
+    "list_project_targets": ("GET", "/api/v1/w/{ws}/projects"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
     "list_run_events": ("GET", "/api/v1/w/{ws}/runs/{run}/events"),
     "list_run_tasks": ("GET", "/api/v1/w/{ws}/runs/{run}/tasks"),
@@ -1350,8 +1510,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
+    "make_project_suffix": ("POST", "/api/v1/w/{ws}/projects:suffix"),
     "pause_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:pause"),
+    "plan_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan"),
     "preview_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires/preview"),
+    "put_project_bundle": ("PUT", "/api/v1/w/{ws}/projects/{project}/bundles/{version}"),
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),

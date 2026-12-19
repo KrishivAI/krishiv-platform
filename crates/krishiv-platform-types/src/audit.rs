@@ -231,6 +231,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         )
     },
     action("project_target.create", &["plan_project_deployment"]),
+    // `plan_project_deployment` also makes this one. No operation is named: the registry holds one action for an
+    // operation, and that one's is `project_target.create`.
     action("project_target_name.create", &[]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),

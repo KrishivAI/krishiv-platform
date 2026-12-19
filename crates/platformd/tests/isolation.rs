@@ -1353,6 +1353,14 @@ async fn the_other_organizations_projects_are_absent() -> TestResult {
             let own = to_bytes(response.into_body(), 1 << 20).await?;
             let own = String::from_utf8_lossy(&own);
             assert!(!own.contains(theirs.as_str()), "GET {uri}: {own}");
+            // Every read but the bundle's bytes names its people, so these two can fail where a list shows no
+            // deployment id.
+            if !entry.path.ends_with("/bundle") {
+                let mine = PersonId::from_uuid(me.admin).to_string();
+                let their_admin = PersonId::from_uuid(other.admin).to_string();
+                assert!(own.contains(&mine), "GET {uri}: {own}");
+                assert!(!own.contains(&their_admin), "GET {uri}: {own}");
+            }
             let mut hidden = vec![at(&other.ws_id(), theirs)];
             if entry.path.contains("{deployment}") {
                 hidden.push(at(&me.ws_id(), theirs));
