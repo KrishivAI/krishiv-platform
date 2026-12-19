@@ -136,15 +136,16 @@
 .db-grid--edit .db-panel--number .db-foot {
   display: none;
 }
-/* The settings take their width from the board: a small tile keeps what tells it apart, its title and its value. */
+/* The settings take their width from the board: a small tile keeps what tells it apart, its title and its value.
+   These rules weigh more than those of dashboards.css: which of the two files loads last is not fixed. */
 @container tile (max-width: 280px) {
   .db-grid--edit .db-foot {
     display: none;
   }
-  .db-grid--edit .db-panel-head {
+  .db-grid--edit .db-panel .db-panel-head {
     padding: 8px 8px 0 12px;
   }
-  .db-grid--edit .db-body {
+  .db-grid--edit .db-panel .db-body {
     padding: 4px 12px;
   }
   .db-grid--edit .db-value {
@@ -182,7 +183,7 @@
   border-right: 2px solid var(--border-strong);
   border-bottom: 2px solid var(--border-strong);
 }
-.db-panel--chosen {
+.db-panel.db-panel--chosen {
   border-color: var(--focus);
   box-shadow: 0 0 0 1px var(--focus);
 }
