@@ -94,6 +94,7 @@ test("a restore names the version and the object's own, then shows the new curre
     const request = route.request();
     expect(request.postDataJSON()).toEqual({ number: 3 });
     expect(request.headers()["if-match"]).toBe('"3"');
+    expect(request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
     await route.fulfill({ json: body });
   });
   await panel(page).getByRole("button", { name: "Restore this version" }).click();

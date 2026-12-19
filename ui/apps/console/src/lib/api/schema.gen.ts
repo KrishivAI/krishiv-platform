@@ -13726,7 +13726,7 @@ export interface operations {
       path: {
         /** @description The workspace's id or its name. */
         ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        /** @description The id, not a name. */
         dashboard: string;
       };
       cookie?: never;
@@ -13771,7 +13771,7 @@ export interface operations {
       path: {
         /** @description The workspace's id or its name. */
         ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        /** @description The id, not a name. */
         dashboard: string;
       };
       cookie?: never;
@@ -13812,7 +13812,7 @@ export interface operations {
       path: {
         /** @description The workspace's id or its name. */
         ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        /** @description The id, not a name. */
         dashboard: string;
       };
       cookie?: never;
@@ -13861,7 +13861,7 @@ export interface operations {
       path: {
         /** @description The workspace's id or its name. */
         ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        /** @description The id, not a name. */
         dashboard: string;
       };
       cookie?: never;
@@ -13904,7 +13904,7 @@ export interface operations {
       path: {
         /** @description The workspace's id or its name. */
         ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        /** @description The id, not a name. */
         dashboard: string;
       };
       cookie?: never;
@@ -13951,7 +13951,7 @@ export interface operations {
       path: {
         /** @description The workspace's id or its name. */
         ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        /** @description The id, not a name. */
         dashboard: string;
       };
       cookie?: never;
@@ -13999,7 +13999,7 @@ export interface operations {
       path: {
         /** @description The workspace's id or its name. */
         ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        /** @description The id, not a name. */
         dashboard: string;
       };
       cookie?: never;
@@ -14357,7 +14357,7 @@ export interface operations {
       path: {
         /** @description The workspace's id or its name. */
         ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        /** @description The id, not a name. */
         saved_query: string;
       };
       cookie?: never;

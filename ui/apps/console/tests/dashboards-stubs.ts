@@ -151,7 +151,7 @@ export const VERSIONS = [
   { number: 5, author: { kind: "person", id: ME.id }, saved_at: AT },
   { number: 4, author: ASHA, saved_at: "2026-11-27T15:12:00Z" },
   { number: 3, author: ASHA, saved_at: "2026-11-20T10:03:00Z", note: "Before the new regions" },
-  { number: 2, author: { kind: "service_principal", id: "deploy-bot" }, saved_at: "2026-11-12T06:00:00Z" },
+  { number: 2, author: { kind: "service", id: "deploy-bot" }, saved_at: "2026-11-12T06:00:00Z" },
   { number: 1, author: ASHA, saved_at: "2026-11-02T09:00:00Z" },
 ].map((v) => ({ id: `ver_${v.number}`, ...v }));
 
@@ -185,9 +185,10 @@ export function historyPage(change: object = {}): Overrides {
   };
 }
 
+const LATE = "sqry_01jf01ate00000000000000000";
 const QUERIES = [
-  summary("qry_01jf0late", "Late orders by customer", ASHA, AT),
-  summary("qry_01jf0shops", "Shops", ASHA, AT),
+  summary(LATE, "Late orders by customer", ASHA, AT),
+  summary("sqry_01jf0sh0ps0000000000000000", "Shops", ASHA, AT),
 ];
 
 /** The Sales dashboard in the editor: two saved queries to choose from, and a run that answers with `late`'s rows. */
@@ -195,7 +196,7 @@ export function editPage(change: object = {}): Overrides {
   return {
     ...salesPage(change),
     [`GET ${WS}/saved-queries`]: { json: { items: QUERIES } },
-    [`GET ${WS}/saved-queries/late_orders_by_customer`]: {
+    [`GET ${WS}/saved-queries/${LATE}`]: {
       json: { ...QUERIES[0], document: { version: 1, title: "Late orders by customer", sql: "SELECT * FROM late" } },
     },
     [`POST ${WS}/statements`]: { json: statementOf("late", { state: "queued" }) },
