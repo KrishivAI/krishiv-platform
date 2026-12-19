@@ -31,7 +31,6 @@ use krishiv_platform_types::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::alert::Alert;
 use crate::alert_store::{
     self, ALERT, AlertChange, AlertError, AlertRow, EvaluationRow, MAX_ENABLED, Saved,
 };
@@ -44,7 +43,7 @@ use crate::routes::{
     Act, Dashboards, ListQuery, PageQuery, Readable, author, bad_field, cut, internal, object_body,
     page, recorded_as, refused, signed_in, workspace_of,
 };
-use crate::store::{self, ListFilter, StoreError};
+use crate::store::ListFilter;
 
 /// No alert of that id that the caller may read.
 pub const KRISHIV_ALERT_NOT_FOUND: &str = "KRISHIV_ALERT_NOT_FOUND";
@@ -237,28 +236,6 @@ impl Dashboards {
             .ok_or_else(|| no_alert(text))
     }
 
-    /// Refuses a document whose saved query the caller may not read, as if the query did not exist.
-    async fn may_read_query(
-        tx: &mut TenantTx,
-        caller: &Caller,
-        ws: Uuid,
-        reads_all: bool,
-        document: &Alert,
-    ) -> Result<(), ApiError> {
-        if reads_all {
-            return Ok(());
-        }
-        let names = [document.saved_query.as_str()];
-        let hidden =
-            store::saved_query_of_another(tx, (caller.org_id, ws), &names, caller.principal_id)
-                .await
-                .map_err(refused)?;
-        match hidden {
-            Some(name) => Err(refused(StoreError::NoSavedQuery(name))),
-            None => Ok(()),
-        }
-    }
-
     async fn list_alerts(
         &self,
         caller: &Caller,
@@ -305,7 +282,7 @@ impl Dashboards {
     ) -> Result<Response, ApiError> {
         let (caller, ws) = (act.caller, act.ws);
         let body: CreateAlert = object_body(body)?;
-        let reads_all = self.reads_queries(caller, ws).await?;
+        let author = self.author(caller, ws).await?;
         let at = (caller.org_id, ws);
         let saved = Saved {
             document: &body.document,
@@ -316,8 +293,7 @@ impl Dashboards {
         let tx = attempt.tx();
         let made = async {
             alert_store::check(saved).map_err(alert_refused)?;
-            Self::may_read_query(tx, caller, ws, reads_all, &body.document).await?;
-            let id = alert_store::create(tx, at, &body.name, saved, caller.principal_id)
+            let id = alert_store::create(tx, at, &body.name, saved, author)
                 .await
                 .map_err(alert_refused)?;
             let alert = AlertId::from_uuid(id).to_string();
@@ -359,7 +335,11 @@ impl Dashboards {
         let body: UpdateAlert = object_body(body)?;
         let change = change_of(&body)?;
         let alert = self.changeable_alert(caller, "write", ws, text).await?;
-        let reads_all = change.saved.is_some() && self.reads_queries(caller, ws).await?;
+        let author = if change.saved.is_some() {
+            self.author(caller, ws).await?
+        } else {
+            caller.principal_id.into()
+        };
         let at = (caller.org_id, ws);
         let alert_id = AlertId::from_uuid(alert.id).to_string();
         let on = recorded_as(ALERT, Some(&alert_id), &alert.name);
@@ -368,9 +348,7 @@ impl Dashboards {
         let made = async {
             if let Some(saved) = change.saved {
                 alert_store::check(saved).map_err(alert_refused)?;
-                Self::may_read_query(tx, caller, ws, reads_all, saved.document).await?;
             }
-            let author = caller.principal_id;
             let found = alert_store::update(tx, at, alert.id, if_match, change, author)
                 .await
                 .map_err(alert_refused)?;

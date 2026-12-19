@@ -16,7 +16,7 @@ use crate::alert::Alert;
 use crate::document::{DocumentError, check_name};
 use crate::saved_query::SavedQuery;
 use crate::store::{
-    Head, Keep, ListFilter, StoreError, check_note, holds_nul, keep_version, version_of,
+    Author, Head, Keep, ListFilter, StoreError, check_note, holds_nul, keep_version, version_of,
 };
 use crate::values::{ParameterProblem, named};
 
@@ -171,14 +171,16 @@ pub async fn create(
     at: (Uuid, Uuid),
     name: &str,
     saved: Saved<'_>,
-    author: Uuid,
+    author: impl Into<Author>,
 ) -> Result<Uuid, AlertError> {
+    let reader = author.into();
+    let author = reader.id;
     if check_name(name).is_err() {
         return Err(StoreError::Name(name.to_owned()).into());
     }
     check(saved)?;
     may_run_as(conn, at.0, author).await?;
-    let query = seen_query(conn, at, saved).await?;
+    let query = seen_query(conn, at, saved, reader).await?;
     room_for_one(conn, at).await?;
     let id = Uuid::now_v7();
     let json = serde_json::to_string(saved.document)?;
@@ -231,8 +233,10 @@ pub async fn update(
     id: Uuid,
     if_match: &IfMatch,
     change: AlertChange<'_>,
-    author: Uuid,
+    author: impl Into<Author>,
 ) -> Result<bool, AlertError> {
+    let reader = author.into();
+    let author = reader.id;
     if let Some(saved) = change.saved {
         check(saved)?;
     }
@@ -252,7 +256,7 @@ pub async fn update(
         may_run_as(conn, at.0, author).await?;
     }
     if let Some(saved) = change.saved {
-        let query = seen_query(conn, at, saved).await?;
+        let query = seen_query(conn, at, saved, reader).await?;
         let asks_the_same = query.id == now.query_id
             && query.document == now.query
             && saved.document.parameters == now.document.parameters
@@ -534,20 +538,26 @@ struct SeenQuery {
     document: SavedQuery,
 }
 
-/// Reads the document's saved query and holds it against a change until the transaction ends.
+/// Reads the document's saved query and holds it against a change until the transaction ends. One that the saver may
+/// not read is refused as if it did not exist, also when the alert already reads it: a save copies the query as it is
+/// now.
 async fn seen_query(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
     saved: Saved<'_>,
+    reader: Author,
 ) -> Result<SeenQuery, AlertError> {
     let name = &saved.document.saved_query;
     let row: Option<(Uuid, i64, String)> = sqlx::query_as(
         "SELECT id, version, document::text FROM saved_queries \
-         WHERE org_id = $1 AND workspace_id = $2 AND name = $3 AND deleted_at IS NULL FOR SHARE",
+         WHERE org_id = $1 AND workspace_id = $2 AND name = $3 AND deleted_at IS NULL \
+           AND ($4 OR created_by = $5) FOR SHARE",
     )
     .bind(at.0)
     .bind(at.1)
     .bind(name)
+    .bind(reader.reads_all_queries)
+    .bind(reader.id)
     .fetch_optional(&mut *conn)
     .await?;
     let Some((id, version, json)) = row else {

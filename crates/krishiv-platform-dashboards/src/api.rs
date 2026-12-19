@@ -79,9 +79,9 @@ pub struct ObjectVersion {
 /// What changed between two kept versions.
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct ObjectDiff {
-    /// The older side's version number.
+    /// The number of the version compared from.
     pub from: u64,
-    /// The newer side's version number.
+    /// The number of the version compared to; it may be the older one.
     pub to: u64,
     /// The changes; empty when the documents are equal.
     pub changes: Vec<Change>,
