@@ -35,6 +35,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+mod notebook_calls;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE_URL: &str = "https://console.krishiv.test";
@@ -248,9 +250,10 @@ impl World {
         Ok((status, serde_json::from_str(body).unwrap_or(Value::Null)))
     }
 
-    /// The path of `entry` in the first workspace, `last` for its other parameter.
+    /// The path of `entry` in the first workspace, `last` for its other parameter, or its words for more than one.
     fn path(&self, entry: &RouteEntry, last: &str) -> String {
         let mut out = String::new();
+        let mut words = last.split(' ');
         let mut rest = entry.path;
         while let Some((before, after)) = rest.split_once('{') {
             let (name, tail) = after.split_once('}').unwrap_or((after, ""));
@@ -259,7 +262,7 @@ impl World {
             if name == "ws" && (before.ends_with("/w/") || last.is_empty()) {
                 out.push_str(&WorkspaceId::from_uuid(self.ws).to_string());
             } else {
-                out.push_str(last);
+                out.push_str(words.next().unwrap_or(last));
             }
             rest = tail;
         }
@@ -287,7 +290,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 65;
+const OPERATIONS: usize = 69;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -438,7 +441,7 @@ const WITHOUT_ALLOWED: [&str; 6] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 9] = [
+const WITHOUT_FAILED: [&str; 11] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
@@ -448,12 +451,16 @@ const WITHOUT_FAILED: [&str; 9] = [
     // `404` for a session or a token that is not the caller's; else only an error of ours.
     "delete_my_session",
     "delete_my_token",
+    // `404` for a session that is not the caller's; else only an error of ours.
+    "delete_notebook_session",
     // As `approve_device_request`.
     "deny_device_request",
     // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
     "explain_access",
     // Fails only of an error of ours.
     "revoke_my_sessions",
+    // `404` for a kernel that the caller may not stop; else only an error of ours.
+    "stop_kernel",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
 ];
@@ -660,6 +667,8 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.fails("delete_compute", stale("etl", Value::Null))
         .await?;
     run.made("delete_compute", to("etl")).await?;
+    notebook_calls::run(&mut run, "bi").await?;
+
     // Another catalog has the name of the samples'.
     sqlx::query(
         "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \

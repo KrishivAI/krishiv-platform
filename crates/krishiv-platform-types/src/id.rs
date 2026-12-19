@@ -313,6 +313,12 @@ ids! {
     SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.
     ProjectDeploymentId => "dep", "project deployment";
+    /// A file of a volume: a rename or a move keeps it. The prefix is ours, like the two below.
+    FileId => "fil", "file";
+    /// A person's session for one notebook.
+    NotebookSessionId => "nbs", "notebook session";
+    /// A kernel of a notebook session.
+    KernelId => "krn", "kernel";
     /// A plan of a project for a target, which a deployment applies. The prefix is ours.
     ProjectPlanId => "pln", "project plan";
 }

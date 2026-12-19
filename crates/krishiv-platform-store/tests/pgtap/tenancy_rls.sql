@@ -412,6 +412,25 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'address, hold, applied) VALUES ({org}, {ws}, ''job'', gen_random_uuid(), '
          '''00000000-0000-4000-8000-0000000010a1'', ''job/x'', ''declared'', ''{}'')',
          'applied = ''{}''', false, NULL, false, NULL),
+        ('notebook_sessions', 'org_id', 'workspace',
+         'INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', '
+         'gen_random_uuid(), gen_random_uuid())',
+         'last_used_at = now()', false, NULL, false, NULL),
+        ('notebook_kernels', 'org_id', 'workspace',
+         'INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000000c1'', ''python'', 1)',
+         'outputs_lost = true', false, NULL, false, NULL),
+        ('notebook_presence', 'org_id', 'workspace',
+         'INSERT INTO notebook_presence (org_id, workspace_id, file_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid())',
+         'generation = 1', false, NULL, false, NULL),
+        ('notebook_snapshots', 'org_id', 'workspace',
+         'INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''o'', gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000000c1'')',
+         'object = ''renamed''', false, NULL, false, NULL),
         ('outbox', 'org_id', 'organization',
          'INSERT INTO outbox (org_id, id, type, subject_type, subject_id, seq, actor, data, schema) '
          'VALUES ({org}, gen_random_uuid(), ''x.made'', ''x'', gen_random_uuid(), 1, ''{}'', ''{}'', 1)',
@@ -783,6 +802,19 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, applied)
     SELECT tap_tests.id(o), tap_tests.id(w), 'job', gen_random_uuid(), tap_tests.id('pt_' || w), 'job/load', 'declared', '{}'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), gen_random_uuid(), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), tap_tests.id('p' || o),
+           'python', 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_presence (org_id, workspace_id, file_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'o', gen_random_uuid(), tap_tests.id('p' || o)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id(w), 'x.made', 'x', gen_random_uuid(), 1, '{}', '{}', 1

@@ -22,6 +22,7 @@ pub mod mcp_statements;
 
 pub mod migrate;
 mod mounts;
+mod notebooks_mount;
 pub mod object_store;
 pub mod probe;
 pub mod program_engine;
@@ -46,6 +47,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
+    entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries
 }
