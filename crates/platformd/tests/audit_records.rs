@@ -652,7 +652,7 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     let team = text(&made, "id")?;
     run.fails("create_team", with("", json!({"name": "data"})))
         .await?;
-    run.made("update_team", with(&team, json!({"name": "Data people"})))
+    run.made("update_team", with(&team, json!({"name": "Data-people"})))
         .await?;
     run.fails("update_team", stale(&team, json!({"name": "Data"})))
         .await?;
