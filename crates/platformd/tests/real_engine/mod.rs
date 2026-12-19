@@ -19,7 +19,8 @@ use uuid::Uuid;
 pub(crate) struct Server {
     /// Its process.
     pub child: Child,
-    /// Its certificate, key and log.
+    /// Its certificate, key and log, and `lake`: the one folder its sessions may read and write files in, as a
+    /// member has its workspace's managed folder.
     pub dir: PathBuf,
     /// Where its statements port listens.
     pub address: SocketAddr,
@@ -33,7 +34,7 @@ impl Drop for Server {
     }
 }
 
-/// A member engine given exactly what the start path gives it: its server certificate and the member trust.
+/// A member engine given what the start path gives it: its server certificate, the member trust and its one folder.
 pub(crate) async fn start(
     authority: &Authority,
     name: &str,
@@ -42,6 +43,7 @@ pub(crate) async fn start(
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let dir = std::env::temp_dir().join(format!("krishiv-real-authority-{}", Uuid::new_v4()));
     std::fs::create_dir(&dir)?;
+    std::fs::create_dir(dir.join("lake"))?;
     let server = authority.issue_member_server(name, now)?;
     let MemberTrust {
         program_ca_pem,
@@ -72,7 +74,7 @@ pub(crate) async fn start(
         .args(["--host", "127.0.0.1"])
         .args(["--port", &admin.port().to_string()])
         .args(["--connect-port", &connect.port().to_string()]);
-    let tls = [
+    let own = [
         (
             "krishiv.server.tls.certFile".to_owned(),
             dir.join("member.pem").display().to_string(),
@@ -81,8 +83,12 @@ pub(crate) async fn start(
             "krishiv.server.tls.keyFile".to_owned(),
             dir.join("member.key").display().to_string(),
         ),
+        (
+            "krishiv.io.local.allowedRoots".to_owned(),
+            dir.join("lake").display().to_string(),
+        ),
     ];
-    for (key, value) in tls.into_iter().chain(settings) {
+    for (key, value) in own.into_iter().chain(settings) {
         let value = value.replace(CLIENT_CA_PATH, &client_ca);
         command.args(["--conf", &format!("{key}={value}")]);
     }

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
+use axum::http::uri::PathAndQuery;
 use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use jiff::Timestamp;
@@ -27,7 +28,15 @@ use krishiv_platform_dashboards::alert_routes::mount_alerts;
 use krishiv_platform_dashboards::evaluator::AlertEvaluator;
 use krishiv_platform_dashboards::routes::{self, Dashboards};
 use krishiv_platform_dashboards::{alert_api, alert_store};
-use krishiv_platform_identity::authority::{Authority, ProgramCertificate, ROLE_STATEMENTS};
+use krishiv_platform_engine_client::CLIENT_TYPE;
+use krishiv_platform_engine_client::client::{ACT_AS_GROUPS, ACT_AS_USER};
+use krishiv_platform_engine_client::codec::ProstCodec;
+use krishiv_platform_engine_client::proto::{
+    ExecutePlanRequest, ExecutePlanResponse, Plan, Relation, Sql, UserContext,
+};
+use krishiv_platform_identity::authority::{
+    Authority, ProgramCertificate, ROLE_STATEMENTS, WRITES_GROUP,
+};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work as _};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
@@ -35,6 +44,8 @@ use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, PlatformId, WorkspaceId};
 use platformd::program_engine::tls_source;
 use serde_json::{Value, json};
+use tonic::client::Grpc;
+use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -113,7 +124,10 @@ struct World {
     ws: Uuid,
     app: Router,
     evaluator: AlertEvaluator,
-    _server: Server,
+    authority: Arc<Authority>,
+    member: Uuid,
+    principal: Uuid,
+    server: Server,
 }
 
 impl World {
@@ -122,7 +136,11 @@ impl World {
         let authority = Arc::new(Authority::create("install-test", now)?);
         let member = Uuid::new_v4();
         let server = start(&authority, &server_name(MemberId(member)), now).await?;
-        let certificate = Arc::new(ProgramCertificate::new(authority, ROLE_STATEMENTS, now)?);
+        let certificate = Arc::new(ProgramCertificate::new(
+            Arc::clone(&authority),
+            ROLE_STATEMENTS,
+            now,
+        )?);
         let engine = ConnectEngine::new(tls_source(certificate), Duration::from_secs(1));
 
         let db = TestDb::new().await?;
@@ -130,7 +148,7 @@ impl World {
             org_id: Uuid::new_v4(),
             principal_id: Uuid::new_v4(),
         };
-        let (org, ws) = (caller.org_id, Uuid::new_v4());
+        let (org, ws, principal) = (caller.org_id, Uuid::new_v4(), caller.principal_id);
         workspace(&db, &caller, ws).await?;
         compute(&db, &caller, ws, member, &server.address.to_string()).await?;
 
@@ -173,7 +191,10 @@ impl World {
             ws,
             app: statement_api::mount(router)?.finish(statements, FrameConfig::default())?,
             evaluator,
-            _server: server,
+            authority,
+            member,
+            principal,
+            server,
         })
     }
 
@@ -258,8 +279,68 @@ impl World {
         Ok(())
     }
 
-    /// Passes of the housekeeping loop until the alert has an evaluation.
+    /// Runs `text` on the engine as the caller in a session that may write; the statement routes' sessions only read.
+    async fn write(&self, text: &str) -> TestResult {
+        let program = self
+            .authority
+            .issue_program(ROLE_STATEMENTS, SystemTime::now())?;
+        let channel = Endpoint::from_shared(format!("https://{}", self.server.address))?
+            .tls_config(
+                ClientTlsConfig::new()
+                    .ca_certificate(Certificate::from_pem(self.authority.root_pem()))
+                    .identity(Identity::from_pem(&program.chain_pem, &*program.key_pem))
+                    .domain_name(server_name(MemberId(self.member))),
+            )?
+            .connect()
+            .await?;
+        let mut grpc = Grpc::new(channel);
+        grpc.ready().await?;
+        let mut request = tonic::Request::new(ExecutePlanRequest {
+            session_id: Uuid::new_v4().to_string(),
+            user_context: Some(UserContext {
+                user_id: self.principal.to_string(),
+                user_name: String::new(),
+            }),
+            plan: Some(Plan {
+                root: Some(Relation {
+                    sql: Some(Sql {
+                        query: text.to_owned(),
+                        named_arguments: Vec::new(),
+                        pos_arguments: Vec::new(),
+                    }),
+                    catalog: None,
+                }),
+            }),
+            client_type: Some(CLIENT_TYPE.to_owned()),
+            request_options: Vec::new(),
+            operation_id: Some(Uuid::new_v4().to_string()),
+        });
+        let metadata = request.metadata_mut();
+        metadata.insert(ACT_AS_USER, self.principal.to_string().parse()?);
+        metadata.insert(ACT_AS_GROUPS, WRITES_GROUP.parse()?);
+        let mut answers = grpc
+            .server_streaming(
+                request,
+                PathAndQuery::from_static("/spark.connect.SparkConnectService/ExecutePlan"),
+                ProstCodec::<ExecutePlanRequest, ExecutePlanResponse>::default(),
+            )
+            .await?
+            .into_inner();
+        while answers.message().await?.is_some() {}
+        Ok(())
+    }
+
+    /// Passes of the housekeeping loop until the alert has one evaluation.
     async fn evaluated(&self, alert: Uuid) -> Result<alert_store::EvaluationRow, Box<dyn Error>> {
+        self.evaluated_times(alert, 1).await
+    }
+
+    /// Passes of the housekeeping loop until the alert has `times` evaluations; the newest.
+    async fn evaluated_times(
+        &self,
+        alert: Uuid,
+        times: usize,
+    ) -> Result<alert_store::EvaluationRow, Box<dyn Error>> {
         for _ in 0..LOOKS {
             let mut tx = self.db.store.cross_organization().await?;
             let step = self.evaluator.run(&mut tx, Timestamp::now()).await?;
@@ -269,13 +350,13 @@ impl World {
             let at = (self.org, self.ws);
             let mut kept = alert_store::evaluations(&mut tx, at, alert, None, 10).await?;
             tx.rollback().await?;
-            if let Some(row) = kept.pop() {
-                assert!(kept.is_empty(), "one due time, one evaluation");
-                return Ok(row);
+            assert!(kept.len() <= times, "one due time, one evaluation");
+            if kept.len() == times {
+                return Ok(kept.swap_remove(0));
             }
             tokio::time::sleep(BETWEEN).await;
         }
-        Err(format!("{alert} was not evaluated").into())
+        Err(format!("{alert} was not evaluated {times} times").into())
     }
 
     async fn id_of(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
@@ -499,6 +580,37 @@ async fn the_loop_evaluates_the_alerts_that_are_due() -> TestResult {
         assert_eq!(row.observed, observed, "{name}: {row:?}");
         assert_eq!(row.error_class.as_deref(), class, "{name}: {row:?}");
         assert!(row.statement_id.is_some(), "{name}: {row:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn an_alert_over_a_table_fires_ends_and_fires_again() -> TestResult {
+    let w = World::new().await?;
+    let folder = w.server.dir.join("lake/readings");
+    w.write(&format!(
+        "CREATE TABLE readings USING parquet LOCATION '{}' AS SELECT 7 AS n",
+        folder.display()
+    ))
+    .await?;
+    w.query("readings", "SELECT n FROM readings", json!([]))
+        .await?;
+    w.alert("readings").await?;
+    let alert = w.id_of("readings").await?;
+    let steps = [
+        (None, "triggered", 7.0),
+        (Some("INSERT OVERWRITE readings SELECT 1"), "ok", 1.0),
+        (Some("INSERT INTO readings SELECT 8"), "triggered", 9.0),
+    ];
+    for (times, (change, state, observed)) in (1..).zip(steps) {
+        if let Some(change) = change {
+            w.write(change).await?;
+        }
+        w.due().await?;
+        let row = w.evaluated_times(alert, times).await?;
+        assert_eq!(row.state, state, "{times}: {row:?}");
+        assert_eq!(row.observed, Some(observed), "{times}: {row:?}");
     }
     Ok(())
 }
