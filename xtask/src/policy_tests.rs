@@ -137,7 +137,7 @@ on:
   pull_request:
 jobs:
   a:
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/local
@@ -147,6 +147,26 @@ jobs:
 #[test]
 fn workflow_lint_accepts_pinned_actions_on_vps2() {
     assert_eq!(workflow_lint("ci.yml", GOOD), Vec::<String>::new());
+}
+
+#[test]
+fn workflow_lint_accepts_only_actions_of_this_repository_by_the_dollar_form() {
+    let with = |uses: &str| GOOD.replace("./.github/actions/local", uses);
+    assert_eq!(
+        workflow_lint("ci.yml", &with("$/.github/actions/local")),
+        Vec::<String>::new()
+    );
+    for refused in [
+        "$/.github/workflows/called.yml",
+        "$/.github/actions/",
+        "$/.github/actions/../workflows/called.yml",
+        "$/elsewhere",
+        "$owner/repo@v1",
+    ] {
+        let errors = workflow_lint("ci.yml", &with(refused));
+        assert_eq!(errors.len(), 1, "{refused}: {errors:?}");
+        assert!(errors[0].contains("is not pinned"), "{errors:?}");
+    }
 }
 
 #[test]
@@ -213,6 +233,19 @@ fn workflow_lint_refuses_vps2_for_a_fork_pull_request() {
     assert!(workflow_lint("x.yml", push).is_empty());
     let hosted = "on:\n  pull_request:\njobs:\n  a:\n    runs-on: ubuntu-latest\n";
     assert!(workflow_lint("x.yml", hosted).is_empty());
+}
+
+#[test]
+fn workflow_lint_refuses_a_guard_that_sends_the_merge_queue_to_vps2() {
+    let queue_arm = "github.event_name != 'merge_group' && ";
+    assert!(SAME_REPO_GUARD.contains(queue_arm));
+    let job = |runs_on: &str| {
+        format!("on:\n  pull_request:\n  merge_group:\njobs:\n  a:\n    runs-on: {runs_on}\n")
+    };
+    assert!(workflow_lint("x.yml", &job(SAME_REPO_GUARD)).is_empty());
+    let errors = workflow_lint("x.yml", &job(&SAME_REPO_GUARD.replace(queue_arm, "")));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("x.yml:6: vps2 on a pull_request workflow without"));
 }
 
 #[test]
@@ -874,4 +907,70 @@ fn the_celesto_guard_sends_forks_away_and_falls_back_to_the_same_repo_guard() {
         .collect();
     assert_eq!(guarded.len(), 11);
     assert!(workflow_lint(".github/workflows/ci.yml", ci).is_empty());
+}
+
+/// A push to main runs the light jobs only: the merge queue ran the whole gate on the same commit.
+#[test]
+fn a_push_to_main_starts_neither_the_rust_nor_the_ui_jobs() {
+    let ci = include_str!("../../.github/workflows/ci.yml");
+    let not_on_push = "${{ github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}";
+    for output in ["full", "heavy"] {
+        let line = format!("      {output}: {not_on_push}\n");
+        assert!(ci.contains(&line), "{output}");
+    }
+    let push = ci
+        .split_once("elif [ \"$EVENT\" = push ]; then")
+        .and_then(|(_, rest)| rest.split_once("else"))
+        .map(|(branch, _)| branch)
+        .unwrap_or_default();
+    assert!(push.contains("rust=false\\nui=false\\n"), "{push}");
+    // A job or a condition that is missing is empty here, so its assertion fails.
+    // Every job that a push must not start asks one of those outputs.
+    for job in [
+        "rust",
+        "rust-docs",
+        "openapi",
+        "generated",
+        "machete",
+        "semgrep",
+        "osv",
+        "ui",
+    ] {
+        let (_, body) = ci.split_once(&format!("\n  {job}:\n")).unwrap_or_default();
+        // Only this job's own lines: the next job's `if:` must not stand in for a missing one.
+        let condition = body
+            .lines()
+            .take_while(|l| l.is_empty() || l.starts_with("   "))
+            .find_map(|l| l.strip_prefix("    if: "))
+            .unwrap_or_default();
+        assert!(
+            ["rust", "ui", "heavy"]
+                .iter()
+                .any(|o| condition.contains(&format!("needs.changes.outputs.{o} == 'true'"))),
+            "{job}: {condition}"
+        );
+    }
+}
+
+/// `gates-ready` asks a push for the light jobs alone. The queue and nightly still need the whole gate.
+#[test]
+fn only_a_push_passes_gates_ready_without_the_heavy_jobs() {
+    let ci = include_str!("../../.github/workflows/ci.yml");
+    let gates = ci
+        .split_once("\n  gates-ready:\n")
+        .map(|(_, body)| body)
+        .unwrap_or_default();
+    let heavy = r#"if [ "$EVENT" != push ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.heavy')" != true ]; then"#;
+    assert!(gates.contains(heavy));
+    let push = gates
+        .split_once(r#"elif [ "$EVENT" = push ]; then"#)
+        .and_then(|(_, rest)| rest.split_once("\n          else\n"));
+    let (push, rest) = push.unwrap_or_default();
+    assert!(
+        push.trim_end().ends_with(r#"jobs="private-terms""#),
+        "{push}"
+    );
+    let queue = rest.split_once("\n          fi\n").unwrap_or_default().0;
+    let jobs = r#"jobs="rust openapi generated semgrep private-terms osv machete""#;
+    assert!(queue.trim_end().ends_with(jobs), "{queue}");
 }

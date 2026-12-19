@@ -539,8 +539,8 @@ pub fn reference() -> String {
     let mut out = String::from(
         "# Platform metrics\n\n\
          Written from the registry in `crates/krishiv-platform-telemetry`; do not edit by hand. `platformd` \
-         serves them\nin Prometheus text at `GET /metrics` on its ops listener; `krishiv-router` has no ops listener and serves \
-         none.\nA request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses\n\
+         serves them\nin Prometheus text at `GET /metrics` on its ops listener, and `krishiv-dataplane` those of its own \
+         requests;\n`krishiv-router` has no ops listener and serves none.\nA request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses\n\
          (`krishiv_platform_api::forwarded`: it answers before the frame).\n\n\
          | Metric | Kind | Labels | What it measures |\n|---|---|---|---|\n",
     );

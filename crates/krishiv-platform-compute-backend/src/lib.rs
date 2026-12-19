@@ -6,8 +6,6 @@
 //! is idempotent on the member id, and the reconcile loop retries a call that failed with a
 //! [retryable](BackendError::is_retryable) error. The futures are `Send`, so the loop can run them on any worker.
 
-pub mod tree;
-
 use std::fmt;
 use std::future::Future;
 use std::time::Duration;

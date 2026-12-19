@@ -24,6 +24,7 @@ tokio = { workspace = true, features = ["time"] }
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
+krishiv-platform-catalog = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
 tower = { workspace = true }

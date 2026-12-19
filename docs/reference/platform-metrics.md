@@ -1,7 +1,8 @@
 # Platform metrics
 
 Written from the registry in `crates/krishiv-platform-telemetry`; do not edit by hand. `platformd` serves them
-in Prometheus text at `GET /metrics` on its ops listener; `krishiv-router` has no ops listener and serves none.
+in Prometheus text at `GET /metrics` on its ops listener, and `krishiv-dataplane` those of its own requests;
+`krishiv-router` has no ops listener and serves none.
 A request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses
 (`krishiv_platform_api::forwarded`: it answers before the frame).
 

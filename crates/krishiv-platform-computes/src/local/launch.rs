@@ -992,7 +992,7 @@ fn clean(call: &CleanCall) -> Result<(), LaunchError> {
         )));
     }
     if let Some(dir) = &call.dir {
-        crate::backend::tree::empty(dir)
+        krishiv_platform_backend_common::tree::empty(dir)
             .map_err(|e| LaunchError::Work(format!("empty {}: {e}", dir.display())))?;
     }
     Ok(())

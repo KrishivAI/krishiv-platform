@@ -215,7 +215,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
     pub(super) async fn abandon_writer(&self, m: MemberId) -> Result<(), BackendError> {
         self.end_writer(m, None).await?;
         let ring = self.dir(m).join(RING_DIR);
-        off_runtime(move || crate::backend::tree::remove_tree(&ring))
+        off_runtime(move || krishiv_platform_backend_common::tree::remove_tree(&ring))
             .await
             .map_err(|e| unavailable("remove an unused log ring", &e))?;
         self.writer_used(m);

@@ -248,6 +248,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(JOBS_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(WEBHOOK_WORKSPACE_ROWS)).await?;
@@ -408,6 +409,30 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
     SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
 
+/// One row of every workspace table of the jobs module: a job with a version and a trigger, and
+/// a run with an attempt, a task value and an event, owned by `{p}`.
+const JOBS_WORKSPACE_ROWS: &str = "\
+    WITH j AS (INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, \
+                                 created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'nightly', 'nightly', {p}, {p}, {p}) RETURNING id), \
+         v AS (INSERT INTO job_versions (org_id, workspace_id, id, job_id, number, definition, definition_hash, \
+                                         source, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 1, '{}', decode('00', 'hex'), 'api', {p} FROM j \
+               RETURNING id, job_id), \
+         t AS (INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 'cron', '{}', {p} FROM j), \
+         r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                                 run_as_principal) \
+               SELECT {org}, {ws}, gen_random_uuid(), job_id, 'nightly', id, 'queued', 'manual', {p} FROM v \
+               RETURNING id, job_version_id), \
+         a AS (INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                                          task_kind, job_version_id) \
+               SELECT {org}, {ws}, id, 'a', 0, 1, 'pending', 'sql', job_version_id FROM r), \
+         tv AS (INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
+                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r) \
+    INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
+    SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
+
 /// One row of every organization table of the agents module: an agent owned by `{p}`.
 const AGENT_ORG_ROWS: &str = "\
     WITH p AS (INSERT INTO principals (org_id, id, kind, name, name_key) \
@@ -502,6 +527,13 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("compute_auto_decisions", "org_id", "reason = 'install_max'"),
     ("compute_claims", "org_id", "due_at = now()"),
     ("workspace_agent_settings", "org_id", "set_at = now()"),
+    ("jobs", "org_id", "paused = true"),
+    ("job_versions", "org_id", "source = 'renamed'"),
+    ("job_triggers", "org_id", "enabled = false"),
+    ("runs", "org_id", "wait_holder = 'renamed'"),
+    ("task_attempts", "org_id", "executor_ref = 'renamed'"),
+    ("task_values", "org_id", "value = '2'"),
+    ("job_run_events", "org_id", "kind = 'renamed'"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),

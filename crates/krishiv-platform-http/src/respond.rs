@@ -357,7 +357,8 @@ impl fmt::Debug for ErrorLog {
 pub struct FrameConfig {
     /// The origins a cookie session's state-changing request may come from (the console's).
     pub allowed_origins: Vec<HeaderValue>,
-    /// How long a request may run: [`REQUEST_DEADLINE`]; shorter only in tests.
+    /// How long a request may run, its body included: [`REQUEST_DEADLINE`]. Shorter only in tests; longer in a
+    /// program that takes large uploads.
     pub deadline: Duration,
     /// Where a cause of an answer is logged.
     pub error_log: ErrorLog,

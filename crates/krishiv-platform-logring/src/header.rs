@@ -9,7 +9,7 @@
 //! | 4       | format version ([`VERSION`]) |
 //! | 5       | ring kind: 0 log, 1 event |
 //! | 6       | end mark: 0 none, 1 `pipes_closed` |
-//! | 7       | 0 |
+//! | 7       | 1 when a note follows at 80, otherwise 0 |
 //! | 8..24   | writer id (16 random bytes, one per writer, so one per ring) |
 //! | 24..32  | generation (1 for the ring's first segment, raised by one at each segment change) |
 //! | 32..40  | total bytes put in the ring whole before this segment's first byte |
@@ -17,13 +17,15 @@
 //! | 48..56  | `write_error_bytes` (cumulative) |
 //! | 56..64  | `write_error_records` (cumulative; whole event lines only) |
 //! | 64..72  | `oversize_records` (cumulative; event lines over 1 MiB) |
-//! | 72..124 | zero |
+//! | 72..80  | when the pipes closed, in milliseconds since 1970-01-01 UTC; 0 without it |
+//! | 80..96  | the note ([`Closing::note`]); zero without one |
+//! | 96..124 | zero |
 //! | 124..128| CRC32C of bytes 0..124 |
 //!
 //! A reader of version N refuses a header of a later version; version 1 is the first.
 
 use crate::crc32c::crc32c;
-use crate::{DropCounters, End, RingKind};
+use crate::{Closing, DropCounters, End, NOTE_LEN, RingKind};
 
 /// The header's size in bytes; a segment's data starts here.
 pub const HEADER_LEN: u64 = 128;
@@ -33,6 +35,8 @@ pub const VERSION: u8 = 1;
 const MAGIC: [u8; 4] = *b"KLRG";
 const LEN: usize = 128;
 const CRC_AT: usize = 124;
+const CLOSED_WORD: usize = 6;
+const NOTE_AT: usize = 80;
 
 /// One segment's header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +45,8 @@ pub struct Header {
     pub kind: RingKind,
     /// The end mark, set by a writer that exits at the end of its pipes.
     pub end: Option<End>,
+    /// When the pipes closed and the note that came with it; only beside an end mark.
+    pub closing: Option<Closing>,
     /// The writer's id: a ring has one writer in its whole life.
     pub writer: [u8; 16],
     /// The segment's generation.
@@ -88,6 +94,10 @@ impl Header {
             None => 0,
             Some(End::PipesClosed) => 1,
         };
+        if let Some(note) = self.closing.and_then(|c| c.note) {
+            b[7] = 1;
+            b[NOTE_AT..NOTE_AT + NOTE_LEN].copy_from_slice(&note);
+        }
         b[8..24].copy_from_slice(&self.writer);
         let words = [
             self.generation,
@@ -96,6 +106,8 @@ impl Header {
             self.drops.write_error_bytes,
             self.drops.write_error_records,
             self.drops.oversize_records,
+            // Never negative: the writer takes it from the clock's distance to 1970.
+            self.closing.map_or(0, |c| c.at_ms.max(0).cast_unsigned()),
         ];
         for (i, w) in words.iter().enumerate() {
             let at = 24 + 8 * i;
@@ -135,6 +147,11 @@ impl Header {
             1 => Some(End::PipesClosed),
             _ => return Err(HeaderError::Field),
         };
+        let noted = match b[7] {
+            0 => false,
+            1 => true,
+            _ => return Err(HeaderError::Field),
+        };
         let word = |i: usize| {
             let at = 24 + 8 * i;
             let mut w = [0u8; 8];
@@ -143,9 +160,16 @@ impl Header {
         };
         let mut writer = [0u8; 16];
         writer.copy_from_slice(&b[8..24]);
+        let mut note = [0u8; NOTE_LEN];
+        note.copy_from_slice(&b[NOTE_AT..NOTE_AT + NOTE_LEN]);
+        let closing = (noted || word(CLOSED_WORD) != 0).then(|| Closing {
+            at_ms: i64::try_from(word(CLOSED_WORD)).unwrap_or(i64::MAX),
+            note: noted.then_some(note),
+        });
         Ok(Self {
             kind,
             end,
+            closing,
             writer,
             generation: word(0),
             start_bytes: word(1),
@@ -167,6 +191,10 @@ mod tests {
         Header {
             kind: RingKind::Event,
             end: Some(End::PipesClosed),
+            closing: Some(Closing {
+                at_ms: 1_800_000_000_123,
+                note: Some([5; NOTE_LEN]),
+            }),
             writer: [7; 16],
             generation: 3,
             start_bytes: 1 << 40,
@@ -181,7 +209,17 @@ mod tests {
 
     #[test]
     fn a_header_reads_back_as_written() {
-        assert_eq!(Header::decode(&sample().encode()), Ok(sample()));
+        let without_a_note = Closing {
+            at_ms: 1,
+            note: None,
+        };
+        for closing in [sample().closing, Some(without_a_note), None] {
+            let h = Header {
+                closing,
+                ..sample()
+            };
+            assert_eq!(Header::decode(&h.encode()), Ok(h));
+        }
     }
 
     #[test]

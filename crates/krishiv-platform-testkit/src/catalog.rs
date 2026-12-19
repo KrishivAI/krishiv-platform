@@ -62,6 +62,7 @@ use helper::{
     policies_of,
 };
 
+mod webhooks;
 mod xorg_grants;
 pub use xorg_grants::{XORG_GRANTS, XorgGrant};
 
@@ -315,6 +316,11 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("org_audit_records", "at"),
 ];
 
+/// [`XORG_GRANTS`] and the lists kept in files of their own.
+fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
+    XORG_GRANTS.iter().chain(webhooks::GRANTS)
+}
+
 /// Column grants of the cross-organization role on a tenant table beyond the helper's defaults, one entry per
 /// table and command: each column is checked as `<privilege> (<col>)`, exactly as an entry of [`XORG_GRANTS`].
 #[derive(Debug, Clone, Copy)]
@@ -331,6 +337,43 @@ pub struct XorgColumnGrant {
 
 /// The cross-organization role's column writes on tenant tables, exactly (with [`XORG_GRANTS`]).
 pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
+    XorgColumnGrant {
+        table: "runs",
+        privilege: "UPDATE",
+        columns: &[
+            "cancel_requested_at",
+            "overlap_outcome",
+            "state",
+            "wait_reason",
+            "wait_holder",
+            "ended_at",
+            "compute_id",
+            "compute_rule",
+            "started_at",
+        ],
+        why: "the Trigger loop: overlap replace; Dispatch: the run starts or waits",
+    },
+    XorgColumnGrant {
+        table: "task_attempts",
+        privilege: "UPDATE",
+        columns: &[
+            "state",
+            "wait_reason",
+            "ended_at",
+            "lease_owner",
+            "lease_epoch",
+            "lease_expires_at",
+            "compute_id",
+            "engine_session_id",
+            "started_at",
+            "error_class",
+            "error_message",
+            "session_closed_at",
+        ],
+        why: "the Trigger loop: overlap replace ends a waiting run's attempts; Dispatch: the claim; the Reaper: the \
+          take-over, a lost attempt's end and the close of its session \
+",
+    },
     XorgColumnGrant {
         table: "query_live",
         privilege: "INSERT",
@@ -536,6 +579,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "expires_at",
             "owner_principal",
             "updated_at",
+            "writes",
         ],
     ),
 ];
@@ -1409,8 +1453,7 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             .map(|(_, c)| (POSITION.to_owned(), format!("SELECT ({c})"))),
     );
     out.extend(
-        XORG_GRANTS
-            .iter()
+        xorg_grants()
             .filter(|g| g.table == table)
             .map(|g| (XORG.to_owned(), g.privilege.to_owned())),
     );
