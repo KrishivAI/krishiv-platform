@@ -295,7 +295,8 @@ Signed-off-by: $mixed"
 prepush fail "a non-pair sign-off made on the branch"
 
 # The private-terms list of the hook: from the environment or the clone's configuration, and a path that is no file stops
-# the push. terms WANT LABEL [VAR=value]: the hook for one clean commit whose message holds the word of the list.
+# the push. terms WANT LABEL [VAR=value]: the hook, for a push to origin, for one clean commit whose message holds the
+# word of the list.
 git checkout -q -B c "$pushed"
 commit "$g" "$g" "names zebrafish"
 printf 'zebrafish\n' >"$dir/terms"
@@ -304,7 +305,7 @@ terms() {
   shift 2
   result "$want" "pre-push terms: $label" env -u KRISHIV_PRIVATE_TERMS -u KRISHIV_PRIVATE_TERMS_FILE "$@" \
     PATH="$dir/nogitleaks:$PATH" \
-    bash -c "printf 'refs/heads/b %s refs/heads/b %s\\n' \"\$(git rev-parse HEAD)\" $pushed | bash '$hook_file'"
+    bash -c "printf 'refs/heads/b %s refs/heads/b %s\\n' \"\$(git rev-parse HEAD)\" $pushed | bash '$hook_file' origin url"
 }
 terms pass "no list anywhere: the generic patterns only"
 terms fail "a term, the list from the environment" KRISHIV_PRIVATE_TERMS_FILE="$dir/terms"
@@ -315,6 +316,25 @@ terms fail "a term, the list from the configuration"
 terms pass "the environment before the configuration" KRISHIV_PRIVATE_TERMS_FILE=/dev/null
 git config krishiv.privateTermsFile "$dir/none"
 terms fail "a configured list that is not there"
+printf '# no term yet\n\n' >"$dir/empty"
+git config krishiv.privateTermsFile "$dir/empty"
+terms fail "a list without a term"
+git config krishiv.privateTermsFile "$dir/terms"
+# Only another remote has the commit: it is new to origin, for a branch that origin has and for a new one.
+git init -q --bare "$dir/other.git"
+git remote add other "$dir/other.git"
+git push -q other HEAD:refs/heads/c
+terms fail "a term in a commit that only another remote has"
+result fail "pre-push terms: the same commit on a new branch" env -u KRISHIV_PRIVATE_TERMS \
+  -u KRISHIV_PRIVATE_TERMS_FILE PATH="$dir/nogitleaks:$PATH" bash -c "printf 'refs/heads/n %s refs/heads/n %s\\n' \
+    \"\$(git rev-parse HEAD)\" 0000000000000000000000000000000000000000 | bash '$hook_file' origin url"
+# A term in a commit of main, which origin has: a branch that merges main may still be pushed.
+git checkout -q main
+commit "$g" "$g" "names zebrafish on main"
+git push -q origin main
+git checkout -q -B c "$pushed"
+with "$g" "$g" git merge -q --no-ff -m "merge main" main
+terms pass "a merge of main whose commit holds a term"
 
 [ "$fails" -eq 0 ] || exit 1
 echo "check-identity: all cases pass"
