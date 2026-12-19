@@ -121,25 +121,31 @@ pub fn stops(
     out
 }
 
-/// The move the outcomes ask of the timeout in effect `timeout` (seconds), before the bounds: longer by a half after a
-/// returned stop, shorter by a quarter after [`UNUSED_TO_SHORTEN`] unused ones in a row; `None` otherwise. Pending
-/// stops are skipped.
+/// The moves the outcomes ask of the timeout in effect `timeout` (seconds), before the bounds, in the order to try
+/// them: longer by a half after a returned stop, then shorter by a quarter after [`UNUSED_TO_SHORTEN`] unused ones in a
+/// row since the last return. Pending stops are skipped. Lengthen wins; the loop tries the shortening only when the
+/// bounds leave no room to lengthen, so a return at the ceiling does not block the unused stops after it (review of
+/// #158, P3 1).
 #[must_use]
-pub fn wanted(timeout: u32, outcomes: &[Outcome]) -> Option<(u32, Reason)> {
+pub fn wanted(timeout: u32, outcomes: &[Outcome]) -> Vec<(u32, Reason)> {
     let counted: Vec<Outcome> = outcomes
         .iter()
         .copied()
         .filter(|o| *o != Outcome::Pending)
         .collect();
+    let mut moves = Vec::new();
     if counted.contains(&Outcome::Returned) {
-        return Some((timeout.saturating_add(timeout / 2), Reason::Returned));
+        moves.push((timeout.saturating_add(timeout / 2), Reason::Returned));
     }
     let unused_in_a_row = counted
         .iter()
         .rev()
         .take_while(|o| **o == Outcome::Unused)
         .count();
-    (unused_in_a_row >= UNUSED_TO_SHORTEN).then(|| (timeout - timeout / 4, Reason::Unused))
+    if unused_in_a_row >= UNUSED_TO_SHORTEN {
+        moves.push((timeout - timeout / 4, Reason::Unused));
+    }
+    moves
 }
 
 /// A value of Auto's within the compute's bounds, then under the install's maximum, which wins when the two cross:
@@ -252,23 +258,28 @@ mod tests {
     #[test]
     fn three_unused_stops_shorten_and_one_return_lengthens() {
         use Outcome::{Pending, Returned, Unused};
-        assert_eq!(wanted(600, &[Unused, Unused]), None);
+        assert_eq!(wanted(600, &[Unused, Unused]), vec![]);
         assert_eq!(
             wanted(600, &[Unused, Unused, Unused]),
-            Some((450, Reason::Unused))
+            vec![(450, Reason::Unused)]
         );
         // A pending stop is skipped, not a break in the row.
         assert_eq!(
             wanted(600, &[Unused, Unused, Pending, Unused]),
-            Some((450, Reason::Unused))
+            vec![(450, Reason::Unused)]
         );
-        assert_eq!(wanted(600, &[Returned]), Some((900, Reason::Returned)));
-        // Lengthen wins.
+        assert_eq!(wanted(600, &[Returned]), vec![(900, Reason::Returned)]);
+        // Lengthen first; the unused stops before the return are no row.
         assert_eq!(
             wanted(600, &[Unused, Unused, Unused, Returned]),
-            Some((900, Reason::Returned))
+            vec![(900, Reason::Returned)]
         );
-        assert_eq!(wanted(600, &[Pending]), None);
+        // Three unused after a return: shortening is the second choice.
+        assert_eq!(
+            wanted(600, &[Returned, Unused, Unused, Unused]),
+            vec![(900, Reason::Returned), (450, Reason::Unused)]
+        );
+        assert_eq!(wanted(600, &[Pending]), vec![]);
     }
 
     #[test]
