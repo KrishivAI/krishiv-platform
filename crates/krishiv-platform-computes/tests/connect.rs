@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use krishiv_platform_computes::statement_api::{
     CancelAnswer, ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST,
-    EngineReattach, NOT_BY_NAME, NOT_BY_NAME_MESSAGE, Progress, READ_ONLY, READ_ONLY_MESSAGE,
-    READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target,
-    WRITE_GROUPS,
+    EngineReattach, NO_PATH_GRANT_MESSAGE, NOT_BY_NAME, NOT_BY_NAME_MESSAGE, Progress, READ_ONLY,
+    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, StatementEngine, Submission,
+    Submitted, Target, WRITE_GROUPS,
 };
 use krishiv_platform_computes::statements::{
     End, HeldOperation, OUTCOME_UNKNOWN, Reattach, Reattached,
@@ -19,8 +19,9 @@ use krishiv_platform_computes::statements::{
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::proto::{
-    OPERATION_STATE_SUCCEEDED, OPERATION_STATE_TERMINATING,
+    Literal, OPERATION_STATE_SUCCEEDED, OPERATION_STATE_TERMINATING,
 };
+use krishiv_platform_engine_client::{ParamValue, Parameters};
 use uuid::Uuid;
 
 /// Every operation is kept far more often than any timeout a test sets.
@@ -48,6 +49,7 @@ fn submission(target: &Target, text: &str) -> Submission {
         text: text.to_owned(),
         catalog: None,
         schema: None,
+        parameters: Default::default(),
     }
 }
 
@@ -243,6 +245,19 @@ async fn a_writing_statement_names_the_mode_and_the_writes_group_in_every_call()
     assert_eq!(
         (f.class.as_str(), f.message.as_str()),
         (NOT_BY_NAME, NOT_BY_NAME_MESSAGE)
+    );
+    // The engine's text names the server's folder and the principal's id; the person is told what to write instead.
+    let own = Target {
+        session_id: Uuid::now_v7(),
+        operation_id: Uuid::now_v7(),
+        ..path
+    };
+    let Submitted::Refused(f) = engine.submit(&submission(&own, "WRITE OWN FILES")).await? else {
+        return Err("expected a refusal".into());
+    };
+    assert_eq!(
+        (f.class.as_str(), f.message.as_str()),
+        ("KRISHIV_INSUFFICIENT_PERMISSIONS", NO_PATH_GRANT_MESSAGE)
     );
     Ok(())
 }
@@ -642,5 +657,50 @@ async fn submit_progress_keep_cancel_and_release_act_as_the_owner() -> TestResul
     let seen = fake.lock().identities.clone();
     assert!(seen.len() >= 7, "{seen:?}");
     assert!(seen.iter().all(|i| *i == who), "{seen:?}");
+    Ok(())
+}
+
+/// A statement's parameters go out with its text in the one `SQL` relation, as literals under their names; one
+/// without parameters sends none.
+#[tokio::test]
+async fn parameters_go_out_as_named_literals() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    let s = Submission {
+        parameters: Parameters::Named(vec![
+            ("day".to_owned(), ParamValue::Date(20_788)),
+            ("n".to_owned(), ParamValue::BigInt(0)),
+        ]),
+        ..submission(&target, "SELECT :day, :n")
+    };
+    engine.submit(&s).await?;
+    let other = Target {
+        operation_id: Uuid::now_v7(),
+        ..target.clone()
+    };
+    engine.submit(&submission(&other, "SELECT 1")).await?;
+    let st = fake.lock();
+    let [with, without] = st.relations.as_slice() else {
+        return Err(format!("two relations, got {}", st.relations.len()).into());
+    };
+    assert_eq!(with.query, "SELECT :day, :n");
+    let sent: Vec<(&str, Option<Literal>)> = with
+        .named_arguments
+        .iter()
+        .map(|a| {
+            let literal = a.value.as_ref().and_then(|e| e.literal.clone());
+            (a.key.as_str(), literal)
+        })
+        .collect();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].0, "day");
+    assert_eq!(sent[0].1.as_ref().and_then(|l| l.date), Some(20_788));
+    assert_eq!(sent[1].0, "n");
+    assert_eq!(
+        sent[1].1.as_ref().and_then(|l| l.long),
+        Some(0),
+        "a zero is sent"
+    );
+    assert!(with.pos_arguments.is_empty());
+    assert!(without.named_arguments.is_empty() && without.pos_arguments.is_empty());
     Ok(())
 }

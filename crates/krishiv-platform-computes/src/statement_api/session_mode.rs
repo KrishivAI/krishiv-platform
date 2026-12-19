@@ -45,6 +45,11 @@ pub const NOT_BY_NAME_MESSAGE: &str = "A statement reads and writes tables by na
      code, SET and temporary views are refused. Each statement runs in a session of its own, so a setting or a \
      temporary view would not last to the next statement.";
 
+/// What a statement is told that the engine refused a place in its own files, such as a table created outside the
+/// workspace's catalogs: the engine's text names the server's folder and the principal's id.
+pub const NO_PATH_GRANT_MESSAGE: &str = "This statement reads or writes outside the workspace's catalogs, where nobody \
+     has a right. Name the table with its catalog and schema: catalog.schema.table.";
+
 /// What the refusal of a request's `catalog` with a `schema` says: the engine sets them with a `USE`, which it does
 /// not support of a namespace in a declared catalog, as every workspace catalog is.
 pub(super) const POSITION_MESSAGE: &str = "In this release a statement cannot start in a schema of a workspace catalog. Leave \

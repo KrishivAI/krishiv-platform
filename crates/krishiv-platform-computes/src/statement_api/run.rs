@@ -10,12 +10,13 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, HttpError};
-use krishiv_platform_engine_client::SessionMode;
+use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::engine::{CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
+use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::{
     Caught, DEFAULT_RUN_WAIT_SECONDS, RunDecision, RunRequest, StatementApi, StatementBody, body,
@@ -46,9 +47,7 @@ pub(super) async fn run(
     if request.text.trim().is_empty() {
         return Err(invalid("The statement's text is empty."));
     }
-    if request.parameters.as_ref().is_some_and(|p| !p.is_empty()) {
-        return Err(invalid("Statement parameters are not taken yet."));
-    }
+    let parameters = params::parse(request.wire_parameters().map_err(invalid)?).map_err(invalid)?;
     let key = idempotency_key(&headers)?;
 
     let name_key = api.access.name_key(&request.compute);
@@ -132,6 +131,7 @@ pub(super) async fn run(
                     text: request.text,
                     catalog: request.catalog,
                     schema: request.schema,
+                    parameters,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -196,16 +196,35 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
     }
 }
 
-/// SHA-256 of the request as the route reads it: the text, the compute, the catalog and the schema. The wait is
-/// not part of it (a repeat may wait another time).
+/// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema and the parameters
+/// as sent (only when there are some, so a request without any hashes as it did before parameters were taken).
+/// The wait is not part of it (a repeat may wait another time).
 fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
-    let canonical = serde_json::json!({
+    let mut canonical = serde_json::json!({
         "text": request.text,
         "compute": compute_id.to_string(),
         "catalog": request.catalog,
         "schema": request.schema,
     });
-    // A map of strings and nulls always serialises.
+    if let Some(map) = canonical.as_object_mut() {
+        if let Some(named) = request.parameters.as_ref().filter(|p| !p.is_empty()) {
+            map.insert(
+                "parameters".to_owned(),
+                serde_json::Value::Object(named.clone()),
+            );
+        }
+        if let Some(positional) = request
+            .positional_parameters
+            .as_ref()
+            .filter(|p| !p.is_empty())
+        {
+            map.insert(
+                "positional_parameters".to_owned(),
+                serde_json::Value::Array(positional.clone()),
+            );
+        }
+    }
+    // A map of JSON values always serialises.
     let bytes = serde_json::to_vec(&canonical).unwrap_or_default();
     Sha256::digest(&bytes).into()
 }
@@ -262,6 +281,7 @@ struct Task {
     text: String,
     catalog: Option<String>,
     schema: Option<String>,
+    parameters: Parameters,
 }
 
 impl Task {
@@ -371,6 +391,7 @@ impl Task {
             text: self.text,
             catalog: self.catalog,
             schema: self.schema,
+            parameters: self.parameters,
         };
         // Not bounded: this task outlives its request, and an answer later than [`SUBMIT_CALL`] (an analysis against a
         // slow catalog) still says how the row goes on. A row that moved on meanwhile is guarded below.

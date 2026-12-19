@@ -15,7 +15,7 @@ use krishiv_platform_computes::statement_api::{
     CONSOLE_PAGE, CancelAnswer, ConnectEngine, EngineFailure, NOT_BY_NAME, PageRead, Progress,
     READ_ONLY, STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target, WRITE_GROUPS,
 };
-use krishiv_platform_engine_client::{SessionMode, TlsMaterial};
+use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, SessionMode, TlsMaterial};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -208,6 +208,7 @@ fn submission(server: &Server, text: &str) -> Submission {
         text: text.to_owned(),
         catalog: None,
         schema: None,
+        parameters: Default::default(),
     }
 }
 
@@ -610,5 +611,71 @@ async fn system_tables_show_own_rows_only(mode: SessionMode) -> TestResult {
         engine.cancel(&running.target).await?,
         CancelAnswer::Cancelled
     );
+    Ok(())
+}
+
+/// Parameters reach the engine as values it binds: named and positional, a date, an array; a marker with no value
+/// is the engine's own error, and a value is never read as SQL.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn parameters_are_bound_as_values() -> TestResult {
+    let (server, engine) = start().await?;
+    let named = Submission {
+        parameters: Parameters::Named(vec![
+            ("n".to_owned(), ParamValue::Int(7)),
+            ("d".to_owned(), ParamValue::Date(20_788)),
+            (
+                "ids".to_owned(),
+                ParamValue::Array {
+                    element: ParamType::BigInt,
+                    values: vec![ParamValue::BigInt(1), ParamValue::BigInt(2)],
+                },
+            ),
+            (
+                "s".to_owned(),
+                ParamValue::String("x' OR '1'='1".to_owned()),
+            ),
+        ]),
+        ..submission(
+            &server,
+            "SELECT :n + 1 AS a, CAST(:d AS STRING) AS d, array_contains(:ids, 2) AS c, :s AS s",
+        )
+    };
+    let Outcome::Rows(rows) = run(&engine, &named).await? else {
+        return Err("the named statement failed".into());
+    };
+    let shown = format!("{rows:?}");
+    assert_eq!(rows.len(), 1, "{shown}");
+    for part in ["8", "2026-12-01", "true", "x' OR '1'='1"] {
+        assert!(shown.contains(part), "{part} in {shown}");
+    }
+
+    let positional = Submission {
+        parameters: Parameters::Positional(vec![
+            ParamValue::String("a".to_owned()),
+            ParamValue::Null(ParamType::Int),
+        ]),
+        ..submission(&server, "SELECT ? AS s, ? IS NULL AS n")
+    };
+    let Outcome::Rows(rows) = run(&engine, &positional).await? else {
+        return Err("the positional statement failed".into());
+    };
+    let shown = format!("{rows:?}");
+    assert!(shown.contains("\"a\"") && shown.contains("true"), "{shown}");
+
+    // The session that may write binds them the same way.
+    let writing = Submission {
+        parameters: Parameters::Positional(vec![ParamValue::String("DROP TABLE t".to_owned())]),
+        ..submission_in(&server, SessionMode::Write, "SELECT ? AS s")
+    };
+    let Outcome::Rows(rows) = run(&engine, &writing).await? else {
+        return Err("the statement in a session that may write failed".into());
+    };
+    let shown = format!("{rows:?}");
+    assert!(shown.contains("DROP TABLE t"), "{shown}");
+
+    let unbound = submission(&server, "SELECT :missing");
+    let outcome = run(&engine, &unbound).await?;
+    assert_eq!(outcome.class(), "UNBOUND_SQL_PARAMETER", "{outcome:?}");
     Ok(())
 }

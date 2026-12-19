@@ -32,6 +32,11 @@ not give `RUN CODE`.
 | `GET`, `POST`, `DELETE /api/v1/org/grants` | Grants at the organization level. |
 | `GET /api/v1/w/{ws}/shared` | What is shared with you. |
 
+At the organization level, `MANAGE` is granted on a team or on a service principal, and `USE` on a service principal.
+`USE` means that you may have work run as that service principal; `MANAGE` on it includes this. No role includes it:
+an organization admin who wants to use a service principal grants themselves `USE`, which leaves an audit record.
+An agent is never granted either verb.
+
 When you grant something that gives nothing, the answer warns you. `parent_not_visible` means that the grantee
 lacks `USE` on a parent. `already_inherited` means that the grantee already has the verb from higher up.
 In SQL on a compute, `GRANT` and `REVOKE` are refused in 0.1 ([what a statement may do](#what-a-statement-may-do)).

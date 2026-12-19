@@ -316,7 +316,7 @@ mod tests {
     }
 
     fn hosts() -> Egress {
-        Egress::Allowlist(["pypi.org".to_owned()].into())
+        Egress::Allowlist([crate::AllowedHost::web("pypi.org")].into())
     }
 
     #[test]

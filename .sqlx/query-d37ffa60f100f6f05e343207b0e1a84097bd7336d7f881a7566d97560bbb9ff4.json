@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, workspace_id, compute_id FROM compute_claims WHERE due_at <= to_timestamp($1::bigint / 1000000.0) AND (lease_until IS NULL OR lease_until <= to_timestamp($1::bigint / 1000000.0)) ORDER BY due_at, compute_id LIMIT $2",
+  "query": "SELECT org_id, workspace_id, compute_id, coalesce(lease_until > to_timestamp($3::bigint / 1000000.0), false) AS \"ahead!\" FROM compute_claims WHERE due_at <= to_timestamp($1::bigint / 1000000.0) AND (lease_until IS NULL OR lease_until <= to_timestamp($1::bigint / 1000000.0) OR lease_until > to_timestamp($3::bigint / 1000000.0)) ORDER BY due_at, compute_id LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -35,10 +35,17 @@
             "name": "compute_id"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "ahead!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
+        "Int8",
         "Int8",
         "Int8"
       ]
@@ -46,8 +53,9 @@
     "nullable": [
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "38639d67fba3bf23985244fbec04ed76adc92bc9ad36d40c523637a3747f62a6"
+  "hash": "d37ffa60f100f6f05e343207b0e1a84097bd7336d7f881a7566d97560bbb9ff4"
 }

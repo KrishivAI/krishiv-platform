@@ -9,6 +9,7 @@
 //! ([`CallError::NotReadOnly`]), and a plan is sent only after an answer to a call that carries none has.
 
 use crate::codec::ProstCodec;
+use crate::params::Parameters;
 use std::time::Duration;
 
 use http::uri::PathAndQuery;
@@ -25,7 +26,7 @@ use crate::proto::{
     GetStatusResponse, INTERRUPT_TYPE_OPERATION_ID, InterruptRequest, InterruptResponse,
     OperationStatusRequest, Plan, ReattachExecuteRequest, ReattachOptions, Relation, ReleaseAll,
     ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse,
-    ReleaseUntil, RequestOption, RpcStatus, SetCurrentCatalog, Sql, UserContext,
+    ReleaseUntil, RequestOption, RpcStatus, SetCurrentCatalog, UserContext,
 };
 
 /// The `client_type` every request names.
@@ -434,10 +435,23 @@ impl EngineClient {
         sql: &str,
         reattachable: bool,
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
+        self.execute_sql_with(ids, sql, &Parameters::None, reattachable)
+            .await
+    }
+
+    /// [`EngineClient::execute_sql`] with the statement's parameters, which the engine binds as values.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn execute_sql_with(
+        &self,
+        ids: Ids<'_>,
+        sql: &str,
+        parameters: &Parameters,
+        reattachable: bool,
+    ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
         let relation = Relation {
-            sql: Some(Sql {
-                query: sql.to_owned(),
-            }),
+            sql: Some(parameters.sql(sql)),
             catalog: None,
         };
         self.execute(ids, relation, reattachable).await
