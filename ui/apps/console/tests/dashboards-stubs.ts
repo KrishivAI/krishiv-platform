@@ -146,9 +146,10 @@ export function salesPage(change: object = {}): Overrides {
   return out;
 }
 
+const LATE = "sqry_01jf01ate00000000000000000";
 const QUERIES = [
-  summary("qry_01jf0late", "Late orders by customer", ASHA, AT),
-  summary("qry_01jf0shops", "Shops", ASHA, AT),
+  summary(LATE, "Late orders by customer", ASHA, AT),
+  summary("sqry_01jf0sh0ps0000000000000000", "Shops", ASHA, AT),
 ];
 
 /** The Sales dashboard in the editor: two saved queries to choose from, and a run that answers with `late`'s rows. */
@@ -156,7 +157,7 @@ export function editPage(change: object = {}): Overrides {
   return {
     ...salesPage(change),
     [`GET ${WS}/saved-queries`]: { json: { items: QUERIES } },
-    [`GET ${WS}/saved-queries/late_orders_by_customer`]: {
+    [`GET ${WS}/saved-queries/${LATE}`]: {
       json: { ...QUERIES[0], document: { version: 1, title: "Late orders by customer", sql: "SELECT * FROM late" } },
     },
     [`POST ${WS}/statements`]: { json: statementOf("late", { state: "queued" }) },

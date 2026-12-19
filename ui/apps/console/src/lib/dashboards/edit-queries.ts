@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The dashboard editor's calls: create, save with the version it was read at, and the saved queries its panels and
 // filters name.
-import { api, body, ifMatch } from "#lib/api/client.ts";
+import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components, paths } from "#lib/api/schema.gen.ts";
 import type { DashboardObject } from "./document.ts";
 import type { Raw } from "./edit.ts";
@@ -55,10 +55,20 @@ export const savedQueriesQuery = (ws: string) => ({
   },
 });
 
+/** One saved query by its name, which is what a document holds. The server reads one by its id, so the id is asked
+ * for first. */
 export const savedQueryQuery = (ws: string, name: string) => ({
   queryKey: ["w", ws, "saved-query", name] as const,
-  queryFn: async (): Promise<Schemas["SavedQueryObject"]> =>
-    body(await api.GET("/api/v1/w/{ws}/saved-queries/{saved_query}", { params: { path: { ws, saved_query: name } } })),
+  queryFn: async (): Promise<Schemas["SavedQueryObject"]> => {
+    const { items } = body(
+      await api.GET("/api/v1/w/{ws}/saved-queries", { params: { path: { ws }, query: { name, page_size: 1 } } }),
+    );
+    const id = items.find((q) => q.name === name)?.id;
+    if (id === undefined) throw new ApiError(404, undefined);
+    return body(
+      await api.GET("/api/v1/w/{ws}/saved-queries/{saved_query}", { params: { path: { ws, saved_query: id } } }),
+    );
+  },
   staleTime: 60_000,
 });
 
