@@ -167,22 +167,23 @@ impl AlertEvaluator {
         let mut tx = self.begin(at).await?;
         let claims = rows::claims(&mut tx, at).await?;
         tx.rollback().await?;
-        let mut running = 0;
+        // Together, so one that does not answer takes none of the others' time. At most `PER_WORKSPACE` are claimed.
+        let mut looks = JoinSet::new();
         for claim in claims {
-            if Instant::now() >= until {
-                return Ok(());
-            }
-            let Ok(collected) = self.collect(at, &claim).await else {
-                // No answer in time: the next of this workspace would wait for the same engine.
-                return Ok(());
-            };
+            let evaluator = self.clone();
+            looks.spawn(async move { evaluator.collect(at, &claim).await });
+        }
+        let mut running = 0;
+        while let Some(collected) = looks.join_next().await {
             match collected {
-                Ok(Collected::Ended) => {}
-                Ok(Collected::Running) => running += 1,
-                Err(error) => {
+                Ok(Ok(Collected::Ended)) => {}
+                Ok(Ok(Collected::Running)) => running += 1,
+                Ok(Err(error)) => {
                     warn(&error, "an alert's evaluation was not collected");
                     running += 1;
                 }
+                // Its claim stands, and a later pass looks again.
+                Err(_) => running += 1,
             }
         }
         if running >= PER_WORKSPACE {
@@ -296,15 +297,11 @@ impl AlertEvaluator {
         Ok(())
     }
 
-    /// Handles one claim. The outer error says that no answer came in time.
-    async fn collect(
-        &self,
-        at: (Uuid, Uuid),
-        claim: &Claim,
-    ) -> Result<Result<Collected, StoreError>, tokio::time::error::Elapsed> {
+    /// Handles one claim. Without an answer in time the claim stands, as if its statement still ran.
+    async fn collect(&self, at: (Uuid, Uuid), claim: &Claim) -> Result<Collected, StoreError> {
         let id = StatementId::from_uuid(claim.statement_id);
         if claim.stale {
-            return Ok(self.drop_claim(at, claim, id).await);
+            return self.drop_claim(at, claim, id).await;
         }
         let looked = tokio::time::timeout(LOOK, self.statements.look(at.0, at.1, id)).await;
         let ended = match looked {
@@ -315,11 +312,15 @@ impl AlertEvaluator {
                 self.cancel_late(at, id).await;
                 Ended::Failed(KRISHIV_ALERT_TIMED_OUT.to_owned())
             }
-            Ok(Ok(Progress::Running)) => return Ok(Ok(Collected::Running)),
-            Ok(Err(error)) => return Ok(Err(error)),
-            Err(elapsed) => return Err(elapsed),
+            Ok(Ok(Progress::Running)) => return Ok(Collected::Running),
+            Ok(Err(error)) => return Err(error),
+            Err(_) => {
+                return Err(StoreError::Refused(
+                    "an alert's statement was not answered about in time".to_owned(),
+                ));
+            }
         };
-        Ok(self.record(at, claim, ended).await)
+        self.record(at, claim, ended).await
     }
 
     async fn record(

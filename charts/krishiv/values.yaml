@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+#
+# Skeleton values. Images are pinned by digest in a release; the tags here are placeholders.
+
+# This install's id (TA4.11). The operator watches only KrishivCompute objects labelled
+# `krishiv.ai/install=<installId>`, so two installs in one namespace never reconcile each other's objects.
+# Required: the chart refuses an empty value.
+installId: ""
+
+# The namespace compute members run in: their KrishivCompute objects, Pods, Services, Secrets and ConfigMaps. The
+# operator's and platformd's Roles are made there. It is made by the cluster's operator, with Pod Security
+# `restricted` enforced, never by this chart; keep platformd and the operator out of it (their own namespace is
+# the release's).
+computeNamespace: krishiv-computes
+
+platformd:
+  image: ghcr.io/krishiv-ai/platformd:0.1.0-dev
+  # The Secret holding the database URL files (keys: database_app_url, database_xorg_url, database_position_url,
+  # database_housekeeping_url, database_owner_url). Made by the operator of the cluster, never by the chart.
+  databaseSecret: krishiv-database
+  # platformd serves plain HTTP on ports 8470 and 8471 of its Pod: anything that reaches them reads what is sent.
+  # The chart renders only when this is true. Restrict access to those ports with a NetworkPolicy of your own.
+  allowPlainHttpInCluster: false
+  # The console's origin, as the browser sends it in `Origin` (KRISHIV_CONSOLE_URL).
+  consoleUrl: ""
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  # The data volume (`/var/lib/krishiv`: the install authority). ReadWriteOnce, one copy (the Deployment is
+  # `Recreate`). Kept on uninstall. Empty storageClassName: the cluster's default class.
+  persistence:
+    size: 1Gi
+    storageClassName: ""
+
+operator:
+  image: ghcr.io/krishiv-ai/krishiv-operator:0.1.0-dev
+  # Registry prefixes a KrishivCompute's `spec.image` must start with. An object naming another image gets
+  # `SpecAccepted=False`, phase `Refused`, and no Pod.
+  imagePrefixes:
+    - ghcr.io/krishiv-ai/
+  # The first engine release whose `server` takes every setting platformd writes. A member whose image tag is an
+  # older version, or that has no version tag, is refused with `EngineTooOld` and gets no Pod.
+  engineMinVersion: "0.4.0"
+  # The most entries (files, directories, links) the environment fetch unpacks (`krishiv-operator fetch`, run from
+  # the operator's own image in each member Pod that has an environment).
+  fetchMaxEntries: 500000
+  # The image of the collector sidecar in every member Pod; it must be under imagePrefixes.
+  collectorImage: ghcr.io/krishiv-ai/krishiv-collector:0.1.0-dev
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
+# The router comes later: it reaches platformd over `platformd_socket`, a unix socket, so two
+# router copies apart from platformd's pod need a decision first (chart open points).

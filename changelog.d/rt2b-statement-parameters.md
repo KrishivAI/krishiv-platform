@@ -1,5 +1,6 @@
-- Added: `POST /api/v1/w/{ws}/statements` takes `parameters`: an object binds `:name` markers by name, an array
-  binds `?` markers in order. The engine binds each as a value (Spark Connect `SQL.named_arguments` and
+- Added: `POST /api/v1/w/{ws}/statements` takes `parameters` (an object binding `:name` markers by name) or the new
+  `positional_parameters` (an array binding `?` markers in order); a request with both is `400 invalid_request`
+  naming both fields. The engine binds each as a value (Spark Connect `SQL.named_arguments` and
   `pos_arguments`); nothing is spliced into the text. A parameter is a JSON value, or `{"value": ..., "type": "<Spark
   type>"}` with `BOOLEAN`, `INT`, `BIGINT`, `DOUBLE`, `DECIMAL(p, s)`, `STRING`, `DATE` (`YYYY-MM-DD`), `TIMESTAMP`
   (RFC 3339 with an offset), `TIMESTAMP_NTZ` or `ARRAY<type>`. Without a type a string is `STRING`, a boolean
