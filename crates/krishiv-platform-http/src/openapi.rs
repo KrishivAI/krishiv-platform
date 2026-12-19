@@ -318,7 +318,9 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
     let mut parameters = Vec::new();
     for name in path_parameters(entry.path) {
         let pattern = id_pattern(name);
-        let description = if name == "ws" {
+        let description = if name == "ws" && entry.path.starts_with("/api/v1/w/") {
+            "The workspace's id, not its name."
+        } else if name == "ws" {
             "The workspace's id or its name."
         } else if pattern.is_some() {
             "The id, not a name."

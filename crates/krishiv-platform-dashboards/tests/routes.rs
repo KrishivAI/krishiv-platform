@@ -536,6 +536,17 @@ async fn a_hidden_saved_query_reads_as_one_that_is_not_there() -> TestResult {
     };
     assert_eq!(text(&hidden).replace("salaries", "nothing"), text(&missing));
 
+    // Of two names refused, the document's first is told, whichever of them is there but hidden.
+    for (panel, variable) in [("nothing", "salaries"), ("salaries", "nothing")] {
+        let mut both = board("A", panel);
+        both["variables"] = json!([{
+            "name": "region", "label": "Region", "kind": {"type": "query", "saved_query": variable},
+        }]);
+        let refused = make(&mine, &boards, "a", both).await?;
+        assert_eq!(refused.class(), "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND");
+        assert_eq!(text(&refused).replace(panel, "nothing"), text(&missing));
+    }
+
     // Who may read it uses it; its author then still saves the dashboard without that right.
     let made = make(&admin, &boards, "a", board("A", "salaries")).await?;
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
@@ -609,6 +620,25 @@ async fn a_bad_body_says_what_is_wrong_and_writes_nothing() -> TestResult {
     Ok(())
 }
 
+/// Returns once Postgres itself reports a backend that waits for `holder`'s locks; an error after ten seconds.
+async fn waits_for(db: &TestDb, holder: i32) -> TestResult {
+    let mut admin = db.connect_admin().await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))",
+        )
+        .bind(holder)
+        .fetch_one(&mut admin)
+        .await?;
+        if blocked > 0 {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Err("nothing waited for the row".into())
+}
+
 /// The exemption for a saved query the caller cannot read is of the document the save replaces, not of one read
 /// before another person's save was done.
 #[tokio::test]
@@ -628,6 +658,9 @@ async fn a_save_that_waited_does_not_bring_back_a_hidden_saved_query() -> TestRe
 
     // Another save holds the row and takes the saved query off the dashboard.
     let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await?;
     sqlx::query(
         "UPDATE dashboards SET document = jsonb_set(document, '{panels}', '[]'), version = version + 1 \
          WHERE org_id = $1 AND workspace_id = $2",
@@ -639,8 +672,10 @@ async fn a_save_that_waited_does_not_bring_back_a_hidden_saved_query() -> TestRe
     let body = json!({"document": board("B", "salaries")});
     let save = send(&mine, "PATCH", &uri, Some(body), None);
     tokio::pin!(save);
-    let early = tokio::time::timeout(Duration::from_millis(300), &mut save).await;
-    assert!(early.is_err(), "the save did not wait for the row");
+    tokio::select! {
+        done = &mut save => return Err(format!("the save did not wait: {}", done?.status).into()),
+        waits = waits_for(&f.db, holder) => waits?,
+    }
     tx.commit().await?;
     let refused = save.await?;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);

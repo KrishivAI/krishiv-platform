@@ -24,7 +24,8 @@
 //! version of its own.
 //!
 //! **Records.** A create, a change, a delete and a restore each leave one audit record in the transaction of the change,
-//! and one that fails leaves its own. The check of every route writes the records of the refusals, so a `404` for an
+//! and one that is refused in its attempt (a taken name, a stale `If-Match`) leaves its own; a body that does not read
+//! is refused before there is an attempt. The check of every route writes the records of the refusals, so a `404` for an
 //! object that is there but hidden is marked ([`ApiError::hidden`]); its answer is that of an object that is not there.
 
 use std::fmt::Display;
@@ -60,7 +61,9 @@ use crate::api::{ObjectAuthor, ObjectDiff, ObjectSummary, ObjectVersion, Restore
 use crate::diff::diff;
 use crate::document::Dashboard;
 use crate::saved_query::SavedQuery;
-use crate::store::{self, Document, Head, ListFilter, ListRow, StoreError, Stored, VersionRow};
+use crate::store::{
+    self, Author, Document, Head, ListFilter, ListRow, StoreError, Stored, VersionRow,
+};
 
 /// No saved query of that id that the caller may read.
 pub const KRISHIV_SAVED_QUERY_NOT_FOUND: &str = "KRISHIV_SAVED_QUERY_NOT_FOUND";
@@ -815,42 +818,29 @@ impl Dashboards {
         Ok(Found { stored, head })
     }
 
-    /// Whether the caller may read every saved query of the workspace; asked before the transaction.
-    async fn reads_queries(&self, caller: &Caller, ws: Uuid) -> Result<bool, ApiError> {
-        self.holds(caller, "read", store::Kind::SavedQuery, ws)
-            .await
+    /// The caller as the author of a document, and whether they may read every saved query of the workspace; asked
+    /// before the transaction.
+    async fn author(&self, caller: &Caller, ws: Uuid) -> Result<Author, ApiError> {
+        let reads_all_queries = self
+            .holds(caller, "read", store::Kind::SavedQuery, ws)
+            .await?;
+        Ok(Author {
+            id: caller.principal_id,
+            reads_all_queries,
+        })
     }
 
-    /// Refuses a document that starts to read a saved query the caller may not read, as if it did not exist.
-    /// `reads_all` is [`Self::reads_queries`]'s answer.
-    async fn references<D: Resource>(
-        tx: &mut TenantTx,
+    /// As [`Self::author`], asking only for a document that reads a saved query.
+    async fn author_of<D: Resource>(
+        &self,
         caller: &Caller,
         ws: Uuid,
-        reads_all: bool,
         document: &D,
-        current: Option<&D>,
-    ) -> Result<(), ApiError> {
-        if reads_all {
-            return Ok(());
+    ) -> Result<Author, ApiError> {
+        if document.saved_query_names().is_empty() {
+            return Ok(caller.principal_id.into());
         }
-        let had = current.map(D::saved_query_names).unwrap_or_default();
-        let new: Vec<&str> = document
-            .saved_query_names()
-            .into_iter()
-            .filter(|name| !had.contains(name))
-            .collect();
-        if new.is_empty() {
-            return Ok(());
-        }
-        let at = (caller.org_id, ws);
-        match store::saved_query_of_another(tx, at, &new, caller.principal_id)
-            .await
-            .map_err(refused)?
-        {
-            Some(name) => Err(refused(StoreError::NoSavedQuery(name))),
-            None => Ok(()),
-        }
+        self.author(caller, ws).await
     }
 
     async fn list<D: Resource>(
@@ -907,15 +897,12 @@ impl Dashboards {
         let (caller, ws) = (act.caller, act.ws);
         let (name, document, note): (String, D, Option<String>) =
             object_body::<D::Create>(body)?.into();
-        let reads_all =
-            !document.saved_query_names().is_empty() && self.reads_queries(caller, ws).await?;
+        let author = self.author_of(caller, ws, &document).await?;
         let at = (caller.org_id, ws);
         let mut attempt = self.attempt(act).await?;
         let tx = attempt.tx();
         let made = async {
             store::check_create(&name, note.as_deref(), &document).map_err(refused)?;
-            Self::references(tx, caller, ws, reads_all, &document, None).await?;
-            let author = caller.principal_id;
             let stored = store::create(tx, at, &name, &document, author, note.as_deref())
                 .await
                 .map_err(refused)?;
@@ -978,8 +965,7 @@ impl Dashboards {
         let (caller, ws) = (act.caller, act.ws);
         let (document, note): (D, Option<String>) = object_body::<D::Update>(body)?.into();
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
-        let reads_all =
-            !document.saved_query_names().is_empty() && self.reads_queries(caller, ws).await?;
+        let author = self.author_of(caller, ws, &document).await?;
         let at = (caller.org_id, ws);
         let object_id = D::Id::from_uuid(object.id).to_string();
         let on = recorded::<D>(Some(&object_id), &object.name);
@@ -987,21 +973,13 @@ impl Dashboards {
         let tx = attempt.tx();
         let made = async {
             store::check_save(note.as_deref(), &document).map_err(refused)?;
-            // The exemption for a name the board already holds is of the version this save replaces, so lock first.
-            store::lock_live(tx, D::KIND, at, object.id)
-                .await
-                .map_err(refused)?
-                .ok_or_else(|| not_found::<D>(id))?;
-            let found = Self::found::<D>(tx, at, &object, id).await?;
-            let current = Some(&found.stored.document);
-            Self::references(tx, caller, ws, reads_all, &document, current).await?;
             let stored = store::save(
                 tx,
                 at,
                 object.id,
                 if_match,
                 &document,
-                caller.principal_id,
+                author,
                 note.as_deref(),
             )
             .await
@@ -1113,17 +1091,11 @@ impl Dashboards {
         let at = (caller.org_id, ws);
         let object = self.readable::<D>(caller, ws, id).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let to = match query.to {
-            Some(n) => n,
-            None => store::versions(&mut tx, at, object.id, None, 1)
+        let (before, (to, after)) =
+            store::version_pair(&mut tx, at, object.id, query.from, query.to)
                 .await
                 .map_err(refused)?
-                .first()
-                .map(|newest| newest.n)
-                .ok_or_else(no_version)?,
-        };
-        let (_, before) = Self::kept(&mut tx, at, object.id, query.from).await?;
-        let (_, after) = Self::kept(&mut tx, at, object.id, to).await?;
+                .ok_or_else(no_version)?;
         tx.rollback().await.map_err(store_error)?;
         // Two long statements are compared line by line: off the async threads.
         let changes = tokio::task::spawn_blocking(move || diff(&before, &after))
@@ -1149,30 +1121,27 @@ impl Dashboards {
         let at = (caller.org_id, ws);
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
         // Asked always: the old document is read in the transaction.
-        let reads_all = self.reads_queries(caller, ws).await?;
+        let author = self.author(caller, ws).await?;
         let object_id = D::Id::from_uuid(object.id).to_string();
         let on = recorded::<D>(Some(&object_id), &object.name);
         let mut attempt = self.attempt(act).await?;
         let tx = attempt.tx();
         let made = async {
-            // As in `update`: what the board already holds is read under the lock.
+            // Locked first: a save within the minute replaces its version's document.
             store::lock_live(tx, D::KIND, at, object.id)
                 .await
                 .map_err(refused)?
                 .ok_or_else(|| not_found::<D>(id))?;
-            let found = Self::found::<D>(tx, at, &object, id).await?;
             let (_, document) = Self::kept(tx, at, object.id, body.number).await?;
             let document: D = serde_json::from_value(document)
                 .map_err(|_| internal("a kept document does not read"))?;
-            let current = Some(&found.stored.document);
-            Self::references(tx, caller, ws, reads_all, &document, current).await?;
             let stored = store::restore(
                 tx,
                 at,
                 object.id,
                 if_match,
                 &document,
-                caller.principal_id,
+                author,
                 body.note.as_deref(),
             )
             .await

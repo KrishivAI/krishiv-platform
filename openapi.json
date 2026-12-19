@@ -182,17 +182,17 @@
         "description": "One change between two versions.",
         "properties": {
           "after": {
-            "description": "The newer version's value; absent where there is none, and for a text with `lines`."
+            "description": "The value in the version compared to; absent as `before` is."
           },
           "before": {
-            "description": "The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in\nhow their lines end have no `lines`, and both values."
+            "description": "The value in the version compared from; absent where there was none, and for a text whose `lines` tell the whole\nchange. They do not when the two texts end their lines in different ways: then both values are here too."
           },
           "kind": {
             "$ref": "#/components/schemas/ChangeKind",
             "description": "What happened there."
           },
           "lines": {
-            "description": "The line diff of a text of several lines.",
+            "description": "The line diff of a text of several lines; empty when only the ends of its lines changed.",
             "items": {
               "$ref": "#/components/schemas/DiffLine"
             },
@@ -1215,7 +1215,7 @@
         "description": "One line of a text's diff. Lines far from a change are left out: the numbers show the gap.",
         "properties": {
           "after": {
-            "description": "Its number in the newer version, from 1.",
+            "description": "Its number in the version compared to, from 1.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -1224,7 +1224,7 @@
             ]
           },
           "before": {
-            "description": "Its number in the older version, from 1.",
+            "description": "Its number in the version compared from, from 1.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -2832,13 +2832,13 @@
             "type": "array"
           },
           "from": {
-            "description": "The older side's version number.",
+            "description": "The number of the version compared from.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "to": {
-            "description": "The newer side's version number.",
+            "description": "The number of the version compared to; it may be the older one.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -11325,7 +11325,7 @@
         "operationId": "list_catalogs",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -11423,7 +11423,7 @@
         "operationId": "get_catalog",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -11505,7 +11505,7 @@
         "operationId": "list_schemas",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -11624,7 +11624,7 @@
         "operationId": "purge_catalog",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -11751,7 +11751,7 @@
         "operationId": "undrop_catalog",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -11900,7 +11900,7 @@
         "operationId": "list_compute_sizes",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -11961,7 +11961,7 @@
         "operationId": "list_computes",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12083,7 +12083,7 @@
         "operationId": "create_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12175,7 +12175,7 @@
         "operationId": "delete_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12255,7 +12255,7 @@
         "operationId": "get_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12329,7 +12329,7 @@
         "operationId": "update_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12434,7 +12434,7 @@
         "operationId": "restart_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12525,7 +12525,7 @@
         "operationId": "start_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12616,7 +12616,7 @@
         "operationId": "stop_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12707,7 +12707,7 @@
         "operationId": "list_dashboards",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12825,7 +12825,7 @@
         "operationId": "create_dashboard",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -12923,7 +12923,7 @@
         "operationId": "delete_dashboard",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13004,7 +13004,7 @@
         "operationId": "get_dashboard",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13079,7 +13079,7 @@
         "operationId": "update_dashboard",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13185,7 +13185,7 @@
         "operationId": "diff_dashboard_versions",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13274,7 +13274,7 @@
         "operationId": "list_dashboard_versions",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13382,7 +13382,7 @@
         "operationId": "get_dashboard_version",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13462,7 +13462,7 @@
         "operationId": "restore_dashboard",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13580,7 +13580,7 @@
         "operationId": "list_dropped",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13711,7 +13711,7 @@
         "operationId": "get_home",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13772,7 +13772,7 @@
         "operationId": "lookup_name",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13893,7 +13893,7 @@
         "operationId": "get_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -13973,7 +13973,7 @@
         "operationId": "patch_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -14126,7 +14126,7 @@
         "operationId": "purge_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -14253,7 +14253,7 @@
         "operationId": "undrop_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -14402,7 +14402,7 @@
         "operationId": "get_operation",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -14485,7 +14485,7 @@
         "operationId": "cancel_operation",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -14577,7 +14577,7 @@
         "operationId": "list_queries",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -14748,7 +14748,7 @@
         "operationId": "get_query",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -14836,7 +14836,7 @@
         "operationId": "install_samples",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -14930,7 +14930,7 @@
         "operationId": "list_saved_queries",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15048,7 +15048,7 @@
         "operationId": "create_saved_query",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15146,7 +15146,7 @@
         "operationId": "delete_saved_query",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15227,7 +15227,7 @@
         "operationId": "get_saved_query",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15302,7 +15302,7 @@
         "operationId": "update_saved_query",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15408,7 +15408,7 @@
         "operationId": "diff_saved_query_versions",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15497,7 +15497,7 @@
         "operationId": "list_saved_query_versions",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15605,7 +15605,7 @@
         "operationId": "get_saved_query_version",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15685,7 +15685,7 @@
         "operationId": "restore_saved_query",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15803,7 +15803,7 @@
         "operationId": "get_schema",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15885,7 +15885,7 @@
         "operationId": "list_objects",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16029,7 +16029,7 @@
         "operationId": "purge_schema",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16156,7 +16156,7 @@
         "operationId": "undrop_schema",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16305,7 +16305,7 @@
         "operationId": "get_workspace_setting",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16379,7 +16379,7 @@
         "operationId": "set_workspace_setting",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16484,7 +16484,7 @@
         "operationId": "run_statement",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16577,7 +16577,7 @@
         "operationId": "get_statement",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16648,7 +16648,7 @@
         "operationId": "get_statement_result",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16719,7 +16719,7 @@
         "operationId": "cancel_statement",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16811,7 +16811,7 @@
         "operationId": "list_table_commits",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16942,7 +16942,7 @@
         "operationId": "get_usage",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
