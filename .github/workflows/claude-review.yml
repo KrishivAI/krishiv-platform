@@ -14,8 +14,9 @@ name: Claude review
 # checkout (not .git/, /proc or the runner's temp directory) and write .review/review.md, and the
 # last step posts that file as one review, unless it contains the API key or the job token.
 #
-# It also runs as a fallback when CodeRabbit's comment says "Review skipped" or "Review limit reached". CodeRabbit
-# writes the latter by EDITING its comment, hence `edited`. No fork PR on either path (the
+# It also runs as a fallback when CodeRabbit's comment says "Review limit reached". CodeRabbit writes that by
+# EDITING its comment, hence `edited`. Not on "Review skipped": it writes that on every PR it was not asked to review
+# yet. No fork PR on either path (the
 # action refuses it). On the fallback path also no draft, Dependabot or Renovate PR, and one attempt per head commit.
 
 on:
@@ -32,8 +33,7 @@ jobs:
       && contains(github.event.comment.body, '@claude')
       && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
       || (github.event.comment.user.login == 'coderabbitai[bot]'
-      && (contains(github.event.comment.body, 'Review limit reached')
-      || contains(github.event.comment.body, 'Review skipped'))))
+      && contains(github.event.comment.body, 'Review limit reached')))
     concurrency:
       # The trigger kind is in the group: CodeRabbit's edits must not replace a waiting @claude run.
       group: claude-review-${{ github.event.issue.number }}-${{ github.event.comment.user.login == 'coderabbitai[bot]' }}
