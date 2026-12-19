@@ -1,1 +1,1 @@
-- The call shapes between the Git module and the catalog for a Git working copy (`krishiv_platform_api::git`): `GitOperations` and `GitFiles`. Nothing implements them yet.
+- Internal: the call shapes between the Git module and the catalog for a Git working copy (`krishiv_platform_api::git`): `GitOperations` and `GitFiles`. Nothing implements them yet.
