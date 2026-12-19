@@ -47,8 +47,8 @@ use super::refusal::Refusal;
 use super::trash_gate::{Need, Step, TrashGate, TrashRights};
 use super::trash_routes::{LOCK_WAIT, failure, id_of, internal};
 use super::wire::{
-    CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch, RenameRequest,
-    SchemaCreate, SchemaItem, SecurableKind, dotted,
+    CatalogCreate, CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch,
+    RenameRequest, SchemaCreate, SchemaItem, SecurableKind, dotted,
 };
 use super::{columns, routes};
 use crate::Name;
@@ -360,7 +360,8 @@ enum Stop {
         action: &'static str,
         privilege: &'static str,
         party: (String, PrincipalKind),
-        kind: SecurableKind,
+        /// The refused object's kind word ([`Refusal::kind`]).
+        kind: &'static str,
     },
 }
 
@@ -378,7 +379,7 @@ impl Stop {
             action,
             privilege,
             party: (id.to_owned(), principal),
-            kind,
+            kind: kind.word(),
         }
     }
 }
@@ -868,6 +869,20 @@ async fn altered(
     Ok(())
 }
 
+/// The live securable `id` whatever the caller's rights: the answer of a write that just made or moved it, which
+/// the caller may no longer see by the new path (a move out of the schema its right came from).
+async fn live(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Row, Stop> {
+    let row: Option<Row> = sqlx::query_as(match level {
+        Level::Catalog => catalogs!("AND c.id = $1"),
+        Level::Schema => schemas!("AND s.id = $1"),
+        Level::Object => objects!("AND o.id = $1"),
+    })
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    row.ok_or_else(|| internal(Cause::new("a row just written is not live")).into())
+}
+
 /// The live securable `id` the caller sees, else `404`.
 async fn seen(
     tx: &mut TenantTx,
@@ -1179,6 +1194,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::OBJECT_PATCH,
         &routes::LOOKUP,
         &routes::TABLE_COMMITS,
+        &routes::CATALOG_CREATE,
         &routes::CATALOG_PATCH,
         &routes::CATALOG_DELETE,
         &routes::SCHEMA_CREATE,
@@ -1387,9 +1403,7 @@ where
                         recorder: &recorder,
                         reservation: reservation.as_ref(),
                     };
-                    let done = browse
-                        .drop(&write, level, q.cascade.unwrap_or(false), &if_match)
-                        .await;
+                    let done = browse.drop(&write, level, q.cascade, &if_match).await;
                     browse
                         .answered(done, &caller, workspace, id, &recorder)
                         .await
@@ -1438,8 +1452,35 @@ where
             },
         )?;
     }
-    let (create, rename) = (browse.clone(), browse.clone());
+    let (catalog, create, rename) = (browse.clone(), browse.clone(), browse.clone());
     router
+        .mount(
+            &routes::CATALOG_CREATE,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path(ws): Path<String>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<CatalogCreate>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id: workspace,
+                        entry: &routes::CATALOG_CREATE,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = catalog.create_catalog(&write, body).await;
+                    // A refusal names the workspace it was refused in.
+                    catalog
+                        .answered(done, &caller, workspace, workspace, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?
         .mount(
             &routes::SCHEMA_CREATE,
             move |caller: Who,

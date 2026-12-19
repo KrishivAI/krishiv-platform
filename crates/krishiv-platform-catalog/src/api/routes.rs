@@ -21,8 +21,8 @@ use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
 
 use super::wire::{
-    CatalogItem, CommitItem, DropAnswer, DroppedList, LookupAnswer, ObjectItem, ObjectPatch,
-    PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, UndropAnswer, UndropRequest,
+    CatalogCreate, CatalogItem, CommitItem, DropAnswer, DroppedList, LookupAnswer, ObjectItem,
+    ObjectPatch, PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, UndropAnswer, UndropRequest,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -644,5 +644,26 @@ pub static OBJECT_RENAME: RouteEntry = RouteEntry::new(
         NOT_VISIBLE,
         Answer::empty(409, "A live object of the target schema has this name."),
         STALE,
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/catalogs`.
+pub static CATALOG_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/catalogs",
+    WS_USE,
+    Audit::Action("catalog.create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_catalog",
+    summary: "CREATE CATALOG: a managed catalog, owned by the caller. Needs `CREATE CATALOG` on the workspace \
+              (a workspace admin has it).",
+    request: Some(schema::<CatalogCreate>),
+    answers: &[
+        Answer::json(201, "The new catalog.", schema::<CatalogItem>),
+        Answer::empty(400, "The name or the comment is not one a catalog takes."),
+        Answer::empty(403, "The caller may not create a catalog in the workspace."),
+        Answer::empty(409, "A live catalog of the workspace has this name."),
     ],
 });

@@ -23,10 +23,14 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::super::trash_gate::Need;
-use super::super::wire::{DropAnswer, ObjectPatch, RenameRequest, SchemaCreate, SecurableKind};
+use super::super::wire::{
+    CatalogCreate, DropAnswer, ObjectPatch, RenameRequest, SchemaCreate, SecurableKind,
+};
 use super::{BrowseRoutes, LOCK_WAIT, Level, MAX_COMMENT, Rights, Row, Stop, internal, refused};
 use crate::iceberg::error::IcebergError;
-use crate::iceberg::store::{COMMENT_PROPERTY, Writer, catalog_by_id, create_schema};
+use crate::iceberg::store::{
+    COMMENT_PROPERTY, Writer, catalog_by_id, create_managed_catalog, create_schema,
+};
 use crate::trash::{OPEN_EDITION_PERIOD, TrashError};
 use crate::{Name, NameLevel};
 
@@ -93,15 +97,48 @@ impl BrowseRoutes {
         &self,
         write: &Write<'_>,
         level: Level,
-        cascade: bool,
+        cascade: Option<bool>,
         if_match: &IfMatch,
     ) -> Result<Response, Stop> {
+        if level == Level::Object && cascade.is_some() {
+            return Err(refused(
+                "cascade",
+                "is for a catalog or a schema; an object holds nothing",
+            )
+            .into());
+        }
+        let cascade = cascade.unwrap_or(false);
         let now = self.clock.now();
         let (mut tx, rights) = self.locked(write).await?;
         let row = Self::held(&mut tx, &rights, level, write.id).await?;
         let kind = row.kind()?;
         if row.c_kind == "system" {
             return Err(ApiError::new(ErrorCode::PermissionDenied, SYSTEM).into());
+        }
+        // What every workspace and every person has is never dropped, not even by an admin: nothing would make it
+        // again. Nobody has the right, so no grant is missing and nothing is recorded.
+        let default: Option<String> = match level {
+            Level::Catalog => {
+                sqlx::query_scalar("SELECT role FROM catalogs WHERE id = $1")
+                    .bind(write.id)
+                    .fetch_one(&mut *tx)
+                    .await?
+            }
+            Level::Schema | Level::Object => None,
+        };
+        if default.is_some() {
+            return Err(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "A workspace's default catalog is never dropped.",
+            )
+            .into());
+        }
+        if level == Level::Schema && row.personal_of.is_some() {
+            return Err(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "A person's own schema is never dropped.",
+            )
+            .into());
         }
         if !rights.admin() && !rights.may_drop(&row.path()?) {
             return Err(Stop::denied(
@@ -171,6 +208,62 @@ impl BrowseRoutes {
         stored(tx, write, StatusCode::OK, &answer).await
     }
 
+    /// `POST /catalogs`: a managed catalog of the workspace, owned by the caller.
+    pub(super) async fn create_catalog(
+        &self,
+        write: &Write<'_>,
+        body: CatalogCreate,
+    ) -> Result<Response, Stop> {
+        Name::new(NameLevel::Catalog, &body.name).map_err(|e| refused("name", &e.to_string()))?;
+        if let Some(text) = &body.comment {
+            checked(text)?;
+        }
+        let (mut tx, rights) = self.locked(write).await?;
+        if !rights.admin() && !rights.may_create(&[], SecurableKind::Catalog) {
+            let (id, principal) = rights.party();
+            return Err(Stop::Denied {
+                message: "You may not create a catalog in this workspace.",
+                action: write.action(),
+                privilege: "CREATE CATALOG",
+                party: (id.to_owned(), principal),
+                kind: "workspace",
+            });
+        }
+        let writer = Writer {
+            org_id: write.caller.org_id,
+            workspace_id: write.workspace,
+            principal: write.caller.principal_id,
+        };
+        let catalog = create_managed_catalog(&mut tx, writer, &body.name)
+            .await
+            .map_err(|e| create_refused(&e))?;
+        if let Some(comment) = &body.comment {
+            sqlx::query("UPDATE catalogs SET comment = $2 WHERE id = $1")
+                .bind(catalog.id)
+                .bind(comment)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let created = super::live(&mut tx, Level::Catalog, catalog.id).await?;
+        let full_name = created.full_name();
+        trace(
+            &mut tx,
+            write,
+            Traced {
+                event: "catalog.created",
+                kind: SecurableKind::Catalog,
+                id: catalog.id,
+                full_name: &full_name,
+                seq: created.version,
+                details: &[],
+                facts: serde_json::json!({}),
+            },
+        )
+        .await?;
+        let item = created.catalog()?;
+        stored(tx, write, StatusCode::CREATED, &item).await
+    }
+
     /// `POST /catalogs/{cat}/schemas`.
     pub(super) async fn create_schema(
         &self,
@@ -213,7 +306,7 @@ impl BrowseRoutes {
         let schema = create_schema(&mut tx, writer, &catalog, &name.name, properties)
             .await
             .map_err(|e| create_refused(&e))?;
-        let created = super::seen(&mut tx, rights.as_ref(), Level::Schema, schema.id).await?;
+        let created = super::live(&mut tx, Level::Schema, schema.id).await?;
         let full_name = created.full_name();
         trace(
             &mut tx,
@@ -314,6 +407,26 @@ impl BrowseRoutes {
             .map(|id| Uuid::try_parse(id).map_err(|_| refused("schema_id", "is not a schema's id")))
             .transpose()?;
         let (mut tx, rights) = self.locked(write).await?;
+        // The target schema first, held against a drop, then the object: a schema's drop takes its own lock before
+        // its objects', so both take them in that order.
+        let into = match target {
+            Some(to) => {
+                let absent = |stop| absent_as(stop, "schema_id", "is no schema the caller sees");
+                super::seen(&mut tx, rights.as_ref(), Level::Schema, to)
+                    .await
+                    .map_err(absent)?;
+                sqlx::query("SELECT 1 FROM schemas WHERE id = $1 FOR SHARE")
+                    .bind(to)
+                    .execute(&mut *tx)
+                    .await?;
+                Some(
+                    super::seen(&mut tx, rights.as_ref(), Level::Schema, to)
+                        .await
+                        .map_err(absent)?,
+                )
+            }
+            None => None,
+        };
         let row = Self::held(&mut tx, &rights, Level::Object, write.id).await?;
         let kind = row.kind()?;
         if row.c_kind == "system" {
@@ -331,19 +444,8 @@ impl BrowseRoutes {
         let from = row
             .s_id
             .ok_or_else(|| internal(Cause::new("an object's row has no schema")))?;
-        let to = match target {
-            Some(to) if to != from => {
-                // The target schema is locked so that it cannot be dropped under the move.
-                super::seen(&mut tx, rights.as_ref(), Level::Schema, to)
-                    .await
-                    .map_err(|_| refused("schema_id", "is no schema the caller sees"))?;
-                sqlx::query("SELECT 1 FROM schemas WHERE id = $1 FOR SHARE")
-                    .bind(to)
-                    .execute(&mut *tx)
-                    .await?;
-                let into = super::seen(&mut tx, rights.as_ref(), Level::Schema, to)
-                    .await
-                    .map_err(|_| refused("schema_id", "is no schema the caller sees"))?;
+        let to = match into {
+            Some(into) if into.id != from => {
                 if into.c_id != row.c_id {
                     return Err(refused("schema_id", "is a schema of another catalog").into());
                 }
@@ -356,7 +458,7 @@ impl BrowseRoutes {
                         "You may not create this kind of object in the target schema.",
                     ));
                 }
-                to
+                into.id
             }
             _ => from,
         };
@@ -384,7 +486,7 @@ impl BrowseRoutes {
             }
             Err(e) => return Err(e.into()),
         };
-        let renamed = super::seen(&mut tx, rights.as_ref(), Level::Object, write.id).await?;
+        let renamed = super::live(&mut tx, Level::Object, write.id).await?;
         let full_name = renamed.full_name();
         trace(
             &mut tx,
@@ -403,6 +505,15 @@ impl BrowseRoutes {
         // Its row and plain facts; what it says (columns, a view's text) is `GET /objects/{id}`'s.
         let item = renamed.object()?;
         stored(tx, write, StatusCode::OK, &item).await
+    }
+}
+
+/// `404` from a look at a securable the body names, as a refusal of the body's `field`; any other stop (a lock that
+/// waited too long, a failed store) keeps its own answer.
+fn absent_as(stop: Stop, field: &str, problem: &str) -> Stop {
+    match stop {
+        Stop::Answer(e) if e.0.code() == ErrorCode::NotFound => refused(field, problem).into(),
+        other => other,
     }
 }
 
@@ -441,6 +552,11 @@ fn create_refused(refused: &IcebergError) -> ApiError {
         IcebergError::ReadOnlyCatalog => ApiError::new(ErrorCode::PermissionDenied, SYSTEM),
         IcebergError::BadName(e) => super::refused("name", &e.to_string()),
         IcebergError::NoSuchWarehouse(_) => ApiError::not_found(),
+        IcebergError::CatalogExists(_) => ApiError::new(
+            ErrorCode::Conflict,
+            "A live catalog of the workspace has this name.",
+        )
+        .with_hint("Choose a free name."),
         IcebergError::NamespaceExists(_) => ApiError::new(
             ErrorCode::Conflict,
             "A live schema of the catalog has this name.",
@@ -453,7 +569,7 @@ fn create_refused(refused: &IcebergError) -> ApiError {
         {
             super::super::trash_routes::busy()
         }
-        _ => internal(Cause::new("a schema's create failed")),
+        _ => internal(Cause::new("a catalog's or schema's create failed")),
     }
 }
 

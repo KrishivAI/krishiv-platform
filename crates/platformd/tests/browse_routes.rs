@@ -1020,11 +1020,37 @@ async fn a_schema_or_catalog_with_live_children_drops_only_with_cascade() -> Tes
         (&json!("schema"), &json!(true))
     );
     assert_eq!(w.get(w.boss, &format!("objects/{table}")).await?.0, 404);
-    let catalog = format!("catalogs/{}", w.catalog);
-    // Its only schema is in the trash: nothing live is left in it.
-    let (status, _, body) = w.write(w.boss, "DELETE", &catalog, None, None).await?;
+    // The workspace's default catalog is never dropped, nor a person's own schema; nothing is recorded.
+    let main = format!("catalogs/{}?cascade=true", w.catalog);
+    assert_eq!(w.write(w.boss, "DELETE", &main, None, None).await?.0, 403);
+    let mine = Uuid::new_v4();
+    w.schema(mine, w.catalog, "mine", Some(w.boss)).await?;
+    let mine = format!("schemas/{mine}");
+    assert_eq!(w.write(w.boss, "DELETE", &mine, None, None).await?.0, 403);
+    // An object holds nothing: `cascade` on it is a mistake, said as such.
+    let object = format!("objects/{table}?cascade=true");
+    assert_eq!(w.write(w.boss, "DELETE", &object, None, None).await?.0, 400);
+    let (other, far) = (Uuid::new_v4(), Uuid::new_v4());
+    w.catalog(other, "other", "managed", None).await?;
+    w.schema(far, other, "far", None).await?;
+    // Its only schema goes with it.
+    let catalog = format!("catalogs/{other}");
+    assert_eq!(
+        w.write(w.boss, "DELETE", &catalog, None, None).await?.0,
+        409
+    );
+    let (status, _, body) = w
+        .write(
+            w.boss,
+            "DELETE",
+            &format!("{catalog}?cascade=true"),
+            None,
+            None,
+        )
+        .await?;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["full_name"], "main");
+    assert_eq!(body["full_name"], "other");
+    assert_eq!(w.get(w.boss, &format!("schemas/{far}")).await?.0, 404);
     assert_eq!(
         w.traces().await?,
         [
@@ -1233,5 +1259,131 @@ async fn nobody_drops_or_creates_in_the_system_catalog() -> TestResult {
         assert_eq!(answer.0, 403, "{method} {path}: {}", answer.2);
     }
     assert!(w.traces().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_catalog_is_created_by_who_may_create_one_and_a_taken_name_is_a_conflict() -> TestResult {
+    let w = world().await?;
+    let body = json!({"name": "Finance", "comment": "books"});
+    assert_eq!(
+        w.write(w.reader, "POST", "catalogs", None, Some(&body))
+            .await?
+            .0,
+        403
+    );
+    w.grant_create(w.reader, "catalog", "workspace", w.ws)
+        .await?;
+    let (status, _, made) = w
+        .write(w.reader, "POST", "catalogs", None, Some(&body))
+        .await?;
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(
+        (
+            &made["name"],
+            &made["kind"],
+            &made["comment"],
+            &made["owner"]
+        ),
+        (
+            &json!("Finance"),
+            &json!("managed"),
+            &json!("books"),
+            &json!(w.reader.to_string())
+        )
+    );
+    let id = made["id"].as_str().ok_or("no id")?;
+    assert_eq!(
+        w.ok(w.reader, &format!("catalogs/{id}")).await?["name"],
+        "Finance"
+    );
+    let again = w
+        .write(
+            w.reader,
+            "POST",
+            "catalogs",
+            None,
+            Some(&json!({"name": "finance"})),
+        )
+        .await?;
+    assert_eq!(again.0, 409, "{}", again.2);
+    let bad = w
+        .write(
+            w.reader,
+            "POST",
+            "catalogs",
+            None,
+            Some(&json!({"name": ""})),
+        )
+        .await?;
+    assert_eq!(bad.0, 400, "{}", bad.2);
+    assert_eq!(
+        w.traces().await?,
+        [
+            "catalog.create allowed",
+            "catalog.create denied",
+            "catalog.created 1"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_move_by_who_manages_the_source_schema_answers_the_moved_object() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let ops = Uuid::new_v4();
+    w.schema(ops, w.catalog, "ops", None).await?;
+    w.enter().await?;
+    w.grant(w.reader, "MANAGE", "schema", w.schema).await?;
+    w.grant(w.reader, "USE", "schema", ops).await?;
+    let path = format!("objects/{table}:rename");
+    let moved = json!({"name": "Orders", "schema_id": ops.to_string()});
+    // Without the right to create there: refused, and recorded.
+    assert_eq!(
+        w.write(w.reader, "POST", &path, None, Some(&moved))
+            .await?
+            .0,
+        403
+    );
+    w.grant_create(w.reader, "table", "schema", ops).await?;
+    let stale = w
+        .write(w.reader, "POST", &path, Some("\"9\""), Some(&moved))
+        .await?;
+    assert_eq!(stale.0, StatusCode::PRECONDITION_FAILED.as_u16());
+    // The right came from the source schema, so the moved table may be out of the caller's sight: still the answer.
+    let (status, _, body) = w
+        .write(w.reader, "POST", &path, Some("\"1\""), Some(&moved))
+        .await?;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["full_name"], "main.ops.Orders");
+    let nowhere = json!({"name": "Orders", "schema_id": Uuid::new_v4().to_string()});
+    assert_eq!(
+        w.write(w.boss, "POST", &path, None, Some(&nowhere))
+            .await?
+            .0,
+        400
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_request_with_its_key_answers_the_first_answer_again() -> TestResult {
+    let w = world().await?;
+    let ws = WorkspaceId::from_uuid(w.ws);
+    let send = |key: &str| -> Result<Request<Body>, Box<dyn Error>> {
+        Ok(
+            Request::post(format!("/api/v1/w/{ws}/catalogs/{}/schemas", w.catalog))
+                .header("content-type", "application/json")
+                .header("idempotency-key", key)
+                .body(Body::from(json!({"name": "once"}).to_string()))?,
+        )
+    };
+    let first = w.send(w.boss, send("k-1")?).await?;
+    assert_eq!(first.0, 201, "{}", first.2);
+    let again = w.send(w.boss, send("k-1")?).await?;
+    assert_eq!((again.0, &again.2), (201, &first.2));
+    // Another key is another request: the name is taken now.
+    assert_eq!(w.send(w.boss, send("k-2")?).await?.0, 409);
     Ok(())
 }

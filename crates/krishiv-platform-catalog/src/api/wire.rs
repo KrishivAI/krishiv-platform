@@ -374,6 +374,17 @@ pub struct PurgeAnswer {
     pub purged_bytes: i64,
 }
 
+/// `POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogCreate {
+    /// Its name, by the rules of a catalog's name.
+    pub name: String,
+    /// Its comment, 4,000 characters at most.
+    #[serde(default)]
+    pub comment: Option<String>,
+}
+
 /// `POST /catalogs/{cat}/schemas` body: a new schema.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
