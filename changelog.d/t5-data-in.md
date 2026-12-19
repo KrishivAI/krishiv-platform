@@ -20,4 +20,4 @@
   Objects an ended upload left in a volume's `.staging/` folder are deleted a day later.
 - Added: starting, completing, aborting, deleting, restoring and downloading a file in a volume leave an audit record
   (`file.upload`, `file.commit`, `file.upload_abort`, `file.delete`, `file.restore`, `file.download`) that names the
-  file and its volume, never its path.
+  file by its id and path, and its volume.
