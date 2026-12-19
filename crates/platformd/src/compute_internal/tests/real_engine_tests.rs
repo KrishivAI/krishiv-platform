@@ -94,13 +94,15 @@ impl Drop for Server {
     }
 }
 
-/// One organization, workspace `w`, person `asha`, compute `c1`, and asha's running statement on `member`.
+/// One organization, workspace `w`, person `asha`, compute `c1`, and asha's running statement on `member`, which may
+/// write when `writes` (the listener then gives the member's catalog calls the scope `write`, else `read`).
 async fn world(
     db: &krishiv_platform_testkit::TestDb,
     org: Uuid,
     ws: Uuid,
     asha: Uuid,
     member: Uuid,
+    writes: bool,
 ) -> TestResult {
     let compute = Uuid::new_v4();
     let mut tx = db.store.organization(org).await?;
@@ -162,13 +164,14 @@ async fn world(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, \
          member_id, session_id, operation_id, idempotency_key, request_hash, state, writes, submitted_at, expires_at) \
          VALUES ($1, $2, gen_random_uuid(), $3, 'console', $4, $5, gen_random_uuid(), gen_random_uuid(), \
-         'k0', sha256('r'::bytea), 'running', true, now(), now() + interval '1 hour')",
+         'k0', sha256('r'::bytea), 'running', $6, now(), now() + interval '1 hour')",
     )
     .bind(org)
     .bind(ws)
     .bind(asha)
     .bind(compute)
     .bind(member)
+    .bind(writes)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -449,7 +452,8 @@ impl Lab {
             Uuid::new_v4(),
             Uuid::new_v4(),
         );
-        world(&db, org, ws, asha, member).await?;
+        // The sample is only read.
+        world(&db, org, ws, asha, member, !samples).await?;
         let mut ids = Vec::new();
         let mut tx = db.store.workspace(org, ws).await?;
         for name in catalogs {
