@@ -203,7 +203,9 @@ fn typed(raw: &Value, kind: &ParamType, budget: &mut usize) -> Result<ParamValue
         ParamType::Boolean => ParamValue::Boolean(raw.as_bool().ok_or_else(wrong)?),
         ParamType::Int => {
             let v = integer(raw).ok_or_else(wrong)?;
-            ParamValue::Int(i32::try_from(v).map_err(|_| format!("{v} is outside INT's range."))?)
+            ParamValue::Int(
+                i32::try_from(v).map_err(|_| "the number is outside INT's range.".to_owned())?,
+            )
         }
         ParamType::BigInt => ParamValue::BigInt(integer(raw).ok_or_else(wrong)?),
         ParamType::Double => ParamValue::Double(double(raw).ok_or_else(wrong)?),
@@ -300,9 +302,10 @@ fn number_type(n: &Number) -> Result<ParamType, String> {
             ParamType::BigInt
         })
     } else if n.is_u64() {
-        Err(format!(
-            "{n} is outside BIGINT's range; send it as a string with the type DECIMAL(20, 0)."
-        ))
+        Err(
+            "the number is outside BIGINT's range; send it as a string with the type DECIMAL(20, 0)."
+                .to_owned(),
+        )
     } else {
         Ok(ParamType::Double)
     }
@@ -348,16 +351,11 @@ const MAX_DECIMAL_TEXT: usize = 64;
 /// A decimal's text: an optional sign, digits, at most one point; within the type's digits (no rounding: a value
 /// with more digits after the point than the scale is refused).
 fn decimal_digits(text: &str, precision: u8, scale: u8) -> Result<(), String> {
-    let bad = || {
-        format!(
-            "`{}` is not a decimal: digits with an optional sign and point.",
-            text.chars().take(64).collect::<String>()
-        )
-    };
+    // The messages never repeat the value: a secret sent in the wrong place is not answered back.
+    let bad = || "the text is not a decimal: digits with an optional sign and point.".to_owned();
     if text.len() > MAX_DECIMAL_TEXT {
         return Err(format!(
-            "`{}...` is not a decimal: at most {MAX_DECIMAL_TEXT} characters.",
-            text.chars().take(64).collect::<String>()
+            "the text is not a decimal: at most {MAX_DECIMAL_TEXT} characters."
         ));
     }
     let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
@@ -379,7 +377,7 @@ fn decimal_digits(text: &str, precision: u8, scale: u8) -> Result<(), String> {
 
 /// `YYYY-MM-DD` as days since 1970-01-01.
 fn date(text: &str) -> Result<i32, String> {
-    let bad = || format!("`{}` is not a date (YYYY-MM-DD).", short(text));
+    let bad = || "the text is not a date (YYYY-MM-DD).".to_owned();
     let b = text.as_bytes();
     let shape = b.len() == 10
         && b[4] == b'-'
@@ -419,17 +417,18 @@ fn civil_micros(day: Date, clock: Time) -> Result<i64, String> {
 /// An instant with its offset (RFC 3339) as microseconds since the epoch; finer than a microsecond is refused.
 fn timestamp(text: &str) -> Result<i64, String> {
     let bad = || {
-        format!(
-            "`{}` is not a timestamp with an offset (RFC 3339, such as 2026-12-01T09:30:00+01:00).",
-            short(text)
-        )
+        "the text is not a timestamp with an offset (RFC 3339, such as 2026-12-01T09:30:00+01:00)."
+            .to_owned()
     };
     // The civil time and the offset apart, not a jiff instant: those end on 9999-12-30T22:00Z.
     let pieces = Pieces::parse(text).map_err(|_| bad())?;
     let clock = pieces.time().ok_or_else(bad)?;
     let offset_seconds = match pieces.offset().ok_or_else(bad)? {
         PiecesOffset::Zulu => 0,
-        PiecesOffset::Numeric(numeric) => i64::from(numeric.offset().seconds()),
+        // RFC 3339's offset is `+HH:MM` (jiff also reads seconds, and `+HH` or `+HHMM`).
+        PiecesOffset::Numeric(numeric) if rfc3339_offset_ends(text) => {
+            i64::from(numeric.offset().seconds())
+        }
         // A form jiff adds later is not RFC 3339.
         _ => return Err(bad()),
     };
@@ -445,10 +444,7 @@ fn timestamp(text: &str) -> Result<i64, String> {
 /// 1970-01-01T00:00.
 fn timestamp_ntz(text: &str) -> Result<i64, String> {
     let bad = || {
-        format!(
-            "`{}` is not a timestamp without an offset (such as 2026-12-01T09:30:00).",
-            short(text)
-        )
+        "the text is not a timestamp without an offset (such as 2026-12-01T09:30:00).".to_owned()
     };
     let (day, time) = text.split_once(['T', ' ']).ok_or_else(bad)?;
     if !time
@@ -462,8 +458,18 @@ fn timestamp_ntz(text: &str) -> Result<i64, String> {
     civil_micros(clock.date(), clock.time())
 }
 
-fn short(text: &str) -> String {
-    text.chars().take(64).collect()
+/// Whether `text` ends in `+HH:MM` or `-HH:MM`.
+fn rfc3339_offset_ends(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() >= 6 && {
+        let o = &b[b.len() - 6..];
+        matches!(o[0], b'+' | b'-')
+            && o[1].is_ascii_digit()
+            && o[2].is_ascii_digit()
+            && o[3] == b':'
+            && o[4].is_ascii_digit()
+            && o[5].is_ascii_digit()
+    }
 }
 
 fn json_kind(raw: &Value) -> &'static str {
@@ -661,6 +667,26 @@ mod tests {
                 "TIMESTAMP",
                 "6 digits",
             ),
+            (
+                json!("2026-12-01T09:30:00+01:00:30"),
+                "TIMESTAMP",
+                "with an offset",
+            ),
+            (
+                json!("2026-12-01T09:30:00+01:00:00"),
+                "TIMESTAMP",
+                "with an offset",
+            ),
+            (
+                json!("2026-12-01T09:30:00+0100"),
+                "TIMESTAMP",
+                "with an offset",
+            ),
+            (
+                json!("2026-12-01T09:30:00+01"),
+                "TIMESTAMP",
+                "with an offset",
+            ),
             (json!(3_000_000_000_i64), "INT", "outside INT"),
             (json!(1.5), "INT", "a number is not a value of INT"),
             (json!("1.234"), "DECIMAL(10,2)", "does not fit"),
@@ -682,6 +708,33 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_refused_value_is_not_answered_back() {
+        let t = |value: Value, kind: &str| one(json!({"value": value, "type": kind}));
+        let secret = "s3cr3t-0123456789";
+        for (value, kind) in [
+            (json!(secret), "DATE"),
+            (json!(secret), "TIMESTAMP"),
+            (json!(secret), "TIMESTAMP_NTZ"),
+            (json!(secret), "DECIMAL(10,2)"),
+            (json!(secret.repeat(5)), "DECIMAL(10,2)"),
+            (json!(3_000_000_123_i64), "INT"),
+        ] {
+            let got = t(value, kind);
+            assert!(
+                got.as_ref()
+                    .is_err_and(|e| !e.contains(secret) && !e.contains("3000000123")),
+                "{kind}: {got:?}"
+            );
+        }
+        let got = one(json!(u64::MAX));
+        assert!(
+            got.as_ref()
+                .is_err_and(|e| !e.contains(&u64::MAX.to_string())),
+            "{got:?}"
+        );
     }
 
     #[test]
