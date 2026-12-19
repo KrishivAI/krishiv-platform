@@ -19,6 +19,7 @@ use krishiv_platform_catalog::iceberg::ENDPOINTS as ICEBERG_ENDPOINTS;
 use krishiv_platform_catalog::iceberg::routes::ROOT as ICEBERG_ROOT;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_catalog::samples::tpch;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{DEFAULT_WORKSPACE, SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -71,6 +72,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -573,12 +575,13 @@ async fn signs_in_with_the_setup_link_and_admits_changes_from_the_console_only()
     let (id, desired, email, cause, mcp) = &made[0];
     assert_eq!(
         (
-            desired.as_str(),
+            // `stopped` until a pass gets its start slot.
+            ["running", "stopped"].contains(&desired.as_str()),
             email.as_str(),
             cause.as_deref(),
             mcp.as_ref()
         ),
-        ("running", "asha@example.com", Some("start"), Some(id))
+        (true, "asha@example.com", Some("start"), Some(id))
     );
     let session = cookies
         .iter()
@@ -2429,12 +2432,20 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
         )]
     );
     running.stop().await?;
+    let bounds = "SELECT slots, slots_min, slots_initial, slots_max FROM compute_admission";
+    let mut admin = db.connect_admin().await?;
+    let row: (i32, i32, i32, i32) = sqlx::query_as(bounds).fetch_one(&mut admin).await?;
+    assert_eq!(row, (4, 1, 4, 32));
 
-    // Again on the same directory: the same key, no new row.
+    // Again on the same directory: the same key, no new row; the settings file's other limits reach the install's row.
+    config.admission.start_slots_initial = 2;
+    config.admission.start_slots_max = 3;
     let running = run(start(&config).await?)?;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(wait_published(&db, &read_kid, 1).await?, rows);
     running.stop().await?;
+    let row: (i32, i32, i32, i32) = sqlx::query_as(bounds).fetch_one(&mut admin).await?;
+    assert_eq!(row, (2, 1, 2, 3));
 
     // The signer file removed: a new key, and the old one retired, never `current` beside it.
     std::fs::remove_file(dir.join(SIGNER_FILE))?;
@@ -2562,6 +2573,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         operation_id: &operation,
         user_id: &user,
         groups: STATEMENT_GROUPS,
+        mode: krishiv_platform_engine_client::SessionMode::Read,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
     let mut responses = 0;

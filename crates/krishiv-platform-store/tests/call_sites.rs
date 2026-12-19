@@ -32,6 +32,41 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/queries.rs",
         "AssertSqlSafe",
     ),
+    // The job and run routes build their reads from fixed column lists and fixed fragments per filter (a
+    // lock suffix, an owner condition, a cursor); every value the caller gives is a bound `$n`, never statement text.
+    ("crates/krishiv-platform-jobs/src/jobs.rs", "AssertSqlSafe"),
+    ("crates/krishiv-platform-jobs/src/runs.rs", "AssertSqlSafe"),
+    // The jobs Trigger loop fires the due triggers of every organization: it reads
+    // them with no holder set and writes each fire under its holder's settings. Its unchecked texts differ only by
+    // the fixed list of active states.
+    (
+        "crates/krishiv-platform-jobs/src/trigger.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/trigger.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Dispatch loop finds the ready attempts of every organization with no
+    // holder set and claims them under their holder's settings. Its unchecked texts share one fixed fragment.
+    (
+        "crates/krishiv-platform-jobs/src/dispatch.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/dispatch.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
+    // holder's settings.
+    (
+        "crates/krishiv-platform-jobs/src/reaper.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/scheduler.rs",
+        ".cross_organization()",
+    ),
     // The sandbox manager's loop, admission and orphan sweep (NB1-2): they find the rows of every organization, set a
     // row's holder before they write it, and hand no row to a caller.
     (
@@ -103,6 +138,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // writes nothing.
     (
         "crates/krishiv-platform-computes/src/router_stream.rs",
+        ".cross_organization()",
+    ),
+    // `platformd upgrade-check` lists, for the install's operator, the computes of every organization whose stored
+    // limits wait for confirmation (T8 K2.1): ids, the name and the limits, read with no holder set and rolled back.
+    (
+        "crates/krishiv-platform-computes/src/stored_limits.rs",
         ".cross_organization()",
     ),
 ];
@@ -347,6 +388,77 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
         found.is_empty(),
         "a pool type or a connection outside the store crate: {found:?}"
     );
+    Ok(())
+}
+
+/// Every way into an engine's session, each with the files that may use it. A session outside this list could be a plain
+/// one, or one that writes for a person whose statements only read: `EngineClient` asks for a mode on every call, so
+/// nothing else may name the engine's service or its act-as headers, and whoever names `SessionMode::Write` decides who writes.
+const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
+    (
+        "EngineClient::connect",
+        &["crates/krishiv-platform-computes/src/statement_api/connect.rs"],
+    ),
+    (
+        "SessionMode::Write",
+        &[
+            // The question to the member, whether it takes such sessions: it carries no statement.
+            "crates/krishiv-platform-computes/src/statement_api/connect.rs",
+            // The decision: the owner may write, and the member takes it.
+            "crates/krishiv-platform-computes/src/statement_api/run.rs",
+            // The groups that go with the mode.
+            "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // The mode of a stored row.
+            "crates/krishiv-platform-computes/src/statements.rs",
+        ],
+    ),
+    // A mode named without its type would pass the line above.
+    ("SessionMode::{", &[]),
+    ("SessionMode::*", &[]),
+    (
+        "SparkConnectService/",
+        &["crates/krishiv-platform-engine-client/src/client.rs"],
+    ),
+    (
+        "\"x-krishiv-act-as-",
+        &[
+            "crates/krishiv-platform-engine-client/src/client.rs",
+            // The other direction: what a compute sends to the platform's catalog.
+            "crates/platformd/src/act_as.rs",
+        ],
+    ),
+    (
+        "\"x-krishiv-no-paths\"",
+        &["crates/krishiv-platform-engine-client/src/client.rs"],
+    ),
+];
+
+#[test]
+fn engine_sessions_open_in_their_listed_files_only() -> Result<(), Box<dyn Error>> {
+    let mut found = Vec::new();
+    for (relative, library) in library_files()? {
+        // The scripted engine of the tests is the other side of the wire.
+        if relative.ends_with("krishiv-platform-engine-client/src/fake.rs") {
+            continue;
+        }
+        let code: Vec<_> = library
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        for (pattern, _) in ENGINE_SESSIONS {
+            if code.iter().any(|line| line.contains(pattern)) {
+                found.push((*pattern, relative.clone()));
+            }
+        }
+    }
+    let mut listed: Vec<_> = ENGINE_SESSIONS
+        .iter()
+        .flat_map(|(pattern, files)| files.iter().map(|f| (*pattern, (*f).to_owned())))
+        .collect();
+    found.sort();
+    listed.sort();
+    // Equal, not a subset: an entry nobody uses is a hole the next change could fill unseen.
+    assert_eq!(found, listed, "ENGINE_SESSIONS does not match the code");
     Ok(())
 }
 

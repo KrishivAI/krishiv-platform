@@ -68,6 +68,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
+use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
@@ -97,8 +98,10 @@ use krishiv_platform_catalog::iceberg::routes::{
 };
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
+use krishiv_platform_computes::start_queue;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_identity::authn::authenticate;
@@ -117,6 +120,7 @@ use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
+use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
@@ -143,6 +147,7 @@ use crate::log_text::log_error;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::ProgramEngine;
+use crate::settings_file::Settings;
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -219,7 +224,7 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The limit on each database step of [`start`] (a connect has none of its own: a host that does not answer would
 /// hang the start without a message).
 pub const START_STEP_TIMEOUT: Duration = Duration::from_secs(30);
-/// The limit on `/readyz`'s read of the compatibility row.
+/// The limit on `/readyz`'s read of the compatibility row and on `/metrics`' of the queue of starts.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The server-side limit (`lock_timeout` and `statement_timeout`) on each statement of that read, under
 /// [`PROBE_TIMEOUT`]: a read the client gives up on would otherwise hold its pooled connection until the server
@@ -378,6 +383,8 @@ pub struct ServeConfig {
     pub storage_root: Option<StorageRoot>,
     /// The sample bundle's folder ([`SAMPLES_DIR`]); `None`: no bundle.
     pub samples_dir: Option<PathBuf>,
+    /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
+    pub admission: Admission,
     /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
     /// private hosts); empty: globally routable addresses only.
     pub egress: Egress,
@@ -401,6 +408,7 @@ impl fmt::Debug for ServeConfig {
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
+            .field("admission", &self.admission)
             .finish_non_exhaustive()
     }
 }
@@ -466,6 +474,7 @@ impl ServeConfig {
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
+            admission: Settings::from_vars(&var)?.admission,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
         })
@@ -595,8 +604,20 @@ impl OpsProbe for Ready {
     }
 
     fn metrics(&self) -> ProbeFuture<'_, String> {
-        let text = self.metrics.render();
-        Box::pin(async move { text })
+        Box::pin(async move {
+            let queue = match tokio::time::timeout(PROBE_TIMEOUT, read_starts(&self.store)).await {
+                Ok(Ok(queue)) => Some(queue),
+                Ok(Err(e)) => {
+                    log_error("metrics_read_failed", None, &e);
+                    None
+                }
+                Err(_) => {
+                    log("metrics_read_failed", "the queue of starts read timed out");
+                    None
+                }
+            };
+            self.metrics.render_with(queue)
+        })
     }
 }
 
@@ -637,6 +658,17 @@ async fn read_compat(store: &Store) -> Result<Option<SchemaCompat>, StoreError> 
     let compat = migrate::schema_compat(&mut tx).await?;
     tx.rollback().await?;
     Ok(compat)
+}
+
+/// The install's queue of starts, read as [`read_compat`] reads its row.
+async fn read_starts(store: &Store) -> Result<StartQueue, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    sqlx::raw_sql(PROBE_STATEMENT_TIMEOUT)
+        .execute(&mut *tx)
+        .await?;
+    let queue = start_queue::counts(&mut tx, Timestamp::now()).await?;
+    tx.rollback().await?;
+    Ok(queue)
 }
 
 /// The catalog's check that the stored name keys were made by this build's fold (`catalog.md` section 3.2), read as
@@ -683,6 +715,8 @@ pub struct Started {
     computes: Option<LocalComputes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// The compute loop's part of `[admission]`.
+    admission: Admission,
 }
 
 impl fmt::Debug for Started {
@@ -811,13 +845,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
     // which the housekeeping loop's runner ends (see `Started::run`).
     let operations = Operations::new(store.clone()).listen().await;
-    let rules = computes_mount::install_rules()
+    let rules = computes_mount::install_rules(config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
-    let computes = ComputeApi::new(
+    let mut computes = ComputeApi::new(
         store.clone(),
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
+    computes.metrics = Arc::clone(&metrics);
     // Setup's redeem also makes the compute `default` (I12).
     let auth = AuthApi::new(
         store.clone(),
@@ -1039,6 +1074,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        admission: config.admission,
     })
 }
 
@@ -1289,6 +1325,8 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let store = self.store.clone();
             let storage_folder = self.storage_folder;
+            let admission = self.admission;
+            let metrics = Arc::clone(&self.ready.metrics);
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
                 (Some(_), None) => {
@@ -1312,6 +1350,8 @@ impl Started {
                         compute_internal_url,
                         platform_keys,
                         storage_folder,
+                        admission,
+                        metrics,
                         stop,
                     )
                     .await;

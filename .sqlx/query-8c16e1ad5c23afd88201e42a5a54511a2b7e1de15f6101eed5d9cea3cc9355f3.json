@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND accepts_new AND state IN ('pending', 'queued', 'starting', 'running')) AS \"keeps!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "keeps!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8c16e1ad5c23afd88201e42a5a54511a2b7e1de15f6101eed5d9cea3cc9355f3"
+}
