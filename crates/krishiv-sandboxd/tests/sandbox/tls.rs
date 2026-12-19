@@ -206,10 +206,10 @@ struct Remote {
 
 impl Remote {
     fn start() -> Self {
-        Self::with_data(Some(INGRESS))
+        Self::with(Some(INGRESS), true)
     }
 
-    fn with_data(data: Option<&str>) -> Self {
+    fn with(data: Option<&str>, local_callers: bool) -> Self {
         let authority = Authority::new(7);
         let own = Authority::new(8).role("spiffe://install/agent");
         let address = address();
@@ -221,6 +221,7 @@ impl Remote {
                 client_ca: authority.certificate(),
                 control: MANAGER.to_owned(),
                 data: data.map(str::to_owned),
+                local_callers,
             };
         });
         Self {
@@ -386,9 +387,21 @@ fn a_role_opens_its_own_channel_only() {
 
 #[test]
 fn without_a_role_for_data_nobody_gets_any() {
-    let remote = Remote::with_data(None);
+    let remote = Remote::with(None, true);
     let _first = remote.first_control();
     remote.says_nothing_to(Some(&remote.authority.role(INGRESS)));
+}
+
+/// User code has no certificate, but it could hold every opening place with silent connections.
+#[test]
+fn a_caller_from_inside_is_closed_before_the_handshake() {
+    let remote = Remote::with(Some(INGRESS), false);
+    let mut socket = until(|| TcpStream::connect(remote.address).ok());
+    // Shorter than the time a caller has to show who they are.
+    let patience = std::time::Duration::from_secs(5);
+    socket.set_read_timeout(Some(patience)).unwrap();
+    assert_eq!(socket.read(&mut [0; 1]).unwrap(), 0);
+    remote.says_nothing_to(Some(&remote.authority.role(MANAGER)));
 }
 
 #[test]
@@ -436,6 +449,7 @@ fn it_does_not_start_with_a_key_that_is_not_its_certificates() {
             client_ca: authority.certificate(),
             control: MANAGER.to_owned(),
             data: None,
+            local_callers: true,
         };
     });
     assert_eq!(sandbox.exit().code(), Some(3));

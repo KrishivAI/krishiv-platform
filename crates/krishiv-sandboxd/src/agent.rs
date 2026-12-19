@@ -33,7 +33,7 @@ use crate::deadline::{Deadline, now_ms};
 use crate::listen::{Caller, Connection, Listener};
 use crate::processes::{self, Registry, Running};
 use crate::record::Record;
-use crate::{control, data, enter, files, trust};
+use crate::{control, data, enter, files, note, trust};
 
 /// How long a new connection has to send its first frame.
 pub(crate) const FIRST_FRAME: Duration = Duration::from_secs(10);
@@ -41,7 +41,9 @@ pub(crate) const FIRST_FRAME: Duration = Duration::from_secs(10);
 pub(crate) const LAST_FRAMES: Duration = Duration::from_secs(10);
 /// How long the agent reads on after its last frame, so that the caller gets it.
 const LINGER: Duration = Duration::from_secs(2);
-/// Connections that have not been answered yet, at most.
+/// Connections that have not been answered yet, at most. Where user code runs as one of the peers (a sandbox without a
+/// user of its own), it can hold all of them by saying nothing, [`FIRST_FRAME`] long each, and so keep the manager
+/// out. The deadline does not depend on a connection, and a launcher's kill does not either.
 const OPENING: usize = 64;
 /// Operations of the data channel at the same time, at most.
 const OPERATIONS: usize = 64;
@@ -50,31 +52,37 @@ const TERM_GRACE: Duration = Duration::from_secs(5);
 /// How long a stop waits for the command's end to be recorded once everything is dead.
 const RECORDED: Duration = Duration::from_secs(5);
 
+const LEFT: &str = "some processes do not end";
 const TRUST: &str = "trust.pem";
 const VALUES_VARIABLE: &str = "KRISHIV_TASK_VALUES_FILE";
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
 /// Runs the agent until a stop. Returns the exit code.
 pub(crate) fn run(config: AgentConfig, exe: PathBuf) -> u8 {
+    let registry = Arc::new(Registry::new(config.cgroup.clone()));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
     let served = match runtime {
-        Ok(runtime) => runtime.block_on(serve(config, exe)),
+        Ok(runtime) => runtime.block_on(serve(config, exe, Arc::clone(&registry))),
         Err(e) => Err(format!("the runtime cannot be started: {e}")),
     };
     match served {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("krishiv-sandboxd: {e}");
-            // User code that still runs has no deadline and no manager any more.
-            processes::kill_all();
+            // First of all: user code that still runs has no deadline and no manager any more.
+            registry.close();
+            let ended = registry.kill_all();
+            note(format_args!("{e}"));
+            if !ended {
+                note(format_args!("{LEFT}"));
+            }
             crate::NOT_RUN
         }
     }
 }
 
-async fn serve(config: AgentConfig, exe: PathBuf) -> Result<(), String> {
+async fn serve(config: AgentConfig, exe: PathBuf, registry: Arc<Registry>) -> Result<(), String> {
     let system = |what: &'static str| move |e: rustix::io::Errno| format!("{what}: {e}");
     // User code of the same user must not read the credential out of this process.
     rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
@@ -83,7 +91,6 @@ async fn serve(config: AgentConfig, exe: PathBuf) -> Result<(), String> {
     rustix::process::set_child_subreaper(Some(rustix::process::getpid()))
         .map_err(system("the agent cannot become the parent of orphans"))?;
 
-    let registry = Arc::new(Registry::default());
     let record = Arc::new(Record::new(config.end_on_stdin)?);
     let deadline = Deadline::start(
         config.deadline_ms,
@@ -110,7 +117,7 @@ async fn serve(config: AgentConfig, exe: PathBuf) -> Result<(), String> {
                 }
                 Err(e) => {
                     // Out of descriptors, most likely; it passes when a connection ends.
-                    eprintln!("krishiv-sandboxd: accepting a connection: {e}");
+                    note(format_args!("accepting a connection: {e}"));
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             },
@@ -372,7 +379,9 @@ impl Agent {
             Err(_) => End::Unknown,
         };
         let at_ms = now_ms();
-        self.record.send(end, at_ms);
+        if let Err(e) = self.record.send(end, at_ms) {
+            note(format_args!("the record of the end was not sent: {e}"));
+        }
         if let Some(file) = &self.config.values_file {
             let read = match self.not_stopping() {
                 Ok(()) => files::values(&self, file).await,
@@ -439,7 +448,11 @@ impl Agent {
         {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        let _ = tokio::task::spawn_blocking(processes::kill_all).await;
+        let registry = Arc::clone(&self.registry);
+        let ended = tokio::task::spawn_blocking(move || registry.kill_all()).await;
+        if !matches!(ended, Ok(true)) {
+            note(format_args!("{LEFT}"));
+        }
         if self.config.command.is_some() {
             let mut state = self.state.subscribe();
             let recorded = state.wait_for(|s| s.phase != Phase::Ready);
@@ -622,8 +635,9 @@ fn with_store(store: &str, mut put: PutIdentity, first: bool) -> Result<PutIdent
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "test code")]
+
     use super::*;
 
     fn put(files: &[(&str, &str)], remove: &[&str]) -> PutIdentity {

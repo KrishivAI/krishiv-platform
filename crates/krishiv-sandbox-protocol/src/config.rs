@@ -88,6 +88,10 @@ pub enum Endpoint {
         control: String,
         /// The URI name of the callers that may use the data channel. Nobody may without one.
         data: Option<String>,
+        /// Whether a caller may connect from the agent's own address or a loopback one. User code in a sandbox can do
+        /// only that, so a backend leaves it out; a test on one machine needs it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        local_callers: bool,
     },
 }
 
@@ -156,6 +160,9 @@ pub enum ConfigError {
     /// A variable's name or value cannot be in an environment, or an argument holds a NUL.
     #[error("{0} holds a character it may not")]
     Character(&'static str),
+    /// Two values that have to differ are the same.
+    #[error("{0} and {1} are the same")]
+    Same(&'static str, &'static str),
 }
 
 impl AgentConfig {
@@ -190,6 +197,7 @@ impl AgentConfig {
                 client_ca,
                 control,
                 data,
+                local_callers: _,
             } => {
                 // A port the kernel chooses would be one that nobody knows.
                 if address.port() == 0 {
@@ -207,6 +215,10 @@ impl AgentConfig {
                 }
                 if data.as_deref() == Some("") {
                     return Err(ConfigError::Empty("endpoint.data"));
+                }
+                // One name for both would give one role both channels.
+                if data.as_ref() == Some(control) {
+                    return Err(ConfigError::Same("endpoint.control", "endpoint.data"));
                 }
             }
         }
@@ -292,8 +304,9 @@ impl fmt::Debug for SandboxCommand {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "test code")]
+
     use super::*;
 
     fn config() -> AgentConfig {
@@ -338,6 +351,7 @@ mod tests {
             client_ca: "authority".into(),
             control: "spiffe://i/platformd/a".into(),
             data: Some("spiffe://i/platformd/b".into()),
+            local_callers: false,
         }
     }
 
@@ -373,6 +387,26 @@ mod tests {
         let mut c = config();
         c.endpoint = serde_json::from_value(v).unwrap();
         assert_eq!(c.check(), Err(ConfigError::Empty("endpoint.address")));
+    }
+
+    #[test]
+    fn one_role_does_not_get_both_channels() {
+        let mut v = serde_json::to_value(over_tls()).unwrap();
+        v["tls"]["data"] = v["tls"]["control"].clone();
+        let mut c = config();
+        c.endpoint = serde_json::from_value(v).unwrap();
+        assert_eq!(
+            c.check(),
+            Err(ConfigError::Same("endpoint.control", "endpoint.data"))
+        );
+    }
+
+    #[test]
+    fn local_callers_are_out_unless_the_configuration_says_so() {
+        let v = serde_json::to_value(over_tls()).unwrap();
+        assert_eq!(v["tls"].get("local_callers"), None);
+        let back: Endpoint = serde_json::from_value(v).unwrap();
+        assert_eq!(back, over_tls());
     }
 
     #[test]

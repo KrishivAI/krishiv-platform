@@ -28,14 +28,16 @@ pub(crate) fn load() -> String {
     for path in STORES {
         match read(path) {
             Ok(Some(pem)) => {
-                eprintln!("krishiv-sandboxd: trusting the image's certificates of {path}");
+                crate::note(format_args!("trusting the image's certificates of {path}"));
                 return pem;
             }
             Ok(None) => {}
-            Err(why) => eprintln!("krishiv-sandboxd: {path} is not used: {why}"),
+            Err(why) => crate::note(format_args!("{path} is not used: {why}")),
         }
     }
-    eprintln!("krishiv-sandboxd: the image has no certificates; trusting the built-in set");
+    crate::note(format_args!(
+        "the image has no certificates; trusting the built-in set"
+    ));
     built_in()
 }
 

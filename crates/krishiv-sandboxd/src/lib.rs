@@ -31,6 +31,7 @@ mod deadline;
 mod enter;
 mod files;
 mod helper;
+mod inherited;
 mod listen;
 mod processes;
 mod record;
@@ -42,6 +43,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use krishiv_sandbox_protocol::AgentConfig;
+use rustix::event::{PollFd, PollFlags, Timespec};
 
 pub use deadline::DEADLINE;
 pub use enter::{NOT_CONFINED, NOT_FOUND, NOT_STARTED};
@@ -52,7 +54,7 @@ pub const USAGE: u8 = 2;
 pub const NOT_RUN: u8 = 3;
 
 /// Runs `krishiv-sandboxd`; `args` without the program name. Returns the exit code: 0 after a stop, [`DEADLINE`]
-/// after the deadline.
+/// after the deadline. `run` closes every descriptor of the process but the first three, so a program calls this first.
 #[must_use]
 pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     let mut args = args.into_iter();
@@ -73,22 +75,54 @@ pub fn files_main(args: impl IntoIterator<Item = OsString>) -> u8 {
     helper::run(args.into_iter())
 }
 
+/// Writes a message to standard error, and drops it when it cannot be written at once.
+///
+/// Never `eprintln!` here: the sandbox's command has the same standard error. It can fill the pipe, set it not to
+/// wait, or outlive the reader, and `eprintln!` then waits for ever or panics.
+///
+/// The command can still fill the pipe between the look and the write, and the write then waits for the reader. So
+/// the thread that ends the sandbox at its deadline never calls this.
+pub(crate) fn note(text: std::fmt::Arguments<'_>) {
+    let message = format!("krishiv-sandboxd: {text}\n");
+    // As much as a pipe that has room takes without waiting (`PIPE_BUF`).
+    let message = message.as_bytes();
+    let message = message.get(..4096).unwrap_or(message);
+    let to = rustix::stdio::stderr();
+    let mut ready = [PollFd::new(&to, PollFlags::OUT)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    if matches!(rustix::event::poll(&mut ready, Some(&now)), Ok(1..)) {
+        let _ = rustix::io::write(to, message);
+    }
+}
+
 fn usage() -> u8 {
-    eprintln!("usage: krishiv-sandboxd run <configuration file>");
+    note(format_args!(
+        "usage: krishiv-sandboxd run <configuration file>"
+    ));
     USAGE
 }
 
 fn run(file: &Path) -> u8 {
+    // The first step: nothing of the agent's own is open yet.
+    if let Err(e) = inherited::close() {
+        note(format_args!("the open descriptors cannot be listed: {e}"));
+        return NOT_RUN;
+    }
     match read_config(file).and_then(|config| Ok((config, own_path()?))) {
         Ok((config, exe)) => agent::run(config, exe),
         Err(e) => {
-            eprintln!("krishiv-sandboxd: {e}");
+            note(format_args!("{e}"));
             NOT_RUN
         }
     }
 }
 
 fn own_path() -> Result<PathBuf, String> {
+    // From the kernel's `/proc/self/exe`, read before any user code runs.
+    // nosemgrep: rust.lang.security.current-exe.current-exe
     std::env::current_exe().map_err(|e| format!("the agent's own program cannot be found: {e}"))
 }
 

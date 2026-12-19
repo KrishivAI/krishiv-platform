@@ -231,11 +231,12 @@ impl DynSignatureAlgorithmIdentifier for SigningKey<'_> {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::unwrap_used,
-    reason = "a key that cannot be made fails the test"
-)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "a key that cannot be made fails the test"
+    )]
+
     use krishiv_platform_types::{PlatformId as _, SandboxId};
     use rustls::pki_types::PrivateKeyDer;
     use rustls::pki_types::pem::PemObject as _;

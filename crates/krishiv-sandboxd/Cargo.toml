@@ -24,6 +24,7 @@ base64 = { workspace = true }
 krishiv-sandbox-protocol = { workspace = true }
 landlock = { workspace = true }
 libc = { workspace = true }
+nix = { workspace = true }
 rustix = { workspace = true }
 rustls = { workspace = true }
 seccompiler = { workspace = true }

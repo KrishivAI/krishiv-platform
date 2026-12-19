@@ -11,7 +11,9 @@ use krishiv_sandbox_protocol::{
     Stop, UserState,
 };
 
-use crate::support::{Sandbox, exec, identity, now_ms, refused_control, runs, sh, until};
+use crate::support::{
+    Connection, Sandbox, exec, identity, marked, now_ms, python, refused_control, runs, sh, until,
+};
 
 fn stop(grace_ms: u32) -> ControlRequest {
     ControlRequest::Stop(Stop { grace_ms })
@@ -195,7 +197,7 @@ fn the_deadline_holds_against_user_code_that_takes_the_processor() {
     let at_ms = now_ms() + 2000;
     let reply = control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(reply, ControlReply::Done);
-    let _running = sandbox.begin(exec(crate::support::python(busy)));
+    let _running = sandbox.begin(exec(python(busy)));
     assert_eq!(sandbox.exit().code(), Some(124));
     let late = now_ms() - at_ms;
     assert!((0..15_000).contains(&late), "{late} ms late");
@@ -244,6 +246,122 @@ fn a_passed_deadline_is_recorded() {
 
 #[test]
 fn an_agent_without_the_promised_pipe_does_not_start() {
-    let mut sandbox = Sandbox::start_with(Stdio::null(), |c| c.end_on_stdin = true);
+    let mut sandbox =
+        Sandbox::start_with(Stdio::null(), Stdio::inherit(), |c| c.end_on_stdin = true);
     assert_eq!(sandbox.exit().code(), Some(3));
+}
+
+/// Sets the deadline to a moment from now, and checks that the agent ends with the exit code of the deadline.
+fn pass_the_deadline(sandbox: &mut Sandbox, control: &mut Connection) {
+    // Late enough for the answer.
+    let at_ms = now_ms() + 300;
+    let reply = control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    assert_eq!(reply, ControlReply::Done);
+    assert_eq!(sandbox.exit().code(), Some(124));
+}
+
+/// What the command does with the standard error it shares with the agent: it fills the pipe, and then sets it to
+/// wait or not.
+fn fill(waits: &str) -> String {
+    format!(
+        "import os, time\n\
+         os.set_blocking(2, False)\n\
+         try:\n    \
+             while True: os.write(2, b'x' * 4096)\n\
+         except BlockingIOError: pass\n\
+         try:\n    \
+             while True: os.write(2, b'x')\n\
+         except BlockingIOError: pass\n\
+         os.set_blocking(2, {waits})\n\
+         open('pid.new', 'w').write(str(os.getpid()))\n\
+         os.rename('pid.new', 'pid')\n\
+         time.sleep(300)\n"
+    )
+}
+
+/// The deadline of a sandbox whose command has this program and a pipe as its standard error.
+fn deadline_with_a_pipe(program: &str, reader_stays: bool) {
+    let (reader, writer) = std::io::pipe().unwrap();
+    let mut sandbox = Sandbox::start_with(Stdio::null(), writer.into(), |c| {
+        c.command = Some(SandboxCommand {
+            argv: python(program),
+            is_work: true,
+        });
+    });
+    let mut control = sandbox.first_control();
+    control.give_identity();
+    let pid: u32 = until(|| {
+        let text = std::fs::read_to_string(sandbox.path("home/pid")).ok()?;
+        text.parse().ok()
+    });
+    let reader = reader_stays.then_some(reader);
+    pass_the_deadline(&mut sandbox, &mut control);
+    assert!(!runs(pid));
+    drop(reader);
+}
+
+#[test]
+fn the_deadline_holds_when_the_log_is_full_and_does_not_wait() {
+    deadline_with_a_pipe(&fill("False"), true);
+}
+
+#[test]
+fn the_deadline_holds_when_nobody_reads_the_log() {
+    deadline_with_a_pipe(&fill("True"), true);
+}
+
+#[test]
+fn the_deadline_holds_when_the_reader_of_the_log_is_gone() {
+    let program = "import os, time\n\
+                   open('pid.new', 'w').write(str(os.getpid()))\n\
+                   os.rename('pid.new', 'pid')\n\
+                   time.sleep(300)\n";
+    deadline_with_a_pipe(program, false);
+}
+
+/// A sandbox in which every process starts the next one and ends, with `step` in between. With it the mark that all
+/// of them have on their command line.
+fn chain(step: &str) -> (Sandbox, Connection, String) {
+    let program = format!(
+        "import os\n\
+         n = 0\n\
+         while True:\n    \
+             if os.fork(): os._exit(0)\n    \
+             {step}\n    \
+             n += 1\n    \
+             if n == 50: open('long', 'w').close()\n"
+    );
+    let mut mark = String::new();
+    let sandbox = Sandbox::start(|c| {
+        mark = format!("chain of {}", c.home.display());
+        let mut argv = python(&program);
+        argv.push(mark.clone());
+        c.command = Some(SandboxCommand {
+            argv,
+            is_work: true,
+        });
+    });
+    let mut control = sandbox.first_control();
+    control.give_identity();
+    until(|| sandbox.path("home/long").exists().then_some(()));
+    (sandbox, control, mark)
+}
+
+#[test]
+fn a_stop_ends_a_chain_of_processes() {
+    for step in ["pass", "os.setsid()"] {
+        let (mut sandbox, mut control, mark) = chain(step);
+        stopped(control.ask(&stop(0)));
+        assert!(sandbox.exit().success());
+        assert_eq!(marked(&mark), [0_u32; 0], "{step}");
+    }
+}
+
+#[test]
+fn the_deadline_ends_a_chain_of_processes() {
+    for step in ["pass", "os.setsid()"] {
+        let (mut sandbox, mut control, mark) = chain(step);
+        pass_the_deadline(&mut sandbox, &mut control);
+        assert_eq!(marked(&mark), [0_u32; 0], "{step}");
+    }
 }

@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 use krishiv_sandbox_protocol::{End, EndRecord};
 use rustix::fs::{FileType, OFlags};
+use rustix::io::Errno;
 
 /// The one record of a sandbox.
 #[derive(Debug)]
@@ -29,16 +30,14 @@ impl Record {
     }
 
     /// Sends the record, the first time only: what ended first is how the sandbox ended.
-    pub(crate) fn send(&self, end: End, at_ms: i64) {
+    pub(crate) fn send(&self, end: End, at_ms: i64) -> Result<(), Errno> {
         let mut owed = self.owed.lock().unwrap_or_else(PoisonError::into_inner);
         if !std::mem::take(&mut *owed) {
-            return;
+            return Ok(());
         }
         let record = EndRecord { end, at_ms }.encode();
         // It fits into the empty pipe, so this does not wait, and a pipe takes it whole.
-        if let Err(e) = rustix::io::write(rustix::stdio::stdin(), &record) {
-            eprintln!("krishiv-sandboxd: the record of the end was not sent: {e}");
-        }
+        rustix::io::write(rustix::stdio::stdin(), &record).map(drop)
     }
 }
 
@@ -55,8 +54,9 @@ fn check(pipe: impl AsFd) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "test code")]
+
     use super::*;
 
     #[test]

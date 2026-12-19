@@ -72,12 +72,12 @@ jobs:
       - name: tests
         run: >-
           cargo llvm-cov nextest --no-report --workspace --all-features --locked --profile ci --no-tests=fail
-          -E 'not binary_id(krishiv-platform-computes::local)'
+          -E 'not (binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox))'
       - name: cgroup-form tests
         run: >-
           .github/scripts/with-test-cgroup.sh
           cargo llvm-cov nextest --no-report --workspace --all-features --locked --profile ci --no-tests=fail
-          -E 'binary_id(krishiv-platform-computes::local)'
+          -E 'binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox)'
       # What the report leaves out, each with its reason: tests and test support (they are not the product), the
       # xtask (repository tooling, run by its own tests), generated protobuf code and the example and bench folders.
       - name: Report

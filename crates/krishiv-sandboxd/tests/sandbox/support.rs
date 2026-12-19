@@ -21,6 +21,8 @@ pub(crate) const NAME: &str = "sbx_test";
 const BOOTSTRAP: &str = "bootstrap-credential";
 const CONTROL: &str = "control-credential";
 pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
+/// Leaves a descriptor open for the program of its arguments, as some supervisors and CI runners do.
+pub(crate) const ONE_MORE_DESCRIPTOR: &str = r#"exec 9</dev/null; exec "$@""#;
 
 pub(crate) fn now_ms() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
@@ -177,13 +179,13 @@ impl Sandbox {
 
     /// An agent that waits for its first connection.
     pub(crate) fn start(change: impl FnOnce(&mut AgentConfig)) -> Self {
-        Self::start_with(Stdio::null(), change)
+        Self::start_with(Stdio::null(), Stdio::inherit(), change)
     }
 
     /// An agent that runs `script` and records its end on the pipe.
     pub(crate) fn with_record(script: &str) -> (Self, Connection, PipeReader) {
         let (reading, writing) = std::io::pipe().unwrap();
-        let sandbox = Self::start_with(writing.into(), |c| {
+        let sandbox = Self::start_with(writing.into(), Stdio::inherit(), |c| {
             c.end_on_stdin = true;
             c.command = Some(SandboxCommand {
                 argv: sh(script),
@@ -195,8 +197,12 @@ impl Sandbox {
         (sandbox, control, reading)
     }
 
-    /// An agent with this standard input.
-    pub(crate) fn start_with(stdin: Stdio, change: impl FnOnce(&mut AgentConfig)) -> Self {
+    /// An agent with this standard input, and the standard error that its command gets too.
+    pub(crate) fn start_with(
+        stdin: Stdio,
+        stderr: Stdio,
+        change: impl FnOnce(&mut AgentConfig),
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         for folder in ["home", "identity", "outside"] {
@@ -239,11 +245,14 @@ impl Sandbox {
         };
         change(&mut config);
         std::fs::write(at("agent.json"), serde_json::to_vec(&config).unwrap()).unwrap();
-        let agent = Command::new(env!("CARGO_BIN_EXE_krishiv-sandboxd"))
+        let agent = Command::new("sh")
+            .args(["-c", ONE_MORE_DESCRIPTOR, "sh"])
+            .arg(env!("CARGO_BIN_EXE_krishiv-sandboxd"))
             .arg("run")
             .arg(at("agent.json"))
             .env("FROM_AGENT", "a variable of the agent")
             .stdin(stdin)
+            .stderr(stderr)
             .spawn()
             .unwrap();
         Self { dir, agent }
@@ -411,6 +420,17 @@ pub(crate) fn refused_control(reply: &ControlReply, code: RefusalCode) {
         ControlReply::Refused(refusal) => assert_eq!(refusal.code, code),
         other => panic!("{other:?}"),
     }
+}
+
+/// The processes that have `mark` on their command line.
+pub(crate) fn marked(mark: &str) -> Vec<u32> {
+    let pids = std::fs::read_dir("/proc").unwrap().flatten();
+    let pids = pids.filter_map(|e| e.file_name().to_str()?.parse().ok());
+    pids.filter(|pid| {
+        let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        line.split(|b| *b == 0).any(|arg| arg == mark.as_bytes())
+    })
+    .collect()
 }
 
 pub(crate) fn runs(pid: u32) -> bool {

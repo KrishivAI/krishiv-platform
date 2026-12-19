@@ -6,6 +6,7 @@
 //! - [`cgroup`]: one delegated cgroup per object and one for its log writer.
 //! - [`files`]: whole-file replacement, private directories, and the fields of a small JSON record.
 //! - [`procfs`]: which process a recorded pid is, and whether it still runs.
+//! - [`tree`]: removal of a tree that customer code may have made unremovable.
 //!
 //! It knows neither backend interface: [`Error`] says which of three kinds a failure is, and each backend turns
 //! that into its own error.
@@ -13,6 +14,7 @@
 pub mod cgroup;
 pub mod files;
 pub mod procfs;
+pub mod tree;
 
 /// Why a step failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
