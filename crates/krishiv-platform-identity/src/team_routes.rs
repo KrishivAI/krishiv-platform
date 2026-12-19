@@ -141,16 +141,9 @@ fn refusal(refused: Refused) -> HttpError {
             "The principal is a member of the team already.",
         )
         .with_class(TEAM_MEMBER_EXISTS, None),
+        Refused::Name { name, why } => why.into_api_error("team", "name", &name),
         Refused::Invalid { field, problem } => ApiError::invalid_fields(
-            if field == "principal" {
-                "A team's members are people and service principals of your organization; give one's id."
-                    .to_owned()
-            } else {
-                format!(
-                    "The team name must be 1 to {} characters, with no control characters.",
-                    crate::setup::MAX_NAME_CHARS
-                )
-            },
+            "A team's members are people and service principals of your organization; give one's id.",
             vec![FieldProblem {
                 field: field.to_owned(),
                 problem,
