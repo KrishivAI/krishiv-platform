@@ -183,10 +183,14 @@ test("a custom range needs its end after its start", async ({ page }) => {
 });
 
 test("Refresh runs the panels again", async ({ page }) => {
-  const { runs } = await open(page, SALES_PAGE);
+  const { stubs, runs } = await open(page, SALES_PAGE);
   await expect(tile(page, "Orders")).toContainText("1,284");
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect.poll(() => runs().length).toBe(2);
+  // Each run has a key of its own.
+  const keys = stubs.sent.filter((s) => s.path === RUN).map((s) => s.request.headers()["idempotency-key"]);
+  expect(new Set(keys).size).toBe(2);
+  for (const key of keys) expect(key).toMatch(/^[0-9a-f-]{36}$/);
 });
 
 test("the arrow keys read a chart, and its rows are a table away", async ({ page }) => {
