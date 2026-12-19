@@ -232,6 +232,18 @@ async fn a_token_is_live_only_as_its_row_names_it() -> TestResult {
         change(&mut request);
         assert!(!tokens.live(&request).await?, "{what}");
     }
+
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query("UPDATE principals SET state = 'deactivated' WHERE org_id = $1 AND id = $2")
+        .bind(f.org)
+        .bind(f.person)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert!(
+        !tokens.live(&f.request(None)).await?,
+        "a deactivated person"
+    );
     Ok(())
 }
 

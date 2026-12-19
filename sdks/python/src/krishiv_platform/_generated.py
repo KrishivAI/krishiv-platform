@@ -60,6 +60,50 @@ class CatalogItem(TypedDict):
     version: Required[int]
 
 
+class ClientConsent(TypedDict):
+    """What the consent page shows before the person answers."""
+
+    client_name: Required[str]
+    redirect_uri: Required[str]
+    workspace_id: Required["WorkspaceId"]
+    workspace_name: Required[str]
+
+
+class ClientDecided(TypedDict):
+    """Where the browser goes after the answer."""
+
+    redirect_to: Required["Secret"]
+
+
+class ClientDecision(TypedDict):
+    """The person's answer on the consent page."""
+
+    allow: Required[bool]
+    request: Required["ClientRequest"]
+
+
+class ClientRegistration(TypedDict):
+    """`POST /api/v1/auth/clients`: an MCP client registers itself (RFC 7591 section 2). Client libraries send more than
+    this reads (`scope`, `grant_types`, `logo_uri`); the RFC has a server ignore what it does not use."""
+
+    client_name: Required[str]
+    redirect_uris: Required[list[str]]
+
+
+class ClientRequest(TypedDict):
+    """An MCP client's request to sign a person in (RFC 6749 section 4.1.1, RFC 7636, RFC 8707): the query of
+    `GET /api/v1/auth/authorize`, which the consent page passes on unchanged. A missing field is answered as the
+    RFCs say, and a field not named here is ignored."""
+
+    client_id: NotRequired[Union[str, None]]
+    code_challenge: NotRequired[Union[str, None]]
+    code_challenge_method: NotRequired[Union[str, None]]
+    redirect_uri: NotRequired[Union[str, None]]
+    resource: NotRequired[Union[str, None]]
+    response_type: NotRequired[Union[str, None]]
+    state: NotRequired[Union[str, None]]
+
+
 class CommitItem(TypedDict):
     """`GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first."""
 
@@ -760,11 +804,22 @@ class Redirect(TypedDict):
     authorization_url: Required[str]
 
 
+class RegisteredClient(TypedDict):
+    """A registered client (RFC 7591 section 3.2.1). It has no secret: PKCE proves it at each sign-in."""
+
+    client_id: Required["McpClientId"]
+    client_name: Required[str]
+    grant_types: Required[list[str]]
+    redirect_uris: Required[list[str]]
+    response_types: Required[list[str]]
+    token_endpoint_auth_method: Required[str]
+
+
 class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment", "project plan"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment", "project plan"], str]]
 
 
 class ResultColumn(TypedDict):
@@ -1056,6 +1111,8 @@ GrantType: TypeAlias = Literal["device_code", "authorization_code"]
 
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
+McpClientId: TypeAlias = str
+
 OidcProviderId: TypeAlias = str
 
 OperationId: TypeAlias = str
@@ -1127,6 +1184,11 @@ __all__ = [
     "AuditFieldInfo",
     "CatalogColumn",
     "CatalogItem",
+    "ClientConsent",
+    "ClientDecided",
+    "ClientDecision",
+    "ClientRegistration",
+    "ClientRequest",
     "CommitItem",
     "Compute",
     "ComputeCreate",
@@ -1170,6 +1232,7 @@ __all__ = [
     "LastFailure",
     "LookupAnswer",
     "LookupItem",
+    "McpClientId",
     "Me",
     "MePatch",
     "Member",
@@ -1214,6 +1277,7 @@ __all__ = [
     "RecentKind",
     "RecoveryCodes",
     "Redirect",
+    "RegisteredClient",
     "ResourceRef",
     "ResultColumn",
     "ResultLimits",
@@ -1272,6 +1336,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
+    "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
@@ -1284,6 +1349,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
+    "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
@@ -1295,6 +1361,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
+    "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
@@ -1347,6 +1414,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
+    "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),

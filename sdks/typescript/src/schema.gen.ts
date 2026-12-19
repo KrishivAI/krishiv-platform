@@ -23,6 +23,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where an MCP client sends the browser (RFC 6749, with PKCE `S256` and one workspace's MCP address as `resource`). */
+        get: operations["authorize_mcp_client"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** An MCP client registers itself (RFC 7591), with addresses on the person's own machine only. One that nobody allows within a day is removed. */
+        post: operations["register_mcp_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/device": {
         parameters: {
             query?: never;
@@ -243,6 +277,24 @@ export interface paths {
         head?: never;
         /** Changes the caller's own name, theme or time zone. */
         patch: operations["update_me"];
+        trace?: never;
+    };
+    "/api/v1/me/client-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What an MCP client asks for: its request is the query, as `/auth/authorize` takes it. A workspace the caller is no member of is `404`. */
+        get: operations["get_client_consent"];
+        put?: never;
+        /** Allows or denies the MCP client. A console session only: a token is `403 session_required`. */
+        post: operations["decide_client_consent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/me/credentials/passkey:begin": {
@@ -1583,6 +1635,63 @@ export interface components {
              */
             version: number;
         };
+        /** @description What the consent page shows before the person answers. */
+        ClientConsent: {
+            /** @description The client's name, as it states it: nobody verified it. */
+            client_name: string;
+            /** @description The address the answer goes to. */
+            redirect_uri: string;
+            /** @description The workspace the client would use as the person. */
+            workspace_id: components["schemas"]["WorkspaceId"];
+            /** @description Its name. */
+            workspace_name: string;
+        };
+        /** @description Where the browser goes after the answer. */
+        ClientDecided: {
+            /** @description The client's address with the one-use code, or with `error=access_denied`. */
+            redirect_to: components["schemas"]["Secret"];
+        };
+        /** @description The person's answer on the consent page. */
+        ClientDecision: {
+            /** @description Whether the client may use the workspace as the person. */
+            allow: boolean;
+            /** @description The request, as the page's address holds it. */
+            request: components["schemas"]["ClientRequest"];
+        };
+        /**
+         * @description `POST /api/v1/auth/clients`: an MCP client registers itself (RFC 7591 section 2). Client libraries send more than
+         *     this reads (`scope`, `grant_types`, `logo_uri`); the RFC has a server ignore what it does not use.
+         */
+        ClientRegistration: {
+            /** @description The client's name, shown on the page where the person allows it: 1 to 200 characters, no control character. */
+            client_name: string;
+            /**
+             * @description Where the client is answered: 1 to 8 `http` addresses on the person's own machine (`127.0.0.1`, `[::1]` or
+             *     `localhost`). The port may differ at each sign-in.
+             */
+            redirect_uris: string[];
+        };
+        /**
+         * @description An MCP client's request to sign a person in (RFC 6749 section 4.1.1, RFC 7636, RFC 8707): the query of
+         *     `GET /api/v1/auth/authorize`, which the consent page passes on unchanged. A missing field is answered as the
+         *     RFCs say, and a field not named here is ignored.
+         */
+        ClientRequest: {
+            /** @description The client's id. */
+            client_id?: string | null;
+            /** @description The `S256` challenge. */
+            code_challenge?: string | null;
+            /** @description `S256`. */
+            code_challenge_method?: string | null;
+            /** @description One of the client's registered addresses, with any port. */
+            redirect_uri?: string | null;
+            /** @description The MCP address of one workspace. */
+            resource?: string | null;
+            /** @description `code`. */
+            response_type?: string | null;
+            /** @description Sent back unchanged; at most 2,048 bytes. */
+            state?: string | null;
+        };
         /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
         CommitItem: {
             /** @description When. */
@@ -1934,7 +2043,7 @@ export interface components {
         };
         /** @description `POST /api/v1/auth/device`: the CLI asks for a device code (RFC 8628 section 3.1). */
         DeviceStart: {
-            /** @description The client's name, shown on the device page: 1 to 200 characters, no control character. */
+            /** @description The client's name, shown on the page where the person allows it: 1 to 200 characters, no control character. */
             client_name: string;
         };
         /** @description `GET /dropped` answer: a TA4.3 page, newest drop first, and the workspace's period. */
@@ -2264,6 +2373,11 @@ export interface components {
             /** @description Its kind. */
             kind: components["schemas"]["SecurableKind"];
         };
+        /**
+         * @description A MCP client id.
+         * @example mcpc_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        McpClientId: string;
         /** @description The caller, as `GET /api/v1/me` answers. */
         Me: {
             /** @description The address; a person's only. */
@@ -2872,10 +2986,25 @@ export interface components {
             /** @description The provider's authorization address, with `state` and the nonce. */
             authorization_url: string;
         };
+        /** @description A registered client (RFC 7591 section 3.2.1). It has no secret: PKCE proves it at each sign-in. */
+        RegisteredClient: {
+            /** @description Its id. */
+            client_id: components["schemas"]["McpClientId"];
+            /** @description Its name, as it stated it. */
+            client_name: string;
+            /** @description `authorization_code` and `refresh_token`. */
+            grant_types: string[];
+            /** @description Where it is answered. */
+            redirect_uris: string[];
+            /** @description `code`. */
+            response_types: string[];
+            /** @description `none`. */
+            token_endpoint_auth_method: string;
+        };
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "run" | "catalog" | "table" | "volume" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "run" | "catalog" | "table" | "volume" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan") | string;
         };
         /** @description One result column. */
         ResultColumn: {
@@ -3457,6 +3586,89 @@ export interface operations {
             };
         };
     };
+    authorize_mcp_client: {
+        parameters: {
+            query?: {
+                /** @description `code`. */
+                response_type?: string;
+                /** @description The client's id. */
+                client_id?: string;
+                /** @description One of the client's registered addresses, with any port. */
+                redirect_uri?: string;
+                /** @description The PKCE challenge. */
+                code_challenge?: string;
+                /** @description `S256`. */
+                code_challenge_method?: string;
+                /** @description The MCP address of one workspace. */
+                resource?: string;
+                /** @description Sent back as it is, up to 2048 bytes. */
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the console's consent page, or to the client's redirect address with `error`. An unknown client or redirect address is a `400` and is never sent on. */
+            303: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    register_mcp_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientRegistration"];
+            };
+        };
+        responses: {
+            /** @description Registered. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredClient"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     start_device_sign_in: {
         parameters: {
             query?: never;
@@ -3947,6 +4159,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_client_consent: {
+        parameters: {
+            query?: {
+                /** @description `code`. */
+                response_type?: string;
+                /** @description The client's id. */
+                client_id?: string;
+                /** @description One of the client's registered addresses, with any port. */
+                redirect_uri?: string;
+                /** @description The PKCE challenge. */
+                code_challenge?: string;
+                /** @description `S256`. */
+                code_challenge_method?: string;
+                /** @description The MCP address of one workspace. */
+                resource?: string;
+                /** @description Sent back as it is, up to 2048 bytes. */
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientConsent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    decide_client_consent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientDecision"];
+            };
+        };
+        responses: {
+            /** @description Where the browser goes. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientDecided"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

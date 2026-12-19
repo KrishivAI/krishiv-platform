@@ -286,7 +286,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 58;
+const OPERATIONS: usize = 59;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -551,6 +551,31 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         let code = text(&body, "user_code")?;
         run.made(operation, to(&code)).await?;
     }
+    let (_, client) = run
+        .w
+        .send(
+            "POST",
+            "/api/v1/auth/clients",
+            None,
+            "",
+            &json!({"client_name": "an editor", "redirect_uris": ["http://127.0.0.1/callback"]}),
+        )
+        .await?;
+    run.w.new_records().await?;
+    let asked = |id: &str| {
+        json!({"allow": false, "request": {
+            "response_type": "code", "client_id": id, "redirect_uri": "http://127.0.0.1/callback",
+            "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            "code_challenge_method": "S256", "resource": format!("{CONSOLE_URL}/w/{home}/mcp"),
+        }})
+    };
+    run.made(
+        "decide_client_consent",
+        with("", asked(&text(&client, "client_id")?)),
+    )
+    .await?;
+    run.fails("decide_client_consent", with("", asked("not-registered")))
+        .await?;
 
     // The organization and its workspaces.
     run.made("update_organization", with("", json!({"name": "Acme Two"})))

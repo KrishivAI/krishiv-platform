@@ -182,12 +182,12 @@ pub fn new_password() -> RefOr<Schema> {
     }))
 }
 
-/// The name a CLI gives itself on a device sign-in (`device::client_name`).
+/// The name a CLI or an MCP client gives itself at a sign-in (`device::client_name`).
 #[must_use]
 pub fn client_name() -> RefOr<Schema> {
     read(serde_json::json!({
         "type": "string",
-        "description": "The client's name, shown on the device page: 1 to 200 characters, no control character.",
+        "description": "The client's name, shown on the page where the person allows it: 1 to 200 characters, no control character.",
         "minLength": 1,
         "maxLength": CLIENT_NAME_CHARS,
         "pattern": NAME,

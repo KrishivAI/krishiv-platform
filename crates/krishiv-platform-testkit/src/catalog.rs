@@ -12,7 +12,8 @@
 //!   [`XORG_SELECT`], and the owner's policies of [`OWNER_POLICIES`]), its tenancy
 //!   columns `NOT NULL` and leading its primary key; a table is a workspace table when its `tenancy` policy reads
 //!   `krishiv.workspace_id`, not because it has a `workspace_id` column, and a table with a `NOT NULL`
-//!   `workspace_id` whose `tenancy` policy does not read it fails (made as an organization table by mistake); a
+//!   `workspace_id` whose `tenancy` policy does not read it fails (made as an organization table by mistake),
+//!   unless it is on [`ORDINARY_WORKSPACE_ID`]; a
 //!   table on [`POSITIONED`] has `position_apply`'s grants and pair too (its own content columns folded), and no
 //!   other table has the pair;
 //! - an install-wide table whose row-security state, grants (a positioned one's content columns folded) or
@@ -245,9 +246,10 @@ pub const INSTALL_POLICIES: &[(&str, &[ListedPolicy])] = &[(
 )];
 
 /// Organization tables with a `workspace_id` that is an ordinary column, not a tenancy one (`api.md` section 3: the
-/// outbox's events of a workspace and of the organization share one table, and a stream filters by it). Any other
-/// table with a `workspace_id` column is a workspace table.
-pub const ORDINARY_WORKSPACE_ID: &[&str] = &["outbox"];
+/// outbox's events of a workspace and of the organization share one table, and a stream filters by it; a consent names
+/// the one workspace its tokens are for, and signing out everywhere ends a person's consents in all of them at once).
+/// Any other table with a `workspace_id` column is a workspace table.
+pub const ORDINARY_WORKSPACE_ID: &[&str] = &["outbox", "oauth_consents"];
 
 /// The tenant tables the migration owner reads (and forced row security applies to it): each has, besides the
 /// helper's two, exactly [`OWNER_READ_POLICY`]. No other table has a policy for the owner but
@@ -366,6 +368,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "passkey_ceremonies",
         privilege: "DELETE",
         why: "housekeeping's sweep of ended ceremonies, per organization",
+    },
+    XorgGrant {
+        table: "oauth_consents",
+        privilege: "DELETE",
+        why: "housekeeping's sweep of ended consents to MCP clients, per organization",
     },
     // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
     XorgGrant {
@@ -856,6 +863,9 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "device_requests",
         &["org_id", "id", "principal_id", "expires_at"],
     ),
+    ("oauth_clients", &["org_id", "id", "registered_at"]),
+    ("oauth_consents", &["org_id", "principal_id", "expires_at"]),
+    ("oauth_refresh_tokens", &["org_id", "consent_id"]),
     (
         "invitations",
         &["org_id", "principal_id", "expires_at", "used_at"],
@@ -1112,10 +1122,13 @@ async fn tables(
         // it anyway) a `workspace_id` column decides, so the key checks still run.
         let ws_policy = row.try_get::<Option<bool>, _>("ws_policy")?;
         let workspace = ws_policy.unwrap_or(row.try_get::<bool, _>("has_ws")?);
-        // A workspace key cannot hold a null workspace (`tenancy.md` section 4 rule 1); the one organization table
-        // with a `workspace_id` (the outbox) has it nullable. So a `NOT NULL` one under an organization policy is a
-        // workspace table made with the wrong kind: every workspace of the organization would read every other's.
-        if ws_policy == Some(false) && row.try_get::<bool, _>("ws_not_null")? {
+        // A workspace key cannot hold a null workspace (`tenancy.md` section 4 rule 1). So a `NOT NULL` one under an
+        // organization policy is a workspace table made with the wrong kind, and every workspace of the organization
+        // would read every other's, unless the table is listed as one where that is meant.
+        if ws_policy == Some(false)
+            && row.try_get::<bool, _>("ws_not_null")?
+            && !ORDINARY_WORKSPACE_ID.contains(&name.as_str())
+        {
             found.push(format!(
                 "{name}: a NOT NULL workspace_id under a tenancy policy that does not read krishiv.workspace_id"
             ));
@@ -1292,6 +1305,10 @@ async fn tables(
                 (None, Some("workspace_id")) if workspace => found.push(format!(
                     "{name}: a foreign key to {target} without workspace_id"
                 )),
+                // The ordinary `workspace_id` of a listed target still names a workspace: pairing it is allowed (the
+                // row then follows one of its own workspace), though not required.
+                (Some("workspace_id"), None)
+                    if ORDINARY_WORKSPACE_ID.contains(&target.as_str()) => {}
                 (Some(t), want) if want != Some(t) => found.push(format!(
                     "{name}: a foreign key pairs workspace_id with {target}.{t}, not {}",
                     want.map_or_else(
