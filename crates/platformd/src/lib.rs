@@ -28,6 +28,7 @@ pub mod program_engine;
 pub mod run_as;
 pub mod serve;
 pub mod setup;
+mod signer_keys;
 mod statement_access;
 pub mod status;
 pub mod trash;

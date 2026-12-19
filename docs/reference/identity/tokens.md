@@ -18,6 +18,8 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 | Service token | A service principal's program | Set when it is made; without end only if an admin allows it | It is deleted, or the service principal is deactivated |
 | CLI token | The CLI, or a BI tool or driver after a device sign-in | 30 days idle, 90 days at most *(design)* | `krishiv logout`, sign out everywhere, deleting it, or deactivation |
 | Compute token | A driver connected to a compute | 15 minutes *(design)*, not renewed | It expires |
+| Statement token | A console page that runs statements on one compute | 5 minutes *(design)*, not renewed | It expires |
+| Sandbox token *(design)* | A notebook's kernel, or a job's run, as its person or service principal | 15 minutes; the platform gives the sandbox a new one while the work may go on | It expires |
 
 A personal, service or CLI token is shown once when it is made. Krishiv keeps only its hash. Its lifetime is at
 most the organization's `token.max_days` setting (default and ceiling 365). A token made without a lifetime gets
@@ -60,14 +62,17 @@ credential or approve a device sign-in.
 name a person. It is in the file `platform-signer.json`, in the
 folder that `KRISHIV_AUTHORITY_DIR` names, and only `platformd`'s own user can read it. Whoever has a copy can make
 tokens that the install accepts as a compute's. They can also act as any person, with that person's data grants, at
-every engine that trusts the platform's key set (`GET /api/v1/auth/keys`). The key is not replaced on a schedule yet, so retire a stolen one by
-hand:
+every engine that trusts the platform's key set (`GET /api/v1/auth/keys`).
+
+The key is replaced every 90 days by itself. The next key is published an hour before it signs, and the old one is
+accepted for 30 minutes after, so no token is refused. That is too slow for a stolen key, and the file may hold the next
+key as well. Retire both by hand, which leaves them no such time:
 
 1. Stop `platformd`.
 2. Move `platform-signer.json` out of the folder. Leave `keys.json` where it is: `platformd` does not start
    without it.
 3. Start `platformd`, with its compute settings (`KRISHIV_COMPUTES_LOCAL_ENGINE` and the rest) as they were. It
-   makes a new key and retires the old one when its compute loop starts. Until then the old key still works.
+   makes a new key and retires every old one when its compute loop starts. Until then they still work.
 4. Look for two log lines with the event `platform_signer`: `made key <id>` and `retired key <id>`. Within 5
    minutes `platformd` refuses every token of the old key, usually at once, and a retired key cannot come back into use.
 5. Stop and start each compute that was running, so that it takes the new key and a new token at once. One that you
@@ -91,6 +96,10 @@ where you have no `RUN`, so a driver loses access when its token runs out (15 mi
 through another compute where you have `RUN`. These checks hold already: the workspace boundary, every data
 grant, and every path that goes through the platform (the console's SQL editor, the statement API and jobs),
 where the platform checks `RUN` itself.
+
+A statement token names its compute, but the engine does not check that name yet. Until it does, a statement token
+also opens a session on another compute of the same workspace, as the same person and with the same data grants, for
+the 5 minutes it lives.
 
 *(design)* Once the engine makes the check, a compute asks the platform whether you have `RUN` on it every time
 a session opens. An allowed answer is kept for 30 seconds for each person and compute, and a refusal is not
