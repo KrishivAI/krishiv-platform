@@ -549,6 +549,11 @@ async fn reset(
             ));
         }
         if crate::sign_in::methods(tx, org_id).await.map_err(db)? == "oidc_only" {
+            // A person who is not there is `404` here too, and leaves no record.
+            person::named(tx, org_id, id)
+                .await
+                .map_err(db)?
+                .map_err(refusal)?;
             let message =
                 "The organization signs in with OIDC only, so its provider holds the credentials.";
             return Err(HttpError(

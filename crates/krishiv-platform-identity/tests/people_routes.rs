@@ -1045,6 +1045,10 @@ async fn a_reset_refuses_the_caller_a_person_not_active_and_oidc_only() -> TestR
     let oidc = w.call(&write, "POST", &reset(bo), None, None).await?;
     assert_eq!(oidc.status, StatusCode::CONFLICT, "{}", oidc.body);
     assert_eq!(class(&oidc.body), Some(RESET_OIDC_ONLY));
+    // Nobody by that id: the same answer as without the setting, and no record.
+    let nobody = PersonId::from_uuid(Uuid::new_v4()).to_string();
+    let missing = w.call(&write, "POST", &reset(nobody), None, None).await?;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{}", missing.body);
     assert!(w.records("person.reset_credentials").await?.is_empty());
     assert_eq!(w.failed("person.reset_credentials").await?, 3);
     Ok(())
