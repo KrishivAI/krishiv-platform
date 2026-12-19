@@ -14,7 +14,8 @@
 - Internal: the row of a compute records which limits were set or confirmed since 0.1 (`limits_confirmed`), so that a limit
   stored by 0.1 does not begin to apply at the upgrade. A change that names a limit confirms it, also with the same value.
 - Changed: a compute starts with a workload group file of its own, which follows its profile: `sql` computes get a separate
-  group for small jobs. It sets no limit yet.
+  group for small jobs. It sets no limit yet. The `kubernetes` backend does not give a member that file yet: its
+  members start with no groups, so the limits are not in force on it, and it logs a warning when it makes such a member.
 - Internal: `krishiv-launch` has a new call, `groups`; the `docker` backend mounts the group file's directory writable.
 - Added: `platformd upgrade-check` lists the computes with limits that 0.1 stored and no admin has confirmed. It only
   reads, and answers the same before and after `platformd migrate`.

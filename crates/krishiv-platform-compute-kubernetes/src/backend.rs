@@ -442,6 +442,12 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             return Ok(reference(m));
         }
         let object = self.object(spec)?;
+        if spec.resource_groups.is_some() {
+            tracing::warn!(
+                member = %m.0,
+                "the member starts with no resource groups: the limits are not in force on this backend yet"
+            );
+        }
         match self.write_all(spec, &object).await {
             Ok(()) => Ok(reference(m)),
             Err(e) => {
