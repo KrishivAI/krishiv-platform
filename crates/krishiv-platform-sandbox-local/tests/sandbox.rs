@@ -20,7 +20,7 @@ use krishiv_platform_sandbox_backend::{
     BootstrapCredential, Egress, Endpoint, Image, IngressRole, InstallId, IpRange, Isolation,
     ObservedState, Profile, SandboxBackend, SandboxError, SandboxRef, SandboxSize, SandboxSpec,
 };
-use krishiv_platform_sandbox_conformance::{self as suite, Harness, Stream};
+use krishiv_platform_sandbox_conformance::{self as suite, Caller, Harness, Stream};
 use krishiv_platform_sandbox_local::{LocalConfig, LocalSandboxes};
 use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
 use rustix::process::{Pid, Signal, kill_process};
@@ -181,7 +181,7 @@ impl Harness for Local {
         LocalSandboxes::open(config)
     }
 
-    async fn connect(&self, channel: &Endpoint) -> io::Result<Box<dyn Stream>> {
+    async fn connect(&self, channel: &Endpoint, _: Caller) -> io::Result<Box<dyn Stream>> {
         Ok(match channel {
             Endpoint::Unix(path) => Box::new(tokio::net::UnixStream::connect(path).await?),
             Endpoint::Tcp(address) => Box::new(tokio::net::TcpStream::connect(address).await?),

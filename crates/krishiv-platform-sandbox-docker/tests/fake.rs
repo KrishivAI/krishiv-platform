@@ -1,0 +1,726 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The backend's decisions, against an engine in memory.
+#![expect(clippy::expect_used, reason = "tests")]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_sandbox_backend::{
+    BootstrapCredential, Egress, Image, IngressRole, InstallId, IpRange, Isolation, Mount,
+    MountSource, ObservedState, Profile, SandboxBackend, SandboxError, SandboxSize, SandboxSpec,
+};
+use krishiv_platform_sandbox_docker::engine::{
+    ContainerInfo, ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo, MountKind,
+    NetworkInfo, NetworkSpec, PathKind,
+};
+use krishiv_platform_sandbox_docker::{
+    AgentIdentity, Callers, DockerConfig, DockerSandboxes, PinnedImage,
+};
+use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
+use krishiv_sandbox_protocol::{End, EndRecord, Sensitive};
+use uuid::Uuid;
+
+const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HOST_KERNEL: &str = "7.0.0-host";
+
+#[derive(Debug)]
+struct Held {
+    info: ContainerInfo,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    info: EngineInfo,
+    images: BTreeSet<String>,
+    containers: BTreeMap<String, Held>,
+    networks: BTreeMap<String, NetworkInfo>,
+    /// Everything that was ever asked for, also when it is gone again.
+    created: Vec<ContainerSpec>,
+    uploads: BTreeMap<String, Vec<u8>>,
+    links: BTreeSet<String>,
+    end_file: Option<Vec<u8>>,
+    /// What a container prints that ends at once; `None` for one that stays.
+    prints: Option<(i64, String)>,
+    pools_used_up: bool,
+    no_gateway: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Fake(Arc<Mutex<State>>);
+
+impl Fake {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn change<T>(
+        &self,
+        name: &str,
+        change: impl FnOnce(&mut ContainerInfo) -> T,
+    ) -> Result<T, EngineError> {
+        let mut state = self.state();
+        let held = state
+            .containers
+            .get_mut(name)
+            .ok_or_else(|| EngineError::NotFound(name.to_owned()))?;
+        Ok(change(&mut held.info))
+    }
+
+    /// Changes the one sandbox container there is.
+    fn only(&self, change: impl FnOnce(&mut ContainerInfo)) {
+        let mut state = self.state();
+        assert_eq!(state.containers.len(), 1);
+        if let Some(held) = state.containers.values_mut().next() {
+            change(&mut held.info);
+        }
+    }
+    fn is_empty(&self) -> bool {
+        let state = self.state();
+        state.containers.is_empty() && state.networks.is_empty()
+    }
+}
+
+fn has(labels: &BTreeMap<String, String>, key: &str, value: &str) -> bool {
+    labels.get(key).is_some_and(|found| found == value)
+}
+
+impl Engine for Fake {
+    async fn info(&self) -> Result<EngineInfo, EngineError> {
+        Ok(self.state().info.clone())
+    }
+
+    async fn image(&self, reference: &str, digest: &str) -> Result<Option<String>, EngineError> {
+        let name = format!("{reference}@{digest}");
+        Ok(self.state().images.contains(&name).then_some(name))
+    }
+
+    async fn create_network(&self, spec: &NetworkSpec) -> Result<(), EngineError> {
+        let mut state = self.state();
+        if state.pools_used_up {
+            return Err(EngineError::PoolsUsedUp(
+                "no address pool is left".to_owned(),
+            ));
+        }
+        let gateway = (!state.no_gateway).then_some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        let network = NetworkInfo {
+            name: spec.name.clone(),
+            gateway,
+            labels: spec.labels.clone(),
+            created_at: Some(Timestamp::now()),
+        };
+        state.networks.insert(spec.name.clone(), network);
+        Ok(())
+    }
+
+    async fn network(&self, name: &str) -> Result<Option<NetworkInfo>, EngineError> {
+        Ok(self.state().networks.get(name).map(copy_network))
+    }
+
+    async fn networks(&self, key: &str, value: &str) -> Result<Vec<NetworkInfo>, EngineError> {
+        let state = self.state();
+        let found = state
+            .networks
+            .values()
+            .filter(|n| has(&n.labels, key, value));
+        Ok(found.map(copy_network).collect())
+    }
+
+    async fn remove_network(&self, name: &str) -> Result<(), EngineError> {
+        self.state().networks.remove(name);
+        Ok(())
+    }
+
+    async fn create_container(&self, spec: &ContainerSpec) -> Result<(), EngineError> {
+        let mut state = self.state();
+        if state.containers.contains_key(&spec.name) {
+            return Err(EngineError::Conflict(spec.name.clone()));
+        }
+        state.created.push(spec.clone());
+        let info = ContainerInfo {
+            name: spec.name.clone(),
+            labels: spec.labels.clone(),
+            created_at: Some(Timestamp::now()),
+            status: ContainerStatus::Created,
+            exit_code: None,
+            oom_killed: false,
+            finished_at: None,
+            address: None,
+        };
+        let held = Held { info };
+        state.containers.insert(spec.name.clone(), held);
+        Ok(())
+    }
+
+    async fn start(&self, name: &str) -> Result<(), EngineError> {
+        let prints = self.state().prints.clone();
+        self.change(name, |info| match prints {
+            Some((code, _)) => {
+                info.status = ContainerStatus::Exited;
+                info.exit_code = Some(code);
+            }
+            None => {
+                info.status = ContainerStatus::Running;
+                info.address = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+            }
+        })
+    }
+
+    async fn container(&self, name: &str) -> Result<Option<ContainerInfo>, EngineError> {
+        let state = self.state();
+        Ok(state
+            .containers
+            .get(name)
+            .map(|held| copy_container(&held.info)))
+    }
+
+    async fn containers(&self, key: &str, value: &str) -> Result<Vec<ContainerInfo>, EngineError> {
+        let state = self.state();
+        let found = state.containers.values().map(|held| &held.info);
+        let found = found.filter(|info| has(&info.labels, key, value));
+        Ok(found.map(copy_container).collect())
+    }
+
+    async fn remove_container(&self, name: &str) -> Result<(), EngineError> {
+        self.state().containers.remove(name);
+        Ok(())
+    }
+
+    async fn path(&self, _: &str, path: &str) -> Result<PathKind, EngineError> {
+        Ok(if self.state().links.contains(path) {
+            PathKind::Link
+        } else {
+            PathKind::Other
+        })
+    }
+
+    async fn upload(&self, name: &str, path: &str, archive: Vec<u8>) -> Result<(), EngineError> {
+        assert_eq!(path, "/run/krishiv");
+        self.change(name, |info| {
+            assert_eq!(info.status, ContainerStatus::Created);
+        })?;
+        self.state().uploads.insert(name.to_owned(), archive);
+        Ok(())
+    }
+
+    async fn download(
+        &self,
+        _: &str,
+        path: &str,
+        _: usize,
+    ) -> Result<Option<Vec<u8>>, EngineError> {
+        assert_eq!(path, "/run/krishiv/agent/end");
+        Ok(self.state().end_file.clone())
+    }
+
+    async fn output(&self, _: &str, _: usize) -> Result<String, EngineError> {
+        Ok(self
+            .state()
+            .prints
+            .clone()
+            .map_or_else(String::new, |(_, text)| text))
+    }
+}
+
+fn copy_network(from: &NetworkInfo) -> NetworkInfo {
+    NetworkInfo {
+        name: from.name.clone(),
+        gateway: from.gateway,
+        labels: from.labels.clone(),
+        created_at: from.created_at,
+    }
+}
+
+fn copy_container(from: &ContainerInfo) -> ContainerInfo {
+    ContainerInfo {
+        name: from.name.clone(),
+        labels: from.labels.clone(),
+        created_at: from.created_at,
+        status: from.status,
+        exit_code: from.exit_code,
+        oom_killed: from.oom_killed,
+        finished_at: from.finished_at,
+        address: from.address,
+    }
+}
+
+fn fresh() -> Uuid {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    Uuid::from_u128((nanos << 32) ^ u128::from(NEXT.fetch_add(1, Ordering::Relaxed)))
+}
+
+/// An engine that has the image `sandbox`.
+fn engine() -> Fake {
+    let fake = Fake::default();
+    let mut state = fake.state();
+    state.info.kernel = HOST_KERNEL.to_owned();
+    state.info.runtimes = vec!["runc".to_owned()];
+    state.images.insert(format!("sandbox@{DIGEST}"));
+    drop(state);
+    fake
+}
+
+fn config() -> DockerConfig {
+    DockerConfig {
+        install: InstallId(fresh()),
+        agent: PathBuf::from("/opt/krishiv/agent"),
+        helper: PathBuf::from("/opt/krishiv/files"),
+        callers: Callers {
+            ca: "ca".to_owned(),
+            control: "spiffe://install/platformd/api".to_owned(),
+            data: None,
+        },
+        keys: Arc::new(|_| {
+            Ok(AgentIdentity {
+                certificate: "certificate".to_owned(),
+                key: Sensitive::new("the-private-key"),
+            })
+        }),
+        probe_image: Some(PinnedImage {
+            reference: "sandbox".to_owned(),
+            digest: DIGEST.to_owned(),
+        }),
+        socket: PathBuf::from("/var/run/docker.sock"),
+    }
+}
+
+fn spec(config: &DockerConfig) -> SandboxSpec {
+    let hard_limit = (Timestamp::now() + SignedDuration::from_mins(10)).as_second();
+    SandboxSpec {
+        id: SandboxId::from_uuid(fresh()),
+        org: OrgId::from_uuid(fresh()),
+        workspace: WorkspaceId::from_uuid(fresh()),
+        install: config.install,
+        profile: Profile::Session,
+        image: Image::Pinned {
+            reference: "sandbox".to_owned(),
+            digest: DIGEST.to_owned(),
+        },
+        size: SandboxSize {
+            cpu_millis: 1_000,
+            memory_bytes: 512 << 20,
+            disk_bytes: 1 << 30,
+        },
+        command: None,
+        env: BTreeMap::new(),
+        mounts: Vec::new(),
+        egress: Egress::DenyAll,
+        in_cell_endpoints: Vec::new(),
+        ingress_from: Some(IngressRole::KernelRelay),
+        bootstrap: BootstrapCredential::new("the-bootstrap-credential".to_owned()),
+        idle_limit: Some(Duration::from_secs(3_600)),
+        hard_limit_at: Timestamp::from_second(hard_limit).unwrap_or(Timestamp::MAX),
+        local_user: None,
+    }
+}
+
+async fn open(fake: &Fake, config: &DockerConfig) -> DockerSandboxes<Fake> {
+    DockerSandboxes::with_engine(fake.clone(), config.clone())
+        .await
+        .expect("the backend opens")
+}
+
+#[track_caller]
+fn refused<T: std::fmt::Debug>(got: Result<T, SandboxError>, part: &str) {
+    let error = got.expect_err("it is refused").to_string();
+    assert!(error.contains(part), "{error:?} does not say {part:?}");
+}
+
+#[tokio::test]
+async fn an_engine_without_root_is_refused() {
+    let fake = engine();
+    fake.state().info.rootless = true;
+    refused(
+        DockerSandboxes::with_engine(fake, config()).await,
+        "runs without root",
+    );
+}
+
+/// Opens on an engine with `runsc` whose check prints `prints`; gives the class, the reason and the sandbox's runtime.
+async fn with_runsc(code: i64, prints: &str) -> (Isolation, Option<String>, Option<String>) {
+    let fake = engine();
+    fake.state().info.runtimes.push("runsc".to_owned());
+    fake.state().prints = Some((code, prints.to_owned()));
+    let config = config();
+    let backend = open(&fake, &config).await;
+    assert!(fake.is_empty(), "the check's container is gone");
+    fake.state().prints = None;
+    backend.create(&spec(&config)).await.expect("a sandbox");
+    let caps = backend.capabilities().await;
+    let state = fake.state();
+    let [probe, sandbox] = state.created.as_slice() else {
+        unreachable!("one check and one sandbox")
+    };
+    assert_eq!(probe.runtime.as_deref(), Some("runsc"));
+    assert_eq!(probe.network, None);
+    (
+        caps.isolation,
+        caps.isolation_limit,
+        sandbox.runtime.clone(),
+    )
+}
+
+#[tokio::test]
+async fn gvisor_is_used_only_when_the_check_shows_another_kernel() {
+    assert_eq!(
+        with_runsc(0, "4.19.0-gvisor\n").await,
+        (Isolation::Gvisor, None, Some("runsc".to_owned()))
+    );
+    for (code, prints, reason) in [
+        (0, HOST_KERNEL, "gives a sandbox this machine's kernel"),
+        (0, "", "did not show which kernel"),
+        (1, "no such program", "failed: no such program"),
+    ] {
+        let (isolation, limit, runtime) = with_runsc(code, prints).await;
+        assert_eq!((isolation, runtime), (Isolation::Process, None));
+        let limit = limit.expect("a reason");
+        assert!(limit.contains(reason), "{limit}");
+    }
+}
+
+#[tokio::test]
+async fn without_a_check_the_class_is_process_and_says_why() {
+    let fake = engine();
+    let mut config = config();
+    let limit = open(&fake, &config).await.capabilities().await;
+    assert_eq!(limit.isolation, Isolation::Process);
+    assert!(
+        limit
+            .isolation_limit
+            .is_some_and(|l| l.contains("not installed"))
+    );
+
+    fake.state().info.runtimes.push("runsc".to_owned());
+    config.probe_image = None;
+    let limit = open(&fake, &config).await.capabilities().await;
+    assert!(
+        limit
+            .isolation_limit
+            .is_some_and(|l| l.contains("no image is set"))
+    );
+
+    config.probe_image = Some(PinnedImage {
+        reference: "other".to_owned(),
+        digest: DIGEST.to_owned(),
+    });
+    let limit = open(&fake, &config).await.capabilities().await;
+    assert!(
+        limit
+            .isolation_limit
+            .is_some_and(|l| l.contains("is missing: other"))
+    );
+    assert!(fake.state().created.is_empty());
+}
+
+#[tokio::test]
+async fn a_sandbox_is_one_container_on_a_network_of_its_own() {
+    let fake = engine();
+    let config = config();
+    let backend = open(&fake, &config).await;
+    let mut spec = spec(&config);
+    spec.mounts = vec![Mount {
+        source: MountSource::Volume("data".to_owned()),
+        target: PathBuf::from("/data"),
+        read_only: true,
+    }];
+    let made = backend.create(&spec).await.expect("a sandbox");
+    assert_eq!(backend.create(&spec).await.expect("the same"), made);
+
+    let state = fake.state();
+    let [container] = state.created.as_slice() else {
+        unreachable!("one container")
+    };
+    assert!(state.networks.contains_key(&container.name));
+    assert_eq!(container.network.as_ref(), Some(&container.name));
+    assert_eq!(container.memory_bytes, spec.size.memory_bytes);
+    let last = container.mounts.last().expect("a mount");
+    assert_eq!(last.kind, MountKind::Anonymous);
+    assert_eq!(last.target, PathBuf::from("/run/krishiv"));
+    // What the engine shows to everyone who may ask it holds no secret.
+    let shown = format!("{container:?}");
+    assert!(!shown.contains("the-private-key") && !shown.contains("the-bootstrap-credential"));
+    let upload = state.uploads.get(&container.name).expect("an upload");
+    let held = String::from_utf8_lossy(upload);
+    assert!(held.contains("the-private-key") && held.contains("the-bootstrap-credential"));
+}
+
+#[tokio::test]
+async fn a_spec_it_cannot_honour_makes_nothing() {
+    let fake = engine();
+    let config = config();
+    let backend = open(&fake, &config).await;
+    let good = || spec(&config);
+    let mount = |source: &str, target: &str| Mount {
+        source: MountSource::Path(PathBuf::from(source)),
+        target: PathBuf::from(target),
+        read_only: false,
+    };
+
+    let mut other = good();
+    other.install = InstallId(fresh());
+    refused(backend.create(&other).await, "another install");
+    let mut host = good();
+    host.image = Image::Host;
+    refused(backend.create(&host).await, "a pinned image");
+    let mut missing = good();
+    missing.image = Image::Pinned {
+        reference: "missing".to_owned(),
+        digest: DIGEST.to_owned(),
+    };
+    refused(backend.create(&missing).await, "does not pull it by itself");
+
+    for (mounts, why) in [
+        (vec![mount("/srv/a", "/tmp")], "a folder in memory"),
+        (vec![mount("/srv/a", "/etc")], "a folder of the system"),
+        (vec![mount("/srv/a", "/run/krishiv")], "is not allowed"),
+        (vec![mount("/srv/a", "/opt")], "the sandbox's own programs"),
+        (
+            vec![mount("/srv/a", "/opt/krishiv/agent")],
+            "the sandbox's own programs",
+        ),
+        (
+            vec![mount("/srv/a", "/data"), mount("/srv/b", "/data/b")],
+            "another mount is above it or inside it",
+        ),
+        (
+            vec![mount("/var/run", "/data")],
+            "the socket of the container engine",
+        ),
+        (
+            vec![mount("/", "/data")],
+            "the socket of the container engine",
+        ),
+    ] {
+        let mut spec = good();
+        spec.mounts = mounts;
+        refused(backend.create(&spec).await, why);
+    }
+    assert!(fake.is_empty());
+    assert!(fake.state().created.is_empty());
+}
+
+#[tokio::test]
+async fn a_link_in_the_image_under_a_mount_or_an_own_path_is_refused() {
+    for link in [
+        "/data",
+        "/data/in",
+        "/run",
+        "/run/krishiv",
+        "/tmp",
+        "/opt/krishiv",
+    ] {
+        let fake = engine();
+        let config = config();
+        let backend = open(&fake, &config).await;
+        fake.state().links.insert(link.to_owned());
+        let mut spec = spec(&config);
+        spec.mounts = vec![Mount {
+            source: MountSource::Volume("data".to_owned()),
+            target: PathBuf::from("/data/in"),
+            read_only: false,
+        }];
+        refused(
+            backend.create(&spec).await,
+            &format!("{link} is a link in the image"),
+        );
+        assert!(fake.is_empty(), "nothing is left for {link}");
+        assert!(fake.state().uploads.is_empty(), "no key reached {link}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_create_leaves_nothing() {
+    let fake = engine();
+    let mut config = config();
+    let backend = open(&fake, &config).await;
+    fake.state().pools_used_up = true;
+    let error = backend
+        .create(&spec(&config))
+        .await
+        .expect_err("no network");
+    assert!(
+        matches!(&error, SandboxError::LimitReached { setting } if setting.contains("default-address-pools")),
+        "{error:?}"
+    );
+    fake.state().pools_used_up = false;
+
+    fake.state().no_gateway = true;
+    refused(backend.create(&spec(&config)).await, "has no gateway");
+    assert!(fake.is_empty());
+    fake.state().no_gateway = false;
+
+    fake.state().prints = Some((3, "the agent cannot read its configuration".to_owned()));
+    refused(
+        backend.create(&spec(&config)).await,
+        "the agent cannot read its configuration",
+    );
+    assert!(fake.is_empty());
+    fake.state().prints = None;
+
+    config.keys = Arc::new(|_| Err("no control key".to_owned()));
+    let backend = open(&fake, &config).await;
+    refused(backend.create(&spec(&config)).await, "no control key");
+    assert!(fake.is_empty());
+}
+
+#[tokio::test]
+async fn a_create_that_was_cut_off_is_made_anew() {
+    let fake = engine();
+    let config = config();
+    let backend = open(&fake, &config).await;
+    let spec = spec(&config);
+    let made = backend.create(&spec).await.expect("a sandbox");
+    fake.only(|info| {
+        info.status = ContainerStatus::Created;
+        info.address = None;
+    });
+    let seen = backend.observe(&made).await.expect("a state");
+    assert_eq!((seen.state, seen.end), (ObservedState::Ended, None));
+    let listed = backend.list(&config.install).await.expect("a list");
+    assert!(listed.is_empty());
+    assert_eq!(backend.create(&spec).await.expect("again"), made);
+    assert_eq!(fake.state().created.len(), 2);
+}
+
+#[tokio::test]
+async fn opening_removes_only_old_leftovers_of_its_own_install() {
+    let fake = engine();
+    let config = config();
+    let other = self::config();
+    let backend = open(&fake, &config).await;
+    let foreign = open(&fake, &other).await;
+    let mut names = Vec::new();
+    for (backend, config, age, status) in [
+        (&backend, &config, 60, ContainerStatus::Created),
+        (&backend, &config, 1, ContainerStatus::Created),
+        (&backend, &config, 60, ContainerStatus::Running),
+        (&foreign, &other, 60, ContainerStatus::Created),
+    ] {
+        let spec = spec(config);
+        backend.create(&spec).await.expect("a sandbox");
+        let name = format!("krishiv-sbx-{}", spec.id.as_uuid().simple());
+        let at = Timestamp::now() - SignedDuration::from_mins(age);
+        fake.change(&name, |info| {
+            info.status = status;
+            info.created_at = Some(at);
+        })
+        .expect("the container");
+        if let Some(network) = fake.state().networks.get_mut(&name) {
+            network.created_at = Some(at);
+        }
+        names.push(name);
+    }
+    open(&fake, &config).await;
+    let state = fake.state();
+    let left = |name: &String| {
+        (
+            state.containers.contains_key(name),
+            state.networks.contains_key(name),
+        )
+    };
+    let left: Vec<_> = names.iter().map(left).collect();
+    assert_eq!(
+        left,
+        [(false, false), (true, true), (true, true), (true, true)]
+    );
+}
+
+/// The archive that the engine gives of the file with the end record.
+fn archive(record: &[u8]) -> Vec<u8> {
+    let mut archive = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(record.len().try_into().expect("a size"));
+    header.set_mode(0o600);
+    archive
+        .append_data(&mut header, "end", record)
+        .expect("an entry");
+    archive.into_inner().expect("an archive")
+}
+
+#[tokio::test]
+async fn the_end_is_the_agents_record_before_the_engines_view() {
+    let finished = Timestamp::from_millisecond(1_800_000_000_123).expect("a time");
+    let engine_time = Timestamp::from_second(1_800_000_009).expect("a time");
+    let record = EndRecord {
+        end: End::Exited(7),
+        at_ms: finished.as_millisecond(),
+    };
+    let record = archive(&record.encode());
+    for (file, oom, code, end, at) in [
+        (Some(record), true, 137, End::Exited(7), finished),
+        (
+            Some(archive(b"short")),
+            true,
+            137,
+            End::OutOfMemory,
+            engine_time,
+        ),
+        (None, true, 137, End::OutOfMemory, engine_time),
+        (None, false, 124, End::Deadline, engine_time),
+        (None, false, 137, End::Unknown, engine_time),
+    ] {
+        let fake = engine();
+        let config = config();
+        let backend = open(&fake, &config).await;
+        let made = backend.create(&spec(&config)).await.expect("a sandbox");
+        fake.state().end_file = file;
+        fake.only(|info| {
+            info.status = ContainerStatus::Exited;
+            info.exit_code = Some(code);
+            info.oom_killed = oom;
+            info.finished_at = Some(engine_time);
+            info.address = None;
+        });
+        let seen = backend.observe(&made).await.expect("a state");
+        assert_eq!(seen.state, ObservedState::Ended);
+        assert_eq!((seen.end, seen.finished_at), (Some(end), Some(at)));
+    }
+}
+
+#[tokio::test]
+async fn expose_needs_a_network_and_a_free_port() {
+    let fake = engine();
+    let config = config();
+    let backend = open(&fake, &config).await;
+    let closed = backend.create(&spec(&config)).await.expect("a sandbox");
+    refused(backend.expose(&closed, 8888).await, "has no network");
+    let mut spec = spec(&config);
+    spec.egress = Egress::OpenMinus(vec![IpRange {
+        network: [10, 0, 0, 0].into(),
+        prefix: 8,
+    }]);
+    let made = backend.create(&spec).await.expect("a sandbox");
+    refused(backend.expose(&made, 17_423).await, "the sandbox's own");
+    backend.expose(&made, 8888).await.expect("an address");
+}
+
+#[tokio::test]
+async fn a_container_of_another_install_is_not_touched() {
+    let fake = engine();
+    let config = config();
+    let backend = open(&fake, &config).await;
+    let other = open(&fake, &self::config()).await;
+    let spec = spec(&config);
+    let made = backend.create(&spec).await.expect("a sandbox");
+    for got in [
+        other.destroy(&made).await,
+        other.destroy_id(spec.id).await,
+        other.observe(&made).await.map(drop),
+    ] {
+        assert!(
+            matches!(got, Err(SandboxError::ForeignRef { .. })),
+            "{got:?}"
+        );
+    }
+    assert!(!fake.is_empty());
+    backend.destroy(&made).await.expect("it is gone");
+    assert!(fake.is_empty());
+}

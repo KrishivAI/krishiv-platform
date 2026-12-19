@@ -14,7 +14,7 @@ use krishiv_sandbox_protocol::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::{ConformanceFailure, Harness, LIMIT, PAUSE, Stream, check, wrong};
+use crate::{Caller, ConformanceFailure, Harness, LIMIT, PAUSE, Stream, check, wrong};
 
 /// The bytes of a file sent in one frame.
 const CHUNK: usize = 32 * 1024;
@@ -48,10 +48,11 @@ impl Connection {
         h: &H,
         step: &'static str,
         channel: &Endpoint,
+        caller: Caller,
     ) -> Result<Self, ConformanceFailure> {
         let until = Instant::now() + LIMIT;
         loop {
-            match timeout(LIMIT, h.connect(channel)).await {
+            match timeout(LIMIT, h.connect(channel, caller)).await {
                 Ok(Ok(stream)) => {
                     return Ok(Self {
                         step,
@@ -200,7 +201,8 @@ impl<'a, H: Harness> Agent<'a, H> {
         step: &'static str,
         credential: Credential,
     ) -> Result<(Connection, ControlReply), ConformanceFailure> {
-        let mut connection = Connection::connect(self.h, step, self.channel).await?;
+        let mut connection =
+            Connection::connect(self.h, step, self.channel, Caller::Control).await?;
         let reply = connection
             .control(ControlRequest::Open(Open {
                 version: VERSION,
@@ -217,7 +219,7 @@ impl<'a, H: Harness> Agent<'a, H> {
         step: &'static str,
         request: DataRequest,
     ) -> Result<Connection, ConformanceFailure> {
-        let mut connection = Connection::connect(self.h, step, self.channel).await?;
+        let mut connection = Connection::connect(self.h, step, self.channel, Caller::Data).await?;
         connection
             .send(&DataRequest::Open(OpenData {
                 version: VERSION,
