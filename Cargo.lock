@@ -2626,6 +2626,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-kernel-relay"
+version = "0.1.0"
+dependencies = [
+ "krishiv-notebook-format",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "krishiv-platform-logring"
 version = "0.1.0"
 dependencies = [
