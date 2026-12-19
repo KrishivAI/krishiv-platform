@@ -68,6 +68,8 @@ krishiv-platform-sandboxes = 3
 krishiv-platform-compute-docker = 3
 krishiv-platform-compute-kubernetes = 3
 platformd = 4
+# The agent inside every sandbox (an Apache-2.0 island): it links the protocol crate and no platform crate.
+krishiv-sandboxd = 4
 # A program of its own (router.md section 8); never Postgres, never a key (walls below).
 krishiv-router = 4
 # The KrishivCompute operator: kube only through the wall below, never Postgres.
