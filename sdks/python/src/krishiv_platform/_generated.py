@@ -873,6 +873,7 @@ class RunRequest(TypedDict):
     catalog: NotRequired[Union[str, None]]
     compute: Required[str]
     parameters: NotRequired[Union[dict[str, Any], None]]
+    positional_parameters: NotRequired[Union[list[Any], None]]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]

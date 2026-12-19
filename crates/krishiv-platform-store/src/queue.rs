@@ -127,17 +127,24 @@ pub async fn claim(
     let lease_us = micros(lease)?;
     let slack_us = micros(CLOCK_SLACK)?;
     let now_us = now.as_microsecond();
+    // `ahead` is what the row held before this claim: taken only because it was further ahead than a right clock
+    // writes.
     let row = sqlx::query!(
-        "UPDATE queue_tasks SET holder = $1, epoch = epoch + 1, \
-             lease_expires_at = to_timestamp(($2::bigint + $3::bigint) / 1000000.0) \
-         WHERE name = (SELECT name FROM queue_tasks \
+        "WITH pick AS (SELECT name, \
+                 (due_at > to_timestamp(($2::bigint + period_us + $5::bigint) / 1000000.0) \
+                   OR coalesce(lease_expires_at > to_timestamp(($2::bigint + $3::bigint + $5::bigint) / 1000000.0), \
+                     false)) AS ahead \
+             FROM queue_tasks \
              WHERE name = ANY($4::text[]) \
                AND (due_at <= to_timestamp($2::bigint / 1000000.0) \
                  OR due_at > to_timestamp(($2::bigint + period_us + $5::bigint) / 1000000.0)) \
                AND (lease_expires_at IS NULL OR lease_expires_at <= to_timestamp($2::bigint / 1000000.0) \
                  OR lease_expires_at > to_timestamp(($2::bigint + $3::bigint + $5::bigint) / 1000000.0)) \
              ORDER BY due_at, name LIMIT 1 FOR UPDATE SKIP LOCKED) \
-         RETURNING name, epoch",
+         UPDATE queue_tasks t SET holder = $1, epoch = t.epoch + 1, \
+             lease_expires_at = to_timestamp(($2::bigint + $3::bigint) / 1000000.0) \
+         FROM pick WHERE t.name = pick.name \
+         RETURNING t.name, t.epoch, pick.ahead AS \"ahead!\"",
         holder,
         now_us,
         lease_us,
@@ -146,6 +153,12 @@ pub async fn claim(
     )
     .fetch_optional(&mut **tx)
     .await?;
+    if let Some(row) = row.as_ref().filter(|r| r.ahead) {
+        tracing::warn!(
+            task = %row.name,
+            "claimed a task whose due time or lease was too far ahead: a worker's clock is or was wrong"
+        );
+    }
     Ok(row.map(|r| Claim {
         name: r.name,
         fence: Fence {

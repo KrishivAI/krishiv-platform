@@ -82,6 +82,8 @@ platformd = 4
 krishiv-sandboxd = 4
 # A program of its own (router.md section 8); never Postgres, never a key (walls below).
 krishiv-router = 4
+# A program of its own: the notebook relay now, file transfers later; never Postgres (walls below).
+krishiv-dataplane = 4
 # The KrishivCompute operator: kube only through the wall below, never Postgres.
 krishiv-operator = 4
 
