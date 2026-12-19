@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import {
+  keepRunningRequest,
   decodeMessage,
   encodeMessage,
   executeRequest,
@@ -46,6 +47,13 @@ describe("messages", () => {
     const r = restartRequest("s");
     expect(r.channel).toBe("control");
     expect(r.content).toEqual({ restart: true });
+  });
+
+  it("keep running runs nothing, counts nothing and names no cell", () => {
+    const m = keepRunningRequest("s1");
+    expect([m.channel, m.header.msg_type, m.header.session]).toEqual(["shell", "execute_request", "s1"]);
+    expect(m.content).toMatchObject({ code: "", silent: true, store_history: false, stop_on_error: false });
+    expect(m.metadata).toEqual({});
   });
 
   it("carries the ticket as a JSON text frame", () => {

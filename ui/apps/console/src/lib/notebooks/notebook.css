@@ -134,6 +134,13 @@
   gap: 6px;
   font-size: 13px;
 }
+.nb-kernel-stops {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
 .nb-kernel-tools {
   display: inline-flex;
   gap: 4px;

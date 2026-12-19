@@ -176,6 +176,20 @@ export function executeRequest(session: string, cellId: string, code: string): J
 }
 
 /**
+ * "Keep running": runs nothing, says nothing and leaves the execution count alone, but it is an `execute_request`,
+ * which is what the idle rule counts. It names no cell.
+ */
+export const keepRunningRequest = (session: string) =>
+  message(session, "shell", "execute_request", {
+    code: "",
+    silent: true,
+    store_history: false,
+    user_expressions: {},
+    allow_stdin: false,
+    stop_on_error: false,
+  });
+
+/**
  * Asks the kernel about itself on the shell channel, which it answers in order: its answer says that every request
  * sent before this one has ended.
  */

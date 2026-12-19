@@ -2,7 +2,8 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The notebook's Python kernel: its state next to the toolbar,
      Interrupt, Restart and Stop kernel while it runs, the five start stages with their times while it starts, a
-     stopped kernel's reason with "Start kernel" or "Restart kernel", and the reconnect note while the socket is down.
+     stopped kernel's reason with "Start kernel" or "Restart kernel", the reconnect note while the socket is down, and
+     when the kernel stops on its own (idle, with "Keep running"; its lifetime).
      Outputs and the file always stay. -->
 <script lang="ts">
   import { durationText } from "#lib/format.ts";
@@ -29,6 +30,21 @@
   const dot = $derived(
     !k || k.state === "stopped" ? "" : k.state === "ready" && !kernel.busy ? "k-dot--ok" : "k-dot--warn",
   );
+
+  let now = $state(Date.now());
+  /** The stop that is near: the server names one from 10 min before an idle stop and an hour before the lifetime ends. */
+  const nearStop = $derived.by(() => {
+    if (k?.state !== "ready" || !k.stops_at || !k.stop_reason) return undefined;
+    if (k.stop_reason === "idle" && kernel.busy) return undefined;
+    const min = Math.max(1, Math.ceil((Date.parse(k.stops_at) - now) / 60_000));
+    return { reason: k.stop_reason, time: min >= 60 ? m.stopsInHour() : m.stopsInMinutes({ n: min }) };
+  });
+  $effect(() => {
+    if (!k?.stops_at) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 10_000);
+    return () => clearInterval(timer);
+  });
 
   const stageName: Record<Stage, () => string> = {
     queued: m.stageQueued,
@@ -70,6 +86,21 @@
   <span class="nb-kernel-state" role="status" aria-live="polite">
     <span class="k-dot {dot}" aria-hidden="true"></span>{label}
   </span>
+  <!-- Said once: the minutes beside it count down without being read out. -->
+  <span class="sr-only" role="status">
+    {#if nearStop}{nearStop.reason === "idle" ? m.stopsSoonIdle() : m.stopsSoonLifetime()}{/if}
+  </span>
+  {#if nearStop}
+    <span class="nb-kernel-stops">
+      <Icon name="warn" small />
+      {nearStop.reason === "idle" ? m.stopsIdle({ time: nearStop.time }) : m.stopsLifetime({ time: nearStop.time })}
+      {#if nearStop.reason === "idle"}
+        <button type="button" class="k-btn k-btn--sm" disabled={!kernel.ready} onclick={() => kernel.keepRunning()}>
+          {m.keepRunning()}
+        </button>
+      {/if}
+    </span>
+  {/if}
   {#if k && (k.state === "ready" || k.state === "restarting")}
     <span class="nb-kernel-tools">
       <button
@@ -131,6 +162,8 @@
       </p>
     </div>
   </div>
+{:else if conn.kind === "refused"}
+  <ErrorState plain title={m.connectionRefused()} error={conn.why} onRetry={() => kernel.reconnect()} />
 {:else if conn.kind === "reconnecting"}
   <div class="k-callout k-callout--warn nb-note" role="status">
     <Icon name="warn" />

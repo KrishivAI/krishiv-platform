@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BACKOFF_MS,
+  CLOSE,
   KERNEL_GONE,
   KernelConnection,
   RENEW_MS,
@@ -37,9 +38,9 @@ class FakeSocket implements SocketLike {
   receive(m: JupyterMessage) {
     this.onmessage?.({ data: encodeMessage(m) } as MessageEvent);
   }
-  drop(reason = "") {
+  drop(reason = "", code = 4000) {
     this.readyState = 3;
-    this.onclose?.({ code: 4000, reason } as CloseEvent);
+    this.onclose?.({ code, reason } as CloseEvent);
   }
   frames() {
     return this.sent.map((d) => (typeof d === "string" ? JSON.parse(d) : decodeMessage(d)?.header.msg_type));
@@ -49,7 +50,7 @@ class FakeSocket implements SocketLike {
 const flush = () => vi.advanceTimersByTimeAsync(0);
 const reply = message("k", "control", "krishiv_replay_reply", { cells: [], lost: [] });
 
-function setup(opts: { ticket?: () => Promise<string> } = {}) {
+function setup(opts: { ticket?: () => Promise<string>; shown?: () => Promise<[]> } = {}) {
   const sockets: FakeSocket[] = [];
   const states: ConnectionState["kind"][] = [];
   const got: string[] = [];
@@ -58,7 +59,7 @@ function setup(opts: { ticket?: () => Promise<string> } = {}) {
     {
       url: "wss://console.test/k/k1/channels",
       ticket: opts.ticket ?? (async () => `t${++tickets}`),
-      shown: async () => [{ cell_id: "c", execution: "e", seq: 2 }],
+      shown: opts.shown ?? (async () => [{ cell_id: "c", execution: "e", seq: 2 }]),
       onReplay: () => got.push("replay"),
       onMessage: (m) => got.push(m.header.msg_type),
       onState: (s) => states.push(s.kind),
@@ -163,6 +164,79 @@ describe("KernelConnection", () => {
     (sockets[0] as FakeSocket).open();
     await flush();
     expect(states.at(-1)).toBe("gone");
+  });
+
+  it("ends on the kernel-gone code whatever the reason says", async () => {
+    const { c, sockets, states } = setup();
+    c.start();
+    (sockets[0] as FakeSocket).drop("", CLOSE.gone);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(states.at(-1)).toBe("gone");
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("asks a fresh ticket at once when the relay refuses one, then waits like any other drop", async () => {
+    const { c, sockets, states } = setup();
+    c.start();
+    const s = sockets[0] as FakeSocket;
+    s.open();
+    await flush();
+    s.drop("", CLOSE.ticket);
+    expect(states).not.toContain("reconnecting");
+    const s2 = sockets[1] as FakeSocket;
+    s2.open();
+    await flush();
+    expect(s2.frames()[0]).toEqual({ ticket: "t2" });
+    s2.drop("", CLOSE.ticket);
+    expect(states.at(-1)).toBe("reconnecting");
+    expect(sockets).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(BACKOFF_MS[0]);
+    const s3 = sockets[2] as FakeSocket;
+    s3.open();
+    await flush();
+    s3.receive(reply);
+    // The connection was open again: a later refusal gets its own fresh ticket.
+    s3.drop("", CLOSE.ticket);
+    expect(sockets).toHaveLength(4);
+  });
+
+  it("stops with an error when the relay refuses a frame", async () => {
+    const { c, sockets, states } = setup();
+    c.start();
+    const s = sockets[0] as FakeSocket;
+    s.open();
+    await flush();
+    s.receive(reply);
+    s.drop("", CLOSE.refused);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(states.at(-1)).toBe("refused");
+    expect(sockets).toHaveLength(1);
+  });
+
+  it.each([4503, 1006, 1012])("reconnects after a wait on code %i", async (code) => {
+    const { c, sockets, states } = setup();
+    c.start();
+    (sockets[0] as FakeSocket).drop("", code);
+    expect(states.at(-1)).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(BACKOFF_MS[0]);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("renews the ticket while the stored outputs are still being read", async () => {
+    let done: (v: []) => void = () => {};
+    const { c, sockets } = setup({ shown: () => new Promise((r) => (done = r)) });
+    c.start();
+    const s = sockets[0] as FakeSocket;
+    s.open();
+    await flush();
+    await vi.advanceTimersByTimeAsync(RENEW_MS);
+    expect(s.frames()).toEqual([{ ticket: "t1" }, { ticket: "t2" }]);
+    done([]);
+    await flush();
+    expect(s.frames().at(-1)).toBe("krishiv_replay_request");
+    s.drop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.sent).toHaveLength(3);
   });
 
   it("close stops everything", async () => {

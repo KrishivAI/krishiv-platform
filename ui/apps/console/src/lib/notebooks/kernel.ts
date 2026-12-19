@@ -3,8 +3,8 @@
 // The page's socket to one kernel through the relay:
 // `wss://<console origin>/k/{kernel id}/channels` with Jupyter's subprotocol, the ticket as the first frame (never in
 // the address, never a cookie) and a fresh one every 45 s; on each socket the page reads the stored outputs first and
-// then asks replay; a dropped socket reconnects on its own. The relay closes with an error code as the reason
-// (`KRISHIV_KERNEL_GONE`). No DOM; the socket and the timers are passed in by tests.
+// then asks replay; a dropped socket reconnects on its own. The relay's close codes say what the page does next
+// (`CLOSE`). No DOM; the socket and the timers are passed in by tests.
 import { dataPlaneSocket } from "#lib/api/client.ts";
 import {
   decodeMessage,
@@ -38,6 +38,16 @@ export const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000] as const;
 /** The relay's close reason when the kernel is gone (stopped, crashed, an old id). */
 export const KERNEL_GONE = "KRISHIV_KERNEL_GONE";
 
+/** The relay's close codes that are not "try again later" (`4503`, `1006`, `1012` and any other code are). */
+export const CLOSE = {
+  /** A frame out of order, unreadable or not allowed: a fault of the page, which a reconnect would repeat. */
+  refused: 4400,
+  /** No ticket in time, or one that is not valid, has run out or is for something else: a fresh one once. */
+  ticket: 4401,
+  /** The kernel is gone. */
+  gone: 4410,
+} as const;
+
 export type ConnectionState =
   /** Opening, sending the ticket, reading the stored outputs, waiting for the replay answer. */
   | { kind: "connecting" }
@@ -46,6 +56,8 @@ export type ConnectionState =
   | { kind: "reconnecting"; at: number; attempt: number; why?: unknown }
   /** The kernel is gone: the page offers a new kernel. */
   | { kind: "gone" }
+  /** The relay refused what the page sent: no reconnect on its own. */
+  | { kind: "refused"; why?: string }
   | { kind: "closed" };
 
 export interface ConnectionOptions {
@@ -76,6 +88,8 @@ export class KernelConnection {
   #renew: ReturnType<typeof setInterval> | undefined;
   #retry: ReturnType<typeof setTimeout> | undefined;
   #attempt = 0;
+  /** The relay refused a ticket since the last open connection: the next refusal waits like any other drop. */
+  #ticketRefused = false;
   #ended = false;
   /** The replay answer came on the current socket: messages pass to the page, sends go out. */
   #ready = false;
@@ -132,12 +146,13 @@ export class KernelConnection {
     }
   }
 
-  #gone(): void {
+  /** Ends for good: the kernel is gone, or the relay refused what the page sent. */
+  #end(state: ConnectionState): void {
     if (this.#ended) return;
     this.#ended = true;
     this.#teardown();
     this.#queue = [];
-    this.#o.onState({ kind: "gone" });
+    this.#o.onState(state);
   }
 
   #connect(): void {
@@ -158,8 +173,13 @@ export class KernelConnection {
     socket.onclose = (ev) => {
       if (this.#socket !== socket) return;
       this.#socket = undefined;
-      if (ev.reason === KERNEL_GONE) this.#gone();
-      else this.#dropped(ev.reason || undefined);
+      clearInterval(this.#renew);
+      if (ev.code === CLOSE.gone || ev.reason === KERNEL_GONE) this.#end({ kind: "gone" });
+      else if (ev.code === CLOSE.refused) this.#end({ kind: "refused", why: ev.reason || undefined });
+      else if (ev.code === CLOSE.ticket && !this.#ticketRefused) {
+        this.#ticketRefused = true;
+        this.#connect();
+      } else this.#dropped(ev.reason || undefined);
     };
   }
 
@@ -167,21 +187,28 @@ export class KernelConnection {
     try {
       // The ticket first (the relay closes a socket with no valid ticket after 5 s), then the page's own read of
       // the stored outputs, then the replay request naming what it shows.
-      socket.send(ticketFrame(await this.#o.ticket()));
+      const ticket = await this.#o.ticket();
+      if (this.#socket !== socket) return;
+      socket.send(ticketFrame(ticket));
+      // From here on: reading the stored outputs can take longer than a ticket lives.
+      this.#renewEvery(socket);
       const shown = await this.#o.shown();
       if (this.#socket !== socket) return;
       socket.send(encodeMessage(replayRequest(this.#session, shown)));
     } catch (e) {
       if (this.#socket !== socket) return;
-      if (this.#o.isGone?.(e)) this.#gone();
+      if (this.#o.isGone?.(e)) this.#end({ kind: "gone" });
       else {
         this.#socket = undefined;
         socket.onclose = null;
         socket.close(1000);
         this.#dropped(e);
       }
-      return;
     }
+  }
+
+  /** Sends a fresh ticket on the open socket every 45 s. */
+  #renewEvery(socket: SocketLike): void {
     clearInterval(this.#renew);
     this.#renew = setInterval(() => {
       void this.#o.ticket().then(
@@ -190,7 +217,7 @@ export class KernelConnection {
         },
         (e) => {
           // A refused renewal: the relay closes the socket at the old ticket's expiry; a gone kernel ends here.
-          if (this.#o.isGone?.(e)) this.#gone();
+          if (this.#socket === socket && this.#o.isGone?.(e)) this.#end({ kind: "gone" });
         },
       );
     }, RENEW_MS);
@@ -204,6 +231,7 @@ export class KernelConnection {
       if (msg.header.msg_type !== "krishiv_replay_reply") return;
       this.#ready = true;
       this.#attempt = 0;
+      this.#ticketRefused = false;
       this.#o.onReplay(replayReply(msg.content));
       this.#o.onState({ kind: "open" });
       const queued = this.#queue;

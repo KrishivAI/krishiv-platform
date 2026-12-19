@@ -88,6 +88,14 @@ export const stoppedOutputsLost = (): string => msg("notebook", "stoppedOutputsL
 export const startFailed = (): string => msg("notebook", "startFailed", "The kernel could not start.");
 export const reconnecting = (): string => msg("notebook", "reconnecting", "Connection to the kernel lost. Reconnecting…");
 export const reconnectNow = (): string => msg("notebook", "reconnectNow", "Reconnect now");
+export const connectionRefused = (): string => msg("notebook", "connectionRefused", "The connection to the kernel was refused.");
+export const stopsIdle = (values: { time: string | number }): string => msg("notebook", "stopsIdle", "Kernel stops in {time} (idle)", values);
+export const stopsLifetime = (values: { time: string | number }): string => msg("notebook", "stopsLifetime", "Kernel reaches its 24 h limit in {time}", values);
+export const stopsInMinutes = (values: { n: string | number }): string => msg("notebook", "stopsInMinutes", "{n} min", values);
+export const stopsInHour = (): string => msg("notebook", "stopsInHour", "1 h");
+export const stopsSoonIdle = (): string => msg("notebook", "stopsSoonIdle", "The kernel stops soon because it is idle.");
+export const stopsSoonLifetime = (): string => msg("notebook", "stopsSoonLifetime", "The kernel reaches its 24 h limit soon.");
+export const keepRunning = (): string => msg("notebook", "keepRunning", "Keep running");
 export const cellWaiting = (): string => msg("notebook", "cellWaiting", "Waiting");
 export const cellDone = (): string => msg("notebook", "cellDone", "Done");
 export const cellAborted = (): string => msg("notebook", "cellAborted", "Not run: an earlier cell failed");

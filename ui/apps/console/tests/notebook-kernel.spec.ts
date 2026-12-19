@@ -438,25 +438,29 @@ test("interrupt and restart are Jupyter messages; Stop kernel goes through the A
   await expect(page.getByRole("button", { name: "Start kernel" })).toBeVisible();
 });
 
-test("a gone kernel keeps the outputs and offers a new one", async ({ page }) => {
-  const s = await open(page);
-  await runPython(page);
-  const req = await executed(s);
-  const b = s.bridge;
-  b.send(b.last, iopub(req, "execute_input", { execution_count: 1 }, { seq: 0 }));
-  b.send(b.last, b.output(req, 1, "kept\n"));
-  const out = page.getByRole("region", { name: "Result of cell 3" });
-  await expect(out.locator("pre")).toHaveText("kept\n");
-  s.kernel = { ...KERNEL, state: "stopped", reason: "crash", outputs_lost: true };
-  await b.last?.close({ code: 4000, reason: "KRISHIV_KERNEL_GONE" });
-  await expect(
-    page.getByText("The kernel stopped unexpectedly. Outputs and the file are kept. Some output was not stored"),
-  ).toBeVisible();
-  await expect(out.locator("pre")).toHaveText("kept\n");
-  await expect(page.getByRole("button", { name: "Restart kernel" })).toBeVisible();
-  await page.waitForTimeout(1_500);
-  expect(b.sockets).toHaveLength(1);
-});
+for (const [how, close] of [
+  ["its close code", { code: 4410, reason: "" }],
+  ["its reason", { code: 4000, reason: "KRISHIV_KERNEL_GONE" }],
+] as const)
+  test(`a gone kernel (${how}) keeps the outputs and offers a new one`, async ({ page }) => {
+    const s = await open(page);
+    await runPython(page);
+    const req = await executed(s);
+    const b = s.bridge;
+    b.send(b.last, iopub(req, "execute_input", { execution_count: 1 }, { seq: 0 }));
+    b.send(b.last, b.output(req, 1, "kept\n"));
+    const out = page.getByRole("region", { name: "Result of cell 3" });
+    await expect(out.locator("pre")).toHaveText("kept\n");
+    s.kernel = { ...KERNEL, state: "stopped", reason: "crash", outputs_lost: true };
+    await b.last?.close(close);
+    await expect(
+      page.getByText("The kernel stopped unexpectedly. Outputs and the file are kept. Some output was not stored"),
+    ).toBeVisible();
+    await expect(out.locator("pre")).toHaveText("kept\n");
+    await expect(page.getByRole("button", { name: "Restart kernel" })).toBeVisible();
+    await page.waitForTimeout(1_500);
+    expect(b.sockets).toHaveLength(1);
+  });
 
 test("Clear outputs clears a cell or all; a running cell keeps its output; Download sends my outputs", async ({
   page,
@@ -645,5 +649,70 @@ test("Reload keeps the running kernel: the page attaches to it again", async ({ 
   await page.getByRole("button", { name: "Reload" }).click({ timeout: 10_000 });
   await expect.poll(() => s.bridge.sockets.length).toBe(2);
   await expect(page.getByRole("button", { name: "Restart" })).toBeEnabled();
+  expect(s.starts).toHaveLength(1);
+});
+
+test("an idle stop that is near shows its time; Keep running sends a silent request and withdraws it", async ({
+  page,
+}) => {
+  const s = await open(page);
+  s.kernel = {
+    ...KERNEL,
+    state: "ready",
+    stops_at: new Date(Date.now() + 8.5 * 60_000).toISOString(),
+    stop_reason: "idle",
+  };
+  await runPython(page);
+  const req = await executed(s);
+  const b = s.bridge;
+  // While the cell runs, nothing is idle.
+  b.send(b.last, reply("iopub", "status", { execution_state: "busy" }, req));
+  await expect(page.getByText("Python busy")).toBeVisible();
+  await expect(page.getByText("Kernel stops in 9 min (idle)")).toHaveCount(0);
+  b.send(b.last, reply("shell", "execute_reply", { status: "ok", execution_count: 1 }, req));
+  b.send(b.last, reply("iopub", "status", { execution_state: "idle" }, req));
+  // The page asks again on a new socket.
+  await b.last?.close({ code: 1012, reason: "" });
+  await page.getByRole("button", { name: "Reconnect now" }).click();
+  await expect(page.getByText("Kernel stops in 9 min (idle)")).toBeVisible();
+
+  await page.getByRole("button", { name: "Keep running" }).click();
+  await expect(page.getByText("Kernel stops in 9 min (idle)")).toHaveCount(0);
+  await expect.poll(() => b.requests.at(-1)?.content.silent).toBe(true);
+  expect(b.requests.at(-1)?.header.msg_type).toBe("execute_request");
+  expect(b.requests.at(-1)?.content).toMatchObject({ code: "", store_history: false });
+  expect(b.requests.at(-1)?.metadata).toEqual({});
+  // The cell keeps its own count and result.
+  await expect(cell(page, 3).getByText("[1]")).toBeVisible();
+});
+
+test("the lifetime's end shows with its time and no Keep running", async ({ page }) => {
+  const s = await open(page);
+  s.kernel = {
+    ...KERNEL,
+    state: "ready",
+    stops_at: new Date(Date.now() + 59.5 * 60_000).toISOString(),
+    stop_reason: "lifetime",
+  };
+  await runPython(page);
+  await executed(s);
+  await expect(page.getByText("Kernel reaches its 24 h limit in 1 h")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Keep running" })).toHaveCount(0);
+});
+
+test("a refused socket is an error with a retry, never a reconnect on its own", async ({ page }) => {
+  const s = await open(page);
+  await runPython(page);
+  await executed(s);
+  await s.bridge.last?.close({ code: 4400, reason: "" });
+  await expect(page.getByText("The connection to the kernel was refused.")).toBeVisible();
+  // The waiting cell ended; the first reconnect would have come after a second.
+  await expect(cell(page, 3).getByRole("button", { name: "Run cell" })).toBeEnabled();
+  await page.waitForTimeout(1_500);
+  expect(s.bridge.sockets).toHaveLength(1);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => s.bridge.sockets.length).toBe(2);
+  await expect(page.getByRole("button", { name: "Restart" })).toBeEnabled();
+  await expect(page.getByText("The connection to the kernel was refused.")).toHaveCount(0);
   expect(s.starts).toHaveLength(1);
 });

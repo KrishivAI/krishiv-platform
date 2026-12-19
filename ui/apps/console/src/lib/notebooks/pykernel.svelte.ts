@@ -21,6 +21,7 @@ import { applyMessage, applyRead, emptyOutput, needsRead, release, type CellOutp
 import {
   executeRequest,
   interruptRequest,
+  keepRunningRequest,
   kernelInfoRequest,
   newMsgId,
   numbering,
@@ -49,6 +50,8 @@ export interface CellRun {
 
 /** How often the page reads the session while the kernel starts (until `kernel.state` is on the stream). */
 export const START_POLL_MS = 1_000;
+/** How often the page asks when a connected kernel stops (until `kernel.state` is on the stream). */
+export const STOPS_POLL_MS = 60_000;
 
 export interface PythonKernelOptions {
   ws: string;
@@ -104,6 +107,9 @@ export class PythonKernel {
   #reads: Record<string, number> = {};
   /** The read of the stored outputs at the notebook's open: a connection's own read waits for it. */
   #opening: Promise<void> | undefined;
+  #stopsTimer: ReturnType<typeof setInterval> | undefined;
+  /** Counts what makes a read of the kernel's stop time under way out of date. */
+  #stopsNo = 0;
 
   constructor(options: PythonKernelOptions) {
     this.#o = options;
@@ -146,6 +152,7 @@ export class PythonKernel {
     }
     // The kernel may have stopped between its start and here.
     if (!this.#conn) return false;
+    this.#notIdle();
     const ended = new Promise<boolean>((resolve) => (this.#ends[req.header.msg_id] = resolve));
     this.#conn.send(req);
     return ended;
@@ -295,7 +302,10 @@ export class PythonKernel {
         onState: (st) => {
           if (this.#conn !== conn) return;
           this.connection = st;
+          if (st.kind === "open") this.#watchStops(k.id);
+          else this.#unwatchStops();
           if (st.kind === "gone") void this.#gone(k);
+          else if (st.kind === "refused") this.#refused();
         },
         isGone,
         ...(this.#o.open ? { open: this.#o.open } : {}),
@@ -427,6 +437,52 @@ export class PythonKernel {
     this.kernel = next;
   }
 
+  /** The relay refused what the page sent. The kernel may run on: the next run or `reconnect` opens a new socket. */
+  #refused(): void {
+    this.#conn = undefined;
+    this.busy = false;
+    this.#abortRuns(true);
+  }
+
+  /** Reads when the kernel stops (`stops_at`), now and once a minute while the socket is open. */
+  #watchStops(kernel: string): void {
+    this.#unwatchStops();
+    void this.#readStops(kernel);
+    this.#stopsTimer = setInterval(() => void this.#readStops(kernel), STOPS_POLL_MS);
+  }
+
+  #unwatchStops(): void {
+    clearInterval(this.#stopsTimer);
+    this.#stopsNo++;
+  }
+
+  async #readStops(kernel: string): Promise<void> {
+    const no = ++this.#stopsNo;
+    if (!this.#session) return;
+    try {
+      const read = (await readSession(this.#o.ws, this.#session.id)).kernels.find((x) => x.id === kernel);
+      // Only the stop time is taken: the socket says what state the kernel is in.
+      if (no !== this.#stopsNo || !read || this.kernel?.id !== kernel) return;
+      this.kernel = { ...this.kernel, stops_at: read.stops_at, stop_reason: read.stop_reason };
+    } catch {
+      // The next read says it.
+    }
+  }
+
+  /** A request went to the kernel: an idle stop announced before it no longer holds. */
+  #notIdle(): void {
+    this.#stopsNo++;
+    if (this.kernel?.stop_reason !== "idle") return;
+    this.kernel = { ...this.kernel, stops_at: undefined, stop_reason: undefined };
+  }
+
+  /** "Keep running": the idle time starts again. */
+  keepRunning(): void {
+    if (!this.ready) return;
+    this.#conn?.send(keepRunningRequest(this.#client));
+    this.#notIdle();
+  }
+
   interrupt(): void {
     this.#conn?.send(interruptRequest(this.#client));
   }
@@ -443,6 +499,7 @@ export class PythonKernel {
     const s = this.#session;
     if (!k || !s) return;
     await stopKernel(this.#o.ws, s.id, k.id);
+    this.#unwatchStops();
     this.#conn?.close();
     this.#conn = undefined;
     this.busy = false;
@@ -456,13 +513,15 @@ export class PythonKernel {
     for (const id of cells) if (this.outputs[id]) this.outputs[id] = emptyOutput();
   }
 
-  /** Reconnects now instead of waiting for the next attempt. */
+  /** Reconnects now instead of waiting for the next attempt, or again after a refusal. */
   reconnect(): void {
-    this.#conn?.retryNow();
+    if (this.#conn) this.#conn.retryNow();
+    else void this.ensure();
   }
 
   dispose(): void {
     this.#disposed = true;
+    this.#unwatchStops();
     this.#conn?.close();
     this.#conn = undefined;
     this.#abortRuns(true);
