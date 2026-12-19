@@ -363,20 +363,35 @@ impl World {
             .collect()
     }
 
-    /// `(object_id, object_name)` of the organization's audit records with `action`, oldest first.
+    /// `(object_id, object_name)` of the organization's audit records of changes made with `action`,
+    /// oldest first.
     async fn records(
         &self,
         action: &str,
     ) -> Result<Vec<(Option<String>, Option<String>)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows = sqlx::query_as(
-            "SELECT object_id, object_name FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT object_id, object_name FROM org_audit_records \
+             WHERE action = $1 AND outcome = 'allowed' ORDER BY at, id",
         )
         .bind(action)
         .fetch_all(&mut *tx)
         .await?;
         tx.rollback().await?;
         Ok(rows)
+    }
+
+    /// How many records with `action` say that the change failed.
+    async fn failed(&self, action: &str) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let n = sqlx::query_scalar(
+            "SELECT count(*) FROM org_audit_records WHERE action = $1 AND outcome = 'failed'",
+        )
+        .bind(action)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(n)
     }
 }
 
@@ -422,6 +437,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
         .call(&t, "POST", BASE, None, Some(json!({"name": "  "})))
         .await?;
     assert_eq!(blank.status, StatusCode::BAD_REQUEST, "{}", blank.body);
+    assert_eq!(w.failed("service_principal.create").await?, 1);
 
     // One page of one, by name fold: "alpha" before "Nightly loader".
     let page = w
@@ -477,6 +493,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
     assert_eq!(same.status, StatusCode::OK);
     assert_eq!(same.etag.as_deref(), Some("\"1\""));
     assert!(w.records("service_principal.update").await?.is_empty());
+    assert_eq!(w.failed("service_principal.update").await?, 1);
     let renamed = w
         .call(
             &t,
@@ -506,6 +523,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
         w.records("service_principal.delete").await?,
         [(Some(id.clone()), Some("Loader".to_owned()))]
     );
+    assert_eq!(w.failed("service_principal.delete").await?, 1);
     let after = w
         .call(&t, "GET", &format!("{BASE}/{id}"), None, None)
         .await?;
@@ -702,7 +720,7 @@ async fn a_delete_is_refused_while_a_membership_or_grant_is_held() -> TestResult
             "This service principal still has access that must be removed first: workspace memberships."
         ))
     );
-    // Nothing went: the row, its token and no record.
+    // Nothing went: the row and its token are there, and the only record is the refusal's.
     let still = w
         .call(&t, "GET", &format!("{BASE}/{id}"), None, None)
         .await?;
@@ -710,6 +728,7 @@ async fn a_delete_is_refused_while_a_membership_or_grant_is_held() -> TestResult
     let tokens = "SELECT count(*) FROM api_tokens WHERE org_id = $1 AND principal_id = $2";
     assert_eq!(w.count(None, tokens, sp).await?, 1);
     assert!(w.records("service_principal.delete").await?.is_empty());
+    assert_eq!(w.failed("service_principal.delete").await?, 1);
 
     w.exec(
         Some(ws),
@@ -1110,6 +1129,7 @@ async fn a_deactivated_service_principal_gets_no_token() -> TestResult {
     assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
     assert_eq!(class(&refused.body), Some(PRINCIPAL_DEACTIVATED));
     assert!(w.records("token.create").await?.is_empty());
+    assert_eq!(w.failed("token.create").await?, 1);
     let missing = w
         .call(
             &console,
