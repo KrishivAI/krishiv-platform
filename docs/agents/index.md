@@ -41,7 +41,8 @@ Only organization admins create agents. An agent is admitted to a workspace as a
 
 An agent signs in with a client id and a secret. The secret is shown once and stored hashed. An agent has at most
 two live credentials, so a secret can be rotated with no gap; each has an end date, 90 days by default (an
-organization setting).
+organization setting). Transferring the agent to another owner ends every credential and token it has: make a new
+credential for the new owner.
 
 The agent exchanges its credential for tokens of at most 15 minutes. A token is good for one surface of one
 workspace, named by its audience: `krishiv:ws:<id>` (its computes), `krishiv:ws:<id>:gateway`, `krishiv:ws:<id>:mcp`
@@ -89,7 +90,7 @@ again at once; a new agent with that name gets a new id.
 |---|---|
 | `GET`, `POST /api/v1/org/agents` | List the agents you answer for (an admin: all) and, as an organization admin, create one. |
 | `GET`, `PATCH`, `DELETE /api/v1/org/agents/{a}` | Read, change and remove an agent. |
-| `POST /api/v1/org/agents/{a}:transfer` | Give it a new owner (organization admins). |
+| `POST /api/v1/org/agents/{a}:transfer` | Give it a new owner and end its credentials and tokens (organization admins). |
 | `POST /api/v1/org/agents/{a}:suspend`, `:resume` | Suspend or resume it. |
 | `GET`, `POST /api/v1/org/agents/{a}/credentials`, `DELETE .../credentials/{id}` | List, make and revoke credentials. |
 | `GET`, `POST /api/v1/w/{ws}/agents`, `DELETE /api/v1/w/{ws}/agents/{a}` | Admit an agent to a workspace and take it out. |
@@ -97,7 +98,8 @@ again at once; a new agent with that name gets a new id.
 
 A person or a team member who does not answer for an agent gets `404` for it. A third live credential is refused with
 `KRISHIV_AGENT_CREDENTIAL_LIMIT`, a name in use with `KRISHIV_AGENT_NAME_TAKEN`. A team that owns an agent cannot be
-deleted: transfer its agents first.
+deleted: transfer its agents first. Do that before you delete an agent of the team as well, because the record of a
+deleted agent keeps its owner.
 
 The [limits](limits.md) and the workspace's agent settings get routes of their own *(design)*. Every change above is an
 audit record, such as `agent.create`, `agent.suspend`, `agent_credential.create` or `agent_membership.create`.

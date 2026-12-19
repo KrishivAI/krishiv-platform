@@ -8,9 +8,11 @@
 //! - **Credentials.** At most two live ones, so one can replace the other; each ends, at the latest after the
 //!   organization's `token.max_days` (90 without that setting). The secret is 32 random bytes, kept as its SHA-256.
 //!   Deleting a credential stops new sign-ins; a token it already made lives on for its minutes. Suspending or
-//!   deleting the agent ends those too.
+//!   deleting the agent ends those too. A transfer ends every credential and token: the owner before may know the
+//!   secret.
 //! - **Admission** is a `role_bindings` row with `viewer`. An admission starts from nothing: no limit and no grant
-//!   from an earlier stay.
+//!   from an earlier stay. Only its `leaves_at` stays while it is ahead, since a compute may still hold a token from
+//!   then.
 //! - **Leaving.** A compute may hold a token until it expires, so the agent's limits stay with `leaves_at`, and a
 //!   deleted agent's row stays with `deleted_at`, until then. Every read here leaves a deleted agent out.
 //!
@@ -359,7 +361,7 @@ pub async fn get(
 }
 
 /// The live agent with its principal's row locked until the transaction ends.
-async fn locked(
+pub(crate) async fn locked(
     conn: &mut PgConnection,
     org_id: Uuid,
     id: ServicePrincipalId,
@@ -550,19 +552,20 @@ pub async fn update(
     Ok(Ok((get(conn, org_id, id).await?.ok_or_else(gone)?, true)))
 }
 
-/// Gives the agent another owner; a suspended agent stays suspended. The second value is whether a row was written.
+/// Gives the agent another owner and ends every credential and token it has; a suspended agent stays suspended. The
+/// second value is whether a row was written: the owner it has already changes and ends nothing.
 ///
 /// # Errors
 /// The database.
 pub async fn transfer(
-    conn: &mut PgConnection,
+    tx: &mut TenantTx,
     org_id: Uuid,
     id: ServicePrincipalId,
     to: &AgentOwner,
 ) -> Outcome<(Agent, bool)> {
     // The owner's row before the agent's, as a deactivation takes them.
-    let owner = owner(conn, org_id, to).await?;
-    let Some(current) = locked(conn, org_id, id).await? else {
+    let owner = owner(tx, org_id, to).await?;
+    let Some(current) = locked(tx, org_id, id).await? else {
         return Ok(Err(Refused::NotFound));
     };
     let owner_id = match owner {
@@ -576,14 +579,27 @@ pub async fn transfer(
     .bind(org_id)
     .bind(id.as_uuid())
     .bind(owner_id)
-    .execute(&mut *conn)
+    .execute(&mut **tx)
     .await?
     .rows_affected()
         > 0;
     if !wrote {
         return Ok(Ok((current, false)));
     }
-    Ok(Ok((get(conn, org_id, id).await?.ok_or_else(gone)?, true)))
+    sqlx::query(
+        "UPDATE agent_credentials SET revoked_at = now() WHERE org_id = $1 AND agent_id = $2 AND revoked_at IS NULL",
+    )
+    .bind(org_id)
+    .bind(id.as_uuid())
+    .execute(&mut **tx)
+    .await?;
+    let saved = workspace_setting(tx).await?;
+    for workspace in workspaces(tx, org_id).await? {
+        set_workspace(tx, &workspace.to_string()).await?;
+        end_tokens(tx, org_id, workspace, id.as_uuid()).await?;
+    }
+    set_workspace(tx, &saved).await?;
+    Ok(Ok((get(tx, org_id, id).await?.ok_or_else(gone)?, true)))
 }
 
 /// Suspends the agent, whose row the caller has locked and read as `current`: its principal is deactivated, the ids
@@ -1200,14 +1216,30 @@ pub async fn admit(
     if admitted {
         return Ok(Ok((agent, false)));
     }
-    sqlx::query(
-        "DELETE FROM agent_workspace_limits WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3",
-    )
+    let ahead: Option<Option<String>> = sqlx::query_scalar(concat!(
+        "DELETE FROM agent_workspace_limits WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3 \
+         RETURNING CASE WHEN leaves_at > clock_timestamp() THEN ",
+        time!("leaves_at"),
+        " END"
+    ))
     .bind(org_id)
     .bind(workspace)
     .bind(id.as_uuid())
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
+    if let Some(leaves_at) = ahead.flatten() {
+        sqlx::query(
+            "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, leaves_at, set_by) \
+             VALUES ($1, $2, $3, $4::timestamptz, $5)",
+        )
+        .bind(org_id)
+        .bind(workspace)
+        .bind(id.as_uuid())
+        .bind(leaves_at)
+        .bind(by)
+        .execute(&mut **tx)
+        .await?;
+    }
     sqlx::query(
         "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
          VALUES ($1, $2, $3, 'viewer', $4)",

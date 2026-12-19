@@ -365,6 +365,7 @@ pub async fn delete(
     .bind(team_id)
     .fetch_one(&mut **tx)
     .await?;
+    // A deleted agent counts too: its row, kept for the audit trail, still names its owner.
     let owns: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM agents WHERE org_id = $1 AND owner_id = $2)",
     )
