@@ -23,6 +23,7 @@ pub mod idempotency;
 pub mod operation;
 pub mod operation_routes;
 pub mod page;
+pub mod placement;
 pub mod project_kind;
 mod router;
 pub mod run_as;
