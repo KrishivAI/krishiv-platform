@@ -23,6 +23,9 @@
 //! workspace row); the raised `event_seq` is in every cached decision's stamp of that principal ([`crate::cache`]),
 //! so a replica that missed the event does not serve the `USE` an organization admin had *(mine)*.
 //!
+//! **A failed `PUT`**: one that was allowed and finds its principal and then fails leaves one `failed` record with the same
+//! details ([`Attempt`]).
+//!
 //! **Lists** are by `(name, id)` of the principal, one item a principal with its roles.
 
 use std::collections::BTreeSet;
@@ -33,7 +36,10 @@ use axum::extract::{Path, RawQuery};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
-use krishiv_platform_api::{ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError, page};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::{
+    ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError, RouteEntry, page,
+};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind as RecordKind, RecordTable,
@@ -41,9 +47,7 @@ use krishiv_platform_store::records::audit::{
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, SupportId,
-};
+use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -51,8 +55,8 @@ use uuid::Uuid;
 use crate::decide::failure;
 use crate::grant_read::principal_refs;
 use crate::grant_routes::{
-    AGENT_GRANT_NOT_ALLOWED, denial_minute, grantee_of, prefix_fits, principal_party, problem,
-    signed_in, workspace_of, write_denied,
+    AGENT_GRANT_NOT_ALLOWED, action, denial_minute, grantee_of, prefix_fits, principal_party,
+    problem, signed_in, workspace_of, write_denied,
 };
 use crate::roles::{self, Role, RoleBinding, Roles};
 
@@ -215,7 +219,7 @@ impl RoleRoutes {
     async fn put(
         &self,
         caller: Caller,
-        support: Option<String>,
+        recorder: &Recorder,
         scope: Scope,
         principal: &str,
         body: Roles,
@@ -242,134 +246,159 @@ impl RoleRoutes {
         let Some((kind, state)) = found.filter(|(kind, _)| prefix_fits(principal, kind)) else {
             return Err(ApiError::not_found());
         };
-        let action = match scope {
-            Scope::Workspace(_) => "role_binding.set",
-            Scope::Organization => "org_role_binding.set",
+        let (entry, table) = match scope {
+            Scope::Workspace(_) => (&roles::BINDING_PUT, RecordTable::Workspace),
+            Scope::Organization => (&roles::ORG_BINDING_PUT, RecordTable::Organization),
         };
         let party = principal_party(&mut tx, caller.principal_id).await?;
-        let target_wire = principal_party(&mut tx, target).await?.0;
         let target_wire = if kind == "team" {
             principal.to_owned()
         } else {
-            target_wire
+            principal_party(&mut tx, target).await?.0
         };
+        let record = Record {
+            caller: &party,
+            target: &target_wire,
+            roles: &wanted,
+            recorder,
+            table,
+            entry,
+            minute: denial_minute(self.clock.as_ref()),
+        };
+        if matches!(scope, Scope::Workspace(_)) && kind == "agent" && wanted.contains(&Role::Admin)
+        {
+            record.write(&mut tx, Some(AGENT_GRANT_NOT_ALLOWED)).await?;
+            tx.commit().await.map_err(|e| failure(&e))?;
+            return Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "An agent is never given the admin role: it gives MANAGE.",
+            )
+            .with_class(AGENT_GRANT_NOT_ALLOWED, None));
+        }
+        let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+        let target = Target {
+            id: target,
+            kind: &kind,
+            state: &state,
+        };
+        let made = set_roles(attempt.tx(), caller, scope, &target, &wanted, &record).await;
+        let words = record.words();
+        let on = Changed {
+            table,
+            object: record.object(),
+            changes: &[],
+            details: &record.details(&words),
+            compute_id: None,
+        };
+        attempt
+            .end(recorder, entry, &on, made.map_err(HttpError))
+            .await
+            .map_err(|e| e.0)
+    }
+}
 
-        match scope {
-            Scope::Workspace(ws) => {
-                if kind == "person" {
-                    let member: bool = sqlx::query_scalar(
+/// The principal a `PUT` sets the roles of.
+struct Target<'a> {
+    id: Uuid,
+    kind: &'a str,
+    state: &'a str,
+}
+
+/// Sets `target`'s roles in `scope` to `wanted` in `tx`, with `record` when they change, and gives the route's answer.
+/// The caller commits.
+async fn set_roles(
+    tx: &mut TenantTx,
+    caller: Caller,
+    scope: Scope,
+    target: &Target<'_>,
+    wanted: &BTreeSet<Role>,
+    record: &Record<'_>,
+) -> Result<Response, ApiError> {
+    let Target {
+        id: target,
+        kind,
+        state,
+    } = *target;
+    match scope {
+        Scope::Workspace(ws) => {
+            if kind == "person" {
+                let member: bool = sqlx::query_scalar(
                         "SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $1 AND principal_id = $2)",
                     )
                     .bind(ws)
                     .bind(target)
-                    .fetch_one(&mut *tx)
+                    .fetch_one(&mut **tx)
                     .await
                     .map_err(|e| failure(&StoreError::from(e)))?;
-                    if !member {
-                        return Err(ApiError::invalid_fields(
-                            "The person is not a member of the workspace.",
-                            vec![problem("principal", "not a member of the workspace")],
-                        ));
-                    }
+                if !member {
+                    return Err(ApiError::invalid_fields(
+                        "The person is not a member of the workspace.",
+                        vec![problem("principal", "not a member of the workspace")],
+                    ));
                 }
-                if kind == "agent" && wanted.contains(&Role::Admin) {
-                    drop(tx);
-                    let mut tx = self.begin(caller.org_id, scope).await?;
-                    let record = Record {
-                        caller: &party,
-                        target: &target_wire,
-                        roles: &wanted,
-                        support: support.as_deref(),
-                        table: RecordTable::Workspace,
-                        action,
-                        minute: denial_minute(self.clock.as_ref()),
-                    };
-                    record.write(&mut tx, Some(AGENT_GRANT_NOT_ALLOWED)).await?;
-                    tx.commit().await.map_err(|e| failure(&e))?;
-                    return Err(ApiError::new(
-                        ErrorCode::InvalidRequest,
-                        "An agent is never given the admin role: it gives MANAGE.",
-                    )
-                    .with_class(AGENT_GRANT_NOT_ALLOWED, None));
-                }
-                // The workspace's lock: two writers of its roles queue here.
-                sqlx::query(
-                    "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) \
+            }
+            // The workspace's lock: two writers of its roles queue here.
+            sqlx::query(
+                "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) \
                      VALUES (current_setting('krishiv.org_id')::uuid, $1, 0) \
                      ON CONFLICT (org_id, workspace_id) \
                      DO UPDATE SET version = workspace_permission_versions.version",
-                )
-                .bind(ws)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| failure(&StoreError::from(e)))?;
+            )
+            .bind(ws)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| failure(&StoreError::from(e)))?;
+        }
+        Scope::Organization => {
+            if kind != "person" || state == "deactivated" {
+                return Err(ApiError::invalid_fields(
+                    "Only a person of the organization who is not deactivated is an organization admin.",
+                    vec![problem("principal", "not an active or pending person")],
+                ));
             }
-            Scope::Organization => {
-                if kind != "person" || state == "deactivated" {
-                    return Err(ApiError::invalid_fields(
-                        "Only a person of the organization who is not deactivated is an organization admin.",
-                        vec![problem("principal", "not an active or pending person")],
-                    ));
-                }
-                let admins: Vec<(Uuid, String)> = sqlx::query_as(
-                    "SELECT b.principal_id, p.state FROM org_role_bindings b \
+            let admins: Vec<(Uuid, String)> = sqlx::query_as(
+                "SELECT b.principal_id, p.state FROM org_role_bindings b \
                      JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id \
                      WHERE b.role = 'org_admin' ORDER BY b.principal_id FOR UPDATE OF b",
+            )
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|e| failure(&StoreError::from(e)))?;
+            let is_admin = admins.iter().any(|(id, _)| *id == target);
+            let others = admins
+                .iter()
+                .filter(|(id, s)| *id != target && s == "active")
+                .count();
+            if is_admin && wanted.is_empty() && others == 0 {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "The organization keeps at least one active admin.",
                 )
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(|e| failure(&StoreError::from(e)))?;
-                let is_admin = admins.iter().any(|(id, _)| *id == target);
-                let others = admins
-                    .iter()
-                    .filter(|(id, s)| *id != target && s == "active")
-                    .count();
-                if is_admin && wanted.is_empty() && others == 0 {
-                    return Err(ApiError::new(
-                        ErrorCode::Conflict,
-                        "The organization keeps at least one active admin.",
-                    )
-                    .with_class(LAST_ADMIN, None)
-                    .with_hint("Make another person an organization admin first."));
-                }
+                .with_class(LAST_ADMIN, None)
+                .with_hint("Make another person an organization admin first."));
             }
         }
-
-        let held = held_roles(&mut tx, scope, target)
-            .await
-            .map_err(|e| failure(&e))?;
-        if held != wanted {
-            write_change(&mut tx, scope, target, caller.principal_id, &held, &wanted)
-                .await
-                .map_err(|e| failure(&e))?;
-            let record = Record {
-                caller: &party,
-                target: &target_wire,
-                roles: &wanted,
-                support: support.as_deref(),
-                table: match scope {
-                    Scope::Workspace(_) => RecordTable::Workspace,
-                    Scope::Organization => RecordTable::Organization,
-                },
-                action,
-                minute: denial_minute(self.clock.as_ref()),
-            };
-            record.write(&mut tx, None).await?;
-        }
-        let ids = BTreeSet::from([target]);
-        let refs = principal_refs(&mut tx, &ids)
-            .await
-            .map_err(|e| failure(&e))?;
-        tx.commit().await.map_err(|e| failure(&e))?;
-        let principal = refs.get(&target).cloned().ok_or_else(ApiError::not_found)?;
-        let answer = RoleBinding {
-            id: principal.id.clone(),
-            name: principal.name.clone().unwrap_or_default(),
-            principal,
-            roles: wanted.into_iter().collect(),
-        };
-        Ok((StatusCode::OK, axum::Json(answer)).into_response())
     }
+
+    let held = held_roles(tx, scope, target)
+        .await
+        .map_err(|e| failure(&e))?;
+    if held != *wanted {
+        write_change(tx, scope, target, caller.principal_id, &held, wanted)
+            .await
+            .map_err(|e| failure(&e))?;
+        record.write(tx, None).await?;
+    }
+    let ids = BTreeSet::from([target]);
+    let refs = principal_refs(tx, &ids).await.map_err(|e| failure(&e))?;
+    let principal = refs.get(&target).cloned().ok_or_else(ApiError::not_found)?;
+    let answer = RoleBinding {
+        id: principal.id.clone(),
+        name: principal.name.clone().unwrap_or_default(),
+        principal,
+        roles: wanted.iter().copied().collect(),
+    };
+    Ok((StatusCode::OK, axum::Json(answer)).into_response())
 }
 
 /// One `(principal, name, roles)` a principal, `size + 1` at most, after `after`.
@@ -539,17 +568,34 @@ struct Record<'a> {
     caller: &'a (String, RecordKind),
     target: &'a str,
     roles: &'a BTreeSet<Role>,
-    support: Option<&'a str>,
+    recorder: &'a Recorder,
     table: RecordTable,
-    action: &'static str,
+    entry: &'static RouteEntry,
     minute: Timestamp,
 }
 
-impl Record<'_> {
-    async fn write(&self, tx: &mut TenantTx, denied: Option<&str>) -> Result<(), ApiError> {
+impl<'r> Record<'r> {
+    /// The roles asked for, as the record's details name them.
+    fn words(&self) -> String {
         let roles: Vec<&str> = self.roles.iter().map(|r| role_word(*r)).collect();
-        let roles = roles.join(",");
-        let details = [("principal_id", self.target), ("roles", roles.as_str())];
+        roles.join(",")
+    }
+
+    fn details<'a>(&'a self, words: &'a str) -> [(&'a str, &'a str); 2] {
+        [("principal_id", self.target), ("roles", words)]
+    }
+
+    const fn object(&self) -> Object<'r> {
+        Object {
+            kind: "principal",
+            id: Some(self.target),
+            name: None,
+        }
+    }
+
+    async fn write(&self, tx: &mut TenantTx, denied: Option<&str>) -> Result<(), ApiError> {
+        let words = self.words();
+        let details = self.details(&words);
         let outcome = match denied {
             None => RecordOutcome::Allowed,
             Some(class) => RecordOutcome::Denied {
@@ -557,19 +603,15 @@ impl Record<'_> {
                 reason_class: Some(class),
             },
         };
-        let mut record = AuditRecord::new(Uuid::new_v4(), self.table, self.action, outcome);
+        let mut record = AuditRecord::new(Uuid::new_v4(), self.table, action(self.entry), outcome);
         record.principal = Some(Party {
             id: &self.caller.0,
             name: None,
             kind: self.caller.1,
         });
-        record.object = Some(Object {
-            kind: "principal",
-            id: Some(self.target),
-            name: None,
-        });
+        record.object = Some(self.object());
         record.details = &details;
-        record.support_id = self.support;
+        self.recorder.fill(&mut record);
         if denied.is_some() {
             return write_denied(tx, &record, self.minute).await;
         }
@@ -611,13 +653,12 @@ where
         .mount(
             &roles::BINDING_PUT,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  recorder: Recorder,
                   Path((ws, principal)): Path<(String, String)>,
                   ApiJson(body): ApiJson<Roles>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
                 let scope = Scope::Workspace(workspace_of(&ws).map_err(HttpError)?);
-                b.put(caller, support, scope, &principal, body)
+                b.put(caller, &recorder, scope, &principal, body)
                     .await
                     .map_err(HttpError)
             },
@@ -636,12 +677,11 @@ where
         .mount(
             &roles::ORG_BINDING_PUT,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  recorder: Recorder,
                   Path(principal): Path<String>,
                   ApiJson(body): ApiJson<Roles>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
-                d.put(caller, support, Scope::Organization, &principal, body)
+                d.put(caller, &recorder, Scope::Organization, &principal, body)
                     .await
                     .map_err(HttpError)
             },

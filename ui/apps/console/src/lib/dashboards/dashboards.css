@@ -375,6 +375,10 @@
     font-size: 26px;
     line-height: 32px;
   }
+  /* A phone's panel is narrow: closer columns, so a table of a few columns needs no scrolling. */
+  .db-table :is(th, td) {
+    padding: 0 6px;
+  }
   .db-chip,
   .db-chip .k-select,
   .db-chip .k-input {
