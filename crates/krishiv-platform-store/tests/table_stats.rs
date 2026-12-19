@@ -13,11 +13,9 @@ use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-#[tokio::test]
-async fn old_rows_are_thinned_then_removed_in_batches() -> TestResult {
+async fn workspace() -> Result<(TestDb, Uuid, Uuid), Box<dyn Error>> {
     let db = TestDb::new().await?;
     let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
-    let (stream, quiet) = (Uuid::new_v4(), Uuid::new_v4());
     let mut tx = db.store.organization(org).await?;
     sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'a', 'a')")
         .bind(org)
@@ -35,6 +33,84 @@ async fn old_rows_are_thinned_then_removed_in_batches() -> TestResult {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    Ok((db, org, ws))
+}
+
+/// One table with an hour of four commits and an hour of two compactions, 10 days old, and 30 newer rows.
+async fn two_old_hours(db: &TestDb, org: Uuid, ws: Uuid) -> Result<Uuid, Box<dyn Error>> {
+    let table = Uuid::new_v4();
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, at, snapshot_id, format_version, operation) \
+         SELECT $1, $2, $3, seq, date_trunc('hour', now() - interval '10 days', 'UTC') + make_interval(hours => hour, mins => seq::int), seq, 2, operation \
+         FROM (VALUES (1, 0, 'append'), (2, 0, 'delete'), (3, 0, 'replace'), (4, 0, NULL), \
+                      (5, 1, 'replace'), (6, 1, 'replace')) AS commits (seq, hour, operation)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
+         SELECT $1, $2, $3, g, g, 2 FROM generate_series(7, 36) AS g",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(table)
+}
+
+#[tokio::test]
+async fn an_hour_keeps_its_last_data_commit() -> TestResult {
+    let (db, org, ws) = workspace().await?;
+    let table = two_old_hours(&db, org, ws).await?;
+
+    let work = StatsRetention::default();
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(work.run(&mut tx, Timestamp::now()).await?, Step::Done);
+    tx.commit().await?;
+
+    let mut tx = db.store.workspace(org, ws).await?;
+    let old: Vec<i64> = sqlx::query_scalar(
+        "SELECT seq FROM table_commit_stats WHERE table_id = $1 AND seq < 7 ORDER BY seq",
+    )
+    .bind(table)
+    .fetch_all(&mut *tx)
+    .await?;
+    assert_eq!(old, [2, 6]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delete_that_removes_nothing_fails_the_step() -> TestResult {
+    let (db, org, ws) = workspace().await?;
+    two_old_hours(&db, org, ws).await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION keep_stats() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'; \
+         CREATE TRIGGER keep_stats BEFORE DELETE ON table_commit_stats FOR EACH ROW EXECUTE FUNCTION keep_stats()",
+    )
+    .execute(&mut admin)
+    .await?;
+
+    // A batch the old rows fill, which would otherwise ask for the next step for ever.
+    let work = StatsRetention::with_batch(2);
+    let mut tx = db.store.cross_organization().await?;
+    let Err(error) = work.run(&mut tx, Timestamp::now()).await else {
+        return Err("the step passed".into());
+    };
+    assert!(error.to_string().contains("0 of 2 old rows"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_rows_are_thinned_then_removed_in_batches() -> TestResult {
+    let (db, org, ws) = workspace().await?;
+    let (stream, quiet) = (Uuid::new_v4(), Uuid::new_v4());
 
     // `rows` commits a minute apart, from the start of the hour `days` ago.
     let mut tx = db.store.workspace(org, ws).await?;
@@ -60,7 +136,7 @@ async fn old_rows_are_thinned_then_removed_in_batches() -> TestResult {
     }
     tx.commit().await?;
 
-    let work = StatsRetention { batch: 50 };
+    let work = StatsRetention::with_batch(50);
     let mut steps = 0;
     loop {
         let mut tx = db.store.cross_organization().await?;

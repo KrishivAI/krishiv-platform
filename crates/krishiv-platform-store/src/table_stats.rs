@@ -4,9 +4,14 @@
 //! it is 90 days old; a table's last 30 rows are always kept. A stream that commits each minute writes 1,440 rows a
 //! day, and this leaves 24 of them.
 //!
-//! An hour is the shortest window of a load, so this keeps at least one row of every load.
+//! The row of an hour is its last data commit (`append`, `overwrite` or `delete`), or its last row when it has none:
+//! loads are made of data commits, and an hour is their shortest window, so a compaction or a rollback later in the
+//! hour does not remove the only row of a load.
+//!
+//! A step walks the tables in key order from where the last one ended and ranks one table at a time.
 
 use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -21,16 +26,37 @@ pub const KEEP_HOURLY: SignedDuration = SignedDuration::from_hours(90 * 24);
 /// A table's newest rows that stay whatever their age.
 pub const KEEP_LAST: i64 = 30;
 
-/// Removes the rows past their time, at most `batch` in a step.
-#[derive(Debug, Clone, Copy)]
+/// The most tables one step looks at.
+const TABLES_A_STEP: usize = 100;
+
+/// A table's key: organization, workspace, table.
+type TableKey = (Uuid, Uuid, Uuid);
+
+/// Where a walk of the tables starts: before every key.
+const START: TableKey = (Uuid::nil(), Uuid::nil(), Uuid::nil());
+
+/// Removes the rows past their time, at most a batch in a step.
+#[derive(Debug)]
 pub struct StatsRetention {
-    /// The most rows of one step.
-    pub batch: i64,
+    batch: i64,
+    /// The last table that has nothing more to remove in this walk.
+    after: Mutex<TableKey>,
 }
 
 impl Default for StatsRetention {
     fn default() -> Self {
-        Self { batch: 5_000 }
+        Self::with_batch(5_000)
+    }
+}
+
+impl StatsRetention {
+    /// A removal whose step deletes at most `batch` rows (at least one).
+    #[must_use]
+    pub fn with_batch(batch: i64) -> Self {
+        Self {
+            batch: batch.max(1),
+            after: Mutex::new(START),
+        }
     }
 }
 
@@ -66,48 +92,90 @@ impl Work for StatsRetention {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Step, StoreError>> {
         Box::pin(async move {
-            let rows = sqlx::query!(
-                r#"SELECT org_id AS "org_id!", workspace_id AS "workspace_id!", table_id AS "table_id!",
-                          seq AS "seq!"
-                   FROM (SELECT org_id, workspace_id, table_id, seq, at,
-                                row_number() OVER (PARTITION BY org_id, workspace_id, table_id
-                                                   ORDER BY seq DESC) AS newest,
-                                row_number() OVER (PARTITION BY org_id, workspace_id, table_id,
-                                                   date_trunc('hour', at, 'UTC') ORDER BY seq DESC) AS in_hour
-                         FROM table_commit_stats) AS ranked
-                   WHERE newest > $1
-                     AND (at < to_timestamp($2::bigint / 1000000.0)
-                          OR (at < to_timestamp($3::bigint / 1000000.0) AND in_hour > 1))
-                   LIMIT $4"#,
-                KEEP_LAST,
-                before(now, KEEP_HOURLY),
-                before(now, KEEP_ALL),
-                self.batch,
-            )
-            .fetch_all(&mut **tx)
-            .await?;
-            let more = i64::try_from(rows.len()).is_ok_and(|n| n >= self.batch);
+            let mut after = *self.after.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut room = self.batch;
+            let mut ended = false;
             let mut workspaces: BTreeMap<(Uuid, Uuid), (Vec<Uuid>, Vec<i64>)> = BTreeMap::new();
-            for row in rows {
-                let keys = workspaces
-                    .entry((row.org_id, row.workspace_id))
-                    .or_default();
-                keys.0.push(row.table_id);
-                keys.1.push(row.seq);
+            for _ in 0..TABLES_A_STEP {
+                // The next key of the primary key's index, not a read of every row.
+                let next = sqlx::query!(
+                    "SELECT org_id, workspace_id, table_id FROM table_commit_stats \
+                     WHERE (org_id, workspace_id, table_id) > ($1, $2, $3) \
+                     ORDER BY org_id, workspace_id, table_id LIMIT 1",
+                    after.0,
+                    after.1,
+                    after.2,
+                )
+                .fetch_optional(&mut **tx)
+                .await?;
+                let Some(next) = next else {
+                    after = START;
+                    ended = true;
+                    break;
+                };
+                let seqs = sqlx::query_scalar!(
+                    r#"SELECT seq AS "seq!"
+                       FROM (SELECT seq, at,
+                                    row_number() OVER (ORDER BY seq DESC) AS newest,
+                                    row_number() OVER (
+                                        PARTITION BY date_trunc('hour', at, 'UTC')
+                                        ORDER BY COALESCE(operation IN ('append', 'overwrite', 'delete'), false) DESC,
+                                                 seq DESC) AS in_hour
+                             FROM table_commit_stats
+                             WHERE org_id = $1 AND workspace_id = $2 AND table_id = $3) AS ranked
+                       WHERE newest > $4
+                         AND (at < to_timestamp($5::bigint / 1000000.0)
+                              OR (at < to_timestamp($6::bigint / 1000000.0) AND in_hour > 1))
+                       LIMIT $7"#,
+                    next.org_id,
+                    next.workspace_id,
+                    next.table_id,
+                    KEEP_LAST,
+                    before(now, KEEP_HOURLY),
+                    before(now, KEEP_ALL),
+                    room,
+                )
+                .fetch_all(&mut **tx)
+                .await?;
+                let found = i64::try_from(seqs.len()).unwrap_or(i64::MAX);
+                if found > 0 {
+                    let keys = workspaces
+                        .entry((next.org_id, next.workspace_id))
+                        .or_default();
+                    keys.0
+                        .extend(std::iter::repeat_n(next.table_id, seqs.len()));
+                    keys.1.extend(seqs);
+                }
+                // A table that filled the batch is read again by the next step.
+                if found >= room {
+                    break;
+                }
+                room -= found;
+                after = (next.org_id, next.workspace_id, next.table_id);
             }
             for ((org, workspace), (tables, seqs)) in &workspaces {
                 hold(tx, &org.to_string(), &workspace.to_string()).await?;
-                sqlx::query!(
+                let deleted = sqlx::query!(
                     "DELETE FROM table_commit_stats WHERE (table_id, seq) IN \
                      (SELECT * FROM unnest($1::uuid[], $2::bigint[]))",
                     tables,
                     seqs,
                 )
                 .execute(&mut **tx)
-                .await?;
+                .await?
+                .rows_affected();
+                // This work alone removes these rows, so fewer is a refusal (a policy or a trigger): the step fails
+                // instead of one that answers `More` for ever.
+                if usize::try_from(deleted).ok() != Some(seqs.len()) {
+                    return Err(StoreError::Refused(format!(
+                        "table statistics: {deleted} of {} old rows were deleted for workspace {workspace}",
+                        seqs.len()
+                    )));
+                }
             }
             hold(tx, "", "").await?;
-            Ok(if more { Step::More } else { Step::Done })
+            *self.after.lock().unwrap_or_else(PoisonError::into_inner) = after;
+            Ok(if ended { Step::Done } else { Step::More })
         })
     }
 }
