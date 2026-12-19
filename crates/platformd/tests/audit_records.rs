@@ -437,11 +437,13 @@ const WITHOUT_ALLOWED: [&str; 6] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 8] = [
+const WITHOUT_FAILED: [&str; 11] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
+    // `404` for a run that is not there; else only an error of ours: a run that is over answers as it is.
+    "cancel_run",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
     // `404` for a session or a token that is not the caller's; else only an error of ours.
@@ -449,6 +451,9 @@ const WITHOUT_FAILED: [&str; 8] = [
     "delete_my_token",
     // As `approve_device_request`.
     "deny_device_request",
+    // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
+    "pause_job",
+    "resume_job",
     // Fails only of an error of ours.
     "revoke_my_sessions",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
@@ -491,6 +496,8 @@ async fn jobs(run: &mut Run<'_>) -> TestResult {
         .await?;
     run.made("pause_job", to("daily")).await?;
     run.made("resume_job", to("daily")).await?;
+    let unknown = json!({"parameters": {"nothing": "x"}});
+    run.fails("run_job", with("daily", unknown)).await?;
     let queued = run.made("run_job", to("daily")).await?;
     let id = text(&queued, "id")?;
     run.fails("repair_run", to(&id)).await?;

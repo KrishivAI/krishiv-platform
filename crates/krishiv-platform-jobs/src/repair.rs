@@ -17,10 +17,12 @@ use std::collections::BTreeMap;
 use crate::record::By;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Attempt;
 use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
-use krishiv_platform_api::{Audit, Caller, Method, RouteEntry, store_error};
+use krishiv_platform_api::{Audit, Caller, HttpError, Method, RouteEntry, store_error};
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_types::{ApiError, ErrorCode, JobId, PlatformId, RunId};
 use sqlx::Row as _;
 use uuid::Uuid;
@@ -137,23 +139,34 @@ impl Jobs {
         body: &[u8],
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
-        let caller = by.caller;
         let id = run.parse::<RunId>().map_err(|_| run_not_found(run))?;
         let body: RepairRun = if body.trim_ascii().is_empty() {
             RepairRun::default()
         } else {
             object_body(body, "a repair")?
         };
-        let mut tx = self
+        let tx = self
             .store
-            .workspace(caller.org_id, ws)
+            .workspace(by.caller.org_id, ws)
             .await
             .map_err(store_error)?;
-        let answer = self
-            .repair_in(&mut tx, &caller, ws, (run, id.as_uuid()), &body)
-            .await?;
-        by.run(&mut tx, &REPAIR_RUN, id.as_uuid(), &[]).await?;
-        idempotency::commit(tx, reservation.as_ref(), &answer).await?;
+        let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
+        let made = async {
+            let answer = self
+                .repair_in(attempt.tx(), &by.caller, ws, (run, id.as_uuid()), &body)
+                .await?;
+            by.run(attempt.tx(), &REPAIR_RUN, id.as_uuid(), &[]).await?;
+            idempotency::store_answer(attempt.tx(), reservation.as_ref(), &answer).await?;
+            Ok(answer)
+        }
+        .await;
+        let id = id.to_string();
+        let object = Object {
+            kind: "run",
+            id: Some(&id),
+            name: None,
+        };
+        let answer = by.end(attempt, &REPAIR_RUN, object, made).await?;
         Ok(answer.into_response())
     }
 
