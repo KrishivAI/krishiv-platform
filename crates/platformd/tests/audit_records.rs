@@ -24,7 +24,8 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    AuditRecords, PlatformId as _, SessionId, TokenId, WorkspaceId, audit_action,
+    AuditRecords, PersonId, PlatformId as _, ServicePrincipalId, SessionId, TeamId, TokenId,
+    WorkspaceId, audit_action,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -255,7 +256,7 @@ impl World {
             let (name, tail) = after.split_once('}').unwrap_or((after, ""));
             out.push_str(before);
             // The routes of one workspace of the organization name it last, so the caller may name another one.
-            if name == "ws" && (tail.starts_with('/') || last.is_empty()) {
+            if name == "ws" && (before.ends_with("/w/") || last.is_empty()) {
                 out.push_str(&WorkspaceId::from_uuid(self.ws).to_string());
             } else {
                 out.push_str(last);
@@ -286,7 +287,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 58;
+const OPERATIONS: usize = 65;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -362,7 +363,7 @@ impl Run<'_> {
         };
         let expected = match records {
             AuditRecords::DeniedOnly => Vec::new(),
-            // No served operation changes several objects yet; an operation's end is asked for by `ends`.
+            // The calls here change one object each; an operation's end is asked for by `ends`.
             AuditRecords::One | AuditRecords::EachObject | AuditRecords::AcceptAndEnd { .. } => {
                 vec![(action.to_owned(), outcome.to_owned())]
             }
@@ -437,7 +438,7 @@ const WITHOUT_ALLOWED: [&str; 6] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 8] = [
+const WITHOUT_FAILED: [&str; 9] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
@@ -449,6 +450,8 @@ const WITHOUT_FAILED: [&str; 8] = [
     "delete_my_token",
     // As `approve_device_request`.
     "deny_device_request",
+    // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
+    "explain_access",
     // Fails only of an error of ours.
     "revoke_my_sessions",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
@@ -672,6 +675,76 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         .execute(&mut admin)
         .await?;
     run.made("install_samples", to("")).await?;
+
+    // Who may do what, for Ravi and the team Data, neither of them in the workspace.
+    let (ravi, data) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) VALUES \
+         ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com', 'active'), \
+         ($1, $3, 'team', 'Data', 'data', NULL, NULL, 'active')",
+    )
+    .bind(run.w.org)
+    .bind(ravi)
+    .bind(data)
+    .execute(&mut admin)
+    .await?;
+    let person = PersonId::from_uuid(ravi).to_string();
+    let team = TeamId::from_uuid(data).to_string();
+    // His id as a service principal's, which he is not.
+    let nobody = ServicePrincipalId::from_uuid(ravi).to_string();
+    let grant = |object: &str, grantee: &str, verb: &str| {
+        with(
+            "",
+            json!({"object": object, "grantee": grantee, "verbs": [verb]}),
+        )
+    };
+    let here = format!("workspace/{home}");
+    run.made("add_grants", grant(&here, &person, "USE")).await?;
+    run.fails("add_grants", grant(&here, &nobody, "USE"))
+        .await?;
+    run.made(
+        "explain_access",
+        with(
+            "",
+            json!({"principal": person, "verb": "USE", "object": here}),
+        ),
+    )
+    .await?;
+    run.made("remove_grants", grant(&here, &person, "USE"))
+        .await?;
+    run.fails("remove_grants", grant(&here, &nobody, "USE"))
+        .await?;
+    let the_team = format!("team/{team}");
+    run.made("add_org_grants", grant(&the_team, &person, "MANAGE"))
+        .await?;
+    run.fails("add_org_grants", grant(&the_team, &nobody, "MANAGE"))
+        .await?;
+    run.made("remove_org_grants", grant(&the_team, &person, "MANAGE"))
+        .await?;
+    run.fails("remove_org_grants", grant(&the_team, &nobody, "MANAGE"))
+        .await?;
+    run.made(
+        "set_role_binding",
+        with(&team, json!({"roles": ["viewer"]})),
+    )
+    .await?;
+    // Only a member of the workspace has a role there.
+    run.fails(
+        "set_role_binding",
+        with(&person, json!({"roles": ["viewer"]})),
+    )
+    .await?;
+    run.made(
+        "set_org_role_binding",
+        with(&person, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+    // Only a person is an admin of the organization.
+    run.fails(
+        "set_org_role_binding",
+        with(&team, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
 
     // Last: a deleted workspace takes no other call, and a revoked session makes none.
     run.fails("delete_workspace", stale(&home, Value::Null))

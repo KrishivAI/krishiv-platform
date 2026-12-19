@@ -53,7 +53,8 @@ use axum::extract::rejection::PathRejection;
 use axum::{Extension, extract::Path};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
+    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, QueryKind, QueryParam,
+    RouteEntry,
     openapi::{Answer, Doc, schema},
     store_cause,
 };
@@ -248,6 +249,16 @@ pub static STATE: RouteEntry = RouteEntry::new(
 .phase(1)
 .preview()
 .cost(1, 4)
+.query(&[QueryParam {
+    name: "wait_timeout",
+    description: "How long to wait for a running statement to end, in seconds.",
+    required: false,
+    kind: QueryKind::Integer {
+        minimum: 0,
+        maximum: MAX_WAIT_SECONDS,
+        default: 0,
+    },
+}])
 .doc(Doc {
     operation_id: "get_statement",
     summary: "The statement's state; waits up to `wait_timeout` seconds for a running one to end (temporary: the statements API replaces it).",
@@ -265,6 +276,10 @@ pub static RESULT: RouteEntry = RouteEntry::new(
 .phase(1)
 .preview()
 .cost(1, 3)
+.query(&[QueryParam::optional(
+    "page_token",
+    "The previous page's `next_page_token`; none for the first page.",
+)])
 .doc(Doc {
     operation_id: "get_statement_result",
     summary: "One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it).",
