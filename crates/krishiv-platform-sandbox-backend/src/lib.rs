@@ -11,6 +11,7 @@
 //! A backend never writes Postgres: it returns [`Observed`] and the sandbox manager writes the state.
 
 mod caps;
+mod check;
 mod choice;
 mod spec;
 
@@ -23,6 +24,7 @@ use krishiv_platform_types::SandboxId;
 use serde_json::{Map, Value};
 
 pub use caps::{EgressEnforcement, ImageKind, Isolation, SandboxCaps};
+pub use check::{Check, CheckState};
 pub use choice::{Candidate, InstallKind, Missing, Need, NoBackend, Policy, Rejected, choose};
 pub use krishiv_platform_compute_backend::InstallId;
 pub use krishiv_sandbox_protocol::End;

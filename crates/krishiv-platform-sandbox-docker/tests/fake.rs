@@ -28,6 +28,8 @@ use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{End, EndRecord, Sensitive};
 use uuid::Uuid;
 
+#[path = "fake/doctor.rs"]
+mod doctor;
 #[path = "fake/reach.rs"]
 mod reach;
 

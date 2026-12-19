@@ -37,7 +37,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 const HOST: &str = "probe";
 
 /// The network that Docker makes itself.
-const BRIDGE: &str = "bridge";
+pub(crate) const BRIDGE: &str = "bridge";
 
 /// What Docker takes its networks from when nothing is configured.
 const BUILT_IN_POOLS: [&str; 2] = ["172.16.0.0/12", "192.168.0.0/16"];

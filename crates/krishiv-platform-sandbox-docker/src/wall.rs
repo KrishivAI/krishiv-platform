@@ -33,6 +33,8 @@ pub(crate) struct Open {
     cause: Cause,
     /// Docker had no network left for the check.
     pub(crate) pools_used_up: bool,
+    /// A sandbox did reach the machine; otherwise the check could not tell.
+    pub(crate) reached: bool,
 }
 
 impl Open {
@@ -42,6 +44,7 @@ impl Open {
             reason: cause.as_str().to_owned(),
             cause,
             pools_used_up: false,
+            reached: false,
         }
     }
 }
@@ -52,6 +55,7 @@ impl From<EngineError> for Open {
             reason: format!("the check of the machine's firewall failed: {error}"),
             cause: Cause::new("the check of the machine's firewall failed: ").cause(&error.cause()),
             pools_used_up: matches!(error, EngineError::PoolsUsedUp(_)),
+            reached: false,
         }
     }
 }
@@ -191,7 +195,9 @@ fn read(ports: &[u16], said: &str) -> Found {
             Cause::new("the check of the machine's firewall could not dial port ")
                 .number(usize::from(port)),
         )),
-        Some((port, word)) => Err(Open::because(
+        Some((port, word)) => Err(Open {
+            reached: true,
+            ..Open::because(
             Cause::new("a sandbox reaches port ")
                 .number(usize::from(port))
                 .words(" of this machine (")
@@ -200,7 +206,7 @@ fn read(ports: &[u16], said: &str) -> Found {
                     "): its firewall has to drop new connections from Docker's networks to this machine, after a \
                      rule that accepts established ones",
                 ),
-        )),
+        )}),
     }
 }
 
@@ -222,7 +228,13 @@ mod tests {
             ("80=timeout 5432=closed", "unclear"),
             ("80 timeout 5432 timeout", "unclear"),
         ] {
-            let reason = read(&[80, 5432], said).err().map(|open| open.reason);
+            let open = read(&[80, 5432], said).err();
+            assert_eq!(
+                open.as_ref().is_some_and(|open| open.reached),
+                part.starts_with("port"),
+                "{said:?}"
+            );
+            let reason = open.map(|open| open.reason);
             assert!(
                 reason.as_ref().is_some_and(|r| r.contains(part)),
                 "{said:?}: {reason:?}"

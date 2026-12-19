@@ -17,8 +17,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_sandbox_backend::{
-    BootstrapCredential, Egress, Endpoint, Image, IngressRole, InstallId, IpRange, Isolation,
-    ObservedState, Profile, SandboxBackend, SandboxError, SandboxRef, SandboxSize, SandboxSpec,
+    BootstrapCredential, CheckState, Egress, Endpoint, Image, IngressRole, InstallId, InstallKind,
+    IpRange, Isolation, ObservedState, Profile, SandboxBackend, SandboxError, SandboxRef,
+    SandboxSize, SandboxSpec,
 };
 use krishiv_platform_sandbox_conformance::{self as suite, Caller, Harness, Stream};
 use krishiv_platform_sandbox_local::{LocalConfig, LocalSandboxes};
@@ -433,5 +434,56 @@ async fn ended(backend: &LocalSandboxes, r: &SandboxRef) -> Result {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    Ok(())
+}
+
+/// The checks for `krishiv doctor`: the state of each by its last word.
+async fn doctor(config: &LocalConfig, install: InstallKind) -> Vec<(String, CheckState)> {
+    let checks = krishiv_platform_sandbox_local::doctor::check(config, install).await;
+    let text = format!("{checks:?}");
+    assert!(
+        !text.contains(&config.root.display().to_string()),
+        "no path of the install: {text}"
+    );
+    checks
+        .iter()
+        .map(|check| {
+            assert_eq!(check.fix.is_none(), check.state == CheckState::Ok);
+            let word = check.name.rsplit('.').next().unwrap_or_default();
+            (word.to_owned(), check.state)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_checks_for_doctor_say_what_this_machine_lacks_and_change_nothing() -> Result<()> {
+    let local = Local::new(None)?;
+    let mut config = local.config()?;
+    config.root = local.root.path().join("sandboxes");
+    for (install, state) in [
+        (InstallKind::SinglePerson, CheckState::Warning),
+        (InstallKind::MultiPerson, CheckState::Failure),
+    ] {
+        let want = [
+            ("setup", CheckState::Ok),
+            ("limits", state),
+            ("user", state),
+        ]
+        .map(|(name, state)| (name.to_owned(), state));
+        assert_eq!(doctor(&config, install).await, want);
+    }
+    assert!(!config.root.exists(), "the checks make no directory");
+
+    // A missing program, and a directory that is no cgroup: the backend does not open either.
+    config.agent = local.root.path().join("no-such-agent");
+    config.cgroup = Some(local.root.path().to_owned());
+    let want = [
+        ("setup", CheckState::Failure),
+        ("limits", CheckState::Failure),
+        ("user", CheckState::Warning),
+    ]
+    .map(|(name, state)| (name.to_owned(), state));
+    assert_eq!(doctor(&config, InstallKind::SinglePerson).await, want);
+    assert!(LocalSandboxes::open(config).is_err());
     Ok(())
 }

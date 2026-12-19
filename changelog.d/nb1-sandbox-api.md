@@ -13,3 +13,5 @@
   names the cause.
 - Internal: the ports of this machine that the Docker backend of an install with several people keeps sandboxes off are
   taken from the configuration. `KRISHIV_SANDBOXES_WALL_EXTRA_PORTS` adds those of other programs.
+- Internal: the sandbox backends offer their checks of the machine as library calls, for a later `krishiv doctor`. Each
+  has a name, a state (ok, warning or failure), a reason and the fix. Nothing calls them yet.

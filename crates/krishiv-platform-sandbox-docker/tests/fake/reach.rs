@@ -6,16 +6,16 @@ use krishiv_platform_sandbox_docker::HostPorts;
 
 use super::*;
 
-const REACHED: &str = "8080=connected 15002=connected\n";
-const DROPPED: &str = "8080=connected 15002=timeout\n";
+pub(super) const REACHED: &str = "8080=connected 15002=connected\n";
+pub(super) const DROPPED: &str = "8080=connected 15002=timeout\n";
 const REFUSED: &str = "8080=refused 15002=connected\n";
 const SECOND: Duration = Duration::from_secs(1);
 
 /// The addresses the listeners were asked to open on.
-type Opened = Arc<Mutex<Vec<IpAddr>>>;
+pub(super) type Opened = Arc<Mutex<Vec<IpAddr>>>;
 
 /// An engine and a config with a check of two listeners, whose dials print `prints`.
-fn at_home(prints: &str) -> (Fake, DockerConfig, Opened) {
+pub(super) fn at_home(prints: &str) -> (Fake, DockerConfig, Opened) {
     let fake = engine();
     {
         let mut state = fake.state();

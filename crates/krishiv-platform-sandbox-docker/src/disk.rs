@@ -27,13 +27,16 @@ pub(crate) struct Disk {
     pub(crate) sized: bool,
     /// Why a sandbox is not held to its size, or could get out of it.
     pub(crate) limit: Option<String>,
+    /// The check could not run, so `limit` says nothing about the engine itself.
+    pub(crate) unknown: bool,
 }
 
 impl Disk {
-    fn open(limit: String) -> Self {
+    fn open(limit: String, unknown: bool) -> Self {
         Self {
             sized: false,
             limit: Some(limit),
+            unknown,
         }
     }
 }
@@ -45,7 +48,10 @@ pub(crate) async fn check<E: Engine>(
     isolation: Isolation,
 ) -> Disk {
     let Some(image) = &config.probe_image else {
-        return Disk::open("no image is set to check the engine's disk limit with".to_owned());
+        return Disk::open(
+            "no image is set to check the engine's disk limit with".to_owned(),
+            true,
+        );
     };
     let name = format!("{}{}", crate::PROBE_PREFIX, Uuid::now_v7().simple());
     let asked = async {
@@ -89,9 +95,10 @@ pub(crate) async fn check<E: Engine>(
     // What cannot be removed now, or not in time, is removed by the sweep of a later start.
     let _ = tokio::time::timeout(PROBE_LIMIT, engine.remove_container(&name)).await;
     match asked {
-        Err(e) => Disk::open(format!(
-            "the engine does not limit the size of a volume: {e}"
-        )),
+        Err(e) => Disk::open(
+            format!("the engine does not limit the size of a volume: {e}"),
+            !matches!(e, EngineError::Refused(_)),
+        ),
         // The owner of a file may move it to another project, and with that out of the quota. gVisor does not pass
         // that call on.
         Ok(()) if isolation != Isolation::Gvisor => Disk {
@@ -99,10 +106,12 @@ pub(crate) async fn check<E: Engine>(
             limit: Some(
                 "without gVisor a program can take its files out of the disk limit".to_owned(),
             ),
+            unknown: false,
         },
         Ok(()) => Disk {
             sized: true,
             limit: None,
+            unknown: false,
         },
     }
 }

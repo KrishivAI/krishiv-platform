@@ -19,6 +19,7 @@
 //! One `platformd` at a time uses a root. Operations on one sandbox wait for each other; those on different
 //! sandboxes do not.
 
+pub mod doctor;
 mod place;
 mod processes;
 mod record;
@@ -54,6 +55,10 @@ use crate::record::{Process, Program, Record};
 
 /// This backend's name.
 pub const KIND: &str = "local-process";
+
+/// Why this backend does not keep user code off what is `platformd`'s.
+const NO_OWN_USER: &str =
+    "user code runs as platformd's own user, and so reaches its files and listeners";
 
 /// The directories of this backend's cgroups. They differ from those of the computes, which may live on the same
 /// level: each backend ends every cgroup with its own prefix that it does not know.
@@ -116,29 +121,7 @@ impl LocalSandboxes {
     /// # Errors
     /// `Invalid` when a path in `config` is missing or of no use, `Unavailable` when a step failed.
     pub fn open(config: LocalConfig) -> Result<Self, SandboxError> {
-        if !config.root.is_absolute() {
-            return Err(invalid(format!(
-                "{} is not an absolute path",
-                config.root.display()
-            )));
-        }
-        let socket = Place::new(&config.root, Uuid::nil()).socket();
-        let length = socket.as_os_str().len();
-        if length > SOCKET_PATH_MAX {
-            return Err(invalid(format!(
-                "the sandbox directory {} is too long: a sandbox's socket path would have {length} bytes, and \
-                 {SOCKET_PATH_MAX} is the most",
-                config.root.display()
-            )));
-        }
-        for program in [&config.agent, &config.helper, &config.log_writer] {
-            if !(program.is_absolute() && program.is_file()) {
-                return Err(invalid(format!(
-                    "{} is not the absolute path of a program",
-                    program.display()
-                )));
-            }
-        }
+        usable(&config)?;
         files::make_dir(&config.root).map_err(|e| start::at(&config.root, &e))?;
         let cgroups = config
             .cgroup
@@ -194,9 +177,7 @@ impl SandboxBackend for LocalSandboxes {
             egress: EgressEnforcement::None,
             ingress: false,
             separates_customer_code: false,
-            separation_limit: Some(
-                "user code runs as platformd's own user, and so reaches its files and listeners".to_owned(),
-            ),
+            separation_limit: Some(NO_OWN_USER.to_owned()),
             limits_enforced: self.inner.cgroups.is_some(),
             max_lifetime: None,
         }
@@ -573,6 +554,34 @@ impl Inner {
     fn collect(&self) {
         lock(&self.children).retain_mut(|child| matches!(child.try_wait(), Ok(None)));
     }
+}
+
+/// Whether the paths in `config` can be used. It only reads.
+fn usable(config: &LocalConfig) -> Result<(), SandboxError> {
+    if !config.root.is_absolute() {
+        return Err(invalid(format!(
+            "{} is not an absolute path",
+            config.root.display()
+        )));
+    }
+    let socket = Place::new(&config.root, Uuid::nil()).socket();
+    let length = socket.as_os_str().len();
+    if length > SOCKET_PATH_MAX {
+        return Err(invalid(format!(
+            "the sandbox directory {} is too long: a sandbox's socket path would have {length} bytes, and \
+             {SOCKET_PATH_MAX} is the most",
+            config.root.display()
+        )));
+    }
+    for program in [&config.agent, &config.helper, &config.log_writer] {
+        if !(program.is_absolute() && program.is_file()) {
+            return Err(invalid(format!(
+                "{} is not the absolute path of a program",
+                program.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Ends every process in the cgroup of sandbox `id`.

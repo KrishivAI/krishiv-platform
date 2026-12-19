@@ -35,8 +35,10 @@
 
 pub mod client;
 mod disk;
+pub mod doctor;
 pub mod engine;
 mod gvisor;
+mod listeners;
 mod mounts;
 mod ports;
 mod proxy;
