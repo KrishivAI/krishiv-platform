@@ -31,6 +31,7 @@ use krishiv_platform_computes::statement_api::{
 use krishiv_platform_computes::statements::{
     MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, RESUBMIT_WINDOW, RESULT_LIFE, ROW_TOO_LARGE, Sqlstate,
 };
+use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{ApiError, ComputeId, PlatformId, StatementId, WorkspaceId};
@@ -678,6 +679,77 @@ async fn a_repeat_answers_the_row_and_another_request_is_a_mismatch() -> TestRes
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parameters_reach_the_submit_and_are_part_of_the_request() -> TestResult {
+    let w = World::new("stmtapiparam").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+
+    let with = |day: &str| {
+        json!({
+            "text": "SELECT * FROM t WHERE d = :day AND id IN (SELECT explode(:ids))",
+            "compute": "etl",
+            "parameters": {"day": {"value": day, "type": "DATE"}, "ids": [1, 2]},
+        })
+    };
+    let (status, first) = w.run(with("2026-12-01"), Some("p")).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let id = id_of(&first)?;
+    w.state_until(&id, |b| b["state"] == "running").await?;
+    let submitted = w.engine.script().submitted.clone();
+    let Parameters::Named(values) = &submitted[0].parameters else {
+        return Err(format!("named parameters: {:?}", submitted[0].parameters).into());
+    };
+    let value = |name: &str| {
+        values
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(value("day"), Some(ParamValue::Date(20_788)));
+    assert_eq!(
+        value("ids"),
+        Some(ParamValue::Array {
+            element: ParamType::Int,
+            values: vec![ParamValue::Int(1), ParamValue::Int(2)],
+        })
+    );
+
+    // The same request under the key is the same statement; other values under it are another request.
+    let (status, again) = w.run(with("2026-12-01"), Some("p")).await?;
+    assert_eq!(
+        (status, id_of(&again)?),
+        (StatusCode::OK, id.clone()),
+        "{again}"
+    );
+    let (status, other) = w.run(with("2026-12-02"), Some("p")).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{other}");
+    assert_eq!(other["error"]["code"], "idempotency_mismatch");
+
+    // Positional values bind `?` in order.
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT ?, ?", "compute": "etl", "positional_parameters": ["a", null]}),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let positional = w
+        .engine
+        .script()
+        .submitted
+        .last()
+        .map(|s| s.parameters.clone());
+    assert_eq!(
+        positional,
+        Some(Parameters::Positional(vec![
+            ParamValue::String("a".to_owned()),
+            ParamValue::Null(ParamType::Void),
+        ]))
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refusals_before_any_row() -> TestResult {
     let w = World::new("stmtapiref").await?;
     serving(&w).await?;
@@ -697,11 +769,46 @@ async fn refusals_before_any_row() -> TestResult {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, body) = w
         .run(
-            json!({"text": "SELECT :a", "compute": "etl", "parameters": {"a": 1}}),
+            json!({"text": "SELECT :a", "compute": "etl", "parameters": {"a": {"value": "2026-13-01", "type": "DATE"}}}),
             None,
         )
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("Parameter `a`") && message.contains("not a date"),
+        "{body}"
+    );
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT :a", "compute": "etl", "parameters": "a"}),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an object: {body}");
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT ?", "compute": "etl", "parameters": [1]}),
+            None,
+        )
+        .await?;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "by position is `positional_parameters`: {body}"
+    );
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT :a", "compute": "etl", "parameters": {"a": 1}, "positional_parameters": [1]}),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("`parameters`") && message.contains("`positional_parameters`"),
+        "both fields named: {body}"
+    );
     let (status, body) = w
         .run(
             json!({"text": "SELECT 1", "compute": "etl", "wait_timeout": 31}),

@@ -3269,10 +3269,18 @@ export interface components {
             catalog?: string | null;
             /** @description The compute's name. */
             compute: string;
-            /** @description Named parameter values; not taken yet: a request with any is refused. */
+            /**
+             * @description The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a
+             *     value (never spliced into the text). Not with `positional_parameters`.
+             */
             parameters?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description The statement's parameters by position: the `?` markers' values, in order, bound as `parameters` are. Not
+             *     with `parameters`.
+             */
+            positional_parameters?: unknown[] | null;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */
@@ -9156,7 +9164,10 @@ export interface operations {
     };
     get_statement: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description How long to wait for a running statement to end, in seconds. */
+                wait_timeout?: number;
+            };
             header?: never;
             path: {
                 /** @description The workspace's id or its name. */
@@ -9194,7 +9205,10 @@ export interface operations {
     };
     get_statement_result: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The previous page's `next_page_token`; none for the first page. */
+                page_token?: string;
+            };
             header?: never;
             path: {
                 /** @description The workspace's id or its name. */
