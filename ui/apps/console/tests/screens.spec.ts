@@ -4,7 +4,15 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
-import { CAPABILITIES_CREATE_COMPUTE, NOW, setupLink, stubApi, type Overrides } from "./stubs";
+import {
+  AUDIT_OVERRIDES,
+  CAPABILITIES_CREATE_COMPUTE,
+  MONITORING_OVERRIDES,
+  NOW,
+  setupLink,
+  stubApi,
+  type Overrides,
+} from "./stubs";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
@@ -87,6 +95,8 @@ const PAGES: Screen[] = [
   },
   { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
+  { name: "monitoring", path: "/w/acme/monitoring", ready: "Monitoring", at: NOW, overrides: MONITORING_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -101,6 +111,11 @@ const PAGES: Screen[] = [
     at: NOW,
   },
   { name: "sign-in", path: "/org/sign-in", ready: "Sign-in", at: NOW },
+  { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
+  { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },
+  { name: "org-settings", path: "/org/settings", ready: "Settings", at: NOW },
+  { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
+  { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },

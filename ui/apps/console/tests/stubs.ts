@@ -7,6 +7,7 @@
 // the API to go quiet instead.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { auditAnswer } from "./stubs-audit";
 import { projectAnswer } from "./stubs-projects";
 
 export const ME = {
@@ -19,13 +20,13 @@ export const ME = {
   version: 1,
 };
 
-export const WORKSPACES = {
-  items: [
-    { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" },
-    { id: "ws_01jde6x3rgf8xsrbaebxn7q37c", name: "beta" },
-  ],
+export const ORGANIZATION = {
+  id: "org_01jde6x3rgf8xsrbaebxn7q33a",
+  name: "Acme Data",
+  region: "eu-central",
+  created_at: "2026-11-02T09:00:00Z",
+  version: 1,
 };
-
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -33,6 +34,20 @@ export const WORKSPACE = {
   state: "active",
   version: 3,
   created_at: "2026-11-01T09:00:00Z",
+};
+
+export const WORKSPACES = {
+  items: [
+    WORKSPACE,
+    {
+      id: "ws_01jde6x3rgf8xsrbaebxn7q37c",
+      name: "beta",
+      endpoint_label: "beta-2m9q",
+      state: "active",
+      version: 1,
+      created_at: "2026-11-20T09:00:00Z",
+    },
+  ],
 };
 
 /** Each workspace setting the settings page edits: the defaults of tenancy section 5, two of them set. */
@@ -85,6 +100,77 @@ export const PROVIDERS = {
 export const CAPABILITIES = {
   menu: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
   create: ["query", "notebook", "table"],
+};
+
+/** An admin whose menu has Audit, with the id the member list gives Asha Rao. */
+export const AUDIT_OVERRIDES = {
+  "GET /api/v1/me": { json: { ...ME, id: "usr_01jde6x3rgf8xsrbaebxn7q35a" } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "audit"] },
+  },
+};
+
+/** The Monitoring page's answer (`GET …/health`): one compute failed beside running ones, queries in order. */
+export const HEALTH = {
+  state: "attention",
+  checked_at: "2026-11-28T17:40:56Z",
+  parts: [
+    {
+      part: "computes",
+      state: "attention",
+      reason: "compute_failed",
+      counts: { failed: 1, running: 2, stopped: 1 },
+    },
+    {
+      part: "queries",
+      state: "ok",
+      window: "PT24H",
+      counts: { cancelled: 6, failed: 31, finished: 1842, not_own: 4, undiagnosed: 0 },
+      queue_wait_p95_ms: 840,
+      top_failures: [
+        { error_class: "TABLE_OR_VIEW_NOT_FOUND", count: 14 },
+        { error_class: "UNRESOLVED_COLUMN.WITH_SUGGESTION", count: 9 },
+        { error_class: "KRISHIV_RESOURCE_EXHAUSTED", count: 4 },
+      ],
+    },
+  ],
+};
+
+/** `GET /api/v1/org/system/health`: one part that needs attention, one that has failed, one that was not read. */
+export const SYSTEM_HEALTH = {
+  state: "failing",
+  checked_at: "2026-11-28T17:40:56Z",
+  version: { platform: "0.2.0", release: "0.2", schema_release: "0.2", oldest_release: "0.1" },
+  parts: [
+    { part: "database", state: "ok", counts: { answer_ms: 3, app_pool_idle: 4, app_pool_max: 20, app_pool_size: 6 } },
+    {
+      part: "storage",
+      state: "failing",
+      reason: "not_writable",
+      fix: "the folder `KRISHIV_STORAGE_ROOT` names must be a folder `platformd` can write, on the disk the install chose; see the install guide's storage section",
+    },
+    {
+      part: "signing_key",
+      state: "attention",
+      reason: "renewal_due",
+      counts: { seconds_left: 1_036_800 },
+      fix: "see `platformd`'s log for `install_authority_*`",
+    },
+    {
+      part: "collector",
+      state: "unavailable",
+      reason: "not_running",
+      fix: "nothing to do: this release's `platformd` starts no records collector",
+    },
+    { part: "disk", state: "ok", counts: { free_bytes: 214_748_364_800, free_percent: 43 } },
+  ],
+};
+
+/** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
+export const MONITORING_OVERRIDES = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "monitoring"], monitor: ["etl-m"] },
+  },
 };
 
 export const VERSION = { platform: "0.1.0", api: "1" };
@@ -1333,6 +1419,8 @@ export const JOB_RUNS = {
 };
 
 const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
+/** The Admin area's frame also reads the organization, for its name. */
+const ADMIN_READ = "/api/v1/org";
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
 const WORKSPACE_READS = [
   "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities",
@@ -1348,8 +1436,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
+  const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
-    FRAME_READS.every((p) => answered.has(p)) && (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p)));
+    FRAME_READS.every((p) => answered.has(p)) &&
+    (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p))) &&
+    (!onAdminPage() || answered.has(ADMIN_READ));
   const answer = (url: URL) => {
     answered.add(url.pathname);
     if (url.searchParams.get("usable") === "1") answered.add(PICKER_READ);
@@ -1520,6 +1611,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     switch (path) {
       case "/api/v1/me":
         return ME;
+      case "/api/v1/org":
+        return ORGANIZATION;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":
@@ -1552,6 +1645,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CREDENTIALS;
       case "/api/v1/me/sessions":
         return MY_SESSIONS;
+      case "/api/v1/org/system/health":
+        return SYSTEM_HEALTH;
       case "/api/v1/org/people":
         return PEOPLE;
       case "/api/v1/org/teams":
@@ -1562,6 +1657,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":
         return OBJECT_ORDER;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
+        return HEALTH;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
@@ -1587,6 +1684,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     }
     const project = projectAnswer(path, url.searchParams);
     if (project) return project;
+    const audit = auditAnswer(path, url.searchParams);
+    if (audit) return audit;
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).
     const record = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/queries\/([^/:]+)$/.exec(path);
     const found = record && QUERIES.find((r) => r.query_id === decodeURIComponent(record[1] ?? ""));
@@ -1743,6 +1842,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
+  if (path === "/api/v1/org" && method === "PATCH")
+    return { ...ORGANIZATION, ...request.postDataJSON(), version: ORGANIZATION.version + 1 };
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };

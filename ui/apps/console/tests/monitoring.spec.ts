@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The workspace's Monitoring page: what it shows of each part, that it reads again by itself, and that a check that
+// cannot be read is never shown as zeros or as healthy.
+import { expect, test, type Page } from "@playwright/test";
+import { CAPABILITIES, HEALTH, MONITORING_OVERRIDES, NOW, stubApi, type Overrides } from "./stubs";
+
+const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const READ = `GET ${WS}/health`;
+
+async function open(page: Page, overrides: Overrides = {}) {
+  await page.clock.install({ time: new Date(NOW) });
+  const all: Overrides = { ...MONITORING_OVERRIDES, ...overrides };
+  const stubs = await stubApi(page, all);
+  await page.goto("/w/acme/monitoring");
+  await stubs.settled();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Monitoring");
+  const reads = () => stubs.sent.filter((s) => s.path === `${WS}/health`).length;
+  return { stubs, all, reads };
+}
+
+const part = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+const stat = (page: Page, name: string, label: string) =>
+  part(page, name)
+    .locator("dl > div")
+    .filter({ has: page.getByText(label, { exact: true }) })
+    .locator("dd");
+
+test("each part has its state, its reason, its counts and the way to look closer", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".hl-overall")).toContainText("Something needs attention.");
+  const computes = part(page, "Computes");
+  await expect(computes).toContainText("Needs attention");
+  await expect(computes).toContainText("1 compute has failed or cannot be reached.");
+  await expect(stat(page, "Computes", "Running")).toHaveText("2");
+  await expect(stat(page, "Computes", "Failed")).toHaveText("1");
+  await expect(computes.getByRole("link", { name: "Open Computes" })).toHaveAttribute("href", "/w/acme/computes");
+
+  const queries = part(page, "Queries");
+  await expect(queries).toContainText("Last 24 hours");
+  await expect(stat(page, "Queries", "Finished")).toHaveText("1,842");
+  await expect(stat(page, "Queries", "Queue wait, 95th percentile")).toHaveText("840 ms");
+  await expect(queries.getByRole("listitem")).toHaveCount(3);
+  await expect(queries.getByRole("listitem").first()).toContainText("TABLE_OR_VIEW_NOT_FOUND");
+  await expect(queries.getByRole("listitem").first()).toContainText("14 times");
+  await queries.getByRole("link", { name: "Open failed queries" }).click();
+  await expect(page).toHaveURL("/w/acme/queries?person=everyone&status=failed");
+});
+
+test("a reader without Monitor is led to their own failed queries, and the link says so", async ({ page }) => {
+  await open(page, {
+    [`GET ${WS}/me/capabilities`]: {
+      json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "monitoring"], monitor: [] },
+    },
+  });
+  await part(page, "Queries").getByRole("link", { name: "Open my failed queries" }).click();
+  await expect(page).toHaveURL("/w/acme/queries?status=failed");
+});
+
+test("a compute that stops shows within a minute, without a press", async ({ page }) => {
+  const { all, reads } = await open(page);
+  expect(reads()).toBe(1);
+  all[READ] = {
+    json: {
+      state: "failing",
+      checked_at: "2026-11-28T17:41:40Z",
+      parts: [{ part: "computes", state: "failing", reason: "compute_failed", counts: { failed: 2, running: 0 } }],
+    },
+  };
+  await page.clock.runFor(31_000);
+  await expect(page.locator(".hl-overall")).toContainText("Something has failed.");
+  await expect(part(page, "Computes")).toContainText("2 computes have failed or cannot be reached.");
+  await expect(part(page, "Queries")).toHaveCount(0);
+});
+
+test("a part that could not be read says so and shows no number", async ({ page }) => {
+  await open(page, {
+    [READ]: {
+      json: {
+        ...HEALTH,
+        state: "ok",
+        parts: [
+          { ...HEALTH.parts[0], state: "ok", reason: null },
+          { part: "queries", state: "unavailable", reason: "timeout", window: "PT24H" },
+        ],
+      },
+    },
+  });
+  await expect(page.locator(".hl-overall")).toContainText("Not every part could be read.");
+  const queries = part(page, "Queries");
+  await expect(queries).toContainText("Could not be read");
+  await expect(queries).toContainText("The check did not end in time.");
+  await expect(queries.locator("dl")).toHaveCount(0);
+});
+
+test("a part, a count and a reason this console does not know are shown by name", async ({ page }) => {
+  await open(page, {
+    [READ]: {
+      json: {
+        ...HEALTH,
+        parts: [{ part: "alerts", state: "attention", reason: "not_installed", counts: { firing: 3 } }],
+      },
+    },
+  });
+  await expect(part(page, "alerts")).toContainText("Reason: not_installed");
+  await expect(stat(page, "alerts", "firing")).toHaveText("3");
+});
+
+test("a workspace where no query ran says so", async ({ page }) => {
+  await open(page, {
+    [READ]: {
+      json: {
+        ...HEALTH,
+        state: "ok",
+        parts: [{ part: "queries", state: "ok", window: "PT24H", counts: { finished: 0, failed: 0 } }],
+      },
+    },
+  });
+  await expect(part(page, "Queries")).toContainText("No query ended in this window.");
+});
+
+const refused = { status: 503, json: { error: { code: "unavailable", message: "refused", support_id: "stub-1" } } };
+
+test("a later check that fails keeps the figures and says they may be old", async ({ page }) => {
+  const { all } = await open(page);
+  all[READ] = refused;
+  await page.clock.runFor(60_000);
+  await expect(page.getByText("these figures may be old")).toBeVisible();
+  await expect(stat(page, "Computes", "Running")).toHaveText("2");
+  delete all[READ];
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("these figures may be old")).toHaveCount(0);
+});
+
+test("a first read that fails shows the refusal and no state", async ({ page }) => {
+  const { all } = await open(page, { [READ]: { ...refused, status: 403 } });
+  await expect(page.locator(".hl-overall")).toHaveCount(0);
+  await expect(page.getByText("stub-1")).toBeVisible();
+  delete all[READ];
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(part(page, "Computes")).toBeVisible();
+});
+
+test("the menu has the entry only when the capability report names it", async ({ page }) => {
+  const entry = page.getByRole("navigation").getByRole("link", { name: "Monitoring" });
+  const { stubs, all } = await open(page);
+  await expect(entry).toHaveAttribute("aria-current", "page");
+  all[`GET ${WS}/me/capabilities`] = { json: CAPABILITIES };
+  await page.reload();
+  await stubs.settled();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Monitoring");
+  await expect(entry).toHaveCount(0);
+});

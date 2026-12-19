@@ -122,6 +122,7 @@ export const keys = {
   serviceTokens: (id: string) => ["org", "token", id] as const,
   // `oidc_provider` and `setting`: the subject types of `oidc_provider.*` and `setting.update`.
   providers: () => ["org", "oidc_provider", "list"] as const,
+  systemHealth: () => ["org", "system", "health"] as const,
   orgSettings: () => ["org", "setting", "list"] as const,
   workspace: (ws: string) => ["w", ws] as const,
   // The access page's keys: members, the roles bound to them, and grants by object.
@@ -153,6 +154,7 @@ export const keys = {
   computeWorkload: (ws: string, c: string) => ["w", ws, "compute", "one", c, "workload"] as const,
   computeAdvice: (ws: string, c: string) => ["w", ws, "compute", "one", c, "advice"] as const,
   computeCapabilities: (ws: string, c: string) => ["w", ws, "compute", "one", c, "capabilities"] as const,
+  health: (ws: string) => ["w", ws, "health"] as const,
   computeSizes: (ws: string) => ["w", ws, "compute-sizes"] as const,
   // `statement` is the subject type of `statement.state`: the event refreshes the statement's state.
   statement: (ws: string, id: string) => ["w", ws, "statement", id] as const,

@@ -11153,6 +11153,629 @@
         },
         "summary": "The files of a deployment, as the tar that was uploaded. `410` once they were removed to make room. Not listed in openapi.json yet: from `krishiv-platform-projects`."
       }
+    },
+    "/api/v1/audit/actions": {
+      "get": {
+        "operationId": "list_audit_actions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditActions"
+                }
+              }
+            },
+            "description": "The registered actions, in order of the name. A route registers its action when its fields are listed; until then a record may name an action this list does not have.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The registered audit actions."
+      }
+    },
+    "/api/v1/w/{ws}/audit": {
+      "get": {
+        "operationId": "search_audit",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves.",
+            "in": "query",
+            "name": "principal",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id (`sp_`) of the agent or service that acted for someone else.",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of the object acted on, such as `workspace`.",
+            "in": "query",
+            "name": "object_kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the object acted on.",
+            "in": "query",
+            "name": "object_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How it ended: `allowed`, `denied` or `failed`.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "enum": ["allowed", "denied", "failed"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Records before this time; absent, up to now.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AuditEntry"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of records.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A workspace's audit records, newest first: every record for an admin, else the caller's own. A read of other people's records leaves an audit record itself, one for each page.",
+        "x-krishiv-needs": {
+          "resource_kind": "audit",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/audit/{record}": {
+      "get": {
+        "operationId": "get_audit_record",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "record",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEntry"
+                }
+              }
+            },
+            "description": "The record.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One audit record of a workspace. A read of another person's record leaves an audit record itself.",
+        "x-krishiv-needs": {
+          "resource_kind": "audit",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/org/audit": {
+      "get": {
+        "operationId": "search_org_audit",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves.",
+            "in": "query",
+            "name": "principal",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id (`sp_`) of the agent or service that acted for someone else.",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kind of the object acted on, such as `workspace`.",
+            "in": "query",
+            "name": "object_kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of the object acted on.",
+            "in": "query",
+            "name": "object_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How it ended: `allowed`, `denied` or `failed`.",
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "enum": ["allowed", "denied", "failed"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Records before this time; absent, up to now.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AuditEntry"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of records.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The organization's own audit records, newest first, for its admins; a workspace's records are in that workspace's list. A read of other people's records leaves an audit record itself, one for each page.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/system/health": {
+      "get": {
+        "operationId": "get_system_health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHealthBody"
+                }
+              }
+            },
+            "description": "The install's health, at most 10 seconds old.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/audit/{record}": {
+      "get": {
+        "operationId": "get_org_audit_record",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "record",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEntry"
+                }
+              }
+            },
+            "description": "The record.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One of the organization's own audit records, for its admins. A read of another person's record leaves an audit record itself.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/health": {
+      "get": {
+        "operationId": "get_workspace_health",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthBody"
+                }
+              }
+            },
+            "description": "The workspace's health; the same for every member, at most 10 seconds old.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether the workspace is healthy, part by part: computes, queries. A part that cannot be read is `unavailable`, never zero.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
     }
   },
   "components": {
@@ -11621,16 +12244,7 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": ["id", "name"],
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                }
-              }
+              "$ref": "#/components/schemas/Workspace"
             }
           },
           "next_page_token": {
@@ -15901,6 +16515,440 @@
             "type": ["integer", "null"]
           }
         }
+      },
+      "AuditActionInfo": {
+        "description": "An audit action.",
+        "properties": {
+          "action": {
+            "description": "The name a record holds, `<resource>.<verb>`.",
+            "type": "string"
+          },
+          "audited_read": {
+            "description": "Whether it is an audited read.",
+            "type": "boolean"
+          },
+          "changes": {
+            "description": "The fields its `changes` may hold.",
+            "items": {
+              "$ref": "#/components/schemas/AuditFieldInfo"
+            },
+            "type": "array"
+          },
+          "operations": {
+            "description": "The ids of the operations that make it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "resource": {
+            "description": "The resource.",
+            "type": "string"
+          },
+          "verb": {
+            "description": "The verb.",
+            "type": "string"
+          }
+        },
+        "required": ["action", "resource", "verb", "operations", "audited_read", "changes"],
+        "type": "object"
+      },
+      "AuditActions": {
+        "description": "The body of `GET /api/v1/audit/actions`.",
+        "properties": {
+          "actions": {
+            "description": "The actions, in order of the name.",
+            "items": {
+              "$ref": "#/components/schemas/AuditActionInfo"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["actions"],
+        "type": "object"
+      },
+      "AuditChange": {
+        "description": "One field that changed.",
+        "properties": {
+          "field": {
+            "description": "The field.",
+            "type": "string"
+          },
+          "from": {
+            "description": "Its value before; `<changed>` for a secret, null when it had none.",
+            "type": ["string", "null"]
+          },
+          "to": {
+            "description": "Its value after; `<changed>` for a secret, null when it has none.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["field"],
+        "type": "object"
+      },
+      "AuditEntry": {
+        "description": "One audit record.",
+        "properties": {
+          "action": {
+            "description": "The action, one of `GET /api/v1/audit/actions`.",
+            "type": "string"
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuditParty",
+                "description": "The agent or service that acted for the principal."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "description": "When it was written (RFC 3339).",
+            "type": "string"
+          },
+          "chain": {
+            "description": "How a refusal was decided, for an admin; else null."
+          },
+          "changes": {
+            "description": "The fields that changed.",
+            "items": {
+              "$ref": "#/components/schemas/AuditChange"
+            },
+            "type": "array"
+          },
+          "client": {
+            "description": "`console`, `cli`, `api`, `mcp` or `engine`.",
+            "type": ["string", "null"]
+          },
+          "client_ip": {
+            "description": "The client's address, for an admin and for the record's principal; else null.",
+            "type": ["string", "null"]
+          },
+          "compute_id": {
+            "description": "The compute, when the action is one of a compute or ran on one.",
+            "type": ["string", "null"]
+          },
+          "details": {
+            "description": "Other facts, by name."
+          },
+          "id": {
+            "description": "The record's id (`aud_`).",
+            "type": "string"
+          },
+          "object": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuditObject",
+                "description": "What was acted on."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "on_behalf_of": {
+            "description": "The id of the principal the actor acted for.",
+            "type": ["string", "null"]
+          },
+          "outcome": {
+            "description": "`allowed`, `denied` or `failed`.",
+            "type": "string"
+          },
+          "principal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AuditParty",
+                "description": "Whose action it is; null for a failed sign-in and for what the platform did by itself."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "privilege": {
+            "description": "The privilege that was checked.",
+            "type": ["string", "null"]
+          },
+          "query_id": {
+            "description": "The query.",
+            "type": ["string", "null"]
+          },
+          "reason_class": {
+            "description": "Why it was denied or failed, as an error class or code.",
+            "type": ["string", "null"]
+          },
+          "repeat_count": {
+            "description": "How many equal refusals this record stands for, when it stands for more than one.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "source": {
+            "description": "`platform` or `engine`.",
+            "type": "string"
+          },
+          "support_id": {
+            "description": "The request's support id.",
+            "type": ["string", "null"]
+          },
+          "token_id": {
+            "description": "The token's id, never its value.",
+            "type": ["string", "null"]
+          },
+          "user_agent": {
+            "description": "The client's user agent, as `client_ip`.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["id", "at", "source", "action", "outcome", "changes", "details"],
+        "type": "object"
+      },
+      "AuditFieldInfo": {
+        "description": "A field of an audit action's `changes`.",
+        "properties": {
+          "name": {
+            "description": "The field's name.",
+            "type": "string"
+          },
+          "secret": {
+            "description": "Whether it is a secret: the record says it changed, never from what to what.",
+            "type": "boolean"
+          }
+        },
+        "required": ["name", "secret"],
+        "type": "object"
+      },
+      "AuditObject": {
+        "description": "What was acted on.",
+        "properties": {
+          "id": {
+            "description": "Its id, when it has one.",
+            "type": ["string", "null"]
+          },
+          "kind": {
+            "description": "Its kind, such as `workspace`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name at the time, when the record holds it.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["kind"],
+        "type": "object"
+      },
+      "AuditParty": {
+        "description": "Who acted, or for whom.",
+        "properties": {
+          "id": {
+            "description": "Its id (`usr_` or `sp_`).",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`person`, `service` or `agent`.",
+            "type": ["string", "null"]
+          },
+          "name": {
+            "description": "Its name when the record was written, else its name now; null when it has none.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["id"],
+        "type": "object"
+      },
+      "HealthBody": {
+        "description": "The answer of `GET /api/v1/w/{ws}/health`.",
+        "properties": {
+          "checked_at": {
+            "description": "When the parts were read (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "parts": {
+            "description": "The parts, in the order `platformd` registers them.",
+            "items": {
+              "$ref": "#/components/schemas/PartReport"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HealthState",
+            "description": "The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is."
+          }
+        },
+        "required": ["state", "checked_at", "parts"],
+        "type": "object"
+      },
+      "HealthState": {
+        "anyOf": [
+          {
+            "enum": ["ok", "attention", "failing", "unavailable"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A part's or the page's state, from the best to the worst; `unavailable` is not on that scale.",
+        "x-krishiv-open": true
+      },
+      "PartReport": {
+        "description": "One part of the page.",
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "Its counts, by name; absent when it is `unavailable`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "fix": {
+            "description": "What to do about it, when it is not `ok` (system health only): a setting, a command or a log word to look\nfor, never a value.",
+            "type": ["string", "null"]
+          },
+          "part": {
+            "description": "The part's name (`computes`, `queries`).",
+            "type": "string"
+          },
+          "queue_wait_p95_ms": {
+            "description": "The 95th percentile of the queue wait in the window, in milliseconds (`queries`); absent without a query.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PartReason",
+                "description": "Why, when it is not `ok`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/HealthState",
+            "description": "Its state."
+          },
+          "top_failures": {
+            "description": "The most frequent error classes of the window's failed queries, the most frequent first (`queries`).",
+            "items": {
+              "$ref": "#/components/schemas/FailureCount"
+            },
+            "type": "array"
+          },
+          "window": {
+            "description": "The window its counts cover (ISO 8601, `PT24H`); absent for a count of now.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["part", "state"],
+        "type": "object"
+      },
+      "PartReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "timeout",
+              "error",
+              "diagnosis_behind",
+              "failures",
+              "compute_failed",
+              "pool_full",
+              "slow",
+              "migrations_behind",
+              "binary_too_old",
+              "not_configured",
+              "not_writable",
+              "not_a_folder",
+              "replaced",
+              "full",
+              "not_installed",
+              "renewal_due",
+              "expired",
+              "not_running",
+              "low",
+              "very_low"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a part is in its state (a closed list; adding one is an API change).",
+        "x-krishiv-open": true
+      },
+      "FailureCount": {
+        "description": "An error class and how many failed queries had it.",
+        "properties": {
+          "count": {
+            "description": "How many failed queries in the window had it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "error_class": {
+            "description": "The engine's error class.",
+            "type": "string"
+          }
+        },
+        "required": ["error_class", "count"],
+        "type": "object"
+      },
+      "SystemHealthBody": {
+        "description": "The answer of `GET /api/v1/org/system/health`.",
+        "properties": {
+          "checked_at": {
+            "description": "When the parts were read (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "parts": {
+            "description": "The parts, in the order `platformd` registers them.",
+            "items": {
+              "$ref": "#/components/schemas/PartReport"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HealthState",
+            "description": "The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is."
+          },
+          "version": {
+            "$ref": "#/components/schemas/VersionFacts",
+            "description": "The version."
+          }
+        },
+        "required": ["state", "checked_at", "parts", "version"],
+        "type": "object"
+      },
+      "VersionFacts": {
+        "description": "The install's version: facts, no state (the open edition has no update check).",
+        "properties": {
+          "oldest_release": {
+            "description": "The oldest release the schema serves; absent when the database part did not read it.",
+            "type": ["string", "null"]
+          },
+          "platform": {
+            "description": "This `platformd`'s package version.",
+            "type": "string"
+          },
+          "release": {
+            "description": "This binary's release (`<major>.<minor>`).",
+            "type": "string"
+          },
+          "schema_release": {
+            "description": "The release whose migrations made the schema; absent when the database part did not read it.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["platform", "release"],
+        "type": "object"
       }
     }
   }

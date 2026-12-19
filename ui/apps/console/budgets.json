@@ -24,9 +24,15 @@
     "/(app)/org/service-principals": "home-or-list",
     "/(app)/org/service-principals/[service_principal]": "home-or-list",
     "/(app)/org/sign-in": "home-or-list",
+    "/(app)/org/workspaces": "home-or-list",
+    "/(app)/org/workspaces/[ws]": "home-or-list",
+    "/(app)/org/settings": "home-or-list",
+    "/(app)/org/audit": "home-or-list",
+    "/(app)/org/system": "home-or-list",
     "/(app)/me": "home-or-list",
     "/(app)/me/tokens": "home-or-list",
     "/(app)/w/[ws]/access": "home-or-list",
+    "/(app)/w/[ws]/audit": "home-or-list",
     "/(app)/w/[ws]/settings": "home-or-list",
     "/(app)/w/[ws]/computes": "home-or-list",
     "/(app)/w/[ws]/computes/new": "home-or-list",
@@ -45,6 +51,7 @@
     "/(app)/w/[ws]/sql/[...file]": "editor",
     "/(app)/w/[ws]/notebooks/[file]": "editor",
     "/(app)/w/[ws]/queries": "home-or-list",
+    "/(app)/w/[ws]/monitoring": "home-or-list",
     "/(app)/w/[ws]/queries/[id]": "query-and-profile",
     "/(app)/w/[ws]/onboarding": "home-or-list"
   }
