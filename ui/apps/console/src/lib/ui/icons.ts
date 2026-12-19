@@ -55,6 +55,7 @@ export const ICONS = {
   ],
   code: [["path", { d: "M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" }]],
   folder: [["path", { d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }]],
+  bell: [["path", { d: "M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9M10 20a2.2 2.2 0 0 0 4 0" }]],
   jobs: [
     ["rect", { x: "3", y: "5", width: "18", height: "16", rx: "2" }],
     ["path", { d: "M3 10h18M8 3v4M16 3v4M12 13v3l2 1.2" }],

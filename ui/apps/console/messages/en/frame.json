@@ -47,6 +47,7 @@
   "menuSql": "SQL",
   "menuFiles": "Files",
   "menuDashboards": "Dashboards",
+  "menuAlerts": "Alerts",
   "menuJobs": "Jobs",
   "menuPipelines": "Pipelines",
   "menuComputes": "Computes",
