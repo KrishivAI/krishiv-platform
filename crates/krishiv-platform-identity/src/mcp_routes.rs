@@ -6,7 +6,7 @@
 //! [`me::CLIENT_CONSENT`]) and sends the person's answer (`POST` on the same path, [`me::CLIENT_DECIDE`]).
 //!
 //! **Nothing is kept between the authorize request and the answer.** The browser carries the request in its
-//! address, so every one of the three routes runs the same checks on it ([`checked`]), and a page that was changed on
+//! address, so every one of the three routes runs the same checks on it (`checked`), and a page that was changed on
 //! the way is refused like a bad client.
 //!
 //! **Where a fault goes** (RFC 6749 section 4.1.2.1). A request whose client or redirect address is unknown is

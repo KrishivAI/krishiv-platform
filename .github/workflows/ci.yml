@@ -688,6 +688,8 @@ jobs:
         run: .github/scripts/third-party-scan-test.sh
       - name: compute image cases
         run: deploy/images/compute-image-test.sh
+      - name: postgres image cases
+        run: deploy/images/postgres-image-cases.sh
       - name: sample bundle check cases
         run: deploy/samples/check-test.sh
       - name: mutation memory guard cases
@@ -705,6 +707,8 @@ jobs:
         run: .github/scripts/xtask.sh pr-size --base "$BASE_SHA"
       - name: changelog fragment
         run: .github/scripts/xtask.sh changelog --base "$BASE_SHA"
+      - name: migrations on the base branch are unchanged
+        run: .github/scripts/xtask.sh frozen-migrations --base "$BASE_SHA"
 
   security-review:
     needs: changes

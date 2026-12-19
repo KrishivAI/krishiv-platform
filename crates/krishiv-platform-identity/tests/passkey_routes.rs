@@ -763,8 +763,13 @@ async fn an_install_without_a_relying_party_answers_unavailable() -> TestResult 
     let methods = world.get("/api/v1/auth/methods").await?;
     assert_eq!(methods.status, StatusCode::OK, "{}", methods.body);
     assert_eq!(methods.body["passkey"], json!(false), "{}", methods.body);
-    let with = World::new(true).await?;
-    let methods = with.get("/api/v1/auth/methods").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_install_with_a_relying_party_offers_the_passkey() -> TestResult {
+    let world = World::new(true).await?;
+    let methods = world.get("/api/v1/auth/methods").await?;
     assert_eq!(methods.body["passkey"], json!(true), "{}", methods.body);
     Ok(())
 }
