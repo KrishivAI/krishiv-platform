@@ -346,6 +346,22 @@ jobs:
           else
             echo "generated: no generated.toml yet (comes with PF-D)"
           fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ui/.node-version
+      - name: TypeScript client
+        # `sdks/typescript/src/schema.gen.ts` needs node, so it is not in generated.toml. A stale file lacks operations
+        # that `openapi.json` has, and nothing else notices.
+        working-directory: sdks/typescript
+        run: |
+          pnpm=$(node -p 'require("./package.json").packageManager')
+          npx --yes "$pnpm" install --frozen-lockfile
+          npx --yes "$pnpm" test
+          npx --yes "$pnpm" gen
+          if ! git diff --exit-code --stat -- src/schema.gen.ts; then
+            echo "::error file=sdks/typescript/src/schema.gen.ts::not what openapi.json gives: run \`pnpm gen\` in sdks/typescript and commit it"
+            exit 1
+          fi
 
   machete:
     needs: changes

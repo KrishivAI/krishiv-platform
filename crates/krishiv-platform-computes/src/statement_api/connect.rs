@@ -1040,6 +1040,7 @@ mod tests {
             catalog: None,
             schema: None,
             parameters: Default::default(),
+            only_reads: false,
         };
         engine.submit(&submission).await?;
         Ok((fake, engine, target))

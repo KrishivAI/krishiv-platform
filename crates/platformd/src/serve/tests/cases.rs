@@ -4,6 +4,22 @@
 
 use super::super::*;
 
+/// The document's reserved workspace names are the names the server refuses: the ones reserved for every
+/// resource, and the catalog's.
+#[test]
+fn the_documented_reserved_workspace_names_are_the_refused_ones() {
+    use std::collections::BTreeSet;
+    let documented: BTreeSet<&str> = krishiv_platform_identity::tenancy::RESERVED_WORKSPACE_NAMES
+        .iter()
+        .copied()
+        .collect();
+    let refused: BTreeSet<&str> = krishiv_platform_types::names::RESERVED_NAMES
+        .into_iter()
+        .chain(krishiv_platform_catalog::names::RESERVED_CATALOG_NAMES)
+        .collect();
+    assert_eq!(documented, refused);
+}
+
 #[test]
 fn rp_id_is_the_lower_case_host_without_port_or_path() {
     for (url, id) in [
