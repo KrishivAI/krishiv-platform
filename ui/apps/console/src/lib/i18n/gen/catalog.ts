@@ -14,6 +14,7 @@ export const tabColumns = (): string => msg("catalog", "tabColumns", "Columns");
 export const tabSample = (): string => msg("catalog", "tabSample", "Sample");
 export const tabDetails = (): string => msg("catalog", "tabDetails", "Details");
 export const tabHistory = (): string => msg("catalog", "tabHistory", "History");
+export const tabBranches = (): string => msg("catalog", "tabBranches", "Branches");
 export const tabGrants = (): string => msg("catalog", "tabGrants", "Grants");
 export const deletedTitle = (): string => msg("catalog", "deletedTitle", "Recently deleted");
 export const deletedIntro = (values: { days: string | number }): string => msg("catalog", "deletedIntro", "Dropped catalogs, schemas, tables, views, functions and volumes stay here for {days} days. Undrop brings each back with its grants.", values);

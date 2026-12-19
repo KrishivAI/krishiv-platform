@@ -2664,10 +2664,84 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/branches": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Live and discarding branches; a table branch only when the caller sees its table. `table`: the branches that hold that table. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    get: operations["list_branches"];
+    put?: never;
+    /** Creates a branch, metadata only: CREATE BRANCH on the workspace, or SELECT on the one table. 409 KRISHIV_BRANCH_EXISTS or KRISHIV_TOO_MANY_BRANCHES. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    post: operations["create_branch"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/branches/{branch}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One branch, by id or by the name of a live one. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    get: operations["get_branch"];
+    put?: never;
+    post?: never;
+    /** Discards a branch: refused for reads and writes at once, its files removed later. Its creator or a workspace admin. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    delete: operations["discard_branch"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description A copy-on-write view of the workspace's managed Iceberg tables, or of one table. */
+    Branch: {
+      id: string;
+      name: string;
+      /** @enum {string} */
+      scope: "workspace" | "table";
+      /** @description The one table, for scope `table`. */
+      table_id?: string | null;
+      /** @description That table's full name. Proposed, not yet served. */
+      table_name?: string | null;
+      /** @enum {string} */
+      state: "live" | "discarding";
+      created_by: string;
+      /** Format: date-time */
+      created_at: string;
+      /**
+       * Format: date-time
+       * @description When it is discarded by itself; at most 90 days after the create.
+       */
+      expires_at: string;
+      /** @description The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`. */
+      warehouse: string;
+    };
+    /** @description A page of branches. */
+    BranchList: {
+      items: components["schemas"]["Branch"][];
+      next_page_token?: string | null;
+    };
+    /** @description A new branch; 14 days when `expires_at` is absent. */
+    CreateBranch: {
+      name: string;
+      /** @enum {string} */
+      scope: "workspace" | "table";
+      /** @description The table's id or full name, for scope `table`. */
+      table?: string;
+      /** Format: date-time */
+      expires_at?: string;
+    };
     /** @description POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json. */
     PurgeAnswer: {
       id: string;
@@ -12824,6 +12898,140 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ForeignTableDetail"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_branches: {
+    parameters: {
+      query?: {
+        table?: string;
+        page_size?: string;
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BranchList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateBranch"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Branch"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        branch: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Branch"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  discard_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        branch: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
         };
       };
       /** @description The error object (TA4.6). */

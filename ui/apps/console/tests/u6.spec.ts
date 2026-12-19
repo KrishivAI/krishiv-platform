@@ -104,7 +104,7 @@ const PAGES: {
   { path: "/org/sign-in", ready: "Sign-in", controls: 23 },
   { path: "/w/acme/sql", ready: "SQL editor", controls: 23 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
-  { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
+  { path: "/w/acme/catalog", ready: "Catalog", controls: 21 },
   {
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
@@ -137,6 +137,31 @@ const PAGES: {
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
+      },
+    },
+  },
+  // The workspace's branches: the form and a row with Discard.
+  {
+    path: "/w/acme/catalog/__branches",
+    ready: "Branches",
+    controls: 20,
+    part: "form + p ~ ul",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches": {
+        json: {
+          items: [
+            {
+              id: "brn_dev",
+              name: "dev",
+              scope: "workspace",
+              state: "live",
+              created_by: "usr_asha",
+              created_at: NOW,
+              expires_at: "2026-12-31T09:00:00Z",
+              warehouse: "acme@dev/<catalog>",
+            },
+          ],
+        },
       },
     },
   },
