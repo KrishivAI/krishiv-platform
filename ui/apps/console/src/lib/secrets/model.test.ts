@@ -90,6 +90,12 @@ describe("what is sent", () => {
       host: "github.com",
     });
   });
+
+  it("leaves out a kind this console does not know, until the person chooses one", () => {
+    const d = { ...draftOf({ ...SECRET, kind: "oauth" as Secret["kind"], host: null }), value: "new" };
+    expect(rotateBody(d)).toEqual({ value: "new" });
+    expect(rotateBody({ ...d, kind: "generic" })).toEqual({ value: "new", kind: "generic" });
+  });
 });
 
 describe("a refusal", () => {

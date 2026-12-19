@@ -21,6 +21,7 @@
     problems,
     refusal,
     rotateBody,
+    useText,
     type Secret,
   } from "./model.ts";
   import { createSecret, replaceValue, secretsKey } from "./queries.ts";
@@ -171,6 +172,7 @@
     <label for="{id}-kind">{m.kindLabel()}</label>
     <span class="k-select-wrap">
       <select id="{id}-kind" class="k-select" bind:value={d.kind}>
+        {#if secret && draftOf(secret).kind === ""}<option value="">{useText(secret)}</option>{/if}
         {#each KINDS as k (k)}<option value={k}>{kindLabel(k)}</option>{/each}
       </select>
       <Icon name="cd" small />

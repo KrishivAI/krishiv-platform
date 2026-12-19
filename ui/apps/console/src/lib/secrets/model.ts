@@ -21,7 +21,8 @@ export interface Draft {
   catalog: string;
   schema: string;
   name: string;
-  kind: Kind;
+  /** Empty: a kind this console does not know, kept as it is until another is chosen. */
+  kind: Kind | "";
   host: string;
   value: string;
   comment: string;
@@ -33,7 +34,7 @@ export function draftOf(secret?: Secret): Draft {
     catalog: "",
     schema: secret?.schema_id ?? "",
     name: secret?.name ?? "",
-    kind: secret?.kind === "git_credential" ? "git_credential" : "generic",
+    kind: secret ? (KINDS.find((k) => k === secret.kind) ?? "") : "generic",
     host: secret?.host ?? "",
     value: "",
     comment: "",
@@ -74,16 +75,20 @@ export function createBody(d: Draft): SecretCreate {
   return {
     schema_id: d.schema,
     name: d.name.trim(),
-    kind: d.kind,
+    kind: d.kind === "" ? "generic" : d.kind,
     ...(d.kind === "git_credential" ? { host: d.host.trim() } : {}),
     value: d.value,
     ...(d.comment.trim() === "" ? {} : { comment: d.comment.trim() }),
   };
 }
 
-/** The kind is always sent, so the saved secret is what the form shows. */
+/** The kind is sent as the form shows it; one this console does not know is left out, and the server keeps it. */
 export function rotateBody(d: Draft): SecretRotate {
-  return { value: d.value, kind: d.kind, ...(d.kind === "git_credential" ? { host: d.host.trim() } : {}) };
+  return {
+    value: d.value,
+    ...(d.kind === "" ? {} : { kind: d.kind }),
+    ...(d.kind === "git_credential" ? { host: d.host.trim() } : {}),
+  };
 }
 
 export type Doing = "create" | "replace" | "comment";
