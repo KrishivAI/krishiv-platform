@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sandboxes SET claim_owner = $4, claim_epoch = claim_epoch + 1,\n                 claim_until = to_timestamp(($5::bigint + $6::bigint) / 1000000.0)\n             WHERE (org_id, workspace_id, id) IN (\n                 SELECT org_id, workspace_id, id FROM sandboxes\n                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state NOT IN ('destroyed', 'refused')\n                     AND check_at <= to_timestamp($5::bigint / 1000000.0)\n                     AND (claim_until IS NULL OR claim_until <= to_timestamp($5::bigint / 1000000.0))\n                 FOR UPDATE SKIP LOCKED)\n             RETURNING claim_epoch",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "claim_epoch",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "claim_epoch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f8b3c1e58859e4e9bbb46fa913100ffc526cdf7aa4d2657e16372078ab426198"
+}

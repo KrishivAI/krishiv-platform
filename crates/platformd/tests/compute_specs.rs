@@ -29,7 +29,7 @@ use krishiv_platform_identity::authority::{
 };
 use krishiv_platform_testkit::TestDb;
 use platformd::compute_specs::{
-    CatalogWiring, LocalEngine, MEMBER_ID_KEY, MemberCredentials, PlatformSpecs,
+    CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -82,8 +82,8 @@ fn probe_of(certificate: &Arc<ProgramCertificate>) -> AdminProbe {
 
 fn specs(certificate: &Arc<ProgramCertificate>, member_id: bool) -> PlatformSpecs {
     PlatformSpecs::new(
-        LocalEngine {
-            binary: "/usr/local/bin/krishiv".into(),
+        MemberEngine {
+            artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
             version: "0.3.1".into(),
             member_id,
             catalogs: false,
@@ -149,6 +149,34 @@ fn key() -> ComputeKey {
         workspace_id: Uuid::new_v4(),
         compute_id: Uuid::new_v4(),
     }
+}
+
+#[tokio::test]
+async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
+    let image = format!("registry.example/krishiv@sha256:{}", "a".repeat(64));
+    let specs = PlatformSpecs::new(
+        MemberEngine {
+            artifact: EngineArtifact::Image(image.clone()),
+            version: "0.3.1".into(),
+            member_id: true,
+            catalogs: false,
+        },
+        SizeList::open_default(),
+        certificate()?,
+        Arc::new(Fixed),
+    );
+    let (key, row) = (key(), member(Uuid::new_v4(), None, None));
+    let spec = specs
+        .member_spec(&key, &compute("kubernetes"), &row)
+        .await?;
+    assert_eq!(spec.engine, EngineArtifact::Image(image));
+    assert!(
+        specs
+            .member_spec(&key, &compute(local::KIND), &row)
+            .await
+            .is_err()
+    );
+    Ok(())
 }
 
 #[tokio::test]

@@ -58,7 +58,7 @@ and `changelog-fold` alike): fold them into the section and delete them. A relea
 | `previous-minor` | 0.1 sets one; a later minor has none, names a minor that is not lower, a pre-release, or one without its tag; it is not the newest released minor below VERSION (read from the local `v*` tags: fetch them first, `git fetch --tags`; the release workflow checks out with `fetch-depth: 0`) |
 | `changelog` | No `[VERSION]` section in `CHANGELOG.md` and no fragment; both a section and fragments; a fragment it cannot read; migrations changed since `previous_minor` without upgrade notes (an `Upgrade` fragment, or text under the section's `### Upgrade notes`) |
 | `workflow` | `release-bundle.yml` breaks the structural rule: another trigger than `workflow_dispatch`, no top-level `permissions: {}`, a permission other than `read`/`none`, a runner other than the release runner `vps2-release` (`${{ matrix.runner }}` only with listed `runner:` values), an action outside the list or not pinned by a full commit SHA, a secret, the job token anywhere but `GH_TOKEN: ${{ github.token }}`, the whole `github` context in an expression, or a YAML form the rule does not read (a tab, a flow `{...}`/`[...]` other than `{}` and `on: [...]`, an anchor, alias, tag or merge key, a line that is not `key: value` or a list item); or it or the bundle script has a publishing, tagging or signing command on a line that is not a comment |
-| `gates` | Of HEAD's `gates-ready` check runs made by GitHub Actions, only those of a `.github/workflows/ci.yml` run on HEAD from a push to the default branch or its merge queue count (a `pull_request` run's or another workflow's is skipped: it neither passes nor fails the check); it fails when none counts, when the newest that counts has not completed with success, or when it is not that run's passing `gates-ready` job of the run's current attempt (a check run's id is its job's id). Read again after the jobs: a newer counting check run, a newer attempt of the run or a newer counting `ci.yml` run on HEAD (a rerun whose `gates-ready` has no check run yet) fails it with "run release-check again". Every list is read a page at a time. With `gh api`; the workflow passes the read-only job token with `checks: read` and `actions: read` |
+| `gates` | Of HEAD's `gates-ready` check runs made by GitHub Actions, only those of a `.github/workflows/ci.yml` run on HEAD from the default branch's merge queue count (a push's run has the light checks only; its check run, a `pull_request` run's and another workflow's are skipped: it neither passes nor fails the check); it fails when none counts, when the newest that counts has not completed with success, or when it is not that run's passing `gates-ready` job of the run's current attempt (a check run's id is its job's id). Read again after the jobs: a newer counting check run, a newer attempt of the run or a newer counting `ci.yml` run on HEAD (a rerun whose `gates-ready` has no check run yet) fails it with "run release-check again". Every list is read a page at a time. With `gh api`; the workflow passes the read-only job token with `checks: read` and `actions: read` |
 | `tag` | `v<VERSION>` exists already |
 
 ## The dry run
@@ -163,7 +163,13 @@ The compose form names three images, every one by digest (`cargo xtask install-b
   `<version>-arm64` and the index `<version>`, and `sign` signs and attests the index digest as it does platformd's
   (a new, private GHCR package, made public by the owner with platformd's). The draft's notes name it and the engine
   image it was made from. Engine users get the same fixes in the engine's own image with its next release.
-- **postgres** and **MinIO**: the digests in `deploy/images/third-party.toml`, the ones CI's suites run against.
+- **postgres**: our own image, `ghcr.io/krishivai/postgres:<postgres version>-<version>`, amd64 and arm64
+  (`deploy/images/postgres-image.sh`): the official image cut down to the packages of
+  `deploy/images/postgres-packages.txt`, with the updates of `postgres-fixes.txt` when its base lacks any. The server's
+  files are the official image's, so volumes move between the two without a dump. CI runs the store suites and
+  `postgres-image-test.sh` against the same build. `sign` signs and attests it as it does platformd's (a new, private
+  GHCR package, made public by the owner with platformd's).
+- **MinIO**: the digest in `deploy/images/third-party.toml`, the one CI's suites run against.
 
 `render` then writes the release file (the three images, each archive's address and SHA-256) and renders
 `compose.yml` and `install.sh`; `sign` signs both with the other files. Verify the platformd image with
@@ -172,9 +178,9 @@ https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs
 --certificate-oidc-issuer https://token.actions.githubusercontent.com` (the draft notes carry the line with the
 digest).
 
-**Image scans.** The `images` job scans the images we build (platformd, compute) strictly, for amd64 and arm64: any
+**Image scans.** The `images` job scans the images we build (platformd, compute, postgres) strictly, for amd64 and arm64: any
 HIGH or CRITICAL with a fix fails, and there is no exception list. The third-party images the compose form only
-references (`deploy/images/third-party.toml`: postgres, minio) are scanned for both architectures too. The release
+references (`deploy/images/third-party.toml`: minio) are scanned for both architectures too. The release
 fails on a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has
 (move the pin first), and on any secret except the one key file `<name>_packaged_key` names (a key the publisher's
 packages generate while the image is built, such as Debian's ssl-cert "snakeoil" key, which the compose form does

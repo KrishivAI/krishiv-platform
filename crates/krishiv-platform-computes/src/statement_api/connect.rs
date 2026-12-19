@@ -6,8 +6,16 @@
 //! authorizes and caps sessions by the latter. The member must hold an `impersonate` right for the platform's
 //! principal; one without authentication refuses every call.
 //!
-//! **Every statement's session only reads** (the client's `x-krishiv-read-only`): what the engine refuses for it is
-//! [`READ_ONLY`], and an engine that does not confirm it is sent no statement ([`ENGINE_NOT_READ_ONLY`]).
+//! **Every statement's session has one of two modes**, the row's ([`Target::mode`]), and an engine that does not confirm
+//! it is sent no statement ([`ENGINE_NOT_READ_ONLY`]):
+//!
+//! | Mode | Header | Group | What the engine refuses in it |
+//! |---|---|---|---|
+//! | [`SessionMode::Read`] | `x-krishiv-read-only` | [`STATEMENT_GROUPS`] | [`READ_ONLY`] |
+//! | [`SessionMode::Write`] | `x-krishiv-no-paths` | [`WRITE_GROUPS`] | [`NOT_BY_NAME`] |
+//!
+//! The writes group's engine role may also run client code and write outside the workspace's catalogs, which only the
+//! no-paths session refuses: the two always go together ([`groups`]), and the mode is confirmed before every plan.
 //!
 //! - **submit:** the current catalog and schema first when the request named them (their own operations, not
 //!   reattachable), then `ExecutePlan` reattachable under the row's operation id. The first response (or error)
@@ -55,7 +63,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use krishiv_platform_engine_client::{
-    CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, TlsMaterial,
+    CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, SessionMode, TlsMaterial,
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
@@ -67,6 +75,11 @@ use super::engine::{
     Submission, Submitted, Target,
 };
 use super::rows::{self, ResultTypes, RowError};
+use super::session_mode::{
+    ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
+    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, POSITION_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE,
+    READ_ONLY_POSITION_MESSAGE, groups,
+};
 use crate::statements::Sqlstate;
 
 /// How often `progress` asks again while it waits.
@@ -80,42 +93,6 @@ const RESULT_LIFE: Duration = Duration::from_secs(60 * 60);
 
 /// A member's client unused this long is dropped (members come and go with every start on demand).
 const CLIENT_IDLE: Duration = Duration::from_secs(10 * 60);
-
-/// The groups every statement's calls act with. The engine binds a session to them, so they never change in a
-/// row's life: they are this one constant, not the person's teams. The member's configuration (`platformd` writes it)
-/// allows the platform's principal to act for this group and maps it to the role `RUN` gives; what the person may read
-/// is checked by name.
-pub const STATEMENT_GROUPS: &[&str] = &["krishiv-platform-statements"];
-
-/// The class of a statement the engine says failed and whose error it no longer has.
-pub const ERROR_LOST: &str = "KRISHIV_STATEMENT_ERROR_LOST";
-
-/// The class of a statement refused because its session only reads (the engine's
-/// `KRISHIV_MCP_STATEMENT_NOT_ALLOWED`, whose name and text are not for a person here).
-pub const READ_ONLY: &str = "KRISHIV_STATEMENT_READ_ONLY";
-
-/// What a [`READ_ONLY`] refusal says.
-pub const READ_ONLY_MESSAGE: &str = "In this release a statement only reads, and it reads tables by name. Reading a \
-     file path, writing, creating or dropping objects, SET and temporary views are refused. Each statement runs in a \
-     session of its own, so a setting or a temporary view would not last to the next statement.";
-
-/// What the refusal of a request's `catalog` with a `schema` says: the engine sets them with a `USE`, which it does
-/// not support of a namespace in a declared catalog, as every workspace catalog is.
-const POSITION_MESSAGE: &str = "In this release a statement cannot start in a schema of a workspace catalog. Leave \
-     out `schema`, and name each table with its schema: schema.table, or catalog.schema.table.";
-
-/// What a [`READ_ONLY`] refusal of a request's `catalog` or `schema` says: the engine (0.3.2) refuses to set them in a
-/// session that only reads.
-pub const READ_ONLY_POSITION_MESSAGE: &str = "The compute's engine version takes no `catalog` or `schema` with a \
-     statement. Leave both out, and name each table in full: catalog.schema.table.";
-
-/// The class of a statement refused because its compute's engine does not confirm a read-only session.
-pub const ENGINE_NOT_READ_ONLY: &str = "KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY";
-
-/// What an [`ENGINE_NOT_READ_ONLY`] refusal says.
-pub const ENGINE_NOT_READ_ONLY_MESSAGE: &str = "The compute's engine version does not support read-only sessions, \
-     which every statement needs, so the statement was refused. Whoever runs this Krishiv installation must upgrade \
-     its engine.";
 
 /// Where the TLS material for a member comes from: asked at each call with the member's id, so renewed material is
 /// presented and the member's own server name is checked (`TlsMaterial::domain`). An error is the call's
@@ -276,7 +253,7 @@ impl ConnectEngine {
                 Ok(Ok(OperationState::Cancelled | OperationState::Unknown)) => true,
                 // No answer, or a refusal that may pass: ask again, until the result's life is over.
                 Ok(Err(CallError::Engine(ref e))) => session_unknown(e) || over,
-                Ok(Err(CallError::NoAnswer(_) | CallError::NotReadOnly)) | Err(_) => over,
+                Ok(Err(CallError::NoAnswer(_) | CallError::NotConfirmed(_))) | Err(_) => over,
             };
             if matches!(
                 state,
@@ -299,6 +276,7 @@ struct OwnedIds {
     session: String,
     operation: String,
     user: String,
+    mode: SessionMode,
 }
 
 impl OwnedIds {
@@ -307,6 +285,7 @@ impl OwnedIds {
             session: target.session_id.to_string(),
             operation: target.operation_id.to_string(),
             user: target.principal.to_string(),
+            mode: target.mode,
         }
     }
 
@@ -315,6 +294,7 @@ impl OwnedIds {
             session: self.session.clone(),
             operation: operation.to_string(),
             user: self.user.clone(),
+            mode: self.mode,
         }
     }
 
@@ -323,7 +303,8 @@ impl OwnedIds {
             session_id: &self.session,
             operation_id: &self.operation,
             user_id: &self.user,
-            groups: STATEMENT_GROUPS,
+            groups: groups(self.mode),
+            mode: self.mode,
         }
     }
 }
@@ -357,7 +338,9 @@ fn cached(
 fn no_answer(e: CallError) -> NoAnswer {
     match e {
         CallError::NoAnswer(m) => NoAnswer(m),
-        CallError::NotReadOnly => NoAnswer("the engine did not confirm a read-only session".into()),
+        CallError::NotConfirmed(_) => {
+            NoAnswer("the engine did not confirm the session's mode".into())
+        }
         CallError::Engine(e) => NoAnswer(match &e.class {
             Some(class) => Cause::new("unexpected engine answer ").plain(class),
             None => Cause::new("unexpected engine answer without a class"),
@@ -365,9 +348,9 @@ fn no_answer(e: CallError) -> NoAnswer {
     }
 }
 
-/// The refusal of a statement whose compute's engine does not confirm a read-only session: its text was not sent
+/// The refusal of a statement whose compute's engine does not confirm its session's mode: its text was not sent
 /// (the client asks first), or its answer was dropped unread.
-fn not_read_only() -> Submitted {
+fn not_confirmed() -> Submitted {
     Submitted::Refused(EngineFailure {
         class: ENGINE_NOT_READ_ONLY.to_owned(),
         sqlstate: None,
@@ -459,12 +442,20 @@ fn position(catalog: Option<&str>, schema: Option<&str>) -> Option<Position> {
 impl ConnectEngine {
     /// The engine's error as the row's failure: class, SQLSTATE, position and message. The class is the status's,
     /// or (long parameters leave it out there) the one the engine kept under the `errorId`.
-    /// A refusal of the read-only session has the platform's own class and words.
+    /// A refusal of the session's mode has the platform's own class and words; one of a place in the engine's files
+    /// keeps its class.
     async fn failure(client: &EngineClient, ids: Ids<'_>, e: EngineError) -> EngineFailure {
         let mut failure = Self::engine_failure(client, ids, e).await;
         if failure.class == "KRISHIV_MCP_STATEMENT_NOT_ALLOWED" {
             READ_ONLY.clone_into(&mut failure.class);
             READ_ONLY_MESSAGE.clone_into(&mut failure.message);
+        } else if failure.class == "KRISHIV_SESSION_MODE_NOT_ALLOWED" {
+            NOT_BY_NAME.clone_into(&mut failure.class);
+            NOT_BY_NAME_MESSAGE.clone_into(&mut failure.message);
+        } else if failure.class == "KRISHIV_INSUFFICIENT_PERMISSIONS"
+            && failure.message.contains(" on path '")
+        {
+            NO_PATH_GRANT_MESSAGE.clone_into(&mut failure.message);
         }
         failure
     }
@@ -483,6 +474,20 @@ impl ConnectEngine {
             start: kept.position.map(|p| p.0),
             stop: kept.position.map(|p| p.1),
             message: e.message,
+        }
+    }
+
+    async fn takes_writes_inner(&self, target: &Target) -> Result<bool, NoAnswer> {
+        let client = self.client(target)?;
+        let writes = OwnedIds {
+            mode: SessionMode::Write,
+            ..OwnedIds::of(target)
+        };
+        match client.confirm_mode(writes.ids()).await {
+            Ok(()) => Ok(true),
+            // An engine without the mode; a member that does not know the writes group refuses the caller.
+            Err(CallError::NotConfirmed(_) | CallError::Engine(_)) => Ok(false),
+            Err(e @ CallError::NoAnswer(_)) => Err(no_answer(e)),
         }
     }
 
@@ -527,12 +532,12 @@ impl ConnectEngine {
                     }
                     return Ok(Submitted::Refused(failure));
                 }
-                Err(CallError::NotReadOnly) => return Ok(not_read_only()),
+                Err(CallError::NotConfirmed(_)) => return Ok(not_confirmed()),
                 Err(e) => return Err(no_answer(e)),
             }
         }
         let first = match client
-            .execute_sql(owned.ids(), &submission.text, true)
+            .execute_sql_with(owned.ids(), &submission.text, &submission.parameters, true)
             .await
         {
             Ok(mut stream) => match stream.message().await {
@@ -557,7 +562,7 @@ impl ConnectEngine {
             Err(CallError::Engine(e)) => Ok(Submitted::Refused(
                 Self::failure(&client, owned.ids(), e).await,
             )),
-            Err(CallError::NotReadOnly) => Ok(not_read_only()),
+            Err(CallError::NotConfirmed(_)) => Ok(not_confirmed()),
             Err(e) => Err(no_answer(e)),
         }
     }
@@ -596,7 +601,7 @@ impl ConnectEngine {
             Some(CallError::Engine(e)) if !e.is("INVALID_HANDLE") && !e.is("INVALID_CURSOR") => Ok(
                 Progress::Failed(Self::failure(client, owned.ids(), e).await),
             ),
-            Some(e @ (CallError::NoAnswer(_) | CallError::NotReadOnly)) => Err(no_answer(e)),
+            Some(e @ (CallError::NoAnswer(_) | CallError::NotConfirmed(_))) => Err(no_answer(e)),
             Some(CallError::Engine(_)) | None => Ok(Progress::Failed(EngineFailure {
                 class: ERROR_LOST.to_owned(),
                 sqlstate: None,
@@ -942,6 +947,10 @@ fn row_failed(e: RowError) -> Result<PageRead, NoAnswer> {
 }
 
 impl StatementEngine for ConnectEngine {
+    fn takes_writes<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>> {
+        Box::pin(self.takes_writes_inner(target))
+    }
+
     fn submit<'a>(
         &'a self,
         submission: &'a Submission,
@@ -1031,6 +1040,7 @@ mod tests {
             principal: Uuid::now_v7(),
             session_id: Uuid::now_v7(),
             operation_id: Uuid::now_v7(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         };
         let engine = ConnectEngine::with(None, KEEP, LIFE, wait);
@@ -1039,6 +1049,7 @@ mod tests {
             text: "RUNNING".to_owned(),
             catalog: None,
             schema: None,
+            parameters: Default::default(),
         };
         engine.submit(&submission).await?;
         Ok((fake, engine, target))
@@ -1111,6 +1122,7 @@ mod tests {
             principal: Uuid::nil(),
             session_id: Uuid::nil(),
             operation_id: Uuid::nil(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         };
         let read = Kept {
@@ -1149,6 +1161,7 @@ mod tests {
             principal: Uuid::nil(),
             session_id: Uuid::nil(),
             operation_id: Uuid::nil(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         });
         tokio::time::sleep(LIFE / 2).await;
@@ -1173,6 +1186,7 @@ mod tests {
             principal: Uuid::nil(),
             session_id: Uuid::nil(),
             operation_id: Uuid::nil(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         };
         let answer = engine.cancel(&target).await;

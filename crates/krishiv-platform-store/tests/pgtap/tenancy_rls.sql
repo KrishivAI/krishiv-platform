@@ -300,6 +300,23 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) '
          'VALUES ({org}, {ws}, ''dashboard'', gen_random_uuid(), 1, ''{}'', gen_random_uuid())',
          'note = ''renamed''', false, NULL, false, NULL),
+        ('sandboxes', 'org_id', 'workspace',
+         'INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, '
+         'memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''session'', gen_random_uuid(), ''{}'', 1, 1, 1, ''{}'', now(), now())',
+         'version = 2', false, NULL, false, NULL),
+        ('sandbox_intervals', 'org_id', 'workspace',
+         'INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, '
+         'disk_bytes, started_at) VALUES ({org}, {ws}, gen_random_uuid(), ''session'', 1, 1, 1, now())',
+         'profile = ''renamed''', false, NULL, false, NULL),
+        ('webhook_endpoints', 'org_id', 'workspace',
+         'INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position, owner_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', gen_random_uuid()::text, ''https://x'', ''{run.finished}'', ''env:X'', 0, gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        ('webhook_deliveries', 'org_id', 'workspace',
+         'INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms) '
+         'VALUES ({org}, {ws}, {ws}, gen_random_uuid(), 1, 1)',
+         'attempt = 2', false, NULL, false, NULL),
         ('grants', 'org_id', 'workspace',
          'INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) VALUES ({org}, {ws}, gen_random_uuid(), ''compute'', ''y'', ''RUN'', '''', ''00000000-0000-4000-8000-0000000000c1'', ''00000000-0000-4000-8000-0000000000c1'')',
          'granted_at = now()', false, NULL, false, NULL),
@@ -706,6 +723,24 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author)
     SELECT tap_tests.id(o), tap_tests.id(w), 'dashboard', gen_random_uuid(), 1, '{}', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The sandbox manager's tables: a sandbox and an open interval per workspace.
+    INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis,
+                           memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'session', gen_random_uuid(), '{}', 1, 1, 1, '{}',
+           now(), now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, disk_bytes,
+                                   started_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'session', 1, 1, 1, now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position,
+                                   owner_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), 'x', 'x', 'https://x', '{run.finished}', 'env:X', 0,
+           tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), gen_random_uuid(), 1, 1
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'

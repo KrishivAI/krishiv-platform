@@ -22,8 +22,7 @@
 //! The creator is the owner (`owner_principal`, `created_by`) and holds `USE`, `RUN` and `MANAGE` on it. The
 //! compute is created stopped: `:start` starts it.
 //!
-//! **Not here yet:** the per-person limit of computes and the `compute.create` audit record (AU-T5's helper, as
-//! for the actions); the workspace's own idle defaults are the install's ([`ComputeRules::idle_defaults`]) until
+//! **Not here yet:** the per-person limit of computes; the workspace's own idle defaults are the install's ([`ComputeRules::idle_defaults`]) until
 //! a workspace setting stores them.
 
 use axum::Extension;
@@ -32,17 +31,21 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::{Caller, HttpError};
+use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, PlatformId, WorkspaceId};
 use serde::{Deserialize, Deserializer};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::audit::{attempted, record};
 use super::read::{Row, wire_new, workspace};
 use super::setup::SETUP_COMPUTE;
 use super::wire::{Compute, Privilege};
 use super::{ComputeApi, ComputeRules, caller, during, internal, invalid, object_body};
+use crate::claims::ComputeKey;
 use crate::engine::{EngineError, EngineSetting};
 use crate::refusal::KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED;
 use crate::registered_url::{normalise_connect_url, normalise_flight_sql_url};
@@ -154,8 +157,8 @@ pub(super) fn bad_field(field: &str, message: impl Into<String>) -> HttpError {
     ))
 }
 
-/// A name is a DNS label (for Kubernetes object names): 1 to 63 lowercase ASCII letters, digits and inner
-/// hyphens.
+/// A name is a DNS label (for Kubernetes object names) that begins with a letter, as every resource's name does:
+/// 1 to 63 lowercase ASCII letters, digits and inner hyphens.
 fn dns_label(name: &str) -> bool {
     let bytes = name.as_bytes();
     !bytes.is_empty()
@@ -163,7 +166,7 @@ fn dns_label(name: &str) -> bool {
         && bytes
             .iter()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-        && bytes.first() != Some(&b'-')
+        && bytes.first().is_some_and(u8::is_ascii_lowercase)
         && bytes.last() != Some(&b'-')
 }
 
@@ -254,7 +257,7 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
     if !dns_label(&body.name) {
         return Err(bad_field(
             "name",
-            "A compute name is 1 to 63 lowercase letters, digits and inner hyphens.",
+            "A compute name is 1 to 63 lowercase letters, digits and inner hyphens, beginning with a letter.",
         ));
     }
     let name_key = api.access.name_key(&body.name);
@@ -266,6 +269,9 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
             )
             .with_class(KRISHIV_COMPUTE_NAME_RESERVED, None),
         ));
+    }
+    if let Err(why) = krishiv_platform_types::names::resource_name_key(&body.name) {
+        return Err(HttpError(why.into_api_error("compute", "name", &body.name)));
     }
     let kind = match body.kind.as_deref() {
         None | Some("shared") => "shared",
@@ -380,6 +386,7 @@ pub(super) async fn create(
     State(api): State<ComputeApi>,
     caught: Option<Extension<Caller>>,
     path: Result<Path<String>, PathRejection>,
+    recorder: Recorder,
     IdempotentRequest(reservation): IdempotentRequest,
     body: Bytes,
 ) -> Result<Response, HttpError> {
@@ -389,24 +396,23 @@ pub(super) async fn create(
     let body: ComputeCreate = object_body(&body, "a compute")?;
     let checked = check(&api, body)?;
     let outside = api.access.outside(&caller).await.map_err(HttpError)?;
-    if outside.in_operations_workspace {
-        return Err(HttpError(
-            ApiError::new(
-                ErrorCode::Conflict,
-                "A compute of the operations workspace is made by its module, not by the API.",
-            )
-            .with_class(KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED, None),
-        ));
-    }
     let owner = api
         .access
         .principal(caller.org_id, caller.principal_id)
         .await
         .map_err(HttpError)?;
     // The request's own task, so a dropped request cannot split the insert from its commit.
-    tokio::spawn(
-        async move { insert(&api, &caller, workspace_id, checked, owner, reservation).await },
-    )
+    tokio::spawn(async move {
+        insert(
+            &api,
+            &caller,
+            workspace_id,
+            checked,
+            (owner, outside.in_operations_workspace),
+            (recorder, reservation),
+        )
+        .await
+    })
     .await
     .map_err(|e| internal(during("the create's handler: ", &e)))?
 }
@@ -416,16 +422,52 @@ async fn insert(
     caller: &Caller,
     workspace_id: Uuid,
     c: Checked,
-    owner: super::ComputePrincipal,
-    reservation: Option<idempotency::Reservation>,
+    (owner, in_operations_workspace): (super::ComputePrincipal, bool),
+    (recorder, reservation): (Recorder, Option<idempotency::Reservation>),
 ) -> Result<Response, HttpError> {
-    let id = Uuid::now_v7();
-    let label = (api.rules.label)();
-    let mut tx = api
+    let tx = api
         .store
         .workspace(caller.org_id, workspace_id)
         .await
         .map_err(internal)?;
+    let name = c.name.clone();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = if in_operations_workspace {
+        Err(HttpError(
+            ApiError::new(
+                ErrorCode::Conflict,
+                "A compute of the operations workspace is made by its module, not by the API.",
+            )
+            .with_class(KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED, None),
+        ))
+    } else {
+        insert_in(
+            attempt.tx(),
+            api,
+            (caller, workspace_id),
+            c,
+            owner,
+            (&recorder, reservation.as_ref()),
+        )
+        .await
+    };
+
+    let on = attempted(None, Some(&name));
+    let answer = attempt.end(&recorder, &super::CREATE, &on, made).await?;
+    Ok(answer.into_response())
+}
+
+/// The create, in its transaction.
+async fn insert_in(
+    tx: &mut TenantTx,
+    api: &ComputeApi,
+    (caller, workspace_id): (&Caller, Uuid),
+    c: Checked,
+    owner: super::ComputePrincipal,
+    (recorder, reservation): (&Recorder, Option<&idempotency::Reservation>),
+) -> Result<StoredAnswer, HttpError> {
+    let id = Uuid::now_v7();
+    let label = (api.rules.label)();
     let row = sqlx::query_as!(
         Row,
         "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
@@ -456,7 +498,7 @@ async fn insert(
         c.flight_sql_url,
         c.trusts_install_root,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .map_err(|e| taken(e, &c.name))?;
     sqlx::query!(
@@ -465,9 +507,15 @@ async fn insert(
         workspace_id,
         id,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(internal)?;
+    let key = ComputeKey {
+        org_id: caller.org_id,
+        workspace_id,
+        compute_id: id,
+    };
+    record(recorder, tx, &super::CREATE, &key, &[], &[]).await?;
     let rights = vec![Privilege::Use, Privilege::Run, Privilege::Manage];
     let compute: Compute = wire_new(row, rights, owner)?;
     let body = serde_json::to_value(&compute).map_err(internal)?;
@@ -477,10 +525,10 @@ async fn insert(
         compute.name
     );
     let answer = StoredAnswer::new(StatusCode::CREATED, body).location(location);
-    idempotency::commit(tx, reservation.as_ref(), &answer)
+    idempotency::store_answer(tx, reservation, &answer)
         .await
         .map_err(HttpError)?;
-    Ok(answer.into_response())
+    Ok(answer)
 }
 
 /// The live-name index's refusal is `409` `KRISHIV_COMPUTE_NAME_TAKEN`; any other error is ours.
