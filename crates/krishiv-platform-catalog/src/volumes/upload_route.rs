@@ -539,6 +539,11 @@ pub(crate) fn refusal(error: UploadError) -> ApiError {
             .with_hint("Complete the upload again."),
             e.class(),
         ),
+        // An upload's handle is tied to no Git operation, so no upload asks the Git module.
+        UploadError::Commit(e @ CommitError::Git(_)) => classed(
+            ApiError::new(ErrorCode::Internal, "The server failed to answer."),
+            e.class(),
+        ),
         UploadError::Commit(e @ CommitError::TooLarge { .. }) => classed(
             refused("The file is too large.", "size", &e.to_string()),
             e.class(),

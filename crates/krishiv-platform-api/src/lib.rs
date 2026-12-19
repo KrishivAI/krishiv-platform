@@ -17,6 +17,7 @@ pub mod console;
 mod db;
 pub mod denials;
 pub mod forwarded;
+pub mod git;
 pub mod home;
 pub mod housekeeping;
 pub mod idempotency;
