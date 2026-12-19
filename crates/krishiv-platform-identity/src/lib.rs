@@ -11,6 +11,7 @@ mod common;
 pub mod auth;
 pub mod authn;
 pub mod authority;
+pub mod compute_token;
 pub mod credential;
 pub mod device;
 pub mod device_routes;

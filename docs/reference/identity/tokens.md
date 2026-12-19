@@ -5,7 +5,8 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 # Tokens and drivers
 
 > **Draft.** Personal tokens (`/api/v1/me/tokens`) and CLI tokens (the device sign-in, `krishiv login`) are
-> issued and checked. Service principal and compute tokens have their routes and shapes only. Lifetimes marked
+> issued and checked, and compute tokens are issued. The computes that the platform starts do not accept a compute
+> token yet. Service principal tokens have their routes and shapes only. Lifetimes marked
 > *(design)* are not fixed yet. This page becomes final with the remaining token handlers.
 
 ## Which token for what
@@ -42,7 +43,7 @@ credential or approve a device sign-in.
 | `DELETE /api/v1/me/tokens/current` | Ends the token the request presents (the CLI's sign-out). Needs scope `write`: a `read` or `run` token gets `403` `KRISHIV_TOKEN_SCOPE` (delete it from the console's My tokens page). A console session gets `400` `KRISHIV_NOT_A_TOKEN`. |
 | `GET /api/v1/me/sessions`; `DELETE .../{session}`; `POST /api/v1/me/sessions:revoke-all` | Your sessions; sign out everywhere. |
 | `/api/v1/org/service-principals/{service_principal}/tokens` | A service principal's tokens (organization admins). |
-| `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute. |
+| `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute, and a console session or a token with scope `write`: a compute token has no scope, so a `read` or `run` token cannot get one. `503` when the server has no signing key, which it makes when computes are set up. |
 
 ## Revocation and its bounds
 
@@ -55,9 +56,11 @@ credential or approve a device sign-in.
 
 ### If the platform's signing key is stolen
 
-`platformd` signs the internal tokens of its computes with one key. It is in the file `platform-signer.json`, in the
+`platformd` signs two sorts of token with one key: the internal tokens of its computes, and the compute tokens that
+name a person. It is in the file `platform-signer.json`, in the
 folder that `KRISHIV_AUTHORITY_DIR` names, and only `platformd`'s own user can read it. Whoever has a copy can make
-tokens that the install accepts as a compute's. The key is not replaced on a schedule yet, so retire a stolen one by
+tokens that the install accepts as a compute's. They can also act as any person, with that person's data grants, at
+every engine that trusts the platform's key set (`GET /api/v1/auth/keys`). The key is not replaced on a schedule yet, so retire a stolen one by
 hand:
 
 1. Stop `platformd`.
@@ -69,7 +72,9 @@ hand:
    minutes `platformd` refuses every token of the old key, usually at once, and a retired key cannot come back into use.
 5. Stop and start each compute that was running, so that it takes the new key and a new token at once. One that you
    leave running gets them within minutes, and its reads of the catalog can fail until then.
-6. Delete the file you moved.
+6. If an engine or a service of your own checks the platform's tokens, make it read `GET /api/v1/auth/keys` again, or
+   restart it. Until it has read the new set, it still accepts tokens of the old key.
+7. Delete the file you moved.
 
 If someone could read `platform-signer.json`, they could read `keys.json` beside it too. That file holds the install's
 own certificate authority, which this release cannot replace. Treat the install as compromised then: find out how

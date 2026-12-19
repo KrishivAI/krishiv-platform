@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The `platform` issuer's token signer, key-file form, and the one mint that uses it so far: the compute-internal
-//! token of a compute's member (the internal-token row).
+//! The `platform` issuer's token signer, key-file form, and the mints that use it: the compute-internal token of a
+//! compute's member (the internal-token row) and the compute token.
 //!
 //! **The key.** One P-256 key in [`SIGNER_FILE`] beside the install authority's keys (the authority directory,
 //! owner-only), written under a fresh name and put in place without replacing, as the authority's file is; a file
@@ -15,6 +15,8 @@
 //! numbers. [`Signer::compute_internal_token`] is the compute manager's mint (here because the claims type lives with
 //! the verifier's check): audience [`COMPUTE_INTERNAL_AUDIENCE`], kind `compute`, the member, workspace and
 //! organisation, no workload (a compute a person or a job starts has none), [`COMPUTE_TOKEN_LIFE`].
+//! [`Signer::compute_token`] is the mint of [`crate::compute_token`]'s route, over [`WorkspaceClaims`], for
+//! [`WORKSPACE_TOKEN_LIFE`]; it cannot set a sandbox's claims.
 //!
 //! [`Signer::jwks`] is the `platform` key set as a JWKS document, what a member is given as its verification keys.
 
@@ -25,9 +27,12 @@ use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::Timestamp;
 use krishiv_platform_api::internal::{Audience, COMPUTE_INTERNAL_AUDIENCE, InternalClaims};
+use krishiv_platform_api::workspace_token::{Subject, WorkspaceClaims};
+use krishiv_platform_types::Secret;
 use p256::ecdsa::signature::Signer as _;
-use p256::ecdsa::{Signature, SigningKey};
+use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -47,6 +52,9 @@ pub const SIGNER_VERSION: u32 = 1;
 pub const PLATFORM_ISSUER: &str = "platform";
 /// A compute-internal token's life (renewed at half).
 pub const COMPUTE_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
+/// A compute token's life. It is neither renewed nor recalled: the holder asks for a new one, which is decided again,
+/// so this is also how long one outlives its holder's `RUN`.
+pub const WORKSPACE_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
 /// The internal token's caller kind of a compute's member.
 pub const KIND_COMPUTE: &str = "compute";
 
@@ -59,6 +67,15 @@ struct SignerFile {
     key: String,
     /// Unix seconds.
     not_before: u64,
+}
+
+/// A signed token and its end.
+#[derive(Debug)]
+pub struct Minted {
+    /// The compact JWS.
+    pub token: Secret,
+    /// Its `exp`.
+    pub expires_at: Timestamp,
 }
 
 /// The `platform` issuer's key (see the module doc). The key is never in `Debug`.
@@ -86,17 +103,35 @@ fn unix_secs(time: SystemTime) -> u64 {
 }
 
 /// The public key's two coordinates, base64url.
-fn coordinates(key: &SigningKey) -> Result<(String, String), AuthorityError> {
-    let point = key.verifying_key().to_sec1_point(false);
+fn coordinates(key: &VerifyingKey) -> Result<(String, String), AuthorityError> {
+    let point = key.to_sec1_point(false);
     let (Some(x), Some(y)) = (point.x(), point.y()) else {
         return Err(build_err("the public key has no coordinates"));
     };
     Ok((URL_SAFE_NO_PAD.encode(x), URL_SAFE_NO_PAD.encode(y)))
 }
 
+/// The JWK (RFC 7517) of the verification key `kid`, its SEC1 public key given: `use` `sig`, `alg` `ES256`.
+///
+/// # Errors
+/// [`AuthorityError::Build`] when `public_key` is no P-256 public key.
+pub fn jwk(kid: &str, public_key: &[u8]) -> Result<Value, AuthorityError> {
+    let key = VerifyingKey::from_sec1_bytes(public_key).map_err(build_err)?;
+    let (x, y) = coordinates(&key)?;
+    Ok(json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "x": x,
+        "y": y,
+        "kid": kid,
+        "use": "sig",
+        "alg": "ES256",
+    }))
+}
+
 /// RFC 7638's thumbprint of the key: SHA-256 of its required members in lexical order, base64url.
 fn thumbprint(key: &SigningKey) -> Result<String, AuthorityError> {
-    let (x, y) = coordinates(key)?;
+    let (x, y) = coordinates(key.verifying_key())?;
     let canonical = format!(r#"{{"crv":"P-256","kty":"EC","x":"{x}","y":"{y}"}}"#);
     Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes())))
 }
@@ -216,19 +251,7 @@ impl Signer {
     /// # Errors
     /// [`AuthorityError::Build`] when the key cannot be encoded.
     pub fn jwks(&self) -> Result<String, AuthorityError> {
-        let (x, y) = coordinates(&self.key)?;
-        Ok(json!({
-            "keys": [{
-                "kty": "EC",
-                "crv": "P-256",
-                "x": x,
-                "y": y,
-                "kid": self.kid,
-                "use": "sig",
-                "alg": "ES256",
-            }]
-        })
-        .to_string())
+        Ok(json!({ "keys": [jwk(&self.kid, &self.public_key())?] }).to_string())
     }
 
     /// A compact JWS of `claims` under this key.
@@ -282,5 +305,46 @@ impl Signer {
             other: registered,
         };
         self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
+    }
+
+    /// The compute token of `subject` (section 3a rule 4): good at every compute of its workspace, issued at `now` for
+    /// [`WORKSPACE_TOKEN_LIFE`].
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
+    pub fn compute_token(
+        &self,
+        subject: Subject,
+        now: SystemTime,
+    ) -> Result<Minted, AuthorityError> {
+        self.workspace_token(
+            &WorkspaceClaims::compute(subject),
+            WORKSPACE_TOKEN_LIFE,
+            now,
+        )
+    }
+
+    /// `claims` with `iss`, `iat`, `exp` (`life` after `now`) and a fresh `jti`, signed. Private: a caller names the
+    /// kind it mints, and the kind sets the life.
+    fn workspace_token(
+        &self,
+        claims: &WorkspaceClaims,
+        life: Duration,
+        now: SystemTime,
+    ) -> Result<Minted, AuthorityError> {
+        let iat = unix_secs(now);
+        let exp = iat + life.as_secs();
+        let expires_at = i64::try_from(exp)
+            .map_err(build_err)
+            .and_then(|s| Timestamp::from_second(s).map_err(build_err))?;
+        let mut claims = serde_json::to_value(claims).map_err(build_err)?;
+        claims["iss"] = Value::from(PLATFORM_ISSUER);
+        claims["iat"] = Value::from(iat);
+        claims["exp"] = Value::from(exp);
+        claims["jti"] = Value::from(Uuid::new_v4().to_string());
+        Ok(Minted {
+            token: Secret::new(self.sign(&claims)?),
+            expires_at,
+        })
     }
 }

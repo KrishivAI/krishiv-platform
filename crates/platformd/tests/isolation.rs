@@ -149,7 +149,8 @@ const CLASSES: &[(&str, Class)] = &[
         // code's; a code with another organization's id is `404` (identity `tests/people_routes.rs`).
         Class::PreAuth,
     ),
-    ("/api/v1/auth/keys", Class::NotServed("signing keys, ID1-8")),
+    // The install's verification keys: the same public set for every organization.
+    ("/api/v1/auth/keys", Class::PreAuth),
     ("/api/v1/me", Class::Me),
     ("/api/v1/me/tokens", Class::Me),
     ("/api/v1/me/sessions", Class::Me),

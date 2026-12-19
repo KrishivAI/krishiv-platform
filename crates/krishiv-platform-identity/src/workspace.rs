@@ -5,17 +5,11 @@
 //! data-plane tickets.
 
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
-use krishiv_platform_api::{Audit, Credential, Method, RouteEntry};
+use krishiv_platform_api::{Audit, Method, RouteEntry};
 use serde::{Deserialize, Serialize};
 
 use crate::common::{PrincipalKind, WS_ADMIN, WS_USE};
 use crate::org::{Member, NewMember};
-
-/// `RUN` on the compute named in the path (section 3a rule 4).
-const COMPUTE_RUN: Credential = Credential::Needs {
-    verb: "run",
-    resource_kind: "compute",
-};
 
 /// One principal the Share picker offers: nothing else of it (no state, credentials or bindings).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -269,13 +263,19 @@ pub static PRINCIPALS: RouteEntry = RouteEntry::new(
 });
 
 /// `POST /api/v1/w/{ws}/computes/{compute}/tokens`.
+///
+/// The route table asks `USE` on the workspace and the handler asks `RUN` on the compute (section 3a rule 4), as the
+/// statement routes do: the route's check knows workspace roles only, so it would refuse a member whose `RUN` is a
+/// grant on this one compute, and answer `403` where a hidden compute is `404`. A refusal of `RUN` is the decision's
+/// own record, `compute.run`, as a statement's is.
 pub static COMPUTE_TOKEN: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/computes/{compute}/tokens",
-    COMPUTE_RUN,
+    WS_USE,
     Audit::Action("token.compute"),
 )
 .phase(1)
+.records_own_denials()
 .doc(Doc {
     operation_id: "create_compute_token",
     summary: "A compute token for the caller; checks `RUN` on the compute.",

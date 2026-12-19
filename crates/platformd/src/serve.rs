@@ -88,6 +88,7 @@ use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
+use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
@@ -120,13 +121,14 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::compute_loop::{self, LocalComputes};
+use crate::compute_loop::{self, LocalComputes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::ProgramEngine;
+use crate::statement_access::DecisionStatements;
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -592,6 +594,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
+    entries.extend(krishiv_platform_identity::compute_token::entries());
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
@@ -642,6 +645,8 @@ pub struct Started {
     computes: Option<LocalComputes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// Where the compute loop puts the signer for the public listener's compute token route.
+    signer: SignerSlot,
 }
 
 impl fmt::Debug for Started {
@@ -776,6 +781,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
+    let signer = SignerSlot::default();
     // Setup's redeem also makes the compute `default` (I12).
     let auth = AuthApi::new(
         store.clone(),
@@ -784,6 +790,10 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
+    .with_compute_tokens(
+        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
+        signer.clone(),
+    )
     .with_origin(config.console_url.as_str())
     // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
     .with_owned_kinds(
@@ -832,6 +842,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::team_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
+    let router = krishiv_platform_identity::compute_token::mount(router)?;
     let router = krishiv_platform_tenancy::mount(router)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
@@ -985,6 +996,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        signer,
     })
 }
 
@@ -1235,6 +1247,10 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let store = self.store.clone();
             let storage_folder = self.storage_folder;
+            let readers = SignerReaders {
+                keys: platform_keys,
+                slot: self.signer,
+            };
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
                 (Some(_), None) => {
@@ -1256,8 +1272,8 @@ impl Started {
                         authority,
                         computes,
                         compute_internal_url,
-                        platform_keys,
                         storage_folder,
+                        readers,
                         stop,
                     )
                     .await;

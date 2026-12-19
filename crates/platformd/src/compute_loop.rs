@@ -35,6 +35,7 @@ use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ProgramCertificate;
+use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::{PLATFORM_ISSUER, Signer};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::{Store, StoreError};
@@ -222,20 +223,29 @@ pub(crate) async fn publish(store: &Store, signer: &Signer) -> Result<Vec<String
     Ok(retired)
 }
 
+/// The signer's two readers in this process.
+pub(crate) struct SignerReaders {
+    /// The key set of the compute-internal listener's verifier, asked to reload once the signer's key is published,
+    /// so a member's first token is known; `None` when `serve` has no such listener.
+    pub(crate) keys: Option<PlatformKeys>,
+    /// Where the public listener's compute token route finds the signer, from its publish on.
+    pub(crate) slot: SignerSlot,
+}
+
 /// Runs the compute loop until `stop` (see the module doc). Every failure before the executor serves (no install
 /// yet, the signer, its publish, the install id, the backend's start) is logged and tried again after
 /// [`WAIT_INSTALL`]; it never ends the process, and a fixed cause (a cgroup delegated, a volume mounted) is picked up
 /// at the next try. `compute_internal` is the base URL members reach the compute-internal listener at
-/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `keys` is that listener's
-/// verifier's key set: asked to reload once the signer's key is published, so a member's first token is known.
-/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none.
+/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener.
+/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none. `readers` learn of the signer
+/// once its key is published.
 pub(crate) async fn run(
     store: Store,
     authority: Arc<InstallAuthority>,
     computes: LocalComputes,
     compute_internal: Option<String>,
-    keys: Option<PlatformKeys>,
     storage_folder: Option<PathBuf>,
+    readers: SignerReaders,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
@@ -245,11 +255,12 @@ pub(crate) async fn run(
             &authority,
             &computes.local,
             compute_internal.as_deref(),
+            &readers.slot,
         )
         .await
         {
             Ok(Some(ready)) => {
-                if let Some(keys) = &keys {
+                if let Some(keys) = &readers.keys {
                     keys.reload_soon();
                 }
                 break ready;
@@ -352,6 +363,7 @@ async fn start(
     authority: &InstallAuthority,
     local: &LocalConfig,
     compute_internal: Option<&str>,
+    signer_slot: &SignerSlot,
 ) -> Result<Option<Started>, String> {
     let Some((certificate, signer)) = prepare(store, authority)
         .await
@@ -359,6 +371,7 @@ async fn start(
     else {
         return Ok(None);
     };
+    signer_slot.put(Arc::clone(&signer));
     let install = Uuid::parse_str(certificate.authority().install())
         .map(InstallId)
         .map_err(|_| "the install authority's install is not an id".to_owned())?;

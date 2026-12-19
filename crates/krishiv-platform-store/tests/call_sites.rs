@@ -159,8 +159,8 @@ fn library_code(relative: &str, text: &str) -> Result<String, String> {
     }
 }
 
-/// Library and binary files of the workspace with their text, relative to the repository root; tests and the test
-/// harness crate are left out.
+/// Library and binary files of the workspace with their text, relative to the repository root; tests, benchmarks
+/// and the test harness crate are left out.
 fn library_files() -> Result<Vec<(String, String)>, Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
@@ -189,8 +189,11 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let path = entry?.path();
         if path.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            // Test code, and the test harness crate, may use the entry points freely.
-            if !matches!(name, "tests" | "target" | "krishiv-platform-testkit") {
+            // Test code, benchmarks and the test harness crate are not shipped: they may use the entry points freely.
+            if !matches!(
+                name,
+                "tests" | "benches" | "target" | "krishiv-platform-testkit"
+            ) {
                 rust_files(&path, out)?;
             }
         } else if path.extension().is_some_and(|e| e == "rs") {
@@ -471,6 +474,93 @@ fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> 
     assert!(
         unlisted.is_empty(),
         "a writer of an access table outside ACCESS_WRITERS (one writer): {unlisted:?}"
+    );
+    Ok(())
+}
+
+/// The functions of the platform's signer that make a token.
+const MINTS: [&str; 2] = ["compute_internal_token", "compute_token"];
+
+/// The library code that asks the signer for a token, as `(file, mint, uses)`. A token cannot be recalled,
+/// so each entry must decide that its subject may have one before it mints: the compute loop for its own member, the
+/// route after `RUN` on the compute.
+const MINT_CALLERS: &[(&str, &str, usize)] = &[
+    (
+        "crates/krishiv-platform-identity/src/compute_token.rs",
+        "compute_token",
+        1,
+    ),
+    (
+        "crates/platformd/src/compute_loop.rs",
+        "compute_internal_token",
+        1,
+    ),
+];
+
+/// How often `library` uses the method `mint`: called on a value (`.mint(`) or named by its path (`Signer::mint`, also
+/// as a function value). Comment lines, the definition and a free function of the same name do not count; `::mint::`
+/// is a module.
+fn mint_uses(library: &str, mint: &str) -> usize {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    library
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .map(|line| {
+            line.match_indices(mint)
+                .filter(|(at, _)| {
+                    let before = line[..*at].trim_end();
+                    let after = line[at + mint.len()..].trim_start();
+                    let path = before
+                        .strip_suffix("::")
+                        .and_then(|b| b.rsplit(|c| !word(c)).next())
+                        .is_some_and(|ty| {
+                            ty.starts_with(char::is_uppercase) || before.ends_with(">::")
+                        });
+                    !after.starts_with(word) && (before.ends_with('.') || path)
+                })
+                .count()
+        })
+        .sum()
+}
+
+#[test]
+fn mint_uses_sees_calls_and_function_values_only() {
+    for (line, uses) in [
+        ("    .compute_token(subject, now)", 1),
+        ("let t = signer.compute_token(subject, now)?;", 1),
+        ("        Signer::compute_token,", 1),
+        ("let f = <Signer>::compute_token;", 1),
+        ("a.compute_token(x); b.compute_token(y);", 2),
+        ("pub fn compute_token(", 0),
+        ("    .mount(&workspace::COMPUTE_TOKEN, compute_token)?", 0),
+        ("use crate::compute_token::{ComputeRun, SignerSlot};", 0),
+        ("krishiv_platform_identity::compute_token::mount(router)", 0),
+        ("api.compute_tokens()", 0),
+        ("/// [`Signer::compute_token`]", 0),
+    ] {
+        assert_eq!(mint_uses(line, "compute_token"), uses, "{line}");
+    }
+}
+
+#[test]
+fn tokens_are_minted_by_the_listed_callers_only() -> Result<(), Box<dyn Error>> {
+    let mut found = Vec::new();
+    for (relative, library) in library_files()? {
+        for mint in MINTS {
+            let uses = mint_uses(&library, mint);
+            if uses > 0 {
+                found.push((relative.clone(), mint, uses));
+            }
+        }
+    }
+    found.sort();
+    let listed: Vec<(String, &str, usize)> = MINT_CALLERS
+        .iter()
+        .map(|(file, mint, uses)| ((*file).to_owned(), *mint, *uses))
+        .collect();
+    assert_eq!(
+        found, listed,
+        "a new caller of a mint is a review question: list it in MINT_CALLERS with the decision it takes first"
     );
     Ok(())
 }

@@ -182,6 +182,13 @@ class ComputeSizeList(TypedDict):
     items: Required[list["ComputeSize"]]
 
 
+class ComputeToken(TypedDict):
+    """A compute token for the caller (X10)."""
+
+    expires_at: Required[str]
+    token: Required["Secret"]
+
+
 class CreatedToken(TypedDict):
     """A token just made: the secret is in this answer once, and never again."""
 
@@ -409,6 +416,12 @@ class IssuedToken(TypedDict):
     access_token: Required["Secret"]
     expires_in: Required[int]
     token_type: Required[str]
+
+
+class KeySet(TypedDict):
+    """The `platform` key set: a JWKS (RFC 7517 section 5)."""
+
+    keys: Required[list[Any]]
 
 
 class LastFailure(TypedDict):
@@ -1136,6 +1149,7 @@ __all__ = [
     "ComputePrincipal",
     "ComputeSize",
     "ComputeSizeList",
+    "ComputeToken",
     "CreatedToken",
     "Credential",
     "CredentialId",
@@ -1167,6 +1181,7 @@ __all__ = [
     "InvitationPurpose",
     "InvitedWorkspace",
     "IssuedToken",
+    "KeySet",
     "LastFailure",
     "LookupAnswer",
     "LookupItem",
@@ -1276,6 +1291,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
+    "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
@@ -1306,6 +1322,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
+    "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_schema": ("GET", "/api/v1/w/{ws}/schemas/{sch}"),
     "get_service_principal": ("GET", "/api/v1/org/service-principals/{service_principal}"),
