@@ -30,8 +30,16 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
     id_ranges+=("$remote_sha..$local_sha --not --remotes")
   fi
 done
-# The private-terms search: the internal repository's list, never a copy in this tree.
-terms_file="${KRISHIV_PRIVATE_TERMS_FILE:-$(git rev-parse --show-toplevel)/..//}"
+# The private-terms search: the list is a file outside this tree, never a copy in it. Its path comes from
+# KRISHIV_PRIVATE_TERMS_FILE or from this clone's `git config krishiv.privateTermsFile`, which every worktree shares. A
+# clone with neither searches the generic patterns and says so; a path that is no file stops the push, as a search that
+# quietly did not run looks like a clean one.
+terms_file="${KRISHIV_PRIVATE_TERMS_FILE:-$(git config --type=path --get krishiv.privateTermsFile || true)}"
+if [ -n "$terms_file" ] && { [ -d "$terms_file" ] || [ ! -r "$terms_file" ]; }; then
+  echo "pre-push: the private-terms list $terms_file cannot be read; correct KRISHIV_PRIVATE_TERMS_FILE or" \
+    "'git config krishiv.privateTermsFile'" >&2
+  exit 1
+fi
 have_gitleaks=1
 if ! command -v gitleaks >/dev/null; then
   have_gitleaks=0

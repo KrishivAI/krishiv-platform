@@ -294,5 +294,27 @@ commit "$g" "$g" "branch two
 Signed-off-by: $mixed"
 prepush fail "a non-pair sign-off made on the branch"
 
+# The private-terms list of the hook: from the environment or the clone's configuration, and a path that is no file stops
+# the push. terms WANT LABEL [VAR=value]: the hook for one clean commit whose message holds the word of the list.
+git checkout -q -B c "$pushed"
+commit "$g" "$g" "names zebrafish"
+printf 'zebrafish\n' >"$dir/terms"
+terms() {
+  want=$1 label=$2
+  shift 2
+  result "$want" "pre-push terms: $label" env -u KRISHIV_PRIVATE_TERMS -u KRISHIV_PRIVATE_TERMS_FILE "$@" \
+    PATH="$dir/nogitleaks:$PATH" \
+    bash -c "printf 'refs/heads/b %s refs/heads/b %s\\n' \"\$(git rev-parse HEAD)\" $pushed | bash '$hook_file'"
+}
+terms pass "no list anywhere: the generic patterns only"
+terms fail "a term, the list from the environment" KRISHIV_PRIVATE_TERMS_FILE="$dir/terms"
+terms fail "a list that is not there" KRISHIV_PRIVATE_TERMS_FILE="$dir/none"
+terms fail "a folder in place of the list" KRISHIV_PRIVATE_TERMS_FILE="$dir"
+git config krishiv.privateTermsFile "$dir/terms"
+terms fail "a term, the list from the configuration"
+terms pass "the environment before the configuration" KRISHIV_PRIVATE_TERMS_FILE=/dev/null
+git config krishiv.privateTermsFile "$dir/none"
+terms fail "a configured list that is not there"
+
 [ "$fails" -eq 0 ] || exit 1
 echo "check-identity: all cases pass"
