@@ -173,6 +173,10 @@ export const keys = {
   // The Queries page's two reads, by their filters; under `query`, so a `query.state` event refreshes them.
   queryList: (ws: string, which: "live" | "finished", filters: object) =>
     ["w", ws, "query", "list", which, filters] as const,
+  // The audit trail, outside the workspace's root: a reload or a rename reads everything under that root again, and each
+  // read of other people's records leaves an audit record. `scope` is the workspace, or "org".
+  auditSearch: (scope: string, search: object) => ["audit", scope, search] as const,
+  auditActions: () => ["audit-actions"] as const,
   // Jobs and runs: `run.state` is the event's subject type, and a run's end changes its
   // job's row (the strip, the last run), so the job list sits under `run` too.
   jobs: (ws: string) => ["w", ws, "run", "job", "list"] as const,

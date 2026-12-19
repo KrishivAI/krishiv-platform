@@ -9,6 +9,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import {
+  AUDIT_OVERRIDES,
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
   NOW,
@@ -81,6 +82,7 @@ const PAGES: {
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 23 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 19 },
   { path: "/w/acme/settings", ready: "Settings", controls: 19 },
+  { path: "/w/acme/audit", ready: "Audit", controls: 31, overrides: AUDIT_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
   { path: "/org/people", ready: "People", controls: 25 },

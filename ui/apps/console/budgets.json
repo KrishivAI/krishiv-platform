@@ -27,6 +27,7 @@
     "/(app)/me": "home-or-list",
     "/(app)/me/tokens": "home-or-list",
     "/(app)/w/[ws]/access": "home-or-list",
+    "/(app)/w/[ws]/audit": "home-or-list",
     "/(app)/w/[ws]/settings": "home-or-list",
     "/(app)/w/[ws]/computes": "home-or-list",
     "/(app)/w/[ws]/computes/new": "home-or-list",

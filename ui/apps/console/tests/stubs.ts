@@ -7,6 +7,7 @@
 // the API to go quiet instead.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { auditAnswer } from "./stubs-audit";
 import { projectAnswer } from "./stubs-projects";
 
 export const ME = {
@@ -85,6 +86,14 @@ export const PROVIDERS = {
 export const CAPABILITIES = {
   menu: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
   create: ["query", "notebook", "table"],
+};
+
+/** An admin whose menu has Audit, with the id the member list gives Asha Rao. */
+export const AUDIT_OVERRIDES = {
+  "GET /api/v1/me": { json: { ...ME, id: "usr_01jde6x3rgf8xsrbaebxn7q35a" } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "audit"] },
+  },
 };
 
 export const VERSION = { platform: "0.1.0", api: "1" };
@@ -1587,6 +1596,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     }
     const project = projectAnswer(path, url.searchParams);
     if (project) return project;
+    const audit = auditAnswer(path, url.searchParams);
+    if (audit) return audit;
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).
     const record = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/queries\/([^/:]+)$/.exec(path);
     const found = record && QUERIES.find((r) => r.query_id === decodeURIComponent(record[1] ?? ""));
