@@ -4,8 +4,8 @@ description: "Agents in the Krishiv Platform: an agent is a principal with an ow
 
 # Agents
 
-> **Draft.** On `main` only the principal kind `agent` is merged. The platform MCP that agents call is in review.
-> The agent records, credentials, routes and suspend switch below are the design: none is served yet. Values marked
+> **Draft.** The platform MCP is served, for a [person who signs in](connect-an-agent.md). Of agents only the principal
+> kind `agent` is there: the agent records, credentials, routes and suspend switch below are the design. Values marked
 > *(design)* are not fixed yet.
 
 An agent is a program, such as a coding assistant or an analyst bot, that works with Krishiv through the

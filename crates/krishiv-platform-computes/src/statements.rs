@@ -396,6 +396,10 @@ pub enum StatementError {
     /// `idempotency_mismatch` (api.md rule 4).
     #[error("the Idempotency-Key was used with another request")]
     KeyMismatch,
+    /// The principal has [`MCP_CALLS_AT_ONCE`] MCP statements that have not ended in this workspace. Nothing was
+    /// written.
+    #[error("too many MCP statements at once")]
+    TooManyAtOnce,
     /// The database.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -461,6 +465,35 @@ impl Raw {
     }
 }
 
+/// How many `run_query` statements of one principal may be open at once in one workspace.
+pub const MCP_CALLS_AT_ONCE: i64 = 4;
+
+/// The first key of the two-key advisory lock that serialises one principal's MCP statements in one workspace: the
+/// bytes of `mcpq`. The two-key locks are a key space of their own.
+const MCP_CALLS_LOCK: i32 = 0x6d63_7071;
+
+/// Whether the owner has no room for one more MCP statement. The lock lasts to the transaction's end, so two calls
+/// at once, on any replica, never both take the last place. Two principals whose hashes are equal only wait for
+/// each other.
+async fn mcp_full(tx: &mut TenantTx, owner: &Owner) -> Result<bool, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(MCP_CALLS_LOCK)
+        .bind(format!("{}:{}", owner.workspace_id, owner.principal))
+        .execute(&mut **tx)
+        .await?;
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND origin = 'mcp' \
+           AND state IN ('pending', 'running')",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(owner.principal)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(open >= MCP_CALLS_AT_ONCE)
+}
+
 fn later(at: Timestamp, by: SignedDuration) -> Result<Timestamp, StoreError> {
     at.checked_add(by)
         .map_err(|e| StoreError::Refused(format!("console_statements: {at} + {by}: {e}")))
@@ -469,10 +502,12 @@ fn later(at: Timestamp, by: SignedDuration) -> Result<Timestamp, StoreError> {
 /// Commits a statement `pending`. The same owner's same key (in the same origin, and for the MCP route the same
 /// `jti`) with the same request hash answers the stored row; with another hash [`StatementError::KeyMismatch`].
 /// Two people's equal keys never meet. The row expires [`RESULT_LIFE`] after `created_at` unless it is running
-/// then (housekeeping removes only final rows).
+/// then (housekeeping removes only final rows). An MCP statement is refused while its owner has
+/// [`MCP_CALLS_AT_ONCE`] open in the workspace.
 ///
 /// # Errors
-/// [`StatementError::KeyMismatch`], or the database (a compute not in the workspace is refused by its key).
+/// [`StatementError::KeyMismatch`], [`StatementError::TooManyAtOnce`], or the database (a compute not in the
+/// workspace is refused by its key).
 pub async fn insert(
     store: &Store,
     owner: &Owner,
@@ -480,6 +515,9 @@ pub async fn insert(
 ) -> Result<Inserted, StatementError> {
     let expires = later(s.created_at, RESULT_LIFE)?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    if matches!(s.origin, Origin::Mcp { .. }) && mcp_full(&mut tx, owner).await? {
+        return Err(StatementError::TooManyAtOnce);
+    }
     let done = sqlx::query!(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
                                          session_id, operation_id, idempotency_key, request_hash, created_at, \

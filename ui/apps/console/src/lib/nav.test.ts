@@ -34,6 +34,10 @@ describe("safeNext (TA5.4)", () => {
     expect(safeNext("/login?next=/w/a", O)).toBeUndefined();
     expect(safeNext("/setup/abc", O)).toBeUndefined();
   });
+  it("keeps /authorize with the client's whole request", () => {
+    const next = "/authorize?client_id=c1&redirect_uri=http%3A%2F%2F127.0.0.1%3A4%2Fcb&state=a%26b";
+    expect(safeNext(next, O)).toBe(next);
+  });
   it("keeps /device, which needs a session", () => {
     expect(safeNext("/device?code=ABCD-EFGH", O)).toBe("/device?code=ABCD-EFGH");
   });

@@ -46,6 +46,11 @@ const PAGES: {
   },
   { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
   { path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login", controls: 2 },
+  {
+    path: "/authorize?response_type=code&client_id=c1",
+    ready: "Let a program use a workspace as you?",
+    controls: 2,
+  },
   { path: "/w/acme", ready: "Home", controls: 15 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   {

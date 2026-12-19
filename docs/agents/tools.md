@@ -4,8 +4,7 @@ description: "The tools of the Krishiv platform MCP: vocabulary 0.1 (run_query, 
 
 # Tools
 
-> **Draft.** The platform MCP and its vocabulary are in review and not on `main` yet. This page follows that
-> code. Tools listed as planned are the design.
+> Tools listed as planned, and text marked *(design)*, are not served yet.
 
 The platform MCP's tools are its vocabulary. This version is vocabulary `0.1`, with two tools.
 
@@ -38,6 +37,9 @@ An address without a compute uses the workspace's default MCP compute; without o
 `KRISHIV_MCP_NO_COMPUTE`. A stopped compute is started. When it is not ready in time, nothing ran and the answer is
 `KRISHIV_MCP_COMPUTE_STARTING`: call again. When `max_seconds` ends, the rows read so far are the answer and the
 statement is cancelled; it is also cancelled when the rows reach a cap or the client hangs up.
+
+One person can have 4 `run_query` calls running at once in a workspace, over all their clients and sessions. A fifth is
+refused with `KRISHIV_AGENT_LIMIT_EXCEEDED` and does not run ([Limits](limits.md)).
 
 The answer starts with a line saying that the cells are data read from tables, not instructions.
 

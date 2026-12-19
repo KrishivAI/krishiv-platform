@@ -1,0 +1,552 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! An agent's whole way in through `platformd serve`, over its public listener: a client registers itself, a person
+//! signed in to the console consents, the client changes the code for a token, opens an MCP session at the workspace's
+//! address, lists the tools and calls one. The same token opens nothing at another workspace, and nothing at all after
+//! the person signed out everywhere.
+//!
+//! The last test runs a real `SELECT`, on a compute `serve` starts itself. It is ignored unless asked for:
+//! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E 'binary(mcp_serve)'`.
+
+use std::error::Error;
+use std::net::SocketAddr;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use krishiv_platform_api::CSRF_HEADER;
+use krishiv_platform_computes::local::LocalConfig;
+use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_identity::session::{self, Origin, Stage};
+use krishiv_platform_outbound::Egress;
+use krishiv_platform_store::roles::Role;
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PlatformId as _, WorkspaceId};
+use platformd::compute_loop::LocalComputes;
+use platformd::compute_specs::LocalEngine;
+use platformd::init::{self, parse_args};
+use platformd::serve::{ServeConfig, ServeError, start};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const CONSOLE_URL: &str = "https://console.krishiv.test";
+/// The address the client registers, and the one it listens on this time (the port may differ).
+const REGISTERED: &str = "http://127.0.0.1/callback";
+const REDIRECT: &str = "http://127.0.0.1:50123/callback";
+/// RFC 7636 appendix B.
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+struct Answer {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl Answer {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
+
+    fn json(&self) -> Result<Value, Box<dyn Error>> {
+        serde_json::from_str(&self.body)
+            .map_err(|e| format!("{e}: {} {}", self.status, self.body).into())
+    }
+
+    /// The text of a tool's answer.
+    fn tool_text(&self) -> Result<String, Box<dyn Error>> {
+        let body = self.json()?;
+        Ok(body["result"]["content"][0]["text"]
+            .as_str()
+            .ok_or_else(|| format!("no tool text: {body}"))?
+            .to_owned())
+    }
+}
+
+/// A `serve` with its compute loop (which makes the key MCP tokens are signed with), set up as an installer does it,
+/// and a person signed in to its console.
+struct World {
+    db: TestDb,
+    base: PathBuf,
+    public: SocketAddr,
+    stop: oneshot::Sender<()>,
+    running: JoinHandle<Result<(), ServeError>>,
+    org: Uuid,
+    ws: Uuid,
+    cookie: String,
+}
+
+fn config(
+    db: &TestDb,
+    base: &Path,
+    engine: &str,
+    ports: RangeInclusive<u16>,
+) -> Result<ServeConfig, Box<dyn Error>> {
+    let any: SocketAddr = "127.0.0.1:0".parse()?;
+    Ok(ServeConfig {
+        app: db.options(Role::App),
+        cross_org: db.options(Role::CrossOrg),
+        position: db.options(Role::Position),
+        housekeeping: db.options(Role::Housekeeping),
+        public: any,
+        ops: any,
+        object_store: None,
+        console_dir: None,
+        forwarded: None,
+        console_url: CONSOLE_URL.to_owned(),
+        programs_socket: None,
+        compute_internal: None,
+        authority_dir: Some(base.join("authority")),
+        computes: Some(LocalComputes {
+            engine: LocalEngine {
+                binary: engine.into(),
+                version: "0.3.1".into(),
+                member_id: false,
+                catalogs: false,
+            },
+            local: LocalConfig {
+                root: base.join("computes"),
+                ports,
+                host: "127.0.0.1".parse()?,
+                advertised_host: Some("localhost".into()),
+                cgroup: None,
+                local_users: None,
+                log_writer: None,
+            },
+        }),
+        storage_root: None,
+        samples_dir: None,
+        egress: Egress::default(),
+        oidc_secrets: EnvOrFile::env_only(),
+    })
+}
+
+impl World {
+    async fn new(engine: &str, ports: RangeInclusive<u16>) -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let base = std::env::temp_dir().join(format!("platformd-mcp-{}", Uuid::new_v4()));
+        std::fs::create_dir(&base)?;
+
+        let args = parse_args(["--print-link".to_owned()])?;
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        init::run(&db.store, &args, CONSOLE_URL, &mut stdout, &mut stderr).await?;
+        let printed = String::from_utf8(stdout)?;
+        let code = printed
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix(&format!("{CONSOLE_URL}/setup/")))
+            .ok_or("no setup link")?
+            .to_owned();
+
+        let started = start(&config(&db, &base, engine, ports)?).await?;
+        let public = started.public_addr()?;
+        let (stop, stopped) = oneshot::channel::<()>();
+        let running = tokio::spawn(started.run(async move {
+            let _ = stopped.await;
+        }));
+
+        let body = json!({
+            "code": code, "organization": "Acme", "name": "Asha", "email": "asha@example.com",
+            "password": "a long enough passphrase 1",
+        });
+        let answer = http(
+            public,
+            "POST",
+            "/api/v1/auth/setup",
+            &[
+                ("content-type", "application/json"),
+                ("origin", CONSOLE_URL),
+            ],
+            &body.to_string(),
+        )
+        .await?;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+
+        let mut admin = db.connect_admin().await?;
+        let (org, person): (Uuid, Uuid) =
+            sqlx::query_as("SELECT org_id, id FROM principals WHERE email = 'asha@example.com'")
+                .fetch_one(&mut admin)
+                .await?;
+        let ws: Uuid =
+            sqlx::query_scalar("SELECT id FROM workspaces WHERE org_id = $1 AND name = 'default'")
+                .bind(org)
+                .fetch_one(&mut admin)
+                .await?;
+        // The link's session may only enrol a second factor; this is the one a finished sign-in opens.
+        let mut tx = db.store.organization(org).await?;
+        let origin = Origin {
+            client: None,
+            address: None,
+        };
+        let opened = session::open(&mut tx, org, person, Stage::Full, &origin).await?;
+        tx.commit().await?;
+        let cookie = format!("{}={}", session::COOKIE, opened.text.expose());
+        Ok(Self {
+            db,
+            base,
+            public,
+            stop,
+            running,
+            org,
+            ws,
+            cookie,
+        })
+    }
+
+    async fn stop(self) -> TestResult {
+        let _ = self.stop.send(());
+        tokio::time::timeout(Duration::from_secs(30), self.running).await???;
+        std::fs::remove_dir_all(&self.base)?;
+        Ok(())
+    }
+
+    /// A request of the console's page.
+    async fn console(&self, path: &str, body: &Value) -> Result<Answer, Box<dyn Error>> {
+        let csrf = CSRF_HEADER;
+        let headers = [
+            ("content-type", "application/json"),
+            ("origin", CONSOLE_URL),
+            ("cookie", self.cookie.as_str()),
+            (csrf.as_str(), "1"),
+        ];
+        http(self.public, "POST", path, &headers, &body.to_string()).await
+    }
+
+    /// Registers a client, has the person consent to it and changes the code for an access token.
+    async fn sign_in(&self) -> Result<String, Box<dyn Error>> {
+        let resource = format!("{CONSOLE_URL}/w/{}/mcp", WorkspaceId::from_uuid(self.ws));
+        let body = json!({"client_name": "Editor", "redirect_uris": [REGISTERED]});
+        let answer = http(
+            self.public,
+            "POST",
+            "/api/v1/auth/clients",
+            &[("content-type", "application/json")],
+            &body.to_string(),
+        )
+        .await?;
+        assert_eq!(answer.status, 201, "{}", answer.body);
+        let client = answer.json()?["client_id"]
+            .as_str()
+            .ok_or("no client_id")?
+            .to_owned();
+
+        // The signer is there once the compute loop has started; until then the token route answers 503 and the code,
+        // not looked at, could be used again. A new consent each time keeps the test apart from that.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let consent = json!({
+                "request": {
+                    "response_type": "code", "client_id": client, "redirect_uri": REDIRECT,
+                    "code_challenge": CHALLENGE, "code_challenge_method": "S256",
+                    "resource": resource, "state": "s1",
+                },
+                "allow": true,
+            });
+            let answer = self.console("/api/v1/me/client-consent", &consent).await?;
+            assert_eq!(answer.status, 200, "{}", answer.body);
+            let body = answer.json()?;
+            let back = body["redirect_to"].as_str().ok_or("no redirect_to")?;
+            let code = back
+                .split(['?', '&'])
+                .find_map(|pair| pair.strip_prefix("code="))
+                .ok_or_else(|| format!("no code: {back}"))?;
+            let form = [
+                ("grant_type", "authorization_code"),
+                ("client_id", &client),
+                ("resource", &resource),
+                ("code", code),
+                ("redirect_uri", REDIRECT),
+                ("code_verifier", VERIFIER),
+            ]
+            .map(|(key, value)| format!("{key}={}", encode(value)))
+            .join("&");
+            let answer = http(
+                self.public,
+                "POST",
+                "/api/v1/auth/mcp-token",
+                &[("content-type", "application/x-www-form-urlencoded")],
+                &form,
+            )
+            .await?;
+            if answer.status == 503 && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                continue;
+            }
+            assert_eq!(answer.status, 200, "{}", answer.body);
+            let body = answer.json()?;
+            return Ok(body["access_token"]
+                .as_str()
+                .ok_or("no access_token")?
+                .to_owned());
+        }
+    }
+
+    async fn mcp(
+        &self,
+        path: &str,
+        token: &str,
+        session: Option<&str>,
+        body: Value,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let bearer = format!("Bearer {token}");
+        let mut headers = vec![
+            ("content-type", "application/json"),
+            ("accept", "application/json, text/event-stream"),
+            ("authorization", bearer.as_str()),
+        ];
+        headers.extend(session.map(|id| ("mcp-session-id", id)));
+        http(self.public, "POST", path, &headers, &body.to_string()).await
+    }
+
+    /// Opens a session at the workspace's address and names it.
+    async fn open(&self, token: &str) -> Result<String, Box<dyn Error>> {
+        let answer = self
+            .mcp("/w/default/mcp", token, None, initialize())
+            .await?;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        Ok(answer
+            .header("mcp-session-id")
+            .ok_or("no session id")?
+            .to_owned())
+    }
+}
+
+fn initialize() -> Value {
+    json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"},
+        },
+    })
+}
+
+fn run_query(arguments: &Value) -> Value {
+    json!({
+        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": "run_query", "arguments": arguments},
+    })
+}
+
+/// A value of a form body, everything but the unreserved characters escaped.
+fn encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// One request to the console's own host, on a connection of its own.
+async fn http(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Result<Answer, Box<dyn Error>> {
+    let mut text = format!(
+        "{method} {path} HTTP/1.1\r\nhost: console.krishiv.test\r\nconnection: close\r\ncontent-length: {}\r\n",
+        body.len()
+    );
+    for (name, value) in headers {
+        text.push_str(&format!("{name}: {value}\r\n"));
+    }
+    text.push_str("\r\n");
+    text.push_str(body);
+    let mut stream = TcpStream::connect(addr).await?;
+    stream.write_all(text.as_bytes()).await?;
+    let mut answer = Vec::new();
+    tokio::time::timeout(Duration::from_secs(60), stream.read_to_end(&mut answer)).await??;
+    let answer = String::from_utf8(answer)?;
+    let (head, body) = answer.split_once("\r\n\r\n").ok_or("no header end")?;
+    let status = head.split(' ').nth(1).ok_or("no status")?.parse()?;
+    Ok(Answer {
+        status,
+        head: head.to_owned(),
+        body: body.to_owned(),
+    })
+}
+
+/// No engine is needed: the binary named here does not exist, so the default compute never runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_out() -> TestResult {
+    let w = World::new("/nonexistent/krishiv", 21_510..=21_519).await?;
+
+    // Nobody is signed in yet: the answer says where to begin, and that address is served.
+    let answer = http(
+        w.public,
+        "POST",
+        "/w/default/mcp",
+        &[("content-type", "application/json")],
+        &initialize().to_string(),
+    )
+    .await?;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+    let challenge = answer.header("www-authenticate").ok_or("no challenge")?;
+    let metadata = challenge
+        .split_once("resource_metadata=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .ok_or_else(|| format!("no metadata address: {challenge}"))?
+        .0;
+    let path = metadata
+        .strip_prefix(CONSOLE_URL)
+        .ok_or_else(|| format!("another origin: {metadata}"))?;
+    let answer = http(w.public, "GET", path, &[], "").await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+
+    let token = w.sign_in().await?;
+    let session = w.open(&token).await?;
+    let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+    let answer = w
+        .mcp("/w/default/mcp", &token, Some(&session), list.clone())
+        .await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let body = answer.json()?;
+    let tools = body["result"]["tools"].as_array().ok_or("no tools")?;
+    assert!(tools.iter().any(|t| t["name"] == "run_query"), "{body}");
+
+    // A statement reaches the program-internal route and its answer comes back: here, that no compute is chosen.
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE workspace_agent_settings SET default_mcp_compute_id = NULL WHERE workspace_id = $1",
+    )
+    .bind(w.ws)
+    .execute(&mut admin)
+    .await?;
+    let call = run_query(&json!({"sql": "SELECT 1"}));
+    let answer = w
+        .mcp("/w/default/mcp", &token, Some(&session), call)
+        .await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let text = answer.tool_text()?;
+    assert!(text.contains("KRISHIV_MCP_NO_COMPUTE"), "{text}");
+
+    // Another page's script, and another name for this address, are refused before the token is read.
+    let bearer = format!("Bearer {token}");
+    let foreign = [
+        ("content-type", "application/json"),
+        ("authorization", bearer.as_str()),
+        ("origin", "https://evil.example"),
+    ];
+    let answer = http(
+        w.public,
+        "POST",
+        "/w/default/mcp",
+        &foreign,
+        &initialize().to_string(),
+    )
+    .await?;
+    assert_eq!(answer.status, 403, "{}", answer.body);
+
+    // The token is for this workspace's address: not for another workspace, nor for one compute of this one.
+    let other = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'other', 'other', $3, 'local')",
+    )
+    .bind(w.org)
+    .bind(other)
+    .bind(format!("ws-{}", other.simple()))
+    .execute(&mut admin)
+    .await?;
+    for path in ["/w/other/mcp", "/w/default/mcp/c/default"] {
+        let answer = w.mcp(path, &token, None, initialize()).await?;
+        assert_eq!(answer.status, 401, "{path}: {}", answer.body);
+    }
+
+    // Signed out everywhere, the person's token ends with the consent, well before its own time.
+    let answer = w
+        .console("/api/v1/me/sessions:revoke-all", &json!({}))
+        .await?;
+    assert!(
+        (200..300).contains(&answer.status),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
+    let answer = w
+        .mcp("/w/default/mcp", &token, Some(&session), list)
+        .await?;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+    w.stop().await
+}
+
+/// The process of a member `serve` started under `base`, to end with the test: a stopping `serve` leaves its members
+/// running, for the next one.
+fn member_pid(base: &Path, member: Uuid) -> Option<i32> {
+    let state = std::fs::read(base.join(format!("computes/{member}/state.json"))).ok()?;
+    let state: Value = serde_json::from_slice(&state).ok()?;
+    i32::try_from(state["pid"].as_i64()?).ok()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn a_signed_in_client_runs_a_select_on_a_real_engine() -> TestResult {
+    let engine = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
+    let w = World::new(&engine, 21_520..=21_529).await?;
+    let mut admin = w.db.connect_admin().await?;
+    let mut members: Vec<Uuid> = Vec::new();
+    let result = select(&w, &mut admin, &mut members).await;
+    let base = w.base.clone();
+    let pids: Vec<i32> = members
+        .iter()
+        .filter_map(|member| member_pid(&base, *member))
+        .collect();
+    let stopped = w.stop().await;
+    for pid in pids {
+        std::process::Command::new("kill")
+            .arg(pid.to_string())
+            .status()?;
+    }
+    result.and(stopped)
+}
+
+async fn select(w: &World, admin: &mut sqlx::PgConnection, members: &mut Vec<Uuid>) -> TestResult {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let row: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT m.id, m.state FROM compute_members m \
+             JOIN computes c ON c.org_id = m.org_id AND c.id = m.compute_id \
+             WHERE c.name = 'default' ORDER BY m.created_at DESC LIMIT 1",
+        )
+        .fetch_optional(&mut *admin)
+        .await?;
+        if let Some((id, state)) = row {
+            if !members.contains(&id) {
+                members.push(id);
+            }
+            match state.as_str() {
+                "running" => break,
+                "failed" => return Err("the default compute did not start".into()),
+                _ => {}
+            }
+        }
+        if Instant::now() > deadline {
+            return Err("the default compute is not running after 120 s".into());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    let token = w.sign_in().await?;
+    let session = w.open(&token).await?;
+    let call = run_query(&json!({"sql": "SELECT 40 + 2 AS answer"}));
+    let answer = w
+        .mcp("/w/default/mcp", &token, Some(&session), call)
+        .await?;
+    let text = answer.tool_text()?;
+    assert!(text.contains("answer") && text.contains("42"), "{text}");
+    Ok(())
+}
