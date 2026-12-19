@@ -49,14 +49,20 @@
 //! The check is run on the migrated database by the test of every migration (CI), so a new table that skips the
 //! helper fails the PR that adds it.
 
-mod helper;
-
 use std::collections::{BTreeMap, BTreeSet};
 
-use helper::{Policy, grants, policies, policies_of};
 use krishiv_platform_store::roles::Role;
 use sqlx::postgres::PgRow;
-use sqlx::{Connection, Executor, PgConnection, Row};
+use sqlx::{PgConnection, Row};
+
+mod helper;
+
+use helper::{
+    Helper, Policy, fold_content, grants, helper_output, helper_pinned, pairs, policies,
+    policies_of,
+};
+
+mod webhooks;
 
 /// One install-wide table: its row-security state and the exact privileges each role has (table-level privileges
 /// as `SELECT`, column-level as `SELECT (col)`). The migration owner owns every table and is not listed.
@@ -309,7 +315,12 @@ pub struct XorgGrant {
     pub why: &'static str,
 }
 
-/// The cross-organization role's named writes on tenant tables, exactly.
+/// [`XORG_GRANTS`] and the lists kept in files of their own.
+fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
+    XORG_GRANTS.iter().chain(webhooks::GRANTS)
+}
+
+/// The cross-organization role's named writes on tenant tables, exactly (with `webhooks::GRANTS`).
 pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
         table: "workspaces",
@@ -329,7 +340,18 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
         table: "objects",
         privilege: "UPDATE (updated_at)",
-        why: "the trash purge's row lock before a folder purge, FOR UPDATE (catalog.md section 10)",
+        why: "the trash purge's row lock before it deletes a row, its files and its grants, FOR UPDATE (catalog.md \
+              section 10)",
+    },
+    XorgGrant {
+        table: "schemas",
+        privilege: "UPDATE (updated_at)",
+        why: "the trash purge's row lock before it deletes a row and its grants, FOR UPDATE (catalog.md section 10)",
+    },
+    XorgGrant {
+        table: "catalogs",
+        privilege: "UPDATE (updated_at)",
+        why: "the trash purge's row lock before it deletes a row and its grants, FOR UPDATE (catalog.md section 10)",
     },
     XorgGrant {
         table: "outbox",
@@ -634,6 +656,16 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
     },
     XorgGrant {
+        table: "sandbox_intervals",
+        privilege: "INSERT",
+        why: "the sandbox meter opened in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
+    },
+    XorgGrant {
+        table: "sandbox_intervals",
+        privilege: "UPDATE (ended_at)",
+        why: "the sandbox meter closed in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
+    },
+    XorgGrant {
         table: "runs",
         privilege: "INSERT",
         why: "the Trigger loop: a fire's run, its root attempts and timeline",
@@ -776,6 +808,35 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
         columns: &["position", "updated_at", "member_ended_at", "final_at"],
         why: "the batch's position, the final batch and the interval close (AU-T2)",
     },
+    XorgColumnGrant {
+        table: "sandboxes",
+        privilege: "UPDATE",
+        columns: &[
+            "state",
+            "state_since",
+            "stop_reason",
+            "problem_class",
+            "problem",
+            "end_kind",
+            "end_value",
+            "finished_at",
+            "backend",
+            "backend_ref",
+            "channel_endpoint",
+            "isolation",
+            "spec_hash",
+            "control_key_id",
+            "local_uid",
+            "last_activity_at",
+            "check_at",
+            "claim_owner",
+            "claim_until",
+            "claim_epoch",
+            "version",
+            "updated_at",
+        ],
+        why: "the sandbox manager's claim and the fenced writes of a pass (sandboxes.md sections 3.1, 3.2, 10)",
+    },
 ];
 
 /// Tenant tables whose migration passes `xorg_select` as a column list (a records table: its tenancy columns,
@@ -884,6 +945,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "expires_at",
             "owner_principal",
             "updated_at",
+            "writes",
         ],
     ),
 ];
@@ -905,6 +967,9 @@ pub const WS_COND: &str = "((<org> = (NULLIF(current_setting('krishiv.org_id'::t
 /// The helper's one signature, as Postgres prints it.
 const HELPER: &str = "tenancy_apply(regclass,text,name,text[],text[])";
 
+/// The columns the relay alone writes on a positioned table.
+pub const RELAY_COLUMNS: [&str; 3] = ["insert_order", "position", "positioned_at"];
+
 /// The unique indexes that must hold across organizations (`tenancy.md` section 4 rule 5).
 pub const CROSS_ORG_UNIQUE: &[CrossOrgUnique] = &[
     CrossOrgUnique {
@@ -917,6 +982,13 @@ pub const CROSS_ORG_UNIQUE: &[CrossOrgUnique] = &[
         table: "workspaces",
         index: "workspaces_region_endpoint_label",
         columns: &["region", "endpoint_label"],
+        predicate: None,
+    },
+    // A sandbox's id keys its backend object and its control credential, and the orphan sweep looks a row up by it.
+    CrossOrgUnique {
+        table: "sandboxes",
+        index: "sandboxes_id",
+        columns: &["id"],
         predicate: None,
     },
 ];
@@ -1728,8 +1800,7 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             .map(|(_, c)| (POSITION.to_owned(), format!("SELECT ({c})"))),
     );
     out.extend(
-        XORG_GRANTS
-            .iter()
+        xorg_grants()
             .filter(|g| g.table == table)
             .map(|g| (XORG.to_owned(), g.privilege.to_owned())),
     );
@@ -1744,196 +1815,4 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             }),
     );
     out
-}
-
-/// The helper is compared with itself on every table, so what it writes is pinned here: a helper changed back to
-/// `FOR ALL`, `USING (true)` or a write grant, in a migration that also remakes every table with it, would
-/// otherwise pass on all of them at once. Also: exactly one `tenancy_apply`, with the five-argument signature;
-/// and every [`XORG_GRANTS`], [`XORG_COLUMN_GRANTS`], [`XORG_SELECT`], [`OWNER_POLICIES`] and [`POSITION_SELECT`]
-/// entry names a tenant table that exists.
-async fn helper_pinned(
-    conn: &mut PgConnection,
-    helper: &BTreeMap<&'static str, Helper>,
-    found: &mut Vec<String>,
-) -> Result<(), sqlx::Error> {
-    let roles = format!("{APP},{XORG}");
-    // `tenancy_apply`'s own output only: a `+position` scratch table also carries `position_apply`'s pair and
-    // grants, which the table checks compare with that function's output.
-    for (kind, h) in helper.iter().filter(|(k, _)| !k.ends_with("+position")) {
-        let cond = if *kind == "workspace" {
-            WS_COND
-        } else {
-            ORG_COND
-        };
-        let tenancy = h.policies.iter().find(|p| p.0 == "tenancy");
-        if tenancy.is_none_or(|p| p.1 != "*" || !p.2 || p.3 != roles || p.4 != cond || p.5 != cond)
-        {
-            found.push(format!(
-                "tenancy_apply: the {kind} tenancy policy {tenancy:?} is not permissive, for all commands, TO \
-                 {roles}, USING and WITH CHECK {cond}"
-            ));
-        }
-        let cross: Policy = (
-            "cross_org".to_owned(),
-            "r".to_owned(),
-            true,
-            XORG.to_owned(),
-            CROSS_ORG_QUAL.to_owned(),
-            String::new(),
-        );
-        if h.policies.len() != 2 || !h.policies.contains(&cross) {
-            found.push(format!(
-                "tenancy_apply: the {kind} policies {:?} are not tenancy and a select-only cross_org with no \
-                 holder set",
-                h.policies
-            ));
-        }
-        let mut want: BTreeSet<(String, String)> = ["SELECT", "INSERT", "UPDATE", "DELETE"]
-            .iter()
-            .map(|p| (APP.to_owned(), (*p).to_owned()))
-            .collect();
-        want.insert((XORG.to_owned(), "SELECT".to_owned()));
-        if *kind == "workspace" {
-            want.insert((XORG.to_owned(), "DELETE".to_owned()));
-        }
-        if h.grants != want {
-            found.push(format!(
-                "tenancy_apply: the {kind} grants {:?} are not {want:?}",
-                h.grants
-            ));
-        }
-    }
-    let helpers = sqlx::query_scalar::<_, String>(
-        "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
-         WHERE n.nspname = 'public' AND p.proname = 'tenancy_apply' ORDER BY 1",
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    if helpers != [HELPER] {
-        found.push(format!(
-            "tenancy_apply: the functions {helpers:?}, not exactly {HELPER}"
-        ));
-    }
-    let listed: BTreeSet<&str> = XORG_GRANTS
-        .iter()
-        .map(|g| g.table)
-        .chain(XORG_COLUMN_GRANTS.iter().map(|g| g.table))
-        .chain(XORG_SELECT.iter().map(|(t, _)| *t))
-        .chain(OWNER_POLICIES.iter().map(|(t, _)| *t))
-        .chain(POSITION_SELECT.iter().map(|(t, _)| *t))
-        .collect();
-    for table in listed {
-        let present: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid \
-             JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = 'public' AND c.relname = $1 AND p.polname = 'tenancy')",
-        )
-        .bind(table)
-        .fetch_one(&mut *conn)
-        .await?;
-        if !present {
-            found.push(format!(
-                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT, OWNER_POLICIES or POSITION_SELECT \
-                 and not a tenant table"
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn pairs(list: &[(&str, &str)]) -> BTreeSet<(String, String)> {
-    list.iter()
-        .map(|(r, p)| ((*r).to_owned(), (*p).to_owned()))
-        .collect()
-}
-
-/// The columns the relay alone writes on a positioned table.
-pub const RELAY_COLUMNS: [&str; 3] = ["insert_order", "position", "positioned_at"];
-
-/// A positioned table's application role may insert exactly its content columns (every column but
-/// [`RELAY_COLUMNS`]), which differ per table: that set of column grants is written as one `INSERT (<content>)`, so
-/// the comparison with the helper's scratch table holds. Any other set is left as it is and fails the comparison.
-async fn fold_content(
-    conn: &mut PgConnection,
-    oid: i64,
-    grants: BTreeSet<(String, String)>,
-) -> Result<BTreeSet<(String, String)>, sqlx::Error> {
-    let columns: Vec<String> = sqlx::query_scalar(
-        "SELECT attname::text FROM pg_attribute WHERE attrelid = $1::bigint::oid AND attnum > 0 \
-         AND NOT attisdropped ORDER BY attnum",
-    )
-    .bind(oid)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut folded = grants;
-    for role in [APP, XORG] {
-        let content: BTreeSet<(String, String)> = columns
-            .iter()
-            .filter(|c| !RELAY_COLUMNS.contains(&c.as_str()))
-            .map(|c| (role.to_owned(), format!("INSERT ({c})")))
-            .collect();
-        if content.is_subset(&folded) {
-            folded = folded.difference(&content).cloned().collect();
-            folded.insert((role.to_owned(), "INSERT (<content>)".to_owned()));
-        }
-    }
-    Ok(folded)
-}
-
-/// What the helper writes for one kind of table.
-#[derive(Debug)]
-struct Helper {
-    policies: Vec<Policy>,
-    grants: BTreeSet<(String, String)>,
-}
-
-/// What the helpers write for each kind, read back from four scratch tables in a rolled-back transaction: a
-/// workspace and an organization table, each without and with `position_apply`. All five arguments of
-/// `tenancy_apply` are passed, so a leftover overload with fewer cannot make the call ambiguous (it fails its own
-/// line).
-async fn helper_output(
-    conn: &mut PgConnection,
-) -> Result<BTreeMap<&'static str, Helper>, sqlx::Error> {
-    let mut tx = conn.begin().await?;
-    tx.execute(
-        "CREATE TABLE krishiv_check_ws (org_id uuid, workspace_id uuid, id uuid); \
-         CREATE TABLE krishiv_check_org (org_id uuid, id uuid); \
-         CREATE TABLE krishiv_check_ws_pos (org_id uuid, workspace_id uuid, id uuid, insert_order bigint, \
-                                            position bigint, positioned_at timestamptz); \
-         CREATE TABLE krishiv_check_org_pos (org_id uuid, id uuid, insert_order bigint, position bigint, \
-                                             positioned_at timestamptz); \
-         SELECT tenancy_apply('krishiv_check_ws', 'workspace', 'org_id', ARRAY['table'], NULL); \
-         SELECT tenancy_apply('krishiv_check_org', 'organization', 'org_id', ARRAY['table'], NULL); \
-         SELECT tenancy_apply('krishiv_check_ws_pos', 'workspace', 'org_id', ARRAY['table'], NULL), \
-                position_apply('krishiv_check_ws_pos'); \
-         SELECT tenancy_apply('krishiv_check_org_pos', 'organization', 'org_id', ARRAY['table'], NULL), \
-                position_apply('krishiv_check_org_pos');",
-    )
-    .await?;
-    let mut out = BTreeMap::new();
-    for (kind, table) in [
-        ("workspace", "krishiv_check_ws"),
-        ("organization", "krishiv_check_org"),
-        ("workspace+position", "krishiv_check_ws_pos"),
-        ("organization+position", "krishiv_check_org_pos"),
-    ] {
-        let oid: i64 = sqlx::query_scalar("SELECT $1::regclass::oid::bigint")
-            .bind(table)
-            .fetch_one(&mut *tx)
-            .await?;
-        let mut grants = grants(&mut tx, &[oid])
-            .await?
-            .remove(&oid)
-            .unwrap_or_default();
-        if kind.ends_with("+position") {
-            grants = fold_content(&mut tx, oid, grants).await?;
-        }
-        let helper = Helper {
-            policies: policies_of(&policies(&mut tx, &[oid]).await?, oid, "org_id"),
-            grants,
-        };
-        out.insert(kind, helper);
-    }
-    tx.rollback().await?;
-    Ok(out)
 }

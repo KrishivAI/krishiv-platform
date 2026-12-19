@@ -1,0 +1,1 @@
+- Fixed: the API description declares the `wait_timeout` parameter of a statement read and the `page_token` of a result page.

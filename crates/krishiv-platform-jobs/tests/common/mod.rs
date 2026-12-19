@@ -70,20 +70,39 @@ pub(crate) async fn texts(
     w: Workspace,
     sql: &str,
 ) -> Result<Vec<String>, Box<dyn Error>> {
+    texts_with(db, w, sql, &[]).await
+}
+
+/// [`texts`] with `binds` as `$1`, `$2` and so on.
+pub(crate) async fn texts_with(
+    db: &TestDb,
+    w: Workspace,
+    sql: &str,
+    binds: &[&str],
+) -> Result<Vec<String>, Box<dyn Error>> {
     let mut tx = db.store.workspace(w.org, w.ws).await?;
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
-        .fetch_all(&mut *tx)
-        .await?;
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()));
+    for bind in binds {
+        query = query.bind(*bind);
+    }
+    let rows = query.fetch_all(&mut *tx).await?;
     rows.iter()
         .map(|r| Ok(r.try_get::<String, _>(0)?))
         .collect()
 }
 
 pub(crate) async fn exec(db: &TestDb, w: Workspace, sql: &str) -> TestResult {
+    exec_with(db, w, sql, &[]).await
+}
+
+/// [`exec`] with `binds` as `$1`, `$2` and so on.
+pub(crate) async fn exec_with(db: &TestDb, w: Workspace, sql: &str, binds: &[&str]) -> TestResult {
     let mut tx = db.store.workspace(w.org, w.ws).await?;
-    sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
-        .execute(&mut *tx)
-        .await?;
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()));
+    for bind in binds {
+        query = query.bind(*bind);
+    }
+    query.execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }

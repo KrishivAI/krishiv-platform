@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! A backend, an agent, the identity files and the settings of a test, all over one [`World`]: what they hold, what
+//! they were asked, and what they answer next.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::sandboxes::RequestedBy;
+use krishiv_platform_sandbox_backend::{
+    EgressEnforcement, Endpoint, ImageKind, InstallId, Isolation, Listed, Observed, ObservedState,
+    SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec,
+};
+use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
+use krishiv_sandbox_protocol::{Credential, PutIdentity, Sensitive, Status, UserState};
+use serde_json::{Map, json};
+
+use crate::network::WorkspaceNetwork;
+use crate::row::Row;
+use crate::seams::{
+    Agent, AgentError, Agents, Identities, IdentityError, IdentityFiles, SeamFuture, Settings,
+    SettingsUnavailable, WorkspaceSettings,
+};
+use crate::store::SessionLimits;
+
+/// One sandbox the backend holds.
+#[derive(Debug, Clone)]
+pub(super) struct Object {
+    pub install: InstallId,
+    pub created_at: Timestamp,
+    pub observed: Observed,
+}
+
+/// Everything the fakes hold and answer.
+#[derive(Debug)]
+pub(super) struct State {
+    pub caps: SandboxCaps,
+    /// What the backend holds.
+    pub objects: BTreeMap<SandboxId, Object>,
+    /// The specs it was given, also those it refused.
+    pub specs: Vec<SandboxSpec>,
+    /// What the next calls of `create` answer; then it makes sandboxes.
+    pub create_errors: VecDeque<SandboxError>,
+    /// `create` never answers.
+    pub create_hangs: bool,
+    /// What the next calls of `destroy` and `destroy_id` answer.
+    pub destroy_errors: VecDeque<SandboxError>,
+    pub list_fails: bool,
+    /// The control credential each sandbox's agent took with the bootstrap credential.
+    pub taken: BTreeMap<PathBuf, String>,
+    /// The agent takes the first bootstrap credential, and its answer is lost.
+    pub lose_first: bool,
+    /// No agent answers.
+    pub agent_down: bool,
+    /// The agent never answers.
+    pub agent_hangs: bool,
+    pub status: Status,
+    /// What the agents were told, in order.
+    pub said: Vec<String>,
+    /// The identity files' error, if any.
+    pub identity: Option<IdentityError>,
+    /// How long the identity files are good.
+    pub renew_after: SignedDuration,
+    pub settings: Result<WorkspaceSettings, SettingsUnavailable>,
+    pub now: Timestamp,
+}
+
+/// The state of every fake of a test.
+#[derive(Debug, Clone)]
+pub(super) struct World(Arc<Mutex<State>>);
+
+impl World {
+    pub(super) fn new(now: Timestamp) -> Self {
+        Self(Arc::new(Mutex::new(State {
+            caps: SandboxCaps {
+                image: Some(ImageKind::Host),
+                isolation: Isolation::Gvisor,
+                isolation_limit: None,
+                data_channel: true,
+                port: true,
+                egress: EgressEnforcement::Allowlist,
+                ingress: true,
+                separates_customer_code: true,
+                limits_enforced: true,
+                max_lifetime: None,
+            },
+            objects: BTreeMap::new(),
+            specs: Vec::new(),
+            create_errors: VecDeque::new(),
+            create_hangs: false,
+            destroy_errors: VecDeque::new(),
+            list_fails: false,
+            taken: BTreeMap::new(),
+            lose_first: false,
+            agent_down: false,
+            agent_hangs: false,
+            status: Status {
+                state: UserState::Ready,
+                end: None,
+                ended_at_ms: None,
+                busy: false,
+                last_activity_ms: None,
+            },
+            said: Vec::new(),
+            identity: None,
+            renew_after: SignedDuration::from_mins(5),
+            settings: Ok(WorkspaceSettings {
+                network: WorkspaceNetwork::Open,
+                image: None,
+                idle_limit: Some(Duration::from_secs(600)),
+                limits: SessionLimits {
+                    owner: 10,
+                    workspace: 100,
+                },
+            }),
+            now,
+        })))
+    }
+
+    /// The state. Never held over an `await`.
+    pub(super) fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the agents were told since the last call.
+    pub(super) fn said(&self) -> Vec<String> {
+        std::mem::take(&mut self.state().said)
+    }
+}
+
+/// Where a sandbox's agent listens.
+fn channel(id: SandboxId) -> PathBuf {
+    PathBuf::from(format!("/run/fake/{id}"))
+}
+
+pub(super) fn running() -> Observed {
+    Observed {
+        state: ObservedState::Running,
+        finished_at: None,
+        end: None,
+    }
+}
+
+/// The backend.
+#[derive(Debug)]
+pub(super) struct FakeBackend(pub World);
+
+impl FakeBackend {
+    fn remove(&self, id: SandboxId) -> Result<(), SandboxError> {
+        let mut state = self.0.state();
+        if let Some(error) = state.destroy_errors.pop_front() {
+            return Err(error);
+        }
+        state
+            .objects
+            .remove(&id)
+            .map(drop)
+            .ok_or(SandboxError::NotFound)
+    }
+}
+
+fn id_of(r: &SandboxRef) -> Result<SandboxId, SandboxError> {
+    r.fields
+        .get("id")
+        .and_then(|id| serde_json::from_value(id.clone()).ok())
+        .ok_or(SandboxError::NotFound)
+}
+
+impl SandboxBackend for FakeBackend {
+    fn kind(&self) -> &'static str {
+        "fake"
+    }
+
+    async fn capabilities(&self) -> SandboxCaps {
+        self.0.state().caps.clone()
+    }
+
+    async fn create(&self, spec: &SandboxSpec) -> Result<SandboxRef, SandboxError> {
+        let hangs = {
+            let mut state = self.0.state();
+            state.specs.push(spec.clone());
+            if let Some(error) = state.create_errors.pop_front() {
+                return Err(error);
+            }
+            let created_at = state.now;
+            state.objects.insert(
+                spec.id,
+                Object {
+                    install: spec.install,
+                    created_at,
+                    observed: running(),
+                },
+            );
+            state.create_hangs
+        };
+        if hangs {
+            std::future::pending::<()>().await;
+        }
+        Ok(SandboxRef {
+            fields: Map::from_iter([("id".to_owned(), json!(spec.id))]),
+            channel: Endpoint::Unix(channel(spec.id)),
+        })
+    }
+
+    async fn expose(&self, _: &SandboxRef, _: u16) -> Result<Endpoint, SandboxError> {
+        Err(SandboxError::NotFound)
+    }
+
+    async fn destroy(&self, r: &SandboxRef) -> Result<(), SandboxError> {
+        self.remove(id_of(r)?)
+    }
+
+    async fn destroy_id(&self, id: SandboxId) -> Result<(), SandboxError> {
+        self.remove(id)
+    }
+
+    async fn observe(&self, r: &SandboxRef) -> Result<Observed, SandboxError> {
+        let id = id_of(r)?;
+        Ok(self.0.state().objects.get(&id).map_or(
+            Observed {
+                state: ObservedState::Absent,
+                finished_at: None,
+                end: None,
+            },
+            |object| object.observed,
+        ))
+    }
+
+    async fn list(&self, install: &InstallId) -> Result<Vec<Listed>, SandboxError> {
+        let state = self.0.state();
+        if state.list_fails {
+            return Err(SandboxError::Unavailable {
+                reason: "no answer".to_owned(),
+            });
+        }
+        Ok(state
+            .objects
+            .iter()
+            .filter(|(_, object)| object.install == *install)
+            .map(|(id, object)| Listed {
+                id: *id,
+                sandbox: SandboxRef {
+                    fields: Map::from_iter([("id".to_owned(), json!(id))]),
+                    channel: Endpoint::Unix(channel(*id)),
+                },
+                created_at: object.created_at,
+            })
+            .collect())
+    }
+}
+
+/// The agents: one per sandbox, which takes its bootstrap credential once.
+#[derive(Debug)]
+pub(super) struct FakeAgents(pub World);
+
+impl Agents for FakeAgents {
+    fn connect<'a>(
+        &'a self,
+        channel: &'a Endpoint,
+        credential: Credential,
+    ) -> SeamFuture<'a, Box<dyn Agent>, AgentError> {
+        Box::pin(async move {
+            if self.0.state().agent_hangs {
+                std::future::pending::<()>().await;
+            }
+            let Endpoint::Unix(path) = channel else {
+                return Err(AgentError::Unavailable("not a socket".to_owned()));
+            };
+            let mut state = self.0.state();
+            if state.agent_down {
+                return Err(AgentError::Unavailable("no answer".to_owned()));
+            }
+            match credential {
+                Credential::Bootstrap { bootstrap, control } => {
+                    state.said.push("bootstrap".to_owned());
+                    let right = state.specs.iter().any(|spec| {
+                        self::channel(spec.id) == *path
+                            && spec.bootstrap.expose() == bootstrap.expose()
+                    });
+                    if !right || state.taken.contains_key(path) {
+                        return Err(AgentError::NotAllowed);
+                    }
+                    state
+                        .taken
+                        .insert(path.clone(), control.expose().to_owned());
+                    if std::mem::take(&mut state.lose_first) {
+                        return Err(AgentError::Unavailable("the answer was lost".to_owned()));
+                    }
+                }
+                Credential::Control(control) => {
+                    state.said.push("control".to_owned());
+                    if state.taken.get(path).map(String::as_str) != Some(control.expose()) {
+                        return Err(AgentError::NotAllowed);
+                    }
+                }
+            }
+            Ok(Box::new(FakeAgent(self.0.clone())) as Box<dyn Agent>)
+        })
+    }
+}
+
+struct FakeAgent(World);
+
+impl Agent for FakeAgent {
+    fn put_identity(&mut self, identity: PutIdentity) -> SeamFuture<'_, (), AgentError> {
+        Box::pin(async move {
+            let names: Vec<&str> = identity.files.iter().map(|f| f.name.as_str()).collect();
+            let said = format!("files {}", names.join(" "));
+            self.0.state().said.push(said);
+            Ok(())
+        })
+    }
+
+    fn set_deadline(&mut self, _: Timestamp) -> SeamFuture<'_, (), AgentError> {
+        Box::pin(async move {
+            self.0.state().said.push("deadline".to_owned());
+            Ok(())
+        })
+    }
+
+    fn status(&mut self) -> SeamFuture<'_, Status, AgentError> {
+        Box::pin(async move { Ok(self.0.state().status.clone()) })
+    }
+
+    fn stop(&mut self, _: Duration) -> SeamFuture<'_, Status, AgentError> {
+        Box::pin(async move {
+            let mut state = self.0.state();
+            state.said.push("stop".to_owned());
+            Ok(state.status.clone())
+        })
+    }
+}
+
+/// The identity files: one token.
+#[derive(Debug)]
+pub(super) struct FakeIdentities(pub World);
+
+impl Identities for FakeIdentities {
+    fn files<'a>(
+        &'a self,
+        _: &'a Row,
+        now: Timestamp,
+    ) -> SeamFuture<'a, IdentityFiles, IdentityError> {
+        Box::pin(async move {
+            let state = self.0.state();
+            if let Some(error) = &state.identity {
+                return Err(error.clone());
+            }
+            let name = "token"
+                .parse()
+                .map_err(|_| IdentityError::Unavailable("no such name".to_owned()))?;
+            Ok(IdentityFiles {
+                files: BTreeMap::from([(name, Sensitive::new("t".to_owned()))]),
+                remove: Vec::new(),
+                renew_at: now + state.renew_after,
+            })
+        })
+    }
+}
+
+/// The workspaces' settings.
+#[derive(Debug)]
+pub(super) struct FakeSettings(pub World);
+
+impl Settings for FakeSettings {
+    fn workspace<'a>(
+        &'a self,
+        _: OrgId,
+        _: WorkspaceId,
+        _: &'a RequestedBy,
+    ) -> SeamFuture<'a, WorkspaceSettings, SettingsUnavailable> {
+        Box::pin(async move {
+            self.0
+                .state()
+                .settings
+                .as_ref()
+                .cloned()
+                .map_err(|e| SettingsUnavailable(e.0.clone()))
+        })
+    }
+}

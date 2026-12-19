@@ -440,7 +440,7 @@ impl Samples {
             .begin(caller, workspace_id)
             .await
             .map_err(|e| e.to_string())?;
-        remove(&mut tx, prior, self.state.trash_micros)
+        remove(&mut tx, prior, caller.principal_id, self.state.trash_micros)
             .await
             .map_err(|e| e.to_string())?;
         tx.commit().await.map_err(|e| e.to_string())

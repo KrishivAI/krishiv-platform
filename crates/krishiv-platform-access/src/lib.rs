@@ -6,9 +6,10 @@
 //! only); [`decision::decide`] is the full decision over what the store read (ID1-6 part 1: grants, teams, roles, ownership, the
 //! chain; no I/O), which [`read`] (the store read and batch form) and [`cache`] (rule 8's 5-second cache) wrap, and
 //! [`check::DecisionCheck`] serves through the cache for the route kinds it can name as a path (ID1-6 part 3);
-//! [`write::grant_write`] is the one writer of `grants` (section 6a); [`grant_routes`] serves a workspace's `…/grants` and
-//! [`explain`] its `access:explain` (section 4 rule 6); [`org_grant_routes`] serves `/org/grants` and holds the one writer of
-//! `org_grants`.
+//! [`write::grant_write`] is the one writer of `grants` (section 6a); [`grant_routes`] serves a workspace's `…/grants`,
+//! [`purge`] deletes a purged securable's, and [`explain`] its `access:explain` (section 4 rule 6); [`org_grant_routes`]
+//! serves `/org/grants` and holds the one writer of `org_grants`. [`run_as`] decides whether work may run as a principal
+//! (`USE` on a service principal).
 //!
 //! **One shape for both scopes.** `GET`, `POST` and `DELETE` of `…/grants` take and answer the same types on the
 //! workspace and on the organization; `POST` adds the verbs of [`grants::GrantChange`] and `DELETE` removes them, so the
@@ -23,9 +24,11 @@ pub mod grant_read;
 pub mod grant_routes;
 pub mod grants;
 pub mod org_grant_routes;
+pub mod purge;
 pub mod read;
 pub mod role_routes;
 pub mod roles;
+pub mod run_as;
 pub mod shared;
 pub mod write;
 

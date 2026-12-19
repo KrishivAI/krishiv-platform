@@ -3,10 +3,10 @@
 //! Names of the catalog: case-insensitive, case-preserving, NFC.
 //!
 //! Every named row stores `name` (as written, in NFC) and `name_key` = `nfc(fold(nfc(name)))`; uniqueness is an index
-//! on the key, never Postgres `lower()` (which follows the database collation). [`fold`] is the engine's fold, Rust's
-//! full Unicode [`str::to_lowercase`] (`krishiv-plan` `analyzer/bind.rs` `fold`). The engine does not export it as
-//! one shared function yet (engine need EN-C9), so it is written here once, and moves to EN-C9's function when that
-//! exists; the property test of `catalog.md` compares the two then.
+//! on the key, never Postgres `lower()` (which follows the database collation). [`nfc`], [`fold`] and [`name_key`] are
+//! the types crate's, the one definition every module compares names by; this module owns their version. The engine
+//! does not export its fold as one shared function yet (engine need EN-C9); the property test of `catalog.md`
+//! compares the two when it does.
 //!
 //! The NFC after the fold: for 23 letters (`ΐ` U+0390, `ǰ` U+01F0, polytonic Greek) the lower case is one code
 //! point and the upper case is not, and `fold` of the capital gives the decomposed form; without the second NFC a
@@ -26,11 +26,13 @@
 //! recompute migration fails on a collision rather than merging. The
 //! database stores the version its keys were made with; [`check_fold_version`](crate::check_fold_version) compares it at start.
 
-use unicode_normalization::UnicodeNormalization;
+use krishiv_platform_types::has_id_form;
+use krishiv_platform_types::names::NAME_RESERVED;
+pub use krishiv_platform_types::names::{fold, key_of_nfc, name_key, nfc};
 
 /// The version of [`name_key`]: of the fold and the NFC tables together. Stored by the catalog's migration as the install setting
-/// `catalog.fold_version`; [`check_fold_version`](crate::check_fold_version) refuses a database of another version, and `platformd` will
-/// call it at start when it composes the catalog module (CT-T3a, `CAT-B2`, the first route of the catalog).
+/// `catalog.fold_version`; [`check_fold_version`](crate::check_fold_version) refuses a database of another version, and `platformd`
+/// calls it at start.
 pub const FOLD_VERSION: u32 = 1;
 
 /// The install setting that holds the fold version of the stored keys.
@@ -50,29 +52,6 @@ pub const RESERVED_SCHEMA_NAME: &str = "information_schema";
 
 /// No catalog, schema or object name may start with this (the hidden volumes and `__workspace` use it).
 pub const RESERVED_PREFIX: &str = "__";
-
-/// The name's form in NFC (before the fold).
-#[must_use]
-pub fn nfc(name: &str) -> String {
-    name.nfc().collect()
-}
-
-/// The engine's fold: full Unicode lower case, whatever the quoting.
-#[must_use]
-pub fn fold(name: &str) -> String {
-    name.to_lowercase()
-}
-
-/// The key every uniqueness index and lookup compares: `nfc(fold(nfc(name)))` (the module doc says why the
-/// second NFC).
-#[must_use]
-pub fn name_key(name: &str) -> String {
-    key_of_nfc(&nfc(name))
-}
-
-fn key_of_nfc(name: &str) -> String {
-    nfc(&fold(name))
-}
 
 /// Whether a code point may be in a name: not U+0000 (Postgres refuses it in `text`), and assigned and not
 /// private use in the pinned Unicode version, so the stored key cannot change under a later version's NFC.
@@ -128,7 +107,7 @@ impl NameError {
     #[must_use]
     pub fn error_class(&self) -> Option<&'static str> {
         match self {
-            Self::Reserved { .. } => Some("KRISHIV_NAME_RESERVED"),
+            Self::Reserved { .. } => Some(NAME_RESERVED),
             Self::Empty | Self::TooLong { .. } | Self::BadChar { .. } | Self::IdShaped => None,
         }
     }
@@ -187,7 +166,7 @@ impl Name {
                 name: name.to_owned(),
             });
         }
-        if is_id_shaped(&found.key) {
+        if has_id_form(&found.key) {
             return Err(NameError::IdShaped);
         }
         Ok(found)
@@ -215,23 +194,6 @@ fn is_reserved(level: NameLevel, key: &str) -> bool {
         NameLevel::Schema => key == RESERVED_SCHEMA_NAME,
         NameLevel::Object => false,
     }
-}
-
-/// `<prefix>_<26 characters of the id alphabet>` with a prefix of ASCII lower-case letters and digits that starts
-/// with a letter (any prefix: a name must not read as an id of a kind added later either). The key is lower case
-/// already, so `TBL_...` is caught too.
-fn is_id_shaped(key: &str) -> bool {
-    const BODY_LEN: usize = 26;
-    let Some((prefix, body)) = key.split_once('_') else {
-        return false;
-    };
-    let mut prefix_chars = prefix.bytes();
-    prefix_chars.next().is_some_and(|b| b.is_ascii_lowercase())
-        && prefix_chars.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && body.len() == BODY_LEN
-        && body
-            .bytes()
-            .all(|b| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&b))
 }
 
 #[cfg(test)]
@@ -383,7 +345,7 @@ mod tests {
                 let refused = Name::new(level, name).unwrap_err();
                 assert_eq!(
                     refused.error_class(),
-                    Some("KRISHIV_NAME_RESERVED"),
+                    Some(NAME_RESERVED),
                     "{level:?} {name}"
                 );
             }
@@ -439,7 +401,7 @@ mod tests {
         for name in [
             format!("tbl_{body}"),
             format!("TBL_{body}"),
-            format!("x9_{body}"),
+            format!("zz_{body}"),
         ] {
             assert_eq!(
                 Name::new(NameLevel::Object, &name),
@@ -453,13 +415,14 @@ mod tests {
                 None
             );
         }
-        // One character short or long, a letter outside the alphabet (`u`), a prefix starting with a digit, or two
-        // `_`: names.
+        // One character short or long, a letter outside the alphabet (`u`), a prefix with a digit (an id's has
+        // letters only), or two `_`: names.
         for name in [
             format!("tbl_{}", &body[..25]),
             format!("tbl_{body}0"),
             format!("tbl_{}u", &body[..25]),
             format!("9t_{body}"),
+            format!("x9_{body}"),
             format!("tbl__{body}"),
             format!("_{body}"),
         ] {
