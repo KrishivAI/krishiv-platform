@@ -96,7 +96,7 @@ impl KubeApi {
     ///
     /// # Errors
     /// No cluster configuration was found, or the client could not be made from it.
-    pub async fn connect(namespace: &str) -> Result<Self, kube::Error> {
+    pub async fn from_environment(namespace: &str) -> Result<Self, kube::Error> {
         Ok(Self::new(Client::try_default().await?, namespace))
     }
 
