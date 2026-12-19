@@ -4,7 +4,6 @@
 //! the machine in it, at the gateway's address, and Docker closes none of its ports. So a container on such a network
 //! dials them. Only silence counts as closed: a refusal shows that the packet arrived.
 
-use std::net::IpAddr;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -13,8 +12,9 @@ use krishiv_platform_types::log::Cause;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::engine::{ContainerSpec, Engine, EngineError, NetworkSpec, Purpose};
-use crate::{DockerConfig, gvisor};
+use crate::DockerConfig;
+use crate::engine::{Engine, EngineError, NetworkSpec};
+use crate::ports::{self, Word};
 
 /// The time between two checks when no sandbox is made.
 pub(crate) const EVERY: Duration = Duration::from_mins(15);
@@ -24,9 +24,6 @@ const SHARED_FOR: Duration = Duration::from_secs(5);
 
 /// How long a check may take, and then the removal of what it made.
 const LIMIT: Duration = Duration::from_secs(10);
-
-/// What one port takes in the output at most: `65535=unreachable` and a space.
-const PORT_OUTPUT: usize = 18;
 
 /// Why the machine does not count as closed to sandboxes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,13 +156,12 @@ async fn probe<E: Engine>(
                 ..Open::because(missing)
             }
         })?;
-    let labels = [(label::INSTALL.to_owned(), config.install.0.to_string())];
     engine
         .create_network(&NetworkSpec {
             name: name.to_owned(),
             internal: true,
             fixed_addresses: false,
-            labels: labels.clone().into(),
+            labels: [(label::INSTALL.to_owned(), config.install.0.to_string())].into(),
         })
         .await?;
     let gateway = engine
@@ -175,79 +171,31 @@ async fn probe<E: Engine>(
         .ok_or_else(|| {
             Open::because("the network to check the machine's firewall from has no gateway")
         })?;
-    let said = gvisor::said(
-        engine,
-        &ContainerSpec {
-            name: name.to_owned(),
-            image: resolved,
-            argv: argv(config, gateway),
-            labels: labels.into(),
-            runtime: runtime.map(str::to_owned),
-            network: Some(name.to_owned()),
-            host_names: Vec::new(),
-            purpose: Purpose::Sandbox,
-            memory_bytes: gvisor::PROBE_MEMORY,
-            cpu_millis: 1000,
-            tmp_bytes: 1 << 20,
-            mounts: Vec::new(),
-        },
-        64 + PORT_OUTPUT * config.wall_ports.len(),
-    )
-    .await?;
+    let container = ports::container(config, runtime, name, resolved, Vec::new());
+    let to = (gateway.to_string(), Vec::new());
+    let said = ports::dial(engine, config, container, to, &config.wall_ports).await?;
     read(&config.wall_ports, &said)
 }
 
-fn argv(config: &DockerConfig, gateway: IpAddr) -> Vec<String> {
-    let mut argv = vec![
-        config.agent.display().to_string(),
-        "dial".to_owned(),
-        gateway.to_string(),
-    ];
-    argv.extend(config.wall_ports.iter().map(u16::to_string));
-    argv
-}
-
-/// What the agent says of the ports: one `port=word` for each, in the order asked. Anything else closes nothing.
+/// What the agent's answer says of the machine. An unclear one closes nothing.
 fn read(ports: &[u16], said: &str) -> Found {
-    let unclear = || Open::because("the check of the machine's firewall gave an unclear answer");
-    let mut words = said.split_whitespace();
-    let mut open = None;
-    for port in ports {
-        let (of, word) = words
-            .next()
-            .and_then(|word| word.split_once('='))
-            .ok_or_else(unclear)?;
-        if of != port.to_string() {
-            return Err(unclear());
-        }
-        match word {
-            "timeout" | "unreachable" => {}
-            "connected" => {
-                open.get_or_insert((port, "connected"));
-            }
-            "refused" => {
-                open.get_or_insert((port, "refused"));
-            }
-            "error" => {
-                open.get_or_insert((port, "error"));
-            }
-            _ => return Err(unclear()),
-        }
-    }
-    if words.next().is_some() {
-        return Err(unclear());
-    }
+    let words = ports::words(ports, said).ok_or_else(|| {
+        Open::because("the check of the machine's firewall gave an unclear answer")
+    })?;
+    let open = words
+        .into_iter()
+        .find(|(_, word)| !matches!(word, Word::Timeout | Word::Unreachable));
     match open {
         None => Ok(()),
-        Some((port, "error")) => Err(Open::because(
+        Some((port, Word::Error)) => Err(Open::because(
             Cause::new("the check of the machine's firewall could not dial port ")
-                .number(usize::from(*port)),
+                .number(usize::from(port)),
         )),
         Some((port, word)) => Err(Open::because(
             Cause::new("a sandbox reaches port ")
-                .number(usize::from(*port))
+                .number(usize::from(port))
                 .words(" of this machine (")
-                .words(word)
+                .words(word.as_str())
                 .words("): its firewall has to drop what comes from Docker's networks"),
         )),
     }

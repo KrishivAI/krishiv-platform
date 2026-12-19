@@ -18,7 +18,7 @@ use super::{Inner, Work, after};
 use crate::backend::within;
 use crate::cause;
 use crate::due::START_LIMIT;
-use crate::row::{FAILED, LIMIT, NO_BACKEND, Row, TIMEOUT, problem};
+use crate::row::{FAILED, HOST_UNREACHABLE, LIMIT, NO_BACKEND, Row, TIMEOUT, problem};
 use crate::seams::{AgentError, IdentityError, IdentityFiles};
 use crate::state::Event;
 use crate::store::{self, Admitted, Claim, Fenced};
@@ -323,7 +323,9 @@ pub(super) fn put_identity(files: IdentityFiles) -> PutIdentity {
     }
 }
 
-/// What the owner reads. The backend's own words can name hosts and paths of the install: they are for the log.
+/// What the owner reads. The backend's own words can name hosts and paths of the install: they are for the log. Only
+/// the closed port is told in the backend's words: it occurs on a single-person install, whose one person has to run
+/// the command in it.
 fn create_problem(error: &SandboxError) -> SandboxProblem {
     match error {
         SandboxError::LimitReached { .. } => problem(
@@ -334,6 +336,7 @@ fn create_problem(error: &SandboxError) -> SandboxProblem {
             TIMEOUT,
             "the sandbox backend did not make the sandbox in time",
         ),
+        SandboxError::HostUnreachable { reason } => problem(HOST_UNREACHABLE, reason),
         _ => problem(FAILED, "the sandbox backend could not make the sandbox"),
     }
 }

@@ -22,6 +22,23 @@ fn every_port_gets_a_word_for_what_became_of_it() {
 }
 
 #[test]
+fn a_name_of_the_hosts_file_is_dialled_and_another_one_is_not() {
+    let dial = |name: &str| {
+        Command::new(env!("CARGO_BIN_EXE_krishiv-sandboxd"))
+            .args(["dial", name, "1"])
+            .output()
+            .unwrap()
+    };
+    let known = dial("localhost");
+    assert!(known.status.success());
+    assert_eq!(String::from_utf8(known.stdout).unwrap(), "1=refused\n");
+
+    let unknown = dial("krishiv-no-such-host.invalid");
+    assert!(!unknown.status.success());
+    assert!(unknown.stdout.is_empty());
+}
+
+#[test]
 fn wrong_arguments_are_a_usage_error() {
     let out = Command::new(env!("CARGO_BIN_EXE_krishiv-sandboxd"))
         .args(["dial", "127.0.0.1"])

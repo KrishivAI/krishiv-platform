@@ -25,7 +25,7 @@ use krishiv_platform_sandbox_backend::{
 };
 use krishiv_platform_sandbox_conformance::{self as suite, Caller, Harness, Stream};
 use krishiv_platform_sandbox_docker::{
-    AgentIdentity, Callers, DockerConfig, DockerSandboxes, PinnedImage,
+    AgentIdentity, Callers, DockerConfig, DockerSandboxes, HostPorts, PinnedImage,
 };
 use krishiv_platform_sandboxes::credential::ControlKey;
 use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
@@ -245,6 +245,7 @@ impl Docker {
                 socket: socket(),
                 proxy: None,
                 wall_ports: Vec::new(),
+                host_ports: None,
             },
             image: image().await?,
             gvisor: std::env::var_os(GVISOR).is_some(),
@@ -598,5 +599,51 @@ async fn mounted(docker: &Docker) -> Result {
         matches!(&refused, Err(SandboxError::Invalid { reason }) if reason.contains("/srv/link is a link")),
         "{refused:?}"
     );
+    Ok(())
+}
+
+/// Whether the firewall of the machine under test lets sandboxes in is not known here, so both answers are right, but
+/// a check that was not completed is not.
+#[tokio::test]
+async fn the_check_of_this_machines_listeners_is_completed() -> Result {
+    let Some(mut docker) = Docker::new().await? else {
+        return Ok(());
+    };
+    let free = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = free.local_addr()?.port();
+    drop(free);
+    let listening = Arc::new(Mutex::new(None));
+    docker.config.probe_image = Some(docker.probe_image());
+    docker.config.host_ports = Some(HostPorts {
+        ports: vec![port],
+        open: {
+            let listening = Arc::clone(&listening);
+            Arc::new(move |address| {
+                let listening = Arc::clone(&listening);
+                Box::pin(async move {
+                    let opened = tokio::net::TcpListener::bind((address, port)).await;
+                    let opened = opened.map_err(|error| error.to_string())?;
+                    let mut now = listening.lock().unwrap_or_else(PoisonError::into_inner);
+                    *now = Some(opened);
+                    Ok(())
+                })
+            })
+        },
+    });
+    let backend = docker.open().await?;
+    let opened = listening.lock().unwrap_or_else(PoisonError::into_inner);
+    let address = opened
+        .as_ref()
+        .ok_or("no listener was opened")?
+        .local_addr()?;
+    assert!(!address.ip().is_unspecified());
+    if let Some(limit) = backend.host_limit() {
+        let dropped = format!("port {port} of {} (timeout)", address.ip());
+        let rejected = format!("port {port} of {} (refused)", address.ip());
+        let unreachable = format!("port {port} of {} (unreachable)", address.ip());
+        let said = [dropped, rejected, unreachable];
+        assert!(said.iter().any(|said| limit.contains(said)), "{limit}");
+        eprintln!("note: {limit}");
+    }
     Ok(())
 }

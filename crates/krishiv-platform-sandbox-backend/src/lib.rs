@@ -144,6 +144,13 @@ pub enum SandboxError {
         /// Why.
         reason: String,
     },
+    /// A sandbox would not reach the ports of this machine that it needs. Somebody has to change the machine (its
+    /// firewall, most often) first.
+    #[error("a sandbox does not reach this machine: {reason}")]
+    HostUnreachable {
+        /// What is closed and what opens it, for the owner of the machine to read.
+        reason: String,
+    },
 }
 
 impl SandboxError {

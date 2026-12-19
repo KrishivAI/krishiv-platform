@@ -20,6 +20,10 @@
 //! every 15 minutes and before it makes a sandbox, and makes none while one of the ports can be reached. It never
 //! changes the firewall.
 //!
+//! An install of one person without the proxy has the opposite need: its sandboxes come to this machine's listeners
+//! directly. With [`DockerConfig::host_ports`] the backend dials them from a container, when it opens and every 15
+//! minutes, and while they are not reached it makes no sandbox and says which firewall command opens them.
+//!
 //! Docker enforces the processor, memory and process limits everywhere. The only disk a sandbox can write to, besides
 //! the mounts it is given, is its own folder, a volume. Docker holds that to the sandbox's disk size when its volumes
 //! are on an XFS file system mounted with `pquota`; the backend checks this when it opens. On another file system a
@@ -34,7 +38,9 @@ mod disk;
 pub mod engine;
 mod gvisor;
 mod mounts;
+mod ports;
 mod proxy;
+mod reach;
 mod start;
 mod wall;
 
@@ -58,6 +64,8 @@ use krishiv_sandbox_protocol::Sensitive;
 use serde_json::{Map, Value};
 use tokio::net::TcpStream;
 use uuid::Uuid;
+
+pub use crate::reach::{HostPorts, OpenPorts};
 
 use crate::client::BollardEngine;
 use crate::disk::Disk;
@@ -142,6 +150,10 @@ pub struct DockerConfig {
     /// be made, no sandbox is made. The check needs [`Self::probe_image`] and [`Self::proxy`]. Without ports there
     /// is no check, and [`SandboxCaps::separates_customer_code`] is false.
     pub wall_ports: Vec<u16>,
+    /// The listeners of this machine that every sandbox has to reach, for an install of one person. While one is not
+    /// reached, no sandbox is made. The check needs [`Self::probe_image`]. With [`Self::proxy`] there is none: the
+    /// proxy is what sandboxes reach then.
+    pub host_ports: Option<HostPorts>,
 }
 
 /// How to run the egress proxy, one container for all sandboxes of the install.
@@ -167,6 +179,7 @@ impl fmt::Debug for DockerConfig {
             .field("socket", &self.socket)
             .field("proxy", &self.proxy)
             .field("wall_ports", &self.wall_ports)
+            .field("host_ports", &self.host_ports)
             .finish_non_exhaustive()
     }
 }
@@ -194,6 +207,8 @@ struct Inner<E> {
     proxy: Option<proxy::Keeper>,
     /// `None` when no ports are set to check.
     wall: Option<wall::Keeper>,
+    /// `None` when no listeners are set, or the proxy is there for them.
+    reach: Option<reach::Keeper>,
     /// One lock for each sandbox that something is done to now.
     turns: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -230,6 +245,11 @@ impl<E: Engine> DockerSandboxes<E> {
             .clone()
             .map(|proxy| proxy::Keeper::new(proxy, config.install.0.to_string()));
         let wall = (!config.wall_ports.is_empty()).then(wall::Keeper::new);
+        let reach = config
+            .host_ports
+            .clone()
+            .filter(|_| config.proxy.is_none())
+            .map(|host| reach::Keeper::new(host, info.pools));
         let inner = Arc::new(Inner {
             engine,
             config,
@@ -237,6 +257,7 @@ impl<E: Engine> DockerSandboxes<E> {
             disk,
             proxy,
             wall,
+            reach,
             turns: Mutex::default(),
         });
         inner.sweep().await?;
@@ -248,6 +269,10 @@ impl<E: Engine> DockerSandboxes<E> {
             let _ = inner.look_at_wall().await;
             tokio::spawn(watch_wall(Arc::downgrade(&inner)));
         }
+        if inner.reach.is_some() {
+            inner.look_at_reach().await;
+            tokio::spawn(watch_reach(Arc::downgrade(&inner)));
+        }
         Ok(Self { inner })
     }
 
@@ -258,6 +283,13 @@ impl<E: Engine> DockerSandboxes<E> {
             None => Some("no ports of this machine are set to check its firewall with".to_owned()),
             Some(wall) => wall.last().err().map(|open| open.reason),
         }
+    }
+
+    /// Why no sandbox is made for want of a way to this machine's listeners, by the last completed check; `None` when
+    /// they are reached, or [`DockerConfig::host_ports`] asks for no check.
+    #[must_use]
+    pub fn host_limit(&self) -> Option<String> {
+        self.inner.reach.as_ref().and_then(reach::Keeper::limit)
     }
 
     /// Why [`SandboxCaps::limits_enforced`] is false, by the check when the backend opened; `None` when it is true.
@@ -436,7 +468,28 @@ impl<E: Engine> Inner<E> {
                 unavailable(open.reason)
             }
         })?;
-        self.make(spec).await
+        let Some(reach) = &self.reach else {
+            return self.make(spec).await;
+        };
+        reach
+            .pass(&self.engine, &self.config, self.runtime.name.as_deref())
+            .await?;
+        let checks = reach.checks();
+        match self.make(spec).await {
+            // The last free network may have been a check's, which gives it back.
+            Err(SandboxError::LimitReached { .. }) if reach.ended_since(checks).await => {
+                self.make(spec).await
+            }
+            made => made,
+        }
+    }
+
+    /// Checks that sandboxes reach this machine's listeners, if that is asked for.
+    async fn look_at_reach(&self) {
+        if let Some(reach) = &self.reach {
+            let runtime = self.runtime.name.as_deref();
+            reach.look(&self.engine, &self.config, runtime).await;
+        }
     }
 
     /// Checks that sandboxes do not reach this machine, if that is asked for.
@@ -792,6 +845,22 @@ async fn watch_wall<E: Engine>(inner: Weak<Inner<E>>) {
         }
         // The result is kept, and a change of it is logged.
         let _ = inner.look_at_wall().await;
+    }
+}
+
+/// Dials this machine's listeners for as long as they are reached. After a failure each create checks again.
+async fn watch_reach<E: Engine>(inner: Weak<Inner<E>>) {
+    loop {
+        tokio::time::sleep(reach::EVERY).await;
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        if let Err(e) = inner.sweep_probes().await {
+            tracing::warn!(cause = %e.cause(), "what earlier checks left was not removed");
+        }
+        if inner.reach.as_ref().is_some_and(reach::Keeper::passes) {
+            inner.look_at_reach().await;
+        }
     }
 }
 

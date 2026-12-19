@@ -29,12 +29,21 @@ pub const NO_BACKEND: &str = "KRISHIV_SANDBOX_NO_BACKEND";
 pub const LIMIT: &str = "KRISHIV_SANDBOX_LIMIT";
 /// It did not become ready in time.
 pub const TIMEOUT: &str = "KRISHIV_SANDBOX_TIMEOUT";
+/// A sandbox does not reach the ports of the install's machine.
+pub const HOST_UNREACHABLE: &str = "KRISHIV_SANDBOX_HOST_UNREACHABLE";
 /// It is ending or has ended.
 pub const STOPPED: &str = "KRISHIV_SANDBOX_STOPPED";
 /// It could not be made.
 pub const FAILED: &str = "KRISHIV_SANDBOX_FAILED";
 
-const CLASSES: [&str; 5] = [NO_BACKEND, LIMIT, TIMEOUT, STOPPED, FAILED];
+const CLASSES: [&str; 6] = [
+    NO_BACKEND,
+    LIMIT,
+    TIMEOUT,
+    HOST_UNREACHABLE,
+    STOPPED,
+    FAILED,
+];
 
 /// The most characters `sandboxes.problem` holds.
 const PROBLEM_CHARS: usize = 2000;

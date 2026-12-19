@@ -5,3 +5,6 @@
 - Metrics: the active sandboxes, the time a start takes, the stops by reason, and the sandboxes found without a row.
 - Internal: the identity directory of a sandbox, and a stop of the sandboxes of a removed owner.
 - Upgrade: a migration adds a column to the empty table of the sandboxes.
+- Internal: the Docker backend of an install of one person checks that sandboxes reach this machine's listeners. When a
+  firewall closes them it makes no sandbox, and says which port is closed and what to allow
+  (`KRISHIV_SANDBOX_HOST_UNREACHABLE`).

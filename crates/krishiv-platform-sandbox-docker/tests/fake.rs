@@ -28,6 +28,9 @@ use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{End, EndRecord, Sensitive};
 use uuid::Uuid;
 
+#[path = "fake/reach.rs"]
+mod reach;
+
 const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HOST_KERNEL: &str = "7.0.0-host";
 const NO_QUOTA: &str = "quota size requested but no quota support";
@@ -52,7 +55,11 @@ struct State {
     prints: Option<(i64, String)>,
     /// What the check of the firewall prints; `None` for one that never ends.
     dials: Option<(i64, String)>,
+    /// What a container prints that asks for this machine's address.
+    host: Option<(i64, String)>,
     pools_used_up: bool,
+    /// So many networks there can be; `None` for no limit.
+    most_networks: Option<usize>,
     /// Its volumes are on a file system with quotas.
     quota: bool,
     no_gateway: bool,
@@ -70,6 +77,8 @@ impl State {
         let made = self.created.iter().rev().find(|spec| spec.name == name);
         if made.is_some_and(dials) {
             self.dials.clone()
+        } else if made.is_some_and(asks_for_host) {
+            self.host.clone()
         } else {
             self.prints.clone()
         }
@@ -79,6 +88,11 @@ impl State {
 /// It is the check of the firewall.
 fn dials(spec: &ContainerSpec) -> bool {
     spec.argv.get(1).is_some_and(|word| word == "dial")
+}
+
+/// It asks for this machine's address.
+fn asks_for_host(spec: &ContainerSpec) -> bool {
+    spec.argv.first().is_some_and(|word| word == "getent")
 }
 
 /// What the program in the proxy's container does, without the network.
@@ -212,7 +226,8 @@ impl Engine for Fake {
 
     async fn create_network(&self, spec: &NetworkSpec) -> Result<(), EngineError> {
         let mut state = self.state();
-        if state.pools_used_up {
+        let full = |most| state.networks.len() >= most;
+        if state.pools_used_up || state.most_networks.is_some_and(full) {
             return Err(EngineError::PoolsUsedUp(
                 "no address pool is left".to_owned(),
             ));
@@ -489,6 +504,7 @@ fn config() -> DockerConfig {
         socket: PathBuf::from("/var/run/docker.sock"),
         proxy: None,
         wall_ports: Vec::new(),
+        host_ports: None,
     }
 }
 
