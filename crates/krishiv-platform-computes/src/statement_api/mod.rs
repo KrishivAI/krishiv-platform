@@ -19,8 +19,9 @@
 //!
 //! **`Idempotency-Key`:** the frame's middleware reserves it (a second request while the first runs is `409`); the
 //! route never commits it there, so the middleware frees it after the answer and a repeat reaches the route, where
-//! the row is the key's record (and submit again with the same ids inside the window; another request `422
-//! idempotency_mismatch`). A run without the header gets a fresh key: it can never be repeated.
+//! the row is the key's record (and submit again with the same ids inside the window, unless its session may write:
+//! **a statement that may have been sent in a writing session is never sent again**, only followed; another request
+//! `422 idempotency_mismatch`). A run without the header gets a fresh key: it can never be repeated.
 //!
 //! **No rows are kept**: a page goes from the engine to the answer; the row keeps the cursor. The engine's
 //! message is answered, never stored ([`EngineFailure::message`]); one of a submit the engine refused is held in

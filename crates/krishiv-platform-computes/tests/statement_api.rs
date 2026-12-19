@@ -722,6 +722,50 @@ async fn a_statement_writes_only_where_its_caller_and_its_member_allow_it() -> T
     Ok(())
 }
 
+/// A write whose first answer was lost may have landed, also when the engine does not know it: a repeat with its key
+/// never sends it again, and an unknown one stays open, because the first send may still be on its way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeated_write_is_followed_and_never_sent_again() -> TestResult {
+    let w = World::new("stmtwriteonce").await?;
+    serving(&w).await?;
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    {
+        let mut script = w.engine.script();
+        script.takes_writes = true;
+        script.silent_submits = true;
+        script.progress = Some(Progress::Unknown);
+    }
+    let insert = || select("INSERT INTO t VALUES (1)");
+    let (_, body) = w.run(insert(), Some("k")).await?;
+    let id = id_of(&body)?;
+    w.tasks_ended().await?;
+    assert_eq!(w.engine.script().submitted.len(), 1);
+
+    w.engine.script().silent_submits = false;
+    let (_, body) = w.run(insert(), Some("k")).await?;
+    assert_eq!(id_of(&body)?, id);
+    w.tasks_ended().await?;
+    assert_eq!(
+        w.stored(&id).await?.0,
+        "pending",
+        "it may still be on its way"
+    );
+    assert_eq!(w.engine.script().submitted.len(), 1, "not sent again");
+
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: None });
+    w.run(insert(), Some("k")).await?;
+    w.tasks_ended().await?;
+    assert_eq!(w.stored(&id).await?.0, "succeeded");
+    let script = w.engine.script();
+    assert_eq!(script.submitted.len(), 1, "not sent again");
+    assert!(script.followed.iter().all(|t| t.mode == SessionMode::Write));
+    Ok(())
+}
+
 /// A repeat on another member recorded the row first: the submit sends nothing and follows the operation there, in
 /// the mode the row has.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -8,8 +8,8 @@
 //! id, commits the row `pending` with them and the `Idempotency-Key` ([`insert`]), records the member
 //! ([`submitting`]) and only then submits; the submit's answer makes it `running` ([`submitted`]), the engine's
 //! end makes it final ([`finish`]), and each page read moves the cursor and the row's expiry ([`page_read`]). A
-//! repeat with the same key and request answers the stored row; it may submit again with the same ids only while
-//! [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
+//! repeat with the same key and request answers the stored row; one that only reads may submit again with the same ids
+//! while [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
 //! caller's clock (one clock per decision): the window, the expiry and the housekeeping all compare readings of
 //! it.
 //!

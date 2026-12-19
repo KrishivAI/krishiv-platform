@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::engine::{CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
-use super::read::{PROGRESS_SLACK, console_row, follow, reattach, refusal_text, release};
+use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::{
     Caught, DEFAULT_RUN_WAIT_SECONDS, RunDecision, RunRequest, StatementApi, StatementBody, body,
     caller, internal, invalid, store_internal, wait, workspace,
@@ -341,6 +341,15 @@ impl Task {
         let now = api.clock.now();
         match statements::submitting(&api.store, owner, id, member_id, target.mode, now).await {
             Ok(Submitting::Recorded) => {}
+            // It may have been sent, and may have written: a second send could write the same rows again.
+            Ok(Submitting::Same(SessionMode::Write)) => {
+                let row = Statement {
+                    mode: SessionMode::Write,
+                    ..self.row.clone()
+                };
+                reattach(api, owner, &row, member_id, Sent::Maybe).await;
+                return;
+            }
             Ok(Submitting::Same(stored)) => target.mode = stored,
             Ok(Submitting::Other(stored, mode)) => {
                 // A row's member is written once: follow the operation where it went.
@@ -348,7 +357,7 @@ impl Task {
                     mode,
                     ..self.row.clone()
                 };
-                reattach(api, owner, &row, stored).await;
+                reattach(api, owner, &row, stored, Sent::Maybe).await;
                 return;
             }
             Ok(Submitting::Closed) | Err(_) => return,
@@ -398,7 +407,7 @@ impl Task {
                 }
             }
             Ok(Submitted::Known) => {
-                reattach(api, owner, &row, member_id).await;
+                reattach(api, owner, &row, member_id, Sent::Known).await;
             }
             Ok(Submitted::Abandoned) => {
                 let end = End::Failed {
