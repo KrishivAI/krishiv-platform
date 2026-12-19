@@ -246,6 +246,110 @@
               "tool"
             ],
             "type": "object"
+          },
+          {
+            "description": "What the workspace says about one table.",
+            "properties": {
+              "table": {
+                "description": "The table, as `catalog.schema.table`.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "get_table_context"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "table",
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Questions with the SQL their author vouches for.",
+            "properties": {
+              "limit": {
+                "description": "The most queries in the answer.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "page_token": {
+                "description": "The `next_page_token` of the answer before.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "query": {
+                "description": "Words the question or the SQL must hold.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "table": {
+                "description": "Only queries that read this table, as `catalog.schema.table`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool": {
+                "enum": [
+                  "list_verified_queries"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The business terms of the workspace.",
+            "properties": {
+              "limit": {
+                "description": "The most terms in the answer.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "page_token": {
+                "description": "The `next_page_token` of the answer before.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "query": {
+                "description": "Words the term must hold.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "search_terms"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "query",
+              "tool"
+            ],
+            "type": "object"
           }
         ]
       },

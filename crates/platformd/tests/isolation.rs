@@ -34,6 +34,7 @@ use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
     ApiRouter, FrameConfig, Listener, Method, RouteEntry, RouteTable, frame_entries,
 };
+use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
 use krishiv_platform_identity::routes::{self, AuthApi};
@@ -216,6 +217,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
     ("/api/v1/w/{ws}/usage", Class::Workspace),
+    ("/api/v1/w/{ws}/context", Class::Workspace),
 ];
 
 /// The entries this suite's router serves: the modules' own mount lists, kept in step with [`app`] by hand. A
@@ -226,6 +228,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(krishiv_platform_access::entries());
+    entries.extend(krishiv_platform_catalog::context::routes::entries());
     entries
 }
 
@@ -514,6 +517,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         Arc::new(RoleCheck::new(db.store.clone())),
     );
     let router = mount_usage(router, &usage)?;
+    let router = mount_context(router, &platformd::context_items(db.store.clone()))?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
 
@@ -553,6 +557,16 @@ async fn world() -> Result<World, Box<dyn Error>> {
             let (status, answer) = w.send(s, "POST", &uri, Some(body)).await?;
             assert_eq!(status, StatusCode::OK, "POST {uri}: {answer}");
         }
+        // A context item has no id in its answer but its own, so its source names the workspace it belongs to.
+        let uri = format!("/api/v1/w/{}/context", s.ws_id());
+        let term = json!({
+            "name": "Churn",
+            "source": format!("the handbook of {}", s.ws_id()),
+            "published": true,
+            "document": {"kind": "term", "definition": "Customers who left in the month."},
+        });
+        let (status, answer) = w.send(s, "POST", &uri, Some(term)).await?;
+        assert_eq!(status, StatusCode::CREATED, "POST {uri}: {answer}");
     }
     Ok(w)
 }
@@ -816,7 +830,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 5, "the workspace GETs served");
+    assert_eq!(tested, 6, "the workspace GETs served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
