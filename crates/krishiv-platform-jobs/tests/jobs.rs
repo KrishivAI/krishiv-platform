@@ -2634,11 +2634,12 @@ async fn files_removed_unread_leave_one_run_and_an_idle_trigger_none() -> Result
     file_pass(&f, &volumes).await?;
     file_pass(&f, &volumes).await?;
     let runs = texts(&f, FILE_RUNS).await?;
-    assert_eq!(runs, ["skipped events_removed"]);
+    // The record of the loss does not hold back the files that are still there.
+    assert_eq!(runs, ["skipped events_removed", r#"queued ["in/a.csv"]"#]);
     assert_eq!(
         texts(
             &f,
-            "SELECT (trigger_ref->>'before' IS NOT NULL)::text FROM runs"
+            "SELECT (trigger_ref->>'before' IS NOT NULL)::text FROM runs WHERE state = 'skipped'"
         )
         .await?,
         ["true"]
@@ -2726,6 +2727,48 @@ async fn two_triggers_on_one_folder_keep_their_own_place_when_reordered()
     .await?;
     assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
     assert_eq!(texts(&f, rows).await?, before);
+    Ok(())
+}
+
+/// The files that wait follow their own trigger when the list changes around it.
+#[tokio::test]
+async fn waiting_files_stay_with_their_trigger_when_the_list_changes() -> Result<(), Box<dyn Error>>
+{
+    let on = |glob: &str| json!({"kind": "file_arrived", "path": "/Volumes/c/s/v", "glob": glob});
+    for (old, new) in [
+        (vec!["*.csv"], vec!["*.parquet", "*.csv"]),
+        (vec!["*.parquet", "*.csv"], vec!["*.csv"]),
+        (vec!["*.parquet", "*.csv"], vec!["*.csv", "*.parquet"]),
+    ] {
+        let f = fixture().await?;
+        let volumes = OneVolume::new();
+        let owner = app_with(&f, &f.owner, &[], Arc::clone(&volumes) as _)?;
+        let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+        let mut relay = relay(&f);
+        let mut job = sql_job("load");
+        job["definition"]["triggers"] = old.iter().map(|g| on(g)).collect();
+        let load = created(&owner, &jobs, job.clone()).await?;
+        written(&f, &mut relay, volumes.id, "a.csv").await?;
+
+        job["definition"]["triggers"] = new.iter().map(|g| on(g)).collect();
+        let version = load["version"].as_u64().ok_or("no version")?;
+        let change = json!({ "definition": job["definition"] });
+        let patched = send(
+            &owner,
+            "PATCH",
+            &format!("{jobs}/load"),
+            Some(change),
+            Some(&format!("\"{version}\"")),
+        )
+        .await?;
+        assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);
+        file_pass(&f, &volumes).await?;
+        assert_eq!(
+            texts(&f, FILE_RUNS).await?,
+            [r#"queued ["a.csv"]"#],
+            "{old:?} -> {new:?}"
+        );
+    }
     Ok(())
 }
 
