@@ -38,6 +38,8 @@ krishiv-platform-access = 3
 krishiv-platform-agent = 3
 # The platform MCP role (ARCH-CHANGE-1): a service crate, no store.
 krishiv-platform-mcp = 3
+# The notebook relay (NB-2): read, save and stored outputs, a role of `krishiv-dataplane`; no store.
+krishiv-platform-kernel-relay = 3
 # The compute backend interface and its conformance suite (layer 2): no store, no sqlx.
 krishiv-platform-compute-backend = 1
 # The sandbox backend interface, and the frames of the agent inside every sandbox (an Apache-2.0 island).
