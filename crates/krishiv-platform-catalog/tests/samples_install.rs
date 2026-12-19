@@ -4,7 +4,7 @@
 //! snapshot over the copied files, through the commit path's steps 1 to 8; the route `samples:install` (an
 //! operation, its run, one copy, a retry after a failure) and the removal of only what an install made.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -609,7 +609,7 @@ async fn removal_keeps_a_table_a_person_added_and_so_the_schema_and_catalog() ->
     let mut partial = made.clone();
     let kept = partial.table_ids.remove(0);
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let removed = remove(&mut tx, &partial, 1).await?;
+    let removed = remove(&mut tx, &partial, w.caller.principal_id, 1).await?;
     tx.commit().await?;
     assert_eq!(
         removed,
@@ -628,7 +628,7 @@ async fn removal_keeps_a_table_a_person_added_and_so_the_schema_and_catalog() ->
 
     // Its own table dropped too, the whole of what it made goes.
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let removed = remove(&mut tx, &made, 1).await?;
+    let removed = remove(&mut tx, &made, w.caller.principal_id, 1).await?;
     tx.commit().await?;
     assert_eq!(
         removed,
@@ -1052,9 +1052,10 @@ async fn the_removal_waits_for_a_create_in_the_schema_and_then_keeps_it() -> Tes
     let create = person_stages(&w, made.catalog_id, "mine").await?;
     let store = w.db.store.clone();
     let (org, ws, ids) = (w.org, w.ws, made.clone());
+    let by = w.caller.principal_id;
     let removal = tokio::spawn(async move {
         let mut tx = store.workspace(org, ws).await?;
-        let removed = remove(&mut tx, &ids, 1).await?;
+        let removed = remove(&mut tx, &ids, by, 1).await?;
         tx.commit().await?;
         Ok::<_, Box<dyn Error + Send + Sync>>(removed)
     });
@@ -1198,8 +1199,26 @@ async fn an_install_leaves_a_record_at_its_accept_and_one_at_its_end() -> TestRe
     let (status, ..) = post(&app, w.ws, None, "").await?;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    let all = audit(&w).await?;
+    // Each table an install makes is an Iceberg write, recorded on its own: one `object.create` per table.
+    let (all, tables): (Vec<Value>, Vec<Value>) = audit(&w)
+        .await?
+        .into_iter()
+        .partition(|r| r["record"][0] == "sample.install");
     assert_eq!(all.len(), 5, "{all:#?}");
+    let mut made = BTreeSet::new();
+    for r in &tables {
+        assert_eq!(
+            r["record"],
+            serde_json::json!(["object.create", "allowed", null]),
+            "{r}"
+        );
+        assert_eq!(r["object"][0], "table", "{r}");
+        assert!(
+            made.insert(r["object"][1].to_string()),
+            "a table recorded twice: {r}"
+        );
+    }
+    assert!(made.len() >= tpch::TABLES.len(), "{tables:#?}");
     assert_eq!(
         all[4]["record"],
         serde_json::json!(["sample.install", "failed", "conflict"])

@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The JSON bodies of the catalog's platform API (0.2 bundle C1, draft): the browse answers the
+//! console's catalog pages read (U1, krishiv-platform #174 follows these) and the trash's "Recently deleted" list,
+//! `UNDROP` and purge (journey J17 "Recover and copy").
+//!
+//! Times are RFC 3339 strings and ids the rows' UUIDs as strings, as the rest of the API answers them. An Iceberg
+//! snapshot id is a decimal string too: it is 64-bit, and a JSON number loses digits past 2^53 in a browser.
+//!
+//! **Dotted names** (`full_name`, [`DroppedObject::name`], `GET /lookup?name=`) are written as SQL writes them: a
+//! part that is not a plain identifier (letters, digits and `_`, no digit first) stands in backquotes, a backquote
+//! in it doubled. A name may hold a `.`, so only this form says where a part ends. `name` fields hold one
+//! bare part, never quoted.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// What a securable of the catalog is: the two containers and every kind of the `objects` table (its `CHECK`; a test
+/// compares the two). The list is closed: a new kind is a new value here and in `openapi.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SecurableKind {
+    /// A catalog (`catalogs`).
+    Catalog,
+    /// A schema (`schemas`).
+    Schema,
+    /// A table, managed or external.
+    Table,
+    /// A view.
+    View,
+    /// A metric view.
+    MetricView,
+    /// A materialized view.
+    MaterializedView,
+    /// A streaming table.
+    StreamingTable,
+    /// A function.
+    Function,
+    /// A volume, managed or external.
+    Volume,
+    /// A registered model.
+    RegisteredModel,
+    /// A vector index.
+    Index,
+    /// A `MODEL` (an AI gateway's). Deleted hard, so never in the trash.
+    Model,
+    /// An `MCP SERVICE`. Deleted hard.
+    McpService,
+    /// A `SPACE`. Deleted hard.
+    Space,
+    /// A secret (its name and kind only, never a value). Deleted hard.
+    Secret,
+}
+
+impl SecurableKind {
+    /// The kind as the wire, the `objects` table and an audit record write it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Catalog => "catalog",
+            Self::Schema => "schema",
+            Self::Table => "table",
+            Self::View => "view",
+            Self::MetricView => "metric_view",
+            Self::MaterializedView => "materialized_view",
+            Self::StreamingTable => "streaming_table",
+            Self::Function => "function",
+            Self::Volume => "volume",
+            Self::RegisteredModel => "registered_model",
+            Self::Index => "index",
+            Self::Model => "model",
+            Self::McpService => "mcp_service",
+            Self::Space => "space",
+            Self::Secret => "secret",
+        }
+    }
+
+    /// The kind that [`word`](Self::word) writes as `word`.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        [
+            Self::Catalog,
+            Self::Schema,
+            Self::Table,
+            Self::View,
+            Self::MetricView,
+            Self::MaterializedView,
+            Self::StreamingTable,
+            Self::Function,
+            Self::Volume,
+            Self::RegisteredModel,
+            Self::Index,
+            Self::Model,
+            Self::McpService,
+            Self::Space,
+            Self::Secret,
+        ]
+        .into_iter()
+        .find(|k| k.word() == word)
+    }
+}
+
+/// `parts` as one dotted name (module doc).
+#[must_use]
+pub fn dotted(parts: &[String]) -> String {
+    let quoted: Vec<String> = parts
+        .iter()
+        .map(|part| {
+            let plain = !part.is_empty()
+                && !part.starts_with(|c: char| c.is_ascii_digit())
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if plain {
+                part.clone()
+            } else {
+                format!("`{}`", part.replace('`', "``"))
+            }
+        })
+        .collect();
+    quoted.join(".")
+}
+
+/// `GET /catalogs` item: a catalog the caller may `USE`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CatalogItem {
+    /// The catalog's id.
+    pub id: String,
+    /// Its name as created (the case kept).
+    pub name: String,
+    /// `managed`, `external` (its files at the customer's location), `foreign` (a connection's), `system`, or
+    /// `shared_in`.
+    pub kind: String,
+    /// Its owner's principal id.
+    pub owner: String,
+    /// The comment, if any.
+    pub comment: Option<String>,
+    /// When it was created.
+    pub created_at: String,
+    /// The row's version (`ETag`, TA4.5).
+    pub version: i64,
+}
+
+/// `GET /catalogs/{cat}/schemas` item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SchemaItem {
+    /// The schema's id.
+    pub id: String,
+    /// The catalog's id.
+    pub catalog_id: String,
+    /// Its name as created.
+    pub name: String,
+    /// The principal whose personal schema this is, else `null`.
+    pub personal_of: Option<String>,
+    /// Its owner's principal id.
+    pub owner: String,
+    /// The comment, if any.
+    pub comment: Option<String>,
+    /// When it was created.
+    pub created_at: String,
+    /// The row's version.
+    pub version: i64,
+}
+
+/// `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
+/// `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
+/// `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
+/// `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct ObjectItem {
+    /// The object's id.
+    pub id: String,
+    /// The schema's id.
+    pub schema_id: String,
+    /// The kind.
+    pub kind: SecurableKind,
+    /// Its name as created.
+    pub name: String,
+    /// The dotted name, `catalog.schema.name`, quoted as the module doc says.
+    pub full_name: String,
+    /// Its owner's principal id.
+    pub owner: String,
+    /// The comment, if any.
+    pub comment: Option<String>,
+    /// When it was created.
+    pub created_at: String,
+    /// When it last changed.
+    pub updated_at: String,
+    /// The row's version.
+    pub version: i64,
+    /// The columns of a table, view, metric view, materialized view or streaming table, in `GET /objects/{id}` only:
+    /// absent (not `null`) from lists, for the other kinds, for a caller without `READ` on the object, for a table
+    /// that is not Iceberg's, and while the table's metadata file cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub columns: Option<Vec<CatalogColumn>>,
+    /// The kind's own fields.
+    #[schema(value_type = Object)]
+    pub details: serde_json::Value,
+}
+
+/// One column of [`ObjectItem::columns`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CatalogColumn {
+    /// Its name as created.
+    pub name: String,
+    /// Its type as Spark SQL writes it (`decimal(10,2)`, `array<string>`).
+    #[serde(rename = "type")]
+    pub data_type: String,
+    /// Whether it may hold `NULL`.
+    pub nullable: bool,
+    /// The comment, if any.
+    pub comment: Option<String>,
+    /// A column mask applies for the caller.
+    pub masked: bool,
+}
+
+/// A merge patch's field that may be `null`: absent is `None`, `null` is `Some(None)`.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// `PATCH /objects/{id}` body: a JSON merge patch; a field left out is unchanged, so `{}` changes nothing.
+/// Takes `If-Match`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectPatch {
+    /// The new comment; `null` removes it; left out, it stays.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, nullable = true)]
+    pub comment: Option<Option<String>>,
+}
+
+/// `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
+/// space) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
+/// `404`, never an empty list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LookupAnswer {
+    /// The securables, relations (tables and views) first, then by kind.
+    pub items: Vec<LookupItem>,
+}
+
+/// One securable of a [`LookupAnswer`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LookupItem {
+    /// The securable's id.
+    pub id: String,
+    /// Its kind.
+    pub kind: SecurableKind,
+    /// The dotted name the lookup resolved to (an alias resolved to its target), quoted as the module doc says.
+    pub full_name: String,
+}
+
+/// `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CommitItem {
+    /// The commit's sequence number on the table (`commit_log.seq`): the list's order.
+    pub id: i64,
+    /// The snapshot it made (its decimal id as a string), `null` for a commit that made none (a schema or property
+    /// change).
+    pub snapshot_id: Option<String>,
+    /// When.
+    pub committed_at: String,
+    /// Who (principal id; the platform's service principal for maintenance).
+    pub committed_by: String,
+    /// The snapshot's Iceberg operation (`append`, `overwrite`, `delete`, `replace`), from its summary; `null`
+    /// without a snapshot, and for one the table no longer keeps or whose metadata file cannot be read.
+    pub operation: Option<String>,
+    /// The SQL that restores the table to this snapshot (`RESTORE TABLE ... TO VERSION AS OF <snapshot_id>`), for
+    /// the console's copy button; `null` without a snapshot, and always `null` until the engine parses
+    /// `RESTORE TABLE`.
+    pub restore_statement: Option<String>,
+}
+
+/// `GET /dropped` item: one soft-deleted securable, as the console's "Recently deleted" and the engine's
+/// `SHOW ... DROPPED` show it. Shown to its owner, a workspace admin, and whoever dropped it while they still hold
+/// the right they dropped it with; to anyone else it is absent here and `404` on `:undrop` and `:purge`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DroppedObject {
+    /// The row's id: what `UNDROP ... WITH ID` and the `:undrop` path take.
+    pub id: String,
+    /// The kind.
+    pub kind: SecurableKind,
+    /// The dotted name at the drop, quoted as the module doc says.
+    pub name: String,
+    /// The schema of an object, the catalog of a schema, `null` for a catalog.
+    pub parent_id: Option<String>,
+    /// That parent is in the trash itself: `:undrop` answers `409 not_ready` until the parent is undropped.
+    pub parent_dropped: bool,
+    /// When it was dropped (`deleted_at`).
+    pub dropped_at: String,
+    /// Who dropped it (principal id), `null` when unknown (a drop before the column existed).
+    pub dropped_by: Option<String>,
+    /// Their display name, when still a principal of the organization.
+    pub dropped_by_name: Option<String>,
+    /// Fixed at the drop; `UNDROP` answers `404` from then on.
+    pub purge_after: String,
+    /// The id of the root of the `CASCADE` this went with (the schema or catalog the drop named, so the catalog for
+    /// an object two levels down); `null` for a root and for a row dropped alone, also when its parent was dropped
+    /// later (`parent_dropped` says that).
+    pub within: Option<String>,
+    /// Objects (not schemas) dropped with it, a schema's or catalog's tree, restored by its `UNDROP` unless past
+    /// their own `purge_after`.
+    pub children: i64,
+    /// What `:purge` would delete: every row in the trash under it, also those dropped before it on their own, and
+    /// itself. The console's confirmation shows it.
+    pub purge_rows: i64,
+    /// The stored bytes of the tables among them.
+    pub purge_bytes: i64,
+    /// Direct grants on it that `UNDROP` brings back.
+    pub grants: i64,
+    /// A live securable holds the name now: `UNDROP` needs `as_name`.
+    pub name_taken: bool,
+}
+
+/// `GET /dropped` answer: a TA4.3 page, newest drop first, and the workspace's period.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DroppedList {
+    /// The page's rows.
+    pub items: Vec<DroppedObject>,
+    /// The next page's token, or `null` on the last page. A page may hold fewer rows than asked for, or none, and
+    /// still have a token: go on until it is `null`.
+    pub next_page_token: Option<String>,
+    /// The trash period in days a drop gets now (7 in the open edition), for the page's text only: count down
+    /// from each row's `purge_after`, which was fixed at its drop and differs by kind.
+    pub retention_days: i64,
+}
+
+/// `POST /{catalogs|schemas|objects}/{id}:undrop` body.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UndropRequest {
+    /// The new last name part, after a `409` for a reused name (`UNDROP ... AS new_name`); `null` keeps the name.
+    #[serde(default)]
+    pub as_name: Option<String>,
+}
+
+/// `POST /{catalogs|schemas|objects}/{id}:undrop` answer: what came back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct UndropAnswer {
+    /// The securable's id (unchanged by `UNDROP`).
+    pub id: String,
+    /// Its kind.
+    pub kind: SecurableKind,
+    /// Its dotted name now.
+    pub full_name: String,
+    /// Objects restored with it.
+    pub restored_children: i64,
+    /// Children left in the trash because their own `purge_after` had passed.
+    pub expired_children: i64,
+    /// Direct grants restored.
+    pub grants: i64,
+    /// The row's version after the undrop.
+    pub version: i64,
+}
+
+/// `POST /{catalogs|schemas|objects}/{id}:purge` answer: what is gone for good. The rows are out of the trash for every
+/// reader once this is answered; the sweeper deletes their files and rows after it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PurgeAnswer {
+    /// The securable's id.
+    pub id: String,
+    /// Its kind.
+    pub kind: SecurableKind,
+    /// Rows purged: itself and every row in the trash under it.
+    pub purged_rows: i64,
+    /// The stored bytes of the tables among them.
+    pub purged_bytes: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ObjectPatch, dotted};
+
+    #[test]
+    fn a_dotted_name_quotes_every_part_that_is_not_a_plain_identifier() {
+        let name =
+            |parts: &[&str]| dotted(&parts.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>());
+        assert_eq!(name(&["main", "s_1", "T2"]), "main.s_1.T2");
+        assert_eq!(name(&["a.b", "1st", "x`y", "é"]), "`a.b`.`1st`.`x``y`.`é`");
+    }
+
+    #[test]
+    fn a_patch_keeps_absent_and_null_apart() -> Result<(), serde_json::Error> {
+        let patch = |body: &str| serde_json::from_str::<ObjectPatch>(body);
+        assert_eq!(patch("{}")?.comment, None);
+        assert_eq!(patch(r#"{"comment":null}"#)?.comment, Some(None));
+        assert_eq!(
+            patch(r#"{"comment":"raw"}"#)?.comment,
+            Some(Some("raw".into()))
+        );
+        assert!(patch(r#"{"owner":"x"}"#).is_err());
+        assert_eq!(serde_json::to_string(&patch("{}")?)?, "{}");
+        assert_eq!(
+            serde_json::to_string(&patch(r#"{"comment":null}"#)?)?,
+            r#"{"comment":null}"#
+        );
+        Ok(())
+    }
+}
