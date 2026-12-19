@@ -78,6 +78,7 @@ kube = { version = "5.3.0", default-features = false, features = [
 # pure Rust (no C zstd); tar without xattr.
 ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
 tar = { version = "=0.4.47", default-features = false }
+krishiv-notebook-format = { path = "crates/krishiv-notebook-format" }
 krishiv-platform-agent = { path = "crates/krishiv-platform-agent" }
 krishiv-platform-access = { path = "crates/krishiv-platform-access" }
 krishiv-platform-api = { path = "crates/krishiv-platform-api" }
