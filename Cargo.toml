@@ -89,6 +89,7 @@ krishiv-platform-http = { path = "crates/krishiv-platform-http" }
 krishiv-platform-outbound = { path = "crates/krishiv-platform-outbound" }
 krishiv-platform-ext = { path = "crates/krishiv-platform-ext" }
 krishiv-platform-ext-tests = { path = "crates/krishiv-platform-ext-tests" }
+krishiv-platform-backend-common = { path = "crates/krishiv-platform-backend-common" }
 krishiv-platform-catalog = { path = "crates/krishiv-platform-catalog" }
 krishiv-platform-collector = { path = "crates/krishiv-platform-collector" }
 krishiv-platform-compute-backend = { path = "crates/krishiv-platform-compute-backend" }
@@ -104,6 +105,8 @@ krishiv-platform-dashboards = { path = "crates/krishiv-platform-dashboards" }
 krishiv-platform-projects = { path = "crates/krishiv-platform-projects" }
 krishiv-platform-records = { path = "crates/krishiv-platform-records" }
 krishiv-platform-sandbox-backend = { path = "crates/krishiv-platform-sandbox-backend" }
+krishiv-platform-sandbox-conformance = { path = "crates/krishiv-platform-sandbox-conformance" }
+krishiv-platform-sandbox-local = { path = "crates/krishiv-platform-sandbox-local" }
 krishiv-platform-sandboxes = { path = "crates/krishiv-platform-sandboxes" }
 krishiv-platform-store = { path = "crates/krishiv-platform-store" }
 krishiv-platform-telemetry = { path = "crates/krishiv-platform-telemetry" }
@@ -111,8 +114,11 @@ krishiv-platform-tenancy = { path = "crates/krishiv-platform-tenancy" }
 krishiv-platform-testkit = { path = "crates/krishiv-platform-testkit" }
 krishiv-platform-types = { path = "crates/krishiv-platform-types" }
 krishiv-sandbox-protocol = { path = "crates/krishiv-sandbox-protocol" }
+krishiv-sandboxd = { path = "crates/krishiv-sandboxd" }
 # errno names only (the router's accept loop); already in the lockfile through tokio.
 libc = { version = "0.2.191", default-features = false }
+# Closing a descriptor by its number without `unsafe` (krishiv-sandboxd only); already in the lockfile through codspeed.
+nix = { version = "0.32", default-features = false }
 # What confines user code in a sandbox (krishiv-sandboxd only): safe wrappers of Landlock and of seccomp filters.
 landlock = { version = "0.4.7", default-features = false }
 seccompiler = { version = "0.5.0", default-features = false }

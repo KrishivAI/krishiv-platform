@@ -176,7 +176,7 @@ jobs:
         run: docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
       - name: tests
         if: needs.changes.outputs.heavy == 'true'
-        # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). The local backend's tests run in the next
+        # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). The local backends' tests run in the next
         # step, with a delegated cgroup for its cgroup form. A pull request leaves out the slow database and compute binaries
         # below, to stay near 5 minutes. That includes the slowest three tenant-isolation and row-security binaries
         # (store::tenancy, store::catalog_check, store::records_denials): they and the compute suites do not run on a pull
@@ -208,19 +208,20 @@ jobs:
           fi
           echo "test filter: $filter"
           cargo nextest run --workspace --all-features --locked --profile ci --no-tests=pass \
-            -E "($filter) and not binary_id(krishiv-platform-computes::local)"
+            -E "($filter) and not (binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox))"
       - name: cgroup-form tests
-        # The local backend's tests in a transient user service with Delegate=yes, so the cgroup form (the
-        # processes platformd signals) is tested; under CI a missing subtree fails them. A pull request whose
-        # test scope leaves out krishiv-platform-computes skips them (the split above).
+        # The local backends' tests (computes and sandboxes) in a transient user service with Delegate=yes, so the
+        # cgroup form (the processes platformd signals) is tested; under CI a missing subtree fails them. A pull
+        # request whose test scope leaves out both crates skips them (the split above).
         if: >-
           needs.changes.outputs.heavy == 'true' &&
           (needs.changes.outputs.split != 'true' || needs.changes.outputs.packages == '' ||
-          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-computes '))
+          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-computes ') ||
+          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-sandbox-local '))
         run: >-
           .github/scripts/with-test-cgroup.sh
           cargo nextest run --workspace --all-features --locked --profile ci --no-tests=fail
-          -E 'binary_id(krishiv-platform-computes::local)'
+          -E 'binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox)'
       - name: sqlx offline data is current
         if: needs.changes.outputs.heavy == 'true'
         # A database of its own, migrated by plain sqlx as the migration owner (the roles exist: the tests made

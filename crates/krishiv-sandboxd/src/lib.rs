@@ -31,8 +31,10 @@ mod deadline;
 mod enter;
 mod files;
 mod helper;
+mod inherited;
 mod listen;
 mod processes;
+mod record;
 mod seccomp;
 mod tls;
 mod trust;
@@ -52,7 +54,7 @@ pub const USAGE: u8 = 2;
 pub const NOT_RUN: u8 = 3;
 
 /// Runs `krishiv-sandboxd`; `args` without the program name. Returns the exit code: 0 after a stop, [`DEADLINE`]
-/// after the deadline.
+/// after the deadline. `run` closes every descriptor of the process but the first three, so a program calls this first.
 #[must_use]
 pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     let mut args = args.into_iter();
@@ -104,6 +106,11 @@ fn usage() -> u8 {
 }
 
 fn run(file: &Path) -> u8 {
+    // The first step: nothing of the agent's own is open yet.
+    if let Err(e) = inherited::close() {
+        note(format_args!("the open descriptors cannot be listed: {e}"));
+        return NOT_RUN;
+    }
     match read_config(file).and_then(|config| Ok((config, own_path()?))) {
         Ok((config, exe)) => agent::run(config, exe),
         Err(e) => {

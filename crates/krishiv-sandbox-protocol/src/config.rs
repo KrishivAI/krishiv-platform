@@ -53,6 +53,10 @@ pub struct AgentConfig {
     /// The sandbox's cgroup (v2), where the agent can see one: it tells a kill for memory from another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cgroup: Option<PathBuf>,
+    /// The agent's standard input is the writing end of a pipe, and the agent sends one [`crate::EndRecord`] there when
+    /// the command ends or the deadline passes.
+    #[serde(default)]
+    pub end_on_stdin: bool,
 }
 
 /// Where an agent listens.
@@ -285,6 +289,7 @@ impl fmt::Debug for AgentConfig {
             .field("env", &self.env.keys().collect::<Vec<_>>())
             .field("deadline_ms", &self.deadline_ms)
             .field("limits", &self.limits)
+            .field("end_on_stdin", &self.end_on_stdin)
             .finish_non_exhaustive()
     }
 }
@@ -334,6 +339,7 @@ mod tests {
             },
             helper: "/krishiv/krishiv-sandbox-files".into(),
             cgroup: None,
+            end_on_stdin: false,
         }
     }
 
