@@ -38,6 +38,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-sandboxes/src/store.rs",
         ".cross_organization()",
     ),
+    // The sandbox manager's reader of the outbox: the events that take a right away and the sandboxes of a principal
+    // that is gone, in every organization, with no holder set. It writes nothing (NB1-4).
+    (
+        "crates/krishiv-platform-sandboxes/src/events.rs",
+        ".cross_organization()",
+    ),
     // The records ingest (AU-T2, audit section 3 and section 4 row `query_live`): one batch per cross-organization
     // transaction with the member's holder set first; its statements are built from fixed column names (the
     // `Columns` lists in the file, never a caller's text), every value is a bound `$n` or the `$1`/`$6` record.

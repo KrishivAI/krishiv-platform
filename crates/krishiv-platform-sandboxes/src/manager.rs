@@ -7,12 +7,11 @@
 //! not finish has failed, and the loop of any manager says so.
 
 mod look;
+mod revocations;
 mod start;
 mod sweep;
 
-use std::collections::HashMap;
-use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -28,7 +27,7 @@ use krishiv_platform_sandbox_backend::{
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, FieldProblem, SandboxId, Secret};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, FieldProblem, Secret};
 use krishiv_sandbox_protocol::{FileName, IdentityFile, Sensitive};
 use serde_json::Value;
 use tokio::task::JoinSet;
@@ -38,9 +37,10 @@ use uuid::Uuid;
 use crate::backend::AnyBackend;
 use crate::credential::ControlKey;
 use crate::network;
-use crate::row::{Row, STOPPED};
+use crate::row::STOPPED;
 use crate::seams::{Agents, Identities, Settings, WorkspaceSettings};
 use crate::store::{self, Changed, Inserted, NewRow};
+use revocations::{Position, Renewals};
 
 /// The longest a session lives, and a task without a deadline.
 pub const DAY_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
@@ -104,39 +104,7 @@ struct Inner {
     id: Uuid,
     since: Timestamp,
     renewals: Renewals,
-}
-
-/// When each running sandbox gets new identity files. Lost with the process: a sandbox not in it gets them at once.
-#[derive(Default)]
-struct Renewals(Mutex<HashMap<SandboxId, (Timestamp, Option<ComputeId>)>>);
-
-impl Renewals {
-    /// Whether `row` needs new files: they are old, or they name another compute.
-    fn due(&self, row: &Row, now: Timestamp) -> bool {
-        self.lock()
-            .get(&row.key.id)
-            .is_none_or(|(at, compute)| *at <= now || *compute != row.compute)
-    }
-
-    fn put(&self, row: &Row, at: Timestamp) {
-        self.lock().insert(row.key.id, (at, row.compute));
-    }
-
-    fn forget(&self, id: SandboxId) {
-        self.lock().remove(&id);
-    }
-
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<SandboxId, (Timestamp, Option<ComputeId>)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl fmt::Debug for Renewals {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Renewals({})", self.lock().len())
-    }
+    position: Position,
 }
 
 /// What only the request has and the start needs.
@@ -158,6 +126,7 @@ impl Manager {
             id: Uuid::now_v7(),
             since,
             renewals: Renewals::default(),
+            position: Position::default(),
         }))
     }
 
@@ -172,12 +141,24 @@ impl Manager {
         // Dropped at the end, which stops what is in them: a claim then lapses by itself.
         let mut looks = JoinSet::new();
         let mut sweeps = JoinSet::new();
+        let mut revoking = JoinSet::new();
         loop {
             tokio::select! {
                 () = &mut shutdown => return,
                 Some(done) = looks.join_next() => ended_well(done),
                 Some(done) = sweeps.join_next() => ended_well(done),
-                _ = tick.tick() => self.claim_due(&mut looks).await,
+                Some(done) = revoking.join_next() => ended_well(done),
+                _ = tick.tick() => {
+                    if revoking.is_empty() {
+                        let inner = Arc::clone(&self.0);
+                        revoking.spawn(async move {
+                            if let Err(error) = inner.revocations().await {
+                                tracing::warn!(cause = %store_cause(&error), "the events that take rights away were not all acted on");
+                            }
+                        });
+                    }
+                    self.claim_due(&mut looks).await;
+                }
                 _ = sweep.tick() => {
                     if sweeps.is_empty() {
                         let inner = Arc::clone(&self.0);

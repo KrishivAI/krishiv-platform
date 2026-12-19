@@ -35,6 +35,9 @@ use crate::row::Row;
 use crate::seams::{IdentityError, SettingsUnavailable};
 use crate::store::{self, SessionLimits};
 
+mod api;
+mod revocations;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const INSTALL: InstallId = InstallId(Uuid::from_u128(1));
@@ -167,7 +170,7 @@ impl Bench {
         manager.create(request).await?;
         self.until(manager, key, SandboxState::Running).await?;
         for _ in 0..1000 {
-            if !manager.0.renewals.lock().is_empty() {
+            if manager.0.renewals.count() > 0 {
                 return Ok(key);
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -194,7 +197,7 @@ impl Bench {
     async fn audited(&self) -> Result<Vec<(String, String)>, Box<dyn Error>> {
         let mut admin = self.db.connect_admin().await?;
         Ok(sqlx::query_as(
-            "SELECT action, details::text FROM audit_records
+            "SELECT action, coalesce(details::text, '') FROM audit_records
              WHERE action LIKE 'sandbox.%' ORDER BY action",
         )
         .fetch_all(&mut admin)

@@ -101,6 +101,7 @@ impl Inner {
         fenced.take(Event::Accepted).await?;
         let row = fenced.commit().await?;
 
+        let epoch = self.renewals.epoch();
         let given = self.give_identity(&row, &sandbox, &work).await;
         let Some(mut fenced) = self.fence(claim).await? else {
             return Ok(());
@@ -114,7 +115,7 @@ impl Inner {
                 fenced.open_interval().await?;
                 let look_at = after(self.now(), LOOK_EVERY);
                 fenced.finish(look_at).await?;
-                self.renewals.put(&row, renew_at);
+                self.renewals.put(&row, renew_at, epoch);
                 Ok(())
             }
             Err(NoIdentity::Refused) => {

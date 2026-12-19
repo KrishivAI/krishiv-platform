@@ -17,7 +17,7 @@ use crate::due::{due, metered_end};
 use crate::row::{FAILED, Row, TIMEOUT, problem};
 use crate::seams::{Agent, AgentError, IdentityError};
 use crate::state::Event;
-use crate::store::{Claim, Fenced};
+use crate::store::{self, Claim, Fenced};
 
 /// How long an agent may take to connect and answer.
 const AGENT_LIMIT: Duration = Duration::from_secs(5);
@@ -161,11 +161,12 @@ impl Inner {
             Some(event) => return self.settle(fenced, event).await.map(Some),
             None => {}
         }
-        if let Ok((agent, _)) = &mut reached
-            && self.renewals.due(fenced.row(), now)
-        {
+        if self.renewals.due(fenced.row(), now) {
             let row = fenced.commit().await?;
-            let renewed = self.renew(&row, agent.as_mut()).await;
+            let renewed = match &mut reached {
+                Ok((agent, _)) => self.renew(&row, agent.as_mut()).await,
+                Err(_) => self.ask_again(&row).await,
+            };
             let Some(again) = self.fence(claim).await? else {
                 return Ok(None);
             };
@@ -228,6 +229,7 @@ impl Inner {
     /// New identity files for a running sandbox. Without an answer the old ones stay, until they expire.
     async fn renew(&self, row: &Row, agent: &mut dyn Agent) -> Result<(), IdentityError> {
         let unavailable = |e: AgentError| IdentityError::Unavailable(e.to_string());
+        let epoch = self.renewals.epoch();
         let renewing = async {
             let files = self.parts.identities.files(row, self.now()).await?;
             let renew_at = files.renew_at;
@@ -247,13 +249,23 @@ impl Inner {
             .unwrap_or_else(|_| Err(IdentityError::Unavailable("no answer in time".to_owned())));
         match answer {
             Ok(renew_at) => {
-                self.renewals.put(row, renew_at);
+                self.renewals.put(row, renew_at, epoch);
                 Ok(())
             }
             Err(error) => {
                 tracing::warn!(sandbox_id = %row.key.id, cause = %cause::of_identity(&error), "a sandbox's identity was not renewed");
                 Err(error)
             }
+        }
+    }
+
+    /// Asks whether a sandbox whose agent does not answer may still run. Its new files reach nobody, so nothing is
+    /// kept of the answer but a refusal: code that cannot be reached must not outlive its owner's rights.
+    async fn ask_again(&self, row: &Row) -> Result<(), IdentityError> {
+        let asking = self.parts.identities.files(row, self.now());
+        match tokio::time::timeout(OBSERVE_LIMIT, asking).await {
+            Ok(answer) => answer.map(|_| ()),
+            Err(_) => Err(IdentityError::Unavailable("no answer in time".to_owned())),
         }
     }
 
@@ -302,15 +314,18 @@ impl Inner {
                 }),
             },
         };
-        let Some(mut fenced) = self.fence(claim).await? else {
+        if let Err(error) = destroyed {
+            let Some(fenced) = self.fence(claim).await? else {
+                return Ok(());
+            };
+            tracing::warn!(sandbox_id = %row.key.id, cause = %cause::of_backend(&error), "a sandbox was not destroyed");
+            fenced.finish(after(self.now(), LOOK_EVERY)).await?;
+            return Ok(());
+        }
+        let Some(mut fenced) = self.fence_ended(claim).await? else {
             return Ok(());
         };
         let now = self.now();
-        if let Err(error) = destroyed {
-            tracing::warn!(sandbox_id = %row.key.id, cause = %cause::of_backend(&error), "a sandbox was not destroyed");
-            fenced.finish(after(now, LOOK_EVERY)).await?;
-            return Ok(());
-        }
         if let Some(started) = fenced.interval_started().await? {
             let row = fenced.row();
             // Never past what the owner asked for, however late the sandbox was destroyed.
@@ -327,6 +342,30 @@ impl Inner {
         fenced.finish(now).await?;
         self.renewals.forget(row.key.id);
         Ok(())
+    }
+
+    /// The fence of a destroyed sandbox, once the operation of the person who stopped it has ended.
+    ///
+    /// The operation ends in a transaction of its own, so before the row says `destroyed`: a manager that is cut
+    /// short in between finds the row still ending and comes again, and the operation ends once. The other way round
+    /// nobody would look at the row again. For that moment the operation is done and the sandbox still `stopping`.
+    async fn fence_ended(&self, claim: &Claim) -> Result<Option<Fenced>, StoreError> {
+        let mut ended = None;
+        loop {
+            let Some(fenced) = self.fence(claim).await? else {
+                return Ok(None);
+            };
+            // A person may ask while the backend destroys it; a row names one operation and never another.
+            let asked = fenced.row().operation;
+            let (Some(id), true) = (asked, asked != ended) else {
+                return Ok(Some(fenced));
+            };
+            let key = fenced.row().key;
+            // The row's lock goes first: the request that asks takes the row and then the operation.
+            drop(fenced);
+            store::end_operation(&self.parts.store, &key, id).await?;
+            ended = Some(id);
+        }
     }
 }
 

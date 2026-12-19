@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT profile, owner_principal_id, requested_by::text AS \"requested_by!\", compute_id, cpu_millis,\n               memory_bytes, disk_bytes, state, (extract(epoch FROM state_since) * 1000000)::bigint AS \"state_since!\",\n               stop_reason, problem_class, problem, end_kind, end_value,\n               (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at, backend,\n               backend_ref::text AS backend_ref, channel_endpoint, control_key_id,\n               (extract(epoch FROM lease_until) * 1000000)::bigint AS \"lease_until!\",\n               (extract(epoch FROM last_keep_at) * 1000000)::bigint AS last_keep_at,\n               (extract(epoch FROM last_activity_at) * 1000000)::bigint AS \"last_activity_at!\", idle_limit_s,\n               (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS \"hard_limit_at!\", hard_limit_is_deadline\n           FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "query": "SELECT s.id, s.profile, s.owner_principal_id, s.requested_by, s.compute_id, s.cpu_millis::bigint AS \"cpu!\",\n               s.memory_bytes, s.disk_bytes, s.state, s.stop_reason, s.problem_class, s.problem, s.end_kind, s.end_value,\n               (extract(epoch FROM s.state_since) * 1000000)::bigint AS \"state_since!\",\n               (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_at!\",\n               (extract(epoch FROM s.finished_at) * 1000000)::bigint AS finished_at,\n               (extract(epoch FROM s.last_activity_at) * 1000000)::bigint AS last_activity_at,\n               p.kind AS \"owner_kind?\", p.name AS \"owner_name?\"\n           FROM sandboxes s\n           LEFT JOIN principals p ON p.org_id = s.org_id AND p.id = s.owner_principal_id\n           WHERE s.org_id = $1 AND s.workspace_id = $2\n             AND ($3::uuid IS NULL OR s.id = $3)\n             AND ($4::uuid IS NULL OR s.owner_principal_id = $4)\n             AND ($5::uuid IS NULL OR s.owner_principal_id = $5)\n             AND ($6::text IS NULL OR s.profile = $6)\n             AND ($7::text IS NULL OR s.state = $7)\n             AND ($8::bigint IS NULL OR s.created_at < to_timestamp($8::bigint / 1000000.0)\n                  OR (s.created_at = to_timestamp($8::bigint / 1000000.0) AND s.id > $9::uuid))\n           ORDER BY s.created_at DESC, s.id\n           LIMIT $10",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "profile",
         "type_info": "Text",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "owner_principal_id",
         "type_info": "Uuid",
         "origin": {
@@ -26,13 +37,18 @@
         }
       },
       {
-        "ordinal": 2,
-        "name": "requested_by!",
-        "type_info": "Text",
-        "origin": "Expression"
+        "ordinal": 3,
+        "name": "requested_by",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "requested_by"
+          }
+        }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "compute_id",
         "type_info": "Uuid",
         "origin": {
@@ -43,8 +59,8 @@
         }
       },
       {
-        "ordinal": 4,
-        "name": "cpu_millis",
+        "ordinal": 5,
+        "name": "cpu!",
         "type_info": "Int8",
         "origin": {
           "Table": {
@@ -54,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "memory_bytes",
         "type_info": "Int8",
         "origin": {
@@ -65,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "disk_bytes",
         "type_info": "Int8",
         "origin": {
@@ -76,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "state",
         "type_info": "Text",
         "origin": {
@@ -85,12 +101,6 @@
             "name": "state"
           }
         }
-      },
-      {
-        "ordinal": 8,
-        "name": "state_since!",
-        "type_info": "Int8",
-        "origin": "Expression"
       },
       {
         "ordinal": 9,
@@ -149,92 +159,47 @@
       },
       {
         "ordinal": 14,
-        "name": "finished_at",
+        "name": "state_since!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 15,
-        "name": "backend",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "sandboxes",
-            "name": "backend"
-          }
-        }
+        "name": "created_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
       },
       {
         "ordinal": 16,
-        "name": "backend_ref",
-        "type_info": "Text",
+        "name": "finished_at",
+        "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 17,
-        "name": "channel_endpoint",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "sandboxes",
-            "name": "channel_endpoint"
-          }
-        }
+        "name": "last_activity_at",
+        "type_info": "Int8",
+        "origin": "Expression"
       },
       {
         "ordinal": 18,
-        "name": "control_key_id",
-        "type_info": "Uuid",
+        "name": "owner_kind?",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "sandboxes",
-            "name": "control_key_id"
+            "table": "principals",
+            "name": "kind"
           }
         }
       },
       {
         "ordinal": 19,
-        "name": "lease_until!",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 20,
-        "name": "last_keep_at",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 21,
-        "name": "last_activity_at!",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 22,
-        "name": "idle_limit_s",
-        "type_info": "Int4",
+        "name": "owner_name?",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "sandboxes",
-            "name": "idle_limit_s"
-          }
-        }
-      },
-      {
-        "ordinal": 23,
-        "name": "hard_limit_at!",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 24,
-        "name": "hard_limit_is_deadline",
-        "type_info": "Bool",
-        "origin": {
-          "Table": {
-            "table": "sandboxes",
-            "name": "hard_limit_is_deadline"
+            "table": "principals",
+            "name": "name"
           }
         }
       }
@@ -243,36 +208,38 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Uuid"
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Uuid",
+        "Int8"
       ]
     },
     "nullable": [
       false,
       false,
-      null,
+      false,
+      false,
       true,
       false,
       false,
       false,
       false,
-      null,
       true,
       true,
       true,
       true,
       true,
       null,
-      true,
-      null,
-      true,
-      true,
       null,
       null,
       null,
-      true,
-      null,
+      false,
       false
     ]
   },
-  "hash": "6e8d5f5f3ea7fb894a09cca2d009c04b5c859e11c3d6ae16ab8306134918982f"
+  "hash": "8f50e65a8faa41dae24d3085336a3b52a9ca2ca1b148cbe364d137eea0e72616"
 }

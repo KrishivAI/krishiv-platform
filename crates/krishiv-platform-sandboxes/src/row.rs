@@ -13,7 +13,7 @@ use krishiv_platform_api::sandboxes::{
 };
 use krishiv_platform_sandbox_backend::{Endpoint, Profile, SandboxRef, SandboxSize};
 use krishiv_platform_store::StoreError;
-use krishiv_platform_types::{ComputeId, PlatformId};
+use krishiv_platform_types::{ComputeId, OperationId, PlatformId};
 use krishiv_sandbox_protocol::End;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -92,6 +92,8 @@ pub struct Row {
     pub hard_limit_at: Timestamp,
     /// Whether that is the task's own timeout.
     pub deadline: bool,
+    /// The operation of the person who asked it to stop.
+    pub operation: Option<OperationId>,
 }
 
 impl Row {
@@ -141,7 +143,8 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
                (extract(epoch FROM lease_until) * 1000000)::bigint AS "lease_until!",
                (extract(epoch FROM last_keep_at) * 1000000)::bigint AS last_keep_at,
                (extract(epoch FROM last_activity_at) * 1000000)::bigint AS "last_activity_at!", idle_limit_s,
-               (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS "hard_limit_at!", hard_limit_is_deadline
+               (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS "hard_limit_at!", hard_limit_is_deadline,
+               operation_id
            FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3"#,
         key.org.as_uuid(),
         key.workspace.as_uuid(),
@@ -198,6 +201,7 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
             .transpose()?,
         hard_limit_at: time(r.hard_limit_at)?,
         deadline: r.hard_limit_is_deadline,
+        operation: r.operation_id.map(OperationId::from_uuid),
     }))
 }
 
