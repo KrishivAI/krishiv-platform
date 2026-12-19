@@ -83,7 +83,7 @@ pub fn trash_routes(store: Store) -> TrashRoutes {
 /// The catalog's browse routes, decided by the caller's grants; `files` reads the tables' metadata files.
 #[must_use]
 pub fn browse_routes(store: Store, files: Arc<dyn Commits>) -> BrowseRoutes {
-    BrowseRoutes::new(store, Arc::new(TrashGrants), files)
+    BrowseRoutes::new(store, Arc::new(TrashGrants), files).with_trash(trash())
 }
 
 #[cfg(test)]
