@@ -475,6 +475,7 @@ KRISHIV_HOST_CLI_EOF
     # The pointer a 0.1 installation's person knows; removed one release on. Removed first: writing through an
     # old link would overwrite its target.
     rm -f "$dir/krishiv"
+    # shellcheck disable=SC2016 # the pointer expands $0 and $@ when it runs, not here
     printf '#!/bin/sh\nexec "$(dirname "$0")/bin/krishiv-host" "$@"\n' >"$dir/krishiv"
     chmod 700 "$dir/krishiv"
   else
