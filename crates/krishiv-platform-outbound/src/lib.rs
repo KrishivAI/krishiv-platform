@@ -12,6 +12,7 @@
 pub mod address;
 pub mod client;
 pub mod resolve;
+pub mod webhook;
 
 pub use address::{
     Cidr, CidrError, Class, EGRESS_CELL_RANGES, EGRESS_PRIVATE_HOSTS, Egress, EgressConfigError,
