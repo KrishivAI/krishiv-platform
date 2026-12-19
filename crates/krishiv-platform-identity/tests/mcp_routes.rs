@@ -731,6 +731,20 @@ async fn a_second_use_of_a_code_ends_the_sign_in() -> TestResult {
     let again = w.exchange(&form).await?;
     assert_eq!(refused(&again), (400, Some("invalid_grant")), "{}", again.1);
     assert_eq!(w.live_tokens().await?, 0);
+
+    // It leaves one record, however often the code comes back.
+    let third = w.exchange(&form).await?;
+    assert_eq!(refused(&third), (400, Some("invalid_grant")), "{}", third.1);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let records: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT principal_id, reason_class FROM audit_records \
+         WHERE action = 'mcp_token.issue' AND outcome = 'denied'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let person = PersonId::from_uuid(w.person).to_string();
+    assert_eq!(records, [(Some(person), Some("reused".to_owned()))]);
     Ok(())
 }
 

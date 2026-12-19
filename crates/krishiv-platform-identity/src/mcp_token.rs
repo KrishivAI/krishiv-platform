@@ -23,7 +23,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{ApiForm, ApiJson, HttpError};
 use krishiv_platform_store::records::audit::{
-    self, Object, Party, PrincipalKind, RecordTable, write_record,
+    self, AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable,
+    write_record,
 };
 use krishiv_platform_types::{
     ApiError, ErrorCode, McpClientId, PersonId, PlatformId as _, Secret, SupportId,
@@ -42,6 +43,9 @@ use crate::signer::{MCP_TOKEN_LIFE, McpSubject};
 
 /// The class of a request whose `resource` is not the MCP address of a workspace here.
 pub const INVALID_TARGET: &str = "KRISHIV_INVALID_TARGET";
+
+/// The reason in the audit record of a code or a refresh token used a second time.
+const REUSED: &str = "reused";
 
 /// The answer to a code or a refresh token that buys nothing. One sentence for every reason, so a thief learns none.
 const REFUSED: &str = "This sign-in is not valid or has ended. Sign in again.";
@@ -210,9 +214,33 @@ pub(crate) async fn issue(
         }
     }
     .map_err(|e| device_failure(crate::device::DeviceError::Credential(e)))?;
-    let Spent::Good { grant, refresh } = spent else {
-        commit(tx).await?;
-        return Err(refused());
+    let support = support.map(|Extension(s)| s.to_string());
+    let client_id = client.to_string();
+    let (grant, refresh) = match spent {
+        Spent::Good { grant, refresh } => (grant, refresh),
+        Spent::Refused => {
+            commit(tx).await?;
+            return Err(refused());
+        }
+        Spent::Reused(grant) => {
+            // Once for each sign-in: it is gone, so a third use is an unknown one.
+            let person = PersonId::from_uuid(grant.principal_id).to_string();
+            let details = [
+                ("kind", "mcp"),
+                ("grant_type", grant_type),
+                ("mcp_client", client_id.as_str()),
+            ];
+            let mut record = issue_record(&from, support.as_deref(), &person, &details);
+            record.outcome = RecordOutcome::Denied {
+                chain: None,
+                reason_class: Some(REUSED),
+            };
+            write_record(&mut tx, &record)
+                .await
+                .map_err(|e| store_failure(&e))?;
+            commit(tx).await?;
+            return Err(refused());
+        }
     };
     // Dropping the transaction leaves the code or the refresh token unspent: a person who is let in again goes on.
     if member_of(&mut tx, org_id, workspace, grant.principal_id)
@@ -240,29 +268,19 @@ pub(crate) async fn issue(
         .await
         .map_err(database)?;
 
-    let support = support.map(|Extension(s)| s.to_string());
     let person = PersonId::from_uuid(grant.principal_id).to_string();
-    let client_id = client.to_string();
-    let mut record = public_record(&auth::MCP_TOKEN, &from, support.as_deref());
-    record.table = RecordTable::Workspace;
-    record.client = Some(audit::Client::Mcp);
-    record.principal = Some(Party {
-        id: &person,
-        name: None,
-        kind: PrincipalKind::Person,
-    });
+    let details = [
+        ("kind", "mcp"),
+        ("grant_type", grant_type),
+        ("mcp_client", client_id.as_str()),
+    ];
+    let mut record = issue_record(&from, support.as_deref(), &person, &details);
     record.token_id = Some(&jti);
     record.object = Some(Object {
         kind: "token",
         id: Some(&jti),
         name: None,
     });
-    let details = [
-        ("kind", "mcp"),
-        ("grant_type", grant_type),
-        ("mcp_client", client_id.as_str()),
-    ];
-    record.details = &details;
     write_record(&mut tx, &record)
         .await
         .map_err(|e| store_failure(&e))?;
@@ -276,6 +294,25 @@ pub(crate) async fn issue(
         refresh_token: refresh,
     })
     .into_response())
+}
+
+/// The record of the route in the workspace's log, before its object or its refusal is filled in.
+fn issue_record<'a>(
+    from: &'a From,
+    support: Option<&'a str>,
+    person: &'a str,
+    details: &'a [(&'a str, &'a str)],
+) -> AuditRecord<'a> {
+    let mut record = public_record(&auth::MCP_TOKEN, from, support);
+    record.table = RecordTable::Workspace;
+    record.client = Some(audit::Client::Mcp);
+    record.principal = Some(Party {
+        id: person,
+        name: None,
+        kind: PrincipalKind::Person,
+    });
+    record.details = details;
+    record
 }
 
 /// The row that makes a token live; it goes with its consent.
