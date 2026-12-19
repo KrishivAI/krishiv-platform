@@ -1711,6 +1711,29 @@ export interface components {
             /** @description Whether it is a secret: the record says it changed, never from what to what. */
             secret: boolean;
         };
+        /** @description `auto`: the bounds of Auto's values. Also the schema of a create's and a patch's `auto`. */
+        AutoBounds: {
+            /**
+             * Format: int32
+             * @description The most concurrent queries; null is no bound.
+             */
+            concurrency_max?: number | null;
+            /**
+             * Format: int32
+             * @description The least concurrent queries; null is 1.
+             */
+            concurrency_min?: number | null;
+            /**
+             * Format: int32
+             * @description The longest idle timeout in seconds; null is the compute's own `idle_timeout`, which Auto then only shortens.
+             */
+            idle_timeout_max_s?: number | null;
+            /**
+             * Format: int32
+             * @description The shortest idle timeout in seconds; null is one minute.
+             */
+            idle_timeout_min_s?: number | null;
+        };
         /** @description One column of [`ObjectItem::columns`]. */
         CatalogColumn: {
             /** @description The comment, if any. */
@@ -1800,12 +1823,18 @@ export interface components {
         };
         /** @description A compute (`GET /computes/{compute}`, each item of `GET /computes`). */
         Compute: {
+            /** @description The bounds of Auto's values. */
+            auto: components["schemas"]["AutoBounds"];
             /** @description `local`, `docker`, `kubernetes`, `setu`, `registered`, `serverless`. */
             backend: string;
             /** @description RFC 3339. */
             created_at: string;
+            /** @description The values in effect of the fields that Auto can move. */
+            effective: components["schemas"]["Effective"];
             endpoints?: components["schemas"]["Endpoints"] | null;
             endpoints_note?: components["schemas"]["EndpointsNote"] | null;
+            /** @description How each limit in effect is enforced. */
+            enforcement: components["schemas"]["LimitEnforcement"];
             /** @description `stable`, `lts`, `preview`, a minor line or an exact version. */
             engine_setting: string;
             /** @description The exact version of the member that takes new sessions; null with none. */
@@ -1832,10 +1861,14 @@ export interface components {
             last_failure?: components["schemas"]["LastFailure"] | null;
             /** @description The compute's own limits. */
             limits: components["schemas"]["ComputeLimits"];
+            /** @description `auto`: Auto may move `idle_timeout` and `limits.concurrency` within `auto`, except a field in `pinned`. */
+            mode: components["schemas"]["ComputeMode"];
             /** @description The name, as written. */
             name: string;
             /** @description The owner. */
             owner_principal: components["schemas"]["ComputePrincipal"];
+            /** @description The fields that a create or a change named, which Auto does not move. */
+            pinned: components["schemas"]["PinnedField"][];
             /** @description The caller's rights on the compute: `USE`, `RUN`, `MANAGE`. */
             privileges: components["schemas"]["Privilege"][];
             /** @description The compute profile. */
@@ -1882,6 +1915,7 @@ export interface components {
         };
         /** @description The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields). */
         ComputeCreate: {
+            auto?: components["schemas"]["AutoBounds"] | null;
             /** @description A backend the install offers; by default the install's first. */
             backend?: string | null;
             /** @description `stable` (the default), `lts`, `preview`, a minor line or an exact version. */
@@ -1896,6 +1930,7 @@ export interface components {
             /** @description `shared` (the default) or `job`. */
             kind?: string | null;
             limits?: components["schemas"]["ComputeLimits"] | null;
+            mode?: ("auto" | "fixed") | null;
             /** @description A DNS label of 1 to 63 characters; not `default`. */
             name: string;
             /** @description `sql`, `notebook`, `batch` or `agent`; by default `sql` for `shared`, `batch` for `job`. */
@@ -1918,6 +1953,16 @@ export interface components {
              */
             concurrency?: number | null;
             /**
+             * Format: int32
+             * @description Queries that may wait for a slot; 0 lets none wait.
+             */
+            max_queued?: number | null;
+            /**
+             * Format: int32
+             * @description Null (and refused when set) until engine K2-E2.
+             */
+            max_queued_time_s?: number | null;
+            /**
              * Format: int64
              * @description Memory per query in bytes.
              */
@@ -1934,7 +1979,7 @@ export interface components {
             scan_bytes?: number | null;
             /**
              * Format: int32
-             * @description Statement time limit in seconds.
+             * @description Statement time limit in seconds; `enforcement` says whether a session can change it.
              */
             time_limit_seconds?: number | null;
         };
@@ -1945,6 +1990,8 @@ export interface components {
             /** @description The next page's token, or null on the last page. */
             next_page_token?: string | null;
         };
+        /** @description `mode`. */
+        ComputeMode: ("auto" | "fixed") | string;
         /**
          * @description A `PATCH` body as the document writes it: a JSON merge patch (RFC 7396) of the editable fields. A field left
          *     out keeps its value; `null` removes `idle_timeout` (always on) and `flight_sql_url`, and `limits: null` removes
@@ -1952,6 +1999,7 @@ export interface components {
          *     field is refused.
          */
         ComputePatch: {
+            auto?: components["schemas"]["AutoBounds"] | null;
             /** @description `stable`, `lts`, `preview`, a minor line or an exact version. */
             engine_setting?: string;
             /** @description A registered compute's Flight SQL address, or `null` for none. */
@@ -1962,6 +2010,16 @@ export interface components {
              */
             idle_timeout?: number | null;
             limits?: components["schemas"]["ComputeLimits"] | null;
+            /**
+             * @description `auto` or `fixed`, which drops the values that Auto chose.
+             * @enum {string}
+             */
+            mode?: "auto" | "fixed";
+            /**
+             * @description The fields that stay pinned: leave one out to give it free. A field that this change names is pinned too,
+             *     so send only the fields that a person changed.
+             */
+            pinned?: ("idle_timeout" | "concurrency")[];
             /** @description The compute's profile. */
             profile?: string;
             /** @description A registered compute: the server trusts the install's root. */
@@ -2209,6 +2267,19 @@ export interface components {
              */
             within?: string | null;
         };
+        /** @description `effective`: the value that a person set, or else Auto's within its bounds, or else the default. */
+        Effective: {
+            /**
+             * Format: int32
+             * @description Concurrent queries; null is no limit of the compute's own. `enforcement` says whether it is in force.
+             */
+            concurrency?: number | null;
+            /**
+             * Format: int32
+             * @description Seconds; null is no idle stop by a timeout.
+             */
+            idle_timeout?: number | null;
+        };
         /** @description `endpoints`: where a client connects. */
         Endpoints: {
             /** @description Flight SQL's `host:port` (or the router's `-f` host name), or null. */
@@ -2229,6 +2300,8 @@ export interface components {
         };
         /** @description `endpoints_note`. */
         EndpointsNote: ("not_published" | "loopback_only" | "no_client_address" | "not_registered") | string;
+        /** @description How a limit is enforced. */
+        Enforcement: ("locked" | "session_default" | "pending" | "not_applicable") | string;
         /**
          * @description A second step enrolled. A restricted session becomes full (a new cookie); the first enrolment also answers the
          *     ten recovery codes, once.
@@ -2514,6 +2587,13 @@ export interface components {
             message?: string | null;
             /** @description The member's stable word: `start_failed`, `start_timeout`, `crashed`, ... */
             reason: string;
+        };
+        /** @description `enforcement`: one entry per limit, null where the limit is not set. */
+        LimitEnforcement: {
+            concurrency?: components["schemas"]["Enforcement"] | null;
+            max_queued?: components["schemas"]["Enforcement"] | null;
+            memory_per_query_bytes?: components["schemas"]["Enforcement"] | null;
+            time_limit_seconds?: components["schemas"]["Enforcement"] | null;
         };
         /**
          * @description `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
@@ -2966,6 +3046,8 @@ export interface components {
         };
         /** @description A person's state (`principals.state`). There is no suspended state: a suspended person is `deactivated`. */
         PersonState: ("pending" | "active" | "deactivated") | string;
+        /** @description A field that Auto can move. */
+        PinnedField: ("idle_timeout" | "concurrency") | string;
         /** @description The kinds of principal. */
         PrincipalKind: ("person" | "team" | "service_principal" | "agent") | string;
         /** @description A principal by kind and id. */
