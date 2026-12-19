@@ -434,7 +434,16 @@ pub(crate) fn sql_error(error: sqlx::Error) -> ApiError {
 }
 
 pub(crate) fn not_found(job: &str) -> ApiError {
-    ApiError::not_found()
+    missing(ApiError::not_found(), job)
+}
+
+/// [`not_found`] for a job that is there and the caller may not read: the same answer, and a `denied` audit record.
+fn hidden(job: &str) -> ApiError {
+    missing(ApiError::hidden(), job)
+}
+
+fn missing(error: ApiError, job: &str) -> ApiError {
+    error
         .with_class(KRISHIV_JOB_NOT_FOUND, None)
         .with_cause(Cause::new("job ").length_of(job))
 }
@@ -781,7 +790,7 @@ impl Jobs {
         if self.may(caller, "read", ws, row.owner).await? {
             Ok(row)
         } else {
-            Err(not_found(job))
+            Err(hidden(job))
         }
     }
 

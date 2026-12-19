@@ -849,6 +849,24 @@ async fn a_hidden_object_is_recorded_and_answers_as_one_that_is_not_there() -> T
         .await?
     };
     assert_eq!(status, 201, "{token}");
+    let jobs = format!("/api/v1/w/{}/jobs", WorkspaceId::from_uuid(w.ws));
+    let nightly = json!({"name": "nightly", "definition": {"tasks": [
+        {"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]}});
+    let (status, job) = w
+        .send("POST", &jobs, Some(As::Token(&admin)), "", &nightly)
+        .await?;
+    assert_eq!(status, 201, "{job}");
+    let (status, run) = w
+        .send(
+            "POST",
+            &format!("{jobs}/nightly:run"),
+            Some(As::Token(&admin)),
+            "",
+            &Value::Null,
+        )
+        .await?;
+    assert_eq!(status, 202, "{run}");
+    let run = text(&run, "id")?;
     w.new_records().await?;
 
     // Ravi is of the organization and of none of its workspaces.
@@ -879,6 +897,18 @@ async fn a_hidden_object_is_recorded_and_answers_as_one_that_is_not_there() -> T
         text(&listed["items"][0], "id")?
     };
     let cases = [
+        (
+            "POST",
+            format!("/api/v1/w/{here}/jobs/nightly:pause"),
+            format!("/api/v1/w/{nowhere}/jobs/nightly:pause"),
+            ("job.pause", text(&job, "id")?),
+        ),
+        (
+            "POST",
+            format!("/api/v1/w/{here}/runs/{run}:cancel"),
+            format!("/api/v1/w/{nowhere}/runs/{run}:cancel"),
+            ("run.cancel", run.clone()),
+        ),
         (
             "DELETE",
             format!("/api/v1/w/{here}/computes/etl"),

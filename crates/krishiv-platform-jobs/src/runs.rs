@@ -329,7 +329,11 @@ pub(crate) fn actor(caller: &Caller) -> Actor {
 }
 
 pub(crate) fn run_not_found(run: &str) -> ApiError {
-    ApiError::not_found()
+    run_missing(ApiError::not_found(), run)
+}
+
+fn run_missing(error: ApiError, run: &str) -> ApiError {
+    error
         .with_class(KRISHIV_JOB_RUN_NOT_FOUND, None)
         .with_cause(Cause::new("run ").length_of(run))
 }
@@ -859,11 +863,14 @@ impl Jobs {
     ) -> Result<Run, ApiError> {
         let id = run.parse::<RunId>().map_err(|_| run_not_found(run))?;
         let all = self.sees_all_runs(caller, ws).await?;
-        let text = if all {
-            format!("{RUN_SELECT} WHERE r.id = $2 AND $1::uuid IS NOT NULL")
+        // A column, not a condition: a hidden run is told from a missing one in the same query.
+        let visible = if all {
+            "$1::uuid IS NOT NULL"
         } else {
-            format!("{RUN_SELECT} WHERE r.id = $2 AND {OWN_RUNS}")
+            OWN_RUNS
         };
+        let select = RUN_SELECT.replacen("SELECT", &format!("SELECT ({visible}) AS visible,"), 1);
+        let text = format!("{select} WHERE r.id = $2");
         let found = sqlx::query(sqlx::AssertSqlSafe(text))
             .bind(caller.principal_id)
             .bind(id.as_uuid())
@@ -871,7 +878,12 @@ impl Jobs {
             .await
             .map_err(sql_error)?;
         match found {
-            Some(r) => run_of(&r).map(|(run, _)| run),
+            Some(r)
+                if r.try_get::<Option<bool>, _>("visible").map_err(sql_error)? == Some(true) =>
+            {
+                run_of(&r).map(|(run, _)| run)
+            }
+            Some(_) => Err(run_missing(ApiError::hidden(), run)),
             None => Err(run_not_found(run)),
         }
     }
