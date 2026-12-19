@@ -220,8 +220,8 @@ pub async fn create(
     }
 }
 
-/// Renames a service principal (a merge patch of [`Named`]); the same name keeps the version. The second value is
-/// whether a row was written.
+/// Renames a service principal (a merge patch of [`Named`]); the same name keeps the version, also a name older than the
+/// naming rules. The second value is whether a row was written.
 ///
 /// # Errors
 /// A database refusal.
@@ -233,6 +233,13 @@ pub async fn rename(
     patch: &Named,
 ) -> Result<Result<(ServicePrincipal, bool), Refused>, sqlx::Error> {
     let name = &patch.name;
+    let current = match locked(conn, org_id, id, Some(if_match), Lock::NoKey).await? {
+        Ok(current) => current,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    if current.name == *name {
+        return Ok(Ok((current, false)));
+    }
     let key = match resource_name_key(name) {
         Ok(key) => key,
         Err(why) => {
@@ -242,13 +249,6 @@ pub async fn rename(
             }));
         }
     };
-    let current = match locked(conn, org_id, id, Some(if_match), Lock::NoKey).await? {
-        Ok(current) => current,
-        Err(refused) => return Ok(Err(refused)),
-    };
-    if current.name == *name {
-        return Ok(Ok((current, false)));
-    }
     if name_taken(conn, org_id, &key, Some(id.as_uuid())).await? {
         return Ok(Err(Refused::NameTaken(name.clone())));
     }

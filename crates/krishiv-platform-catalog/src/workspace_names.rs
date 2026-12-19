@@ -51,8 +51,17 @@ fn failed(error: sqlx::Error) -> ApiError {
 
 /// Takes the new name and holds the old one; `false` when the new name is held for another workspace.
 async fn hold(conn: &mut PgConnection, named: WorkspaceNamed<'_>) -> Result<bool, sqlx::Error> {
-    // The organization's past holds go here, so no loop needs a write grant. A row another rename is deleting is
-    // left to that one: waiting for it could deadlock.
+    // Names of one organization are decided one at a time: a create and a restore that run together would each miss
+    // the other's uncommitted row and leave a live name held for another workspace. A statement of its own, so the
+    // ones below read what committed while this one waited.
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('workspace_names:' || $1::text, 0))",
+    )
+    .bind(named.org_id)
+    .execute(&mut *conn)
+    .await?;
+    // The organization's past holds go here, so no loop needs a write grant. A row another transaction is deleting
+    // is left to that one: waiting for it could deadlock.
     sqlx::query(
         "DELETE FROM workspace_old_names WHERE org_id = $1 AND (renamed_workspace_id, name_key) IN \
          (SELECT renamed_workspace_id, name_key FROM workspace_old_names \

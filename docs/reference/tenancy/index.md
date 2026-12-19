@@ -34,8 +34,9 @@ to at most one workspace, taken from `{ws}` in `/api/v1/w/{ws}/...`.
 ## Naming rules
 
 These rules apply to the names of workspaces, computes, jobs, pipelines, connections, teams, service principals
-and webhooks. Catalogs, schemas and tables follow the SQL rules instead. The names of people, of the organization and
-of access tokens are free text of 1 to 255 characters.
+and webhooks. Catalogs, schemas and tables follow the SQL rules instead. The names of people and of access
+tokens are free text of 1 to 255 characters. The organization's name is free text too: 1 to 255 characters at
+setup, and at most 100 when it is renamed with `PATCH /api/v1/org`.
 
 1. 1 to 63 characters: ASCII letters, digits, `-` and `_`. The first character is a letter. A compute's name is
    narrower: lowercase letters, digits and inner hyphens only.

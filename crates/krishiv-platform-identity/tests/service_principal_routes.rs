@@ -392,6 +392,38 @@ fn id_of(body: &Value) -> Result<Uuid, Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn a_service_principal_keeps_a_name_older_than_the_rules() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let made = w
+        .call(&t, "POST", BASE, None, Some(json!({"name": "loader"})))
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let id = made.body["id"].as_str().ok_or("an id")?.to_owned();
+    w.exec(
+        None,
+        "UPDATE principals SET name = 'Nightly loader', name_key = 'nightly loader' \
+         WHERE org_id = $1 AND name_key = 'loader' AND id <> $2",
+        &[w.org, Uuid::nil()],
+    )
+    .await?;
+
+    // The same legacy name again writes nothing; another one of that form is refused.
+    let url = format!("{BASE}/{id}");
+    let legacy = json!({"name": "Nightly loader"});
+    let same = w
+        .call(&t, "PATCH", &url, Some("\"1\""), Some(legacy))
+        .await?;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.body);
+    assert_eq!(same.etag.as_deref(), Some("\"1\""));
+    let bad = json!({"name": "two words"});
+    let refused = w.call(&t, "PATCH", &url, Some("\"1\""), Some(bad)).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(w.records("service_principal.update").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> TestResult {
     let w = World::new().await?;
     let t = w.token(TokenScope::Write).await?;

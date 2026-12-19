@@ -1370,6 +1370,56 @@ async fn a_restore_under_another_name_holds_the_old_one_only_when_it_is_free() -
 }
 
 #[tokio::test]
+async fn a_create_and_a_restore_that_race_never_leave_a_live_name_held_for_another() -> TestResult {
+    let f = fixture().await?;
+    let id = f.create_active("alpha").await?;
+    let deleted = f
+        .call(f.admin, "DELETE", &path(id), None, Some("\"2\""))
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    // Holds both at the point where names are decided, each with its own row written and not committed.
+    let mut other = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('workspace_names:' || $1::text, 0))",
+    )
+    .bind(f.org)
+    .execute(&mut *other)
+    .await?;
+    let url = format!("{}:restore", path(id));
+    let (restored, created, waiting) = tokio::join!(
+        f.call(
+            f.admin,
+            "POST",
+            &url,
+            Some(json!({"name": "alpha-2"})),
+            None
+        ),
+        f.try_create("alpha"),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            )
+            .fetch_one(&mut *other)
+            .await?;
+            other.commit().await?;
+            Ok::<_, Box<dyn Error>>(waiting)
+        }
+    );
+    assert_eq!(waiting?, 2, "both wait for the organization's names");
+    let (restored, created) = (restored?, created?);
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    let expected = match created.status {
+        StatusCode::ACCEPTED => Vec::new(),
+        StatusCode::BAD_REQUEST => vec![("alpha".to_owned(), id)],
+        other => return Err(format!("{other}: {}", created.body).into()),
+    };
+    assert_eq!(held(&f).await?, expected, "{}", created.body);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_restore_under_a_name_held_for_another_workspace_is_refused() -> TestResult {
     let f = fixture().await?;
     let sales = f.create_active("sales").await?;
