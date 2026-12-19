@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `/api/v1/w/{ws}/members`: the handlers of a workspace's members, for its admins.
+//! `/api/v1/w/{ws}/members`: the handlers of a workspace's members, for its admins; and
+//! `/api/v1/w/{ws}/principals`, the search of principals any member may ask.
 //!
-//! The access gate in front of the routes asks for `MANAGE` on the workspace. A change asks again in its own
+//! The access gate in front of the member routes asks for `MANAGE` on the workspace. A change asks again in its own
 //! transaction ([`krishiv_platform_api::workspace_admin::WorkspaceAdmin`]), so an admin whose right was revoked
-//! meanwhile changes nothing; that refusal is recorded like the gate's.
+//! meanwhile changes nothing; that refusal is recorded like the gate's. The search asks the gate for `USE` only, and
+//! decides `MANAGE` itself when the caller asks for the whole organization.
 
 use std::net::SocketAddr;
 
@@ -28,22 +30,29 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::authn::Signed;
+use crate::common::PrincipalKind;
 use crate::org::{Member, NewMember};
 use crate::own::{Context, ListQuery, may_change, next_token, paging, signed};
+use crate::picker::{self, Scope};
 use crate::routes::{AuthApi, commit, internal, store_failure};
-use crate::workspace::{MEMBER_ADD, MEMBER_KINDS, MEMBER_REMOVE, MEMBERS};
+use crate::workspace::{
+    MEMBER_ADD, MEMBER_KINDS, MEMBER_REMOVE, MEMBERS, PRINCIPALS, PrincipalChoices,
+};
 use crate::workspace_member::{self, Filter, Refused};
 
 /// The class of `409` when the principal is a member of the workspace already.
 pub const WORKSPACE_MEMBER_EXISTS: &str = "KRISHIV_WORKSPACE_MEMBER_EXISTS";
 
+/// The class of `403` when a member who is no admin of the workspace searches the whole organization.
+pub const ADMIN_ONLY: &str = "KRISHIV_ADMIN_ONLY";
+
 /// The entries [`mount`] serves.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&MEMBERS, &MEMBER_ADD, &MEMBER_REMOVE]
+    vec![&MEMBERS, &MEMBER_ADD, &MEMBER_REMOVE, &PRINCIPALS]
 }
 
-/// Mounts the routes of a workspace's members.
+/// Mounts the routes of a workspace's members and the search of principals.
 ///
 /// # Errors
 ///
@@ -56,7 +65,8 @@ where
     router
         .mount(&MEMBERS, list)?
         .mount(&MEMBER_ADD, add)?
-        .mount(&MEMBER_REMOVE, remove)
+        .mount(&MEMBER_REMOVE, remove)?
+        .mount(&PRINCIPALS, find)
 }
 
 /// The query of the list: the filters and the page.
@@ -67,6 +77,15 @@ struct MembersQuery {
     kind: Option<String>,
     page_size: Option<u32>,
     page_token: Option<PageToken>,
+}
+
+/// The query of the search.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrincipalsQuery {
+    q: Option<String>,
+    kind: Option<String>,
+    scope: Option<String>,
 }
 
 /// The workspace of a path; `404` for a malformed id, as for one the caller cannot see.
@@ -89,6 +108,16 @@ fn known_kind(kind: Option<&str>) -> Result<(), HttpError> {
             problem,
         }],
     )))
+}
+
+/// The kind a name of `MEMBER_KINDS` means.
+fn kind_of(name: &str) -> Option<PrincipalKind> {
+    match name {
+        "person" => Some(PrincipalKind::Person),
+        "team" => Some(PrincipalKind::Team),
+        "service_principal" => Some(PrincipalKind::ServicePrincipal),
+        _ => None,
+    }
 }
 
 fn caller_of(signed: &Signed) -> Caller {
@@ -141,6 +170,94 @@ async fn may_manage(
         )
         .with_hint("Ask an admin of the workspace or the organization."),
     ))
+}
+
+fn invalid(message: &str, field: &str, problem: &str) -> HttpError {
+    HttpError(ApiError::invalid_fields(
+        message,
+        vec![FieldProblem {
+            field: field.to_owned(),
+            problem: problem.to_owned(),
+        }],
+    ))
+}
+
+/// The text to search for: not blank, and without a NUL, which no name holds and the database does not take.
+fn searched(q: Option<&str>) -> Result<&str, HttpError> {
+    match q {
+        Some(q) if q.contains('\0') => Err(invalid(
+            "The search has a character no name can have.",
+            "q",
+            "Remove the NUL character.",
+        )),
+        Some(q) if !q.trim().is_empty() => Ok(q),
+        _ => Err(invalid(
+            "Give the start of a name or an e-mail address to search for.",
+            "q",
+            "At least 1 character.",
+        )),
+    }
+}
+
+/// `GET /api/v1/w/{ws}/principals`: the first matches by name. Every member may ask about the workspace; the whole
+/// organization is for an admin of the workspace.
+async fn find(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    path: Result<Path<String>, PathRejection>,
+    ApiQuery(query): ApiQuery<PrincipalsQuery>,
+) -> Result<Response, HttpError> {
+    let caller = caller_of(&signed(signed_in)?);
+    let Path(ws) = path.map_err(|_| HttpError(ApiError::not_found()))?;
+    let workspace = workspace_of(&ws)?;
+    let q = searched(query.q.as_deref())?;
+    known_kind(query.kind.as_deref())?;
+    let kind = query.kind.as_deref().and_then(kind_of);
+    let scope = match query.scope.as_deref() {
+        None => Scope::default(),
+        Some(text) => Scope::parse(text).ok_or_else(|| {
+            invalid(
+                "The search has no such scope.",
+                "scope",
+                "One of: workspace, organization.",
+            )
+        })?,
+    };
+    if let Err(refused) = api.picker_limits().search(caller.principal_id) {
+        return Ok(refused.into_response());
+    }
+    if scope == Scope::Organization && !manages(&api, caller, workspace).await? {
+        return Err(HttpError(
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "Only an admin of the workspace searches the whole organization.",
+            )
+            .with_class(ADMIN_ONLY, None)
+            .with_hint("Search the workspace's members instead, or ask an admin."),
+        ));
+    }
+    let items = picker::find(api.store(), caller.org_id, workspace, q, kind, scope)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    Ok(ApiJson(PrincipalChoices { items }).into_response())
+}
+
+/// Whether the caller manages the workspace now; the search writes nothing on it, so no lock is taken.
+async fn manages(api: &AuthApi, caller: Caller, workspace: Uuid) -> Result<bool, HttpError> {
+    let admin = api
+        .workspace_admin()
+        .ok_or_else(|| internal("no workspace admin decision is wired"))?;
+    let mut tx = api
+        .store()
+        .workspace(caller.org_id, workspace)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    let allowed = admin
+        .manages(&mut tx, caller, workspace)
+        .await
+        .map_err(HttpError)?;
+    commit(tx).await?;
+    Ok(allowed)
 }
 
 fn object(principal: &str) -> Object<'_> {

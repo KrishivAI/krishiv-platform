@@ -726,6 +726,21 @@ class PersonPatch(TypedDict):
     name: NotRequired[str]
 
 
+class PrincipalChoice(TypedDict):
+    """One principal the Share picker offers: nothing else of it (no state, credentials or bindings)."""
+
+    email: NotRequired[str]
+    id: Required[str]
+    kind: Required["PrincipalKind"]
+    name: Required[str]
+
+
+class PrincipalChoices(TypedDict):
+    """The picker's answer: at most 20, no page token."""
+
+    items: Required[list["PrincipalChoice"]]
+
+
 class PrincipalRef(TypedDict):
     """A principal by kind and id."""
 
@@ -1316,6 +1331,8 @@ __all__ = [
     "PersonId",
     "PersonPatch",
     "PersonState",
+    "PrincipalChoice",
+    "PrincipalChoices",
     "PrincipalKind",
     "PrincipalRef",
     "Privilege",
@@ -1417,6 +1434,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "find_principals": ("GET", "/api/v1/w/{ws}/principals"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),

@@ -8,7 +8,7 @@
 //! the other organization, while the caller's own answer shows its own (a list that answers nothing passes no
 //! test). The routes are taken from [`platformd::entries`], not hand-listed: an entry this suite does not classify
 //! fails [`every_get_route_is_classified`], and a route classified as not served yet fails it once this suite's
-//! [`served`] lists the module that mounts it. A module with a mount list of its own (people and teams, ID1-5) is
+//! [`served`] lists the module that mounts it. A module with a mount list of its own (people and teams) is
 //! seen only when [`served`] and [`app`] add it: the suite moves to `platformd`'s own router when it has one. The
 //! pre-sign-in routes name no organization, so they are classified and not tested by side, except
 //! `GET /api/v1/auth/methods`, called once with both organizations in the database.
@@ -27,6 +27,7 @@ use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
@@ -44,7 +45,9 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
-use krishiv_platform_identity::{TokenKind, TokenScope, oidc_provider_routes, own};
+use krishiv_platform_identity::{
+    TokenKind, TokenScope, oidc_provider_routes, own, workspace_member_routes,
+};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::init_identity;
 use krishiv_platform_testkit::TestDb;
@@ -209,14 +212,8 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/w/{ws}/settings/{key}",
         Class::NotServed("workspace settings, TN1-1 part c"),
     ),
-    (
-        "/api/v1/w/{ws}/members",
-        Class::NotServed("workspace members, ID1-5"),
-    ),
-    (
-        "/api/v1/w/{ws}/principals",
-        Class::NotServed("workspace principals, ID1-5"),
-    ),
+    ("/api/v1/w/{ws}/members", Class::Workspace),
+    ("/api/v1/w/{ws}/principals", Class::Workspace),
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
@@ -239,6 +236,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(routes::entries());
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
+    entries.extend(workspace_member_routes::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries
@@ -562,7 +560,8 @@ impl Commits for NoFiles {
 }
 
 fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
-    let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0");
+    let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
+        .with_workspace_admin(Arc::new(LockedManage));
     let table = RouteTable::new(served()).map_err(|p| format!("the table is valid: {p:?}"))?;
     let check = DecisionCheck::new(db.store.clone(), Arc::new(Cache::default()));
     let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
@@ -576,6 +575,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         .mount_version()?
         .mount_audit_actions()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
+    let router = workspace_member_routes::mount(router)?;
     let grants = GrantRoutes::new(db.store.clone());
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
@@ -706,6 +706,12 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
         "/api/v1/w/{ws}/shared" => vec![
             "?direction=by_me".to_owned(),
             "?direction=with_me".to_owned(),
+        ],
+        // Both sides have an admin of the same name, so the other one would match too.
+        "/api/v1/w/{ws}/principals" => vec![
+            "?q=admin".to_owned(),
+            "?q=admin&scope=organization".to_owned(),
+            "?q=sp&kind=service_principal".to_owned(),
         ],
         _ => vec![String::new()],
     }
@@ -844,7 +850,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 7, "the workspace GETs served");
+    assert_eq!(tested, 9, "the workspace GETs served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
@@ -1014,6 +1020,12 @@ async fn the_other_organizations_workspace_takes_no_write() -> TestResult {
                 ),
                 Some(json!({"roles": ["admin"]})),
             ),
+            (
+                "POST",
+                format!("/api/v1/w/{theirs}/members"),
+                Some(json!({"principal": PersonId::from_uuid(me.admin).to_string()})),
+            ),
+            ("DELETE", format!("/api/v1/w/{theirs}/members/{sp}"), None),
         ];
         for (method, uri, body) in calls {
             let (status, answer) = w.send(me, method, &uri, body).await?;
@@ -1046,6 +1058,17 @@ async fn the_other_organizations_workspace_takes_no_write() -> TestResult {
         let mut want = vec![(other.admin,), (other.team,)];
         want.sort();
         assert_eq!(bindings, want);
+        let mut tx = w.db.store.workspace(other.org, other.ws).await?;
+        let members: Vec<(Uuid,)> = sqlx::query_as(
+            "SELECT principal_id FROM workspace_members WHERE workspace_id = $1 ORDER BY principal_id",
+        )
+        .bind(other.ws)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut want = vec![(other.admin,), (other.sp,)];
+        want.sort();
+        assert_eq!(members, want);
     }
     Ok(())
 }

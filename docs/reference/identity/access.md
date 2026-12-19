@@ -55,6 +55,12 @@ Removing a member also removes the grants, the roles and the preferences they ho
 them again does not bring those back. What they hold in other workspaces, or through a team that is still a member,
 stays.
 
+Any member can look up who to share with, at `GET /api/v1/w/{ws}/principals?q=`. It answers the id, the kind and the
+name of at most 20 active members whose name or address starts with `q`, and the address of a person; `kind` narrows
+it to people, teams or service principals. People who joined through a team are found too. An admin of the workspace
+adds `scope=organization` to search everyone in the organization; any other member gets `403` with the class
+`KRISHIV_ADMIN_ONLY`. A principal can search 120 times in a minute, then gets `429` until the minute is over.
+
 ## What you can see
 
 If you cannot see an object, it does not exist for you. You see an object when you hold a verb on it and
