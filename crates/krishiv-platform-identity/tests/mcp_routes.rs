@@ -154,7 +154,8 @@ impl World {
         Ok(opened.text.expose().to_owned())
     }
 
-    async fn token(&self) -> Result<String, Box<dyn Error>> {
+    /// A personal token limited to `workspaces` (none: every workspace of the person).
+    async fn token(&self, workspaces: &[Uuid]) -> Result<String, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let made = token::create(
             &mut tx,
@@ -165,7 +166,7 @@ impl World {
                 name: "script",
                 scope: TokenScope::Write,
                 expiry: Expiry::Longest,
-                workspaces: &[],
+                workspaces,
             },
         )
         .await?
@@ -255,8 +256,10 @@ impl World {
     ) -> Result<Vec<(String, Option<String>, Option<Value>)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows = sqlx::query_as(
-            "SELECT action, object_id, details FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT action, object_id, details FROM org_audit_records \
+             WHERE org_id = $1 AND action = $2 ORDER BY at, id",
         )
+        .bind(self.org)
         .bind(action)
         .fetch_all(&mut *tx)
         .await?;
@@ -467,6 +470,21 @@ async fn the_consent_page_shows_a_members_workspace_only() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_token_limited_to_workspaces_reads_no_other_ones_name() -> TestResult {
+    let w = World::new().await?;
+    let uri = with_query(CONSENT, &w.request(&w.client().await?))?;
+    for token in [w.token(&[]).await?, w.token(&[w.ws]).await?] {
+        let shown = w.call("GET", &uri, As::Bearer(&token), None).await?;
+        assert_eq!(shown.status, StatusCode::OK, "{}", shown.body);
+        assert_eq!(text(&shown.body, "workspace_name")?, "sales");
+    }
+    let other = w.token(&[w.closed]).await?;
+    let hidden = w.call("GET", &uri, As::Bearer(&other), None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_allowed_client_gets_a_code_that_redeems_and_a_denied_one_gets_none() -> TestResult {
     let w = World::new().await?;
     let cookie = w.session(Stage::Full).await?;
@@ -524,7 +542,7 @@ async fn only_a_full_console_session_decides() -> TestResult {
     let w = World::new().await?;
     let request = w.request(&w.client().await?);
     let body = json!({"request": request, "allow": true});
-    let token = w.token().await?;
+    let token = w.token(&[]).await?;
     let refused = w
         .call("POST", CONSENT, As::Bearer(&token), Some(body.clone()))
         .await?;
@@ -543,7 +561,8 @@ async fn only_a_full_console_session_decides() -> TestResult {
     let refused = w.call("POST", CONSENT, As::Nobody, Some(body)).await?;
     assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{}", refused.body);
     let mut admin = w.db.connect_admin().await?;
-    let consents: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_consents")
+    let consents: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_consents WHERE org_id = $1")
+        .bind(w.org)
         .fetch_one(&mut admin)
         .await?;
     assert_eq!(consents, 0);

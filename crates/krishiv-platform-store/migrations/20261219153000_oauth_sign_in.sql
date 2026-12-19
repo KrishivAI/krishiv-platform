@@ -63,9 +63,9 @@ CREATE TABLE oauth_refresh_tokens (
 CREATE INDEX oauth_refresh_tokens_consent ON oauth_refresh_tokens (org_id, consent_id);
 SELECT tenancy_apply('oauth_refresh_tokens', 'organization', xorg_select => ARRAY['org_id', 'consent_id']);
 
--- The consent a token came from; null for one that came from none.
+-- The consent a token came from; null for one that came from none. The key is added NOT VALID, so the lock is held only
+-- for the catalog change: 20261219153100 validates it and 20261219153200 builds its index while tokens are written.
 ALTER TABLE mcp_token_ids
     ADD COLUMN consent_id uuid,
-    ADD FOREIGN KEY (org_id, workspace_id, consent_id) REFERENCES oauth_consents (org_id, workspace_id, id)
-        ON DELETE CASCADE;
-CREATE INDEX mcp_token_ids_consent ON mcp_token_ids (org_id, workspace_id, consent_id) WHERE consent_id IS NOT NULL;
+    ADD CONSTRAINT mcp_token_ids_consent_fkey FOREIGN KEY (org_id, workspace_id, consent_id)
+        REFERENCES oauth_consents (org_id, workspace_id, id) ON DELETE CASCADE NOT VALID;

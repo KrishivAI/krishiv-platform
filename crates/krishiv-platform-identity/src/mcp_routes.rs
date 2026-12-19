@@ -204,6 +204,11 @@ async fn get_consent(
     let asked = checked(&api, &mut tx, signed.org_id, &request)
         .await
         .map_err(Fault::shown)?;
+    // A token limited to workspaces names no other one. The access gate does not apply that limit here: the route acts
+    // on the caller, not on a workspace.
+    if !signed.workspaces.is_empty() && !signed.workspaces.contains(&asked.workspace.as_uuid()) {
+        return Err(HttpError(ApiError::not_found()));
+    }
     let workspace = usable(&mut tx, signed.org_id, asked.workspace, signed.principal_id).await?;
     commit(tx).await?;
     Ok(ApiJson(ClientConsent {
