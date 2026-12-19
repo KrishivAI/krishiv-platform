@@ -298,8 +298,7 @@ async fn a_lost_attempts_retry_runs_once_its_work_is_gone() -> TestResult {
         &["krishiv_platform_jobs_leases_taken_over_total 1"],
     );
     // Three asks until the lost attempt's work was gone, then the Sweeper's one close of the retry's session.
-    let closed =
-        "SELECT concat_ws(' ', attempt, state, session_closed_at IS NOT NULL) FROM task_attempts";
+    let closed = "SELECT concat_ws(' ', attempt, state, session_closed_at IS NOT NULL) FROM task_attempts ORDER BY attempt";
     becomes(&db, w, closed, &["1 lost t", "2 succeeded t"]).await?;
     assert_eq!(copy.runner.stops.load(Ordering::SeqCst), 4);
     assert_eq!(copy.runner.started(), ["a 2"]);
@@ -385,8 +384,7 @@ async fn a_run_past_its_timeout_ends_and_its_session_is_closed_once_the_engine_c
     // The first two closes are not confirmed.
     let copy = Copy::start(&db, COPY, Does::Hang, 10, 2);
     becomes(&db, w, RUN, &["timed_out t"]).await?;
-    let closed =
-        "SELECT concat_ws(' ', attempt, state, session_closed_at IS NOT NULL) FROM task_attempts";
+    let closed = "SELECT concat_ws(' ', attempt, state, session_closed_at IS NOT NULL) FROM task_attempts ORDER BY attempt";
     becomes(&db, w, closed, &["1 timed_out t"]).await?;
     assert_eq!(copy.runner.stops.load(Ordering::SeqCst), 3);
     assert_eq!(copy.runner.started(), ["a 1"]);
@@ -428,9 +426,13 @@ async fn timeout_passes_slow_closes(insert: &'static str, bound: usize) -> TestR
     exec(&db, w, insert).await?;
     let slow = Duration::from_millis(300);
     let copy = Copy::start_slow(&db, Uuid::new_v4(), Does::Hang, 10, 0, slow);
-    while copy.runner.stops.load(Ordering::SeqCst) == 0 {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while copy.runner.stops.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .map_err(|_| "no close was sent in 30 s")?;
     // The run is past its timeout from now on, while the closes are under way.
     exec(
         &db,

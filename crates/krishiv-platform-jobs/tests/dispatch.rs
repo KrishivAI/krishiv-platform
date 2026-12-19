@@ -529,12 +529,13 @@ async fn the_wait_of_an_attempt_is_counted_from_when_it_was_due() -> TestResult 
     let w = workspace(&db, None, "a").await?;
     let of = job(&db, w, "auto").await?;
     run(&db, w, of, 0, None, &["after", "root"]).await?;
-    // The run was written a minute ago for a fire of two hours ago; `after` became due 20 seconds ago.
+    // The run was written a minute ago for a fire of two hours ago; `after` became due 100 seconds ago. The buckets
+    // leave each wait minutes of slack.
     for sql in [
         "UPDATE runs SET queued_at = clock_timestamp() - interval '1 minute', \
                          fire_time = clock_timestamp() - interval '2 hours'",
         "UPDATE task_attempts SET not_before = (SELECT queued_at FROM runs) WHERE task_key = 'root'",
-        "UPDATE task_attempts SET not_before = clock_timestamp() - interval '20 seconds' WHERE task_key = 'after'",
+        "UPDATE task_attempts SET not_before = clock_timestamp() - interval '100 seconds' WHERE task_key = 'after'",
     ] {
         exec(&db, w, sql).await?;
     }
@@ -550,7 +551,7 @@ async fn the_wait_of_an_attempt_is_counted_from_when_it_was_due() -> TestResult 
         &metrics,
         &[
             &format!("{name}_bucket{{le=\"10\"}} 0"),
-            &format!("{name}_bucket{{le=\"60\"}} 1"),
+            &format!("{name}_bucket{{le=\"60\"}} 0"),
             &format!("{name}_bucket{{le=\"300\"}} 1"),
             &format!("{name}_count 2"),
         ],

@@ -58,7 +58,7 @@ migration `jobs_core`.
 - `src/jobs.rs`: the job routes (`job_entries()`, `Jobs`, `mount_jobs`): create, list, read, `PATCH` (a new
   definition makes the next version and replaces the cron triggers), hard `DELETE` (`409` while a run is
   active, unless `cancel_runs=true`), versions; owner or
-  `HoldsCheck` decides who sees and changes a job. `lib.rs` has the module's `entries()` and `mount`, which `platformd` calls.
+  `HoldsCheck` decides who sees and changes a job. `lib.rs` has the module's `entries()` and `mount`, for `platformd` to call; it calls neither yet.
 - `tests/jobs.rs`: the job routes over HTTP on the test Postgres.
 - `tests/trigger.rs`: the Trigger pass, queue, replace, missed fires, a broken trigger.
 - `tests/dispatch.rs`: the Dispatch pass (two copies, the overlap hold, the cap, the bounds, placement, cancels).

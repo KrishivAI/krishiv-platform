@@ -43,6 +43,9 @@ use crate::scheduler::{AttemptKey, Holder, RENEW_EVERY, RUN_READY, database_now}
 use crate::sweeper::{CLOSE, CLOSING, Owed, Sweeper};
 use crate::{dispatch, reaper, sweeper, trigger};
 
+/// How long the record of a closed session may take; past it the close is made again by a later pass.
+const RECORD: Duration = Duration::from_secs(5);
+
 /// The future a [`TaskRunner`] call answers with.
 pub type RunnerFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -297,15 +300,16 @@ impl Loops {
             if reap {
                 let pass = reaper.pass(free).await;
                 (self.observe)(Report::Reaper(&pass));
-                match waiting(&self.store).await {
-                    Ok(by_reason) => self.metrics.job_runs_waiting(by_reason),
-                    Err(e) => (self.observe)(Report::Waiting(&e)),
-                }
                 for taken in pass.taken {
                     match taken {
                         Taken::Watch { claim, .. } => self.run(&mut running, claim),
                         Taken::Confirm(confirm) => self.confirm(&mut running, confirm),
                     }
+                }
+                // After the tasks above, which renew their leases: a slow count cannot let one lapse.
+                match waiting(&self.store).await {
+                    Ok(by_reason) => self.metrics.job_runs_waiting(by_reason),
+                    Err(e) => (self.observe)(Report::Waiting(&e)),
                 }
             } else {
                 let pass = match database_now(&self.store).await {
@@ -449,20 +453,29 @@ impl Loops {
             metrics: &self.metrics,
         };
         for owed in owed {
+            if began.elapsed() >= self.periods.sweeper {
+                return;
+            }
             let Some(runner) = self.runner(owed.kind) else {
                 continue;
             };
             match timeout(CLOSE, runner.stop(&owed.holder, &owed.work)).await {
                 Ok(true) => {
-                    if let Err(e) = sweeper.closed(&owed).await {
+                    // Bounded too: the next pass's timeouts wait for this one.
+                    let recorded =
+                        timeout(RECORD, sweeper.closed(&owed))
+                            .await
+                            .unwrap_or_else(|_| {
+                                Err(StoreError::Refused(
+                                    "jobs: recording a session's close took too long".to_owned(),
+                                ))
+                            });
+                    if let Err(e) = recorded {
                         (self.observe)(Report::Closed(&owed.work.attempt, &e));
                     }
                 }
                 Ok(false) => {}
                 Err(_) => return,
-            }
-            if began.elapsed() >= self.periods.sweeper {
-                return;
             }
         }
     }
@@ -508,17 +521,21 @@ mod tests {
         }
     }
 
-    /// Current-thread runtime: each yield runs the spawned tasks up to their next wait.
+    /// Current-thread runtime: a task is polled only while the test waits.
     #[tokio::test]
     #[expect(clippy::panic, reason = "the test needs a task that panics")]
     async fn a_stop_tells_of_a_panic_the_loop_did_not_see_and_holds_only_what_it_stopped() {
         let mut running = Running::default();
-        running.spawn(held("ended"), async {});
-        running.spawn(held("panicked"), async { panic!("the task's panic") });
+        // Each sender is dropped inside its task's last poll, which is over when this thread runs again.
+        let (ended, has_ended) = tokio::sync::oneshot::channel::<()>();
+        let (panicked, has_panicked) = tokio::sync::oneshot::channel::<()>();
+        running.spawn(held("ended"), async move { drop(ended) });
+        running.spawn(held("panicked"), async move {
+            let _dropped = panicked;
+            panic!("the task's panic")
+        });
         running.spawn(held("stopped"), std::future::pending());
-        for _ in 0..10 {
-            tokio::task::yield_now().await;
-        }
+        assert!(has_ended.await.is_err() && has_panicked.await.is_err());
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
         let reports = Arc::clone(&seen);
         let observe: Observe = Arc::new(move |report| {

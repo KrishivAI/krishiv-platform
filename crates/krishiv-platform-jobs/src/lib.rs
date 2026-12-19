@@ -4,7 +4,8 @@
 //!
 //! A job is a named definition with immutable versions; a run executes one version; a task attempt is one try of
 //! one task in one repair pass. The scheduler (Trigger, Dispatch, Executor, Reaper, Sweeper) runs in
-//! `platformd`, stateless, over Postgres leases with a fencing epoch. The tables are the store's migration `jobs_core`.
+//! `platformd`, stateless, over Postgres leases with a fencing epoch; `platformd` does not start it yet, so a run
+//! stays `queued`. The tables are the store's migration `jobs_core`.
 //!
 //! **Draft:** the states, the definition and its checks, the cron and scheduler rules, the routes and bodies, and
 //! the journey tests, `#[ignore]` until their step lands.

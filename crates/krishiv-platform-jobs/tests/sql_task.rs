@@ -33,8 +33,7 @@ use run::{ATTEMPTS, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure,
 const OTHER: Uuid = Uuid::from_u128(2);
 const STATEMENTS: &str = "SELECT concat_ws(' ', detail->>'statement_index', detail->>'state', detail->>'error_class') \
                           FROM job_run_events WHERE kind = 'task_attempt.statement' ORDER BY seq";
-const CLOSED: &str =
-    "SELECT (session_closed_at IS NOT NULL)::text FROM task_attempts WHERE attempt = 1";
+const CLOSED: &str = "SELECT (session_closed_at IS NOT NULL)::text FROM task_attempts WHERE attempt = 1 ORDER BY task_key";
 
 /// The text of a statement picks what the engine does: `HANG` runs until it is closed, `FAIL`, `FORGET` (ran, its end is
 /// not known) and `RESTART` (the engine loses its sessions); anything else succeeds.
@@ -48,6 +47,8 @@ struct Engine {
     calls: Vec<String>,
     /// The next calls that get no answer.
     silent: u32,
+    /// Statements that run and whose answer is lost.
+    silent_runs: u32,
     sessions: Vec<TaskSession>,
     never_closes: bool,
 }
@@ -117,6 +118,10 @@ impl TaskSessions for Fake {
                     .insert(statement.query_id.to_owned(), answer.clone());
                 if engine.silent > 0 {
                     engine.silent -= 1;
+                    return EngineAnswer::NoAnswer;
+                }
+                if engine.silent_runs > 0 {
+                    engine.silent_runs -= 1;
                     return EngineAnswer::NoAnswer;
                 }
                 answer
@@ -210,7 +215,11 @@ async fn take_over(db: &TestDb, w: Workspace) -> Result<Claim, Box<dyn Error>> {
         .pass(10)
         .await;
         match pass.taken.pop() {
-            Some(Taken::Watch { claim, .. }) => return Ok(claim),
+            Some(Taken::Watch { claim, .. })
+                if pass.search_failed.is_none() && pass.failed.is_empty() =>
+            {
+                return Ok(claim);
+            }
             None if pass.search_failed.is_none() && pass.failed.is_empty() => {}
             other => return Err(format!("{other:?} {pass:?}").into()),
         }
@@ -348,6 +357,15 @@ async fn a_call_with_no_answer_is_made_again_under_the_same_id() -> TestResult {
     engine.lock().ran.insert("q".to_owned(), EngineAnswer::Done);
     assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
     assert_eq!(engine.calls(), ["open", "open", "follow A", "close"]);
+    assert_eq!(engine.lock().ran.len(), 1);
+
+    // A statement that ran and got no answer is asked again under its id.
+    let (db, _) = run(json!([statements("a", &["A"])])).await?;
+    let engine = Fake::default();
+    engine.lock().silent_runs = 1;
+    let a = claim_one(&db).await?;
+    assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
+    assert_eq!(engine.calls(), ["open", "run A", "follow A", "close"]);
     assert_eq!(engine.lock().ran.len(), 1);
     Ok(())
 }

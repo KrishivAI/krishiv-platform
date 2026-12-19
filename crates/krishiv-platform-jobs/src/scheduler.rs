@@ -210,7 +210,8 @@ pub(crate) async fn insert_root_attempts(
         sqlx::query(
             "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
                                         task_kind, job_version_id, not_before) \
-             VALUES ($1, $2, $3, $4, 0, 1, $5, $6, $7, now())",
+             VALUES ($1, $2, $3, $4, 0, 1, $5, $6, $7, \
+                     (SELECT queued_at FROM runs WHERE org_id = $1 AND workspace_id = $2 AND id = $3))",
         )
         .bind(org)
         .bind(ws)

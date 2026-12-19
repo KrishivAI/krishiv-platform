@@ -223,6 +223,16 @@ async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
         .await?,
         ["cron today"]
     );
+    // A root attempt was due when its run was queued: the wait metric counts from the fire time only then.
+    assert_eq!(
+        texts(
+            &db,
+            &a,
+            "SELECT bool_and(t.not_before = r.queued_at)::text FROM task_attempts t JOIN runs r ON r.id = t.run_id"
+        )
+        .await?,
+        ["true"]
+    );
 
     // A fire repeated for the same instant (its move of `next_fire_at` undone) finds its run and adds nothing.
     exec(

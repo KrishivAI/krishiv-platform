@@ -1127,27 +1127,39 @@ async fn the_next_fire_follows_the_databases_clock() -> Result<(), Box<dyn Error
     database_five_days_ahead(&f).await?;
     let owner = app(&f, &f.owner, &[])?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
-    let by_the_database = || async {
+    // The clock is read before the write it judges: a fire that passes in between is still later than it.
+    let clock = || async {
+        let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+        let at: String = sqlx::query_scalar("SELECT clock_timestamp()::text")
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        Ok::<_, Box<dyn Error>>(at)
+    };
+    let by_the_database = |before: String| async {
         let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
         // `now()` is not moved: it stands for this process's clock.
         let yes: bool = sqlx::query_scalar(
-            "SELECT bool_and(next_fire_at > clock_timestamp() \
+            "SELECT bool_and(next_fire_at > $1::timestamptz \
                              AND next_fire_at <= clock_timestamp() + interval '25 hours' \
                              AND next_fire_at > now() + interval '4 days') FROM job_triggers",
         )
+        .bind(before)
         .fetch_one(&mut *tx)
         .await?;
         tx.rollback().await?;
         Ok::<_, Box<dyn Error>>(yes)
     };
+    let before = clock().await?;
     created(&owner, &jobs, sql_job("Nightly")).await?;
-    assert!(by_the_database().await?);
+    assert!(by_the_database(before).await?);
+    let before = clock().await?;
     for verb in ["pause", "resume"] {
         let uri = format!("{jobs}/nightly:{verb}");
         let answer = send(&owner, "POST", &uri, None, None).await?;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     }
-    assert!(by_the_database().await?);
+    assert!(by_the_database(before).await?);
     Ok(())
 }
 

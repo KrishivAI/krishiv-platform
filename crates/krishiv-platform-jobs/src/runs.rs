@@ -735,11 +735,14 @@ impl Jobs {
         id: Uuid,
     ) -> Result<bool, ApiError> {
         let own: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM runs r JOIN jobs j ON j.id = r.job_id \
-                            WHERE r.id = $1 AND j.owner_principal = $2)",
+            "SELECT EXISTS (SELECT 1 FROM runs r \
+                            JOIN jobs j ON j.org_id = r.org_id AND j.workspace_id = r.workspace_id AND j.id = r.job_id \
+                            WHERE r.org_id = $3 AND r.workspace_id = $4 AND r.id = $1 AND j.owner_principal = $2)",
         )
         .bind(id)
         .bind(caller.principal_id)
+        .bind(caller.org_id)
+        .bind(ws)
         .fetch_one(&mut **tx)
         .await
         .map_err(sql_error)?;

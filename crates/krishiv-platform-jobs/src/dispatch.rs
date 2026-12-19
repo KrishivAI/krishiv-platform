@@ -652,7 +652,8 @@ async fn lease(
          WHERE org_id = $10 AND workspace_id = $11 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
            AND attempt = $4 \
          RETURNING lease_epoch, (SELECT extract(epoch FROM clock_timestamp() - \
-                CASE WHEN task_attempts.not_before = r.queued_at THEN coalesce(r.fire_time, r.queued_at) \
+                CASE WHEN task_attempts.repair_pass = 0 AND task_attempts.attempt = 1 \
+                          AND task_attempts.not_before = r.queued_at THEN coalesce(r.fire_time, r.queued_at) \
                      ELSE coalesce(task_attempts.not_before, r.queued_at) END)::float8 \
             FROM runs r WHERE r.org_id = task_attempts.org_id AND r.workspace_id = task_attempts.workspace_id \
                           AND r.id = task_attempts.run_id) AS waited",

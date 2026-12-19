@@ -214,7 +214,7 @@ impl TaskRunner for SqlRunner {
             };
             // Only the query started last can still run: the statements go one after the other.
             if let Some(query) = work.query_ids.last() {
-                self.sessions.cancel(&session, query).await;
+                let _ = timeout(self.timing.close / 2, self.sessions.cancel(&session, query)).await;
             }
             self.sessions.close(&session).await
         })
@@ -246,6 +246,8 @@ impl Attempt<'_> {
     async fn try_statements(&mut self) -> Result<std::convert::Infallible, Stop> {
         let executor = self.task.executor;
         let claim = self.claim;
+        // Read before `running_for` is, so the time the next calls take counts against the timeout.
+        let asked = now();
         let started = self.stored(|| executor.started(claim)).await?;
         // Known before the fence is asked: an earlier holder may have left both in the engine, and a cancel stops them.
         self.session = claim
@@ -260,7 +262,7 @@ impl Attempt<'_> {
             .timeout
             .unwrap_or(DEFAULT_TIMEOUT)
             .saturating_sub(started.running_for);
-        self.deadline = Some(now() + left);
+        self.deadline = Some(asked + left);
         let Some(session) = self.session.clone() else {
             return Err(lost(started.ended).into());
         };
@@ -435,7 +437,8 @@ impl Attempt<'_> {
 
     async fn close(&self, session: &TaskSession) -> Result<(), StoreError> {
         if let Some(query) = &self.in_flight {
-            self.task.sessions.cancel(session, query).await;
+            let limit = self.task.timing.close / 2;
+            let _ = timeout(limit, self.task.sessions.cancel(session, query)).await;
         }
         if self.task.sessions.close(session).await {
             self.task.executor.session_closed(self.claim).await?;
