@@ -8,13 +8,13 @@ import {
   currentEntry,
   NEW_MENU,
   NEW_PAGES,
-  ORG_MENU,
   streamOf,
   WORKSPACE_MENU,
   WORKSPACE_PAGES,
   withPages,
   workspaceBase,
 } from "./menu";
+import { ORG_MENU } from "./admin";
 
 describe("the workspace menu", () => {
   it("shows only what the capability report names, in menu order (X8)", () => {
@@ -86,7 +86,7 @@ describe("the organization menu", () => {
 describe("the stream of an area", () => {
   it("is the workspace's, the organization's or the person's, each under its own key root", () => {
     expect(streamOf({ kind: "workspace", ws: "me" })).toEqual({ path: "/api/v1/w/me/events", keyRoot: ["w", "me"] });
-    expect(streamOf({ kind: "org" })).toEqual({ path: "/api/v1/org/events", keyRoot: ["org"] });
+    expect(streamOf({ kind: "org", menu: ORG_MENU })).toEqual({ path: "/api/v1/org/events", keyRoot: ["org"] });
     expect(streamOf({ kind: "me" })).toEqual({ path: "/api/v1/me/events", keyRoot: ["me"] });
   });
 });

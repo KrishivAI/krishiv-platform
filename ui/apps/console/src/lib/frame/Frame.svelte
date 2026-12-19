@@ -3,9 +3,10 @@
 <!-- The frame of every signed-in page (UI6): top bar with the switcher,
      search, + New, help, theme and profile; the menu, an icon rail under 1280 px and a drawer under 768 px; the
      stale line while the stream is down. In a workspace the menu and "+ New" come from the capability report
-     (an entry is absent without the right) and search looks in the workspace; in the organization area the menu is
-     the organization's for an organization administrator and the person's own (profile, tokens) for anyone else;
-     under `/me` it is the person's own. Outside a workspace there is no "+ New" and the palette has commands only.
+     (an entry is absent without the right) and search looks in the workspace; under `/me` the menu is the person's
+     own, there is no "+ New" and the palette has commands only. The Admin area (`/org`, organization administrators
+     only: its layout answers anyone else) gives its own `head` (`AdminHead.svelte`) instead: "Admin · {organization}" and the way back to
+     the workspace in place of the switcher, and no search, palette, compute picker or "+ New".
      The trial line comes with the cloud edition; the compute picker (workspace only) is UI1-7's (UI-D,
      `#lib/computes/ComputePicker.svelte`). -->
 <script lang="ts">
@@ -39,7 +40,6 @@
     type MenuEntry,
     NEW_MENU,
     NEW_PAGES,
-    ORG_MENU,
     WORKSPACE_MENU,
     WORKSPACE_PAGES,
     withPages,
@@ -47,7 +47,7 @@
   } from "./menu";
   import Palette from "./Palette.svelte";
 
-  let { area, live, children }: { area: Area; live: Live; children: Snippet } = $props();
+  let { area, live, head, children }: { area: Area; live: Live; head?: Snippet; children: Snippet } = $props();
 
   const client = useQueryClient();
   const me = createQuery(meQuery);
@@ -63,7 +63,7 @@
   let paletteOpen = $state(false);
   afterNavigate(() => (navOpen = false));
 
-  // The menu's entries and the path they are under; an organization page waits for `/me` before it shows any.
+  // The menu's entries and the path they are under.
   const nav = $derived.by((): { root: string; entries: readonly MenuEntry[] } => {
     if (ws !== undefined)
       return {
@@ -74,12 +74,10 @@
           (e) => e.id,
         ),
       };
-    if (area.kind === "org" && me.data?.organization_admin) return { root: "/org", entries: ORG_MENU };
-    if (area.kind === "org" && !me.data) return { root: "/org", entries: [] };
+    if (area.kind === "org") return { root: "/org", entries: area.menu };
     return { root: "/me", entries: ME_MENU };
   });
   const base = $derived(consolePath(nav.root));
-  const menu = $derived(nav.entries);
   const creatable = $derived(
     ws === undefined
       ? []
@@ -90,7 +88,8 @@
         ),
   );
   const current = $derived(currentEntry(page.url.pathname, base, nav.entries));
-  const areaName = $derived(ws ?? (area.kind === "org" ? m.areaOrganization() : m.areaMe()));
+  const areaName = $derived(ws ?? (head ? m.areaOrganization() : m.areaMe()));
+  const searchText = $derived(ws === undefined ? m.commandsPlaceholder() : m.searchPlaceholder());
   const theme = $derived(asTheme(me.data?.theme));
   const initials = $derived(
     (me.data?.name ?? "")
@@ -155,7 +154,7 @@
   }
 
   const commands = $derived<Command[]>([
-    ...menu.map((e) => ({
+    ...nav.entries.map((e) => ({
       id: `go:${e.id}`,
       label: m.paletteGo({ page: menuLabel(e.id) }),
       run: () => void openPath(base + e.path, goto),
@@ -174,12 +173,13 @@
   ]);
 
   function onKey(e: KeyboardEvent) {
+    if (e.key === "Escape" && navOpen) navOpen = false;
+    if (head) return; // The Admin area: no palette there.
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       paletteOpen = true;
       return;
     }
-    if (e.key === "Escape" && navOpen) navOpen = false;
     const t = e.target as HTMLElement | null;
     const typing = t?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
     if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -190,6 +190,12 @@
 </script>
 
 <svelte:window onkeydown={onKey} />
+
+{#snippet adminLink(close: () => void)}
+  {#if me.data?.organization_admin}
+    <a role="menuitem" href={consolePath("/org")} onclick={close}>{m.areaOrganization()}</a>
+  {/if}
+{/snippet}
 
 <a class="k-skip" href="#main">{m.skipToContent()}</a>
 <div class="k-app" data-nav={navOpen ? "open" : undefined}>
@@ -210,40 +216,38 @@
           d="M298 432L425 305L688 568L671 585H451Z"
         />
       </svg>
-      <Dropdown
-        label={m.switcherLabel({ ws: areaName })}
-        buttonClass={ws === undefined ? "k-switch k-switch--area" : "k-switch"}
-        align="start"
-      >
-        {#snippet button()}<span class="lbl">{areaName}</span><Icon name="cd" small />{/snippet}
-        {#snippet items(close)}
-          <div class="lbl">{m.switchWorkspaces()}</div>
-          {#each workspaces.data?.items ?? [] as w (w.id)}
-            <a
-              role="menuitemradio"
-              aria-checked={w.name === ws}
-              href={consolePath(`/w/${encodeURIComponent(w.name)}`)}
-              onclick={close}
-            >
-              {w.name}
-            </a>
-          {/each}
-          <hr />
-          <a role="menuitemradio" aria-checked={area.kind === "org"} href={consolePath("/org")} onclick={close}>
-            {m.switchOrganization()}
-          </a>
-        {/snippet}
-      </Dropdown>
+      {#if head}
+        {@render head()}
+      {:else}
+        <Dropdown
+          label={m.switcherLabel({ ws: areaName })}
+          buttonClass={ws === undefined ? "k-switch k-switch--area" : "k-switch"}
+          align="start"
+        >
+          {#snippet button()}<span class="lbl">{areaName}</span><Icon name="cd" small />{/snippet}
+          {#snippet items(close)}
+            <div class="lbl">{m.switchWorkspaces()}</div>
+            {#each workspaces.data?.items ?? [] as w (w.id)}
+              <a
+                role="menuitemradio"
+                aria-checked={w.name === ws}
+                href={consolePath(`/w/${encodeURIComponent(w.name)}`)}
+                onclick={close}
+              >
+                {w.name}
+              </a>
+            {/each}
+            {#if me.data?.organization_admin}<hr />{/if}
+            {@render adminLink(close)}
+          {/snippet}
+        </Dropdown>
+      {/if}
     </div>
-    <button
-      class="k-search"
-      aria-label={ws === undefined ? m.commandsPlaceholder() : m.searchPlaceholder()}
-      onclick={() => (paletteOpen = true)}
-    >
-      <Icon name="search" small /><span class="ph">
-        {ws === undefined ? m.commandsPlaceholder() : m.searchPlaceholder()}
-      </span><kbd>/</kbd>
-    </button>
+    {#if !head}
+      <button class="k-search" aria-label={searchText} onclick={() => (paletteOpen = true)}>
+        <Icon name="search" small /><span class="ph">{searchText}</span><kbd>/</kbd>
+      </button>
+    {/if}
     <span class="spacer"></span>
     {#if ws !== undefined}<ComputePicker {ws} />{/if}
     {#if creatable.length}
@@ -262,7 +266,9 @@
         <div class="lbl">
           {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
         </div>
-        <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
+        {#if ws !== undefined}
+          <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
+        {/if}
       {/snippet}
     </Dropdown>
     <Dropdown label={m.theme()}>
@@ -288,6 +294,7 @@
         {#if me.data}<div class="lbl">{me.data.email}</div>{/if}
         <a role="menuitem" href={consolePath("/me")} onclick={close}>{m.myProfile()}</a>
         <a role="menuitem" href={consolePath("/me/tokens")} onclick={close}>{m.myTokens()}</a>
+        {@render adminLink(close)}
         <hr />
         <button role="menuitem" onclick={() => signOut(false)}>{m.signOut()}</button>
         <button role="menuitem" class="danger" onclick={() => signOut(true)}>{m.signOutEverywhere()}</button>
@@ -299,8 +306,8 @@
   {/if}
   <nav class="k-nav" id="k-nav" aria-label={ws === undefined ? areaName : m.navLabel()}>
     <ul>
-      {#each menu as e, i (e.id)}
-        {#if i > 0 && e.group !== menu[i - 1]?.group}<li class="sep" aria-hidden="true"></li>{/if}
+      {#each nav.entries as e, i (e.id)}
+        {#if i > 0 && e.group !== nav.entries[i - 1]?.group}<li class="sep" aria-hidden="true"></li>{/if}
         <li>
           <a href={base + e.path} aria-current={current === e.id ? "page" : undefined} aria-label={menuLabel(e.id)}>
             <Icon name={e.icon} /><span class="t">{menuLabel(e.id)}</span>
@@ -324,4 +331,4 @@
     {@render children()}
   </main>
 </div>
-<Palette {ws} {commands} bind:open={paletteOpen} />
+{#if !head}<Palette {ws} {commands} bind:open={paletteOpen} />{/if}

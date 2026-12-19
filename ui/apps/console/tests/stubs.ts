@@ -19,6 +19,13 @@ export const ME = {
   version: 1,
 };
 
+export const ORGANIZATION = {
+  id: "org_01jde6x3rgf8xsrbaebxn7q33a",
+  name: "Acme Data",
+  region: "eu-central",
+  created_at: "2026-11-02T09:00:00Z",
+  version: 1,
+};
 export const WORKSPACES = {
   items: [
     { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" },
@@ -1333,6 +1340,8 @@ export const JOB_RUNS = {
 };
 
 const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
+/** The Admin area's frame also reads the organization, for its name. */
+const ADMIN_READ = "/api/v1/org";
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
 const WORKSPACE_READS = [
   "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities",
@@ -1348,8 +1357,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
+  const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
-    FRAME_READS.every((p) => answered.has(p)) && (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p)));
+    FRAME_READS.every((p) => answered.has(p)) &&
+    (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p))) &&
+    (!onAdminPage() || answered.has(ADMIN_READ));
   const answer = (url: URL) => {
     answered.add(url.pathname);
     if (url.searchParams.get("usable") === "1") answered.add(PICKER_READ);
@@ -1520,6 +1532,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     switch (path) {
       case "/api/v1/me":
         return ME;
+      case "/api/v1/org":
+        return ORGANIZATION;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":
