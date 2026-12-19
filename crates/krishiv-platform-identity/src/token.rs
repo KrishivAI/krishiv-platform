@@ -17,7 +17,6 @@
 //! **Scope.** A token carries a [`TokenScope`] that caps its holder's grants and never widens them; the decision
 //! applies it, not this module.
 
-use krishiv_platform_types::names::{ResourceNameError, resource_name_key};
 use krishiv_platform_types::{PlatformId, Secret, TokenId};
 use sha2::Digest as _;
 use sqlx::PgConnection;
@@ -149,7 +148,7 @@ pub struct Made {
 }
 
 /// Why a token was not made.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
     /// The end is not in the future.
     EndsInThePast,
@@ -162,13 +161,8 @@ pub enum Refused {
     NoEndForThisKind,
     /// The end is not an RFC 3339 time with an offset (`400 expires_at`, `epoch` or a zone-less time).
     NotATime,
-    /// The name is not one a resource takes (`400 name`): the name as asked and why.
-    Name {
-        /// The name as asked.
-        name: String,
-        /// The rule it breaks.
-        why: ResourceNameError,
-    },
+    /// The name is empty, longer than 255 characters or holds a control character (`400 name`).
+    Name,
     /// A workspace the token is limited to is not one of the organization's live workspaces (`400 workspaces`).
     UnknownWorkspace {
         /// The first such workspace.
@@ -306,14 +300,9 @@ pub async fn create_of_kind(
     if let crate::Presented::Token(_) = presented {
         return Ok(Err(Refused::SessionRequired));
     }
-    // The CLI's token is made by `create` alone: its name is the client's, free text.
-    let name = &new.name;
-    if let Err(why) = resource_name_key(name) {
-        return Ok(Err(Refused::Name {
-            name: name.clone(),
-            why,
-        }));
-    }
+    let Ok(name) = crate::setup::valid_name("name", &new.name) else {
+        return Ok(Err(Refused::Name));
+    };
     let mut workspaces: Vec<Uuid> = Vec::with_capacity(new.workspaces.len());
     for id in new.workspaces.iter().map(PlatformId::as_uuid) {
         if !workspaces.contains(&id) {
@@ -338,7 +327,7 @@ pub async fn create_of_kind(
     let row = NewRow {
         kind,
         principal_id,
-        name,
+        name: &name,
         scope: new.scope,
         expiry: new
             .expires_at

@@ -208,7 +208,7 @@ pub fn me_time_zone() -> RefOr<Schema> {
     }))
 }
 
-/// The name of a team, a service principal or a token (`krishiv_platform_types::names::resource_name_key`).
+/// The name of a team or a service principal (`krishiv_platform_types::names::resource_name_key`).
 pub fn resource_name() -> RefOr<Schema> {
     name_but(&krishiv_platform_types::names::RESERVED_NAMES)
 }

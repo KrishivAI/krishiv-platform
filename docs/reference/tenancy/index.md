@@ -33,9 +33,9 @@ to at most one workspace, taken from `{ws}` in `/api/v1/w/{ws}/...`.
 
 ## Naming rules
 
-These rules apply to the names of workspaces, computes, jobs, pipelines, connections, teams, service principals,
-access tokens and webhooks. Catalogs, schemas and tables follow the SQL rules instead, and the names of people and
-of the organization are free text.
+These rules apply to the names of workspaces, computes, jobs, pipelines, connections, teams, service principals
+and webhooks. Catalogs, schemas and tables follow the SQL rules instead. The names of people, of the organization and
+of access tokens are free text of 1 to 255 characters.
 
 1. 1 to 63 characters: ASCII letters, digits, `-` and `_`. The first character is a letter. A compute's name is
    narrower: lowercase letters, digits and inner hyphens only.
@@ -43,8 +43,7 @@ of the organization are free text.
    the letters are.
 3. Names are not case-sensitive: `Sales` and `sales` are the same name.
 4. A name is unique among the live objects of its scope: the workspace for objects in a workspace, the
-   organization for workspaces, teams and service principals. A deleted object's name is free at once. Access
-   tokens may share a name.
+   organization for workspaces, teams and service principals. A deleted object's name is free at once.
 5. Renaming changes the name, never the id. A path takes either the id or the name. A renamed workspace's old
    name is held for it for 90 days: no other workspace of the organization can take it, and the workspace itself
    can take it back.

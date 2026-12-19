@@ -2388,7 +2388,7 @@ export interface components {
              * @description When it ends (RFC 3339), at most the organization's `token.max_days` on; that longest lifetime when absent.
              */
             expires_at?: string;
-            /** @description 1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name. */
+            /** @description Its name. */
             name: string;
             /**
              * @description What it may do; `read` when absent.

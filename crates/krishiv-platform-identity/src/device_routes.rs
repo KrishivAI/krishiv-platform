@@ -125,7 +125,7 @@ fn refused_cause(refused: &Refused) -> &'static str {
         }
         Refused::NoEndForThisKind => "the CLI token was refused: its kind needs an end",
         Refused::NotATime => "the CLI token was refused: its end is not a time",
-        Refused::Name { .. } => "the CLI token was refused: its name",
+        Refused::Name => "the CLI token was refused: its name",
         Refused::UnknownWorkspace { .. } => "the CLI token was refused: an unknown workspace",
         Refused::SessionRequired => "the CLI token was refused: it needs a console session",
     }
@@ -564,10 +564,7 @@ mod tests {
             Refused::PastLongest { max_days: 731 },
             Refused::NoEndForThisKind,
             Refused::NotATime,
-            Refused::Name {
-                name: "asked".to_owned(),
-                why: krishiv_platform_types::names::ResourceNameError::IdForm,
-            },
+            Refused::Name,
             Refused::UnknownWorkspace { id },
             Refused::SessionRequired,
         ]
@@ -578,9 +575,7 @@ mod tests {
         for cause in &causes {
             assert!(cause.starts_with("the CLI token was refused: "), "{cause}");
             assert!(
-                !cause.contains("731")
-                    && !cause.contains("asked")
-                    && !cause.contains(&id.to_string()),
+                !cause.contains("731") && !cause.contains(&id.to_string()),
                 "{cause}"
             );
         }

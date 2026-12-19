@@ -15,7 +15,7 @@
 //! an organization, a workspace and a catalog object compare names the same way.
 //!
 //! [`resource_name_key`] is the check of a resource's name (`tenancy.md` section 3 rules 1, 2 and 6): the names of
-//! workspaces, teams, service principals, tokens, computes, jobs, pipelines, connections and webhooks. People's names
+//! workspaces, teams, service principals, computes, jobs, pipelines, connections and webhooks. People's names
 //! and the names of SQL objects have rules of their own.
 
 use unicode_normalization::UnicodeNormalization;
