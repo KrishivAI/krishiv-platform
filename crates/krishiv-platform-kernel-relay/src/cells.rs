@@ -19,7 +19,7 @@ pub struct CellOutputs {
 }
 
 /// One cell's stored outputs, with the version that the next write of them names.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub struct CellOutput {
     /// The cell.
     pub cell_id: String,
@@ -53,6 +53,18 @@ pub struct CellOutput {
     pub too_large: bool,
     /// The object's version.
     pub object_version: String,
+}
+
+impl std::fmt::Debug for CellOutput {
+    /// The number of outputs in place of them: results never reach a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CellOutput")
+            .field("cell_id", &self.cell_id)
+            .field("execution", &self.execution)
+            .field("state", &self.state)
+            .field("outputs", &self.outputs.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl CellOutput {

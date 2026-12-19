@@ -48,6 +48,7 @@ fn target(s: &HeldOperation) -> Option<Target> {
         principal: s.owner_principal,
         session_id: s.session_id,
         operation_id: s.operation_id,
+        mode: s.mode,
         engine_handle: s.engine_handle.clone(),
     })
 }

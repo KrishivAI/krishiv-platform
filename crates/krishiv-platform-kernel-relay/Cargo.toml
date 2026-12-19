@@ -12,10 +12,20 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+axum = { workspace = true, features = ["matched-path", "query"] }
+base64 = { workspace = true }
+http-body-util = { workspace = true }
 krishiv-notebook-format = { workspace = true }
+krishiv-platform-http = { workspace = true }
+krishiv-platform-types = { workspace = true }
+p256 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync"] }
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tokio-stream = { workspace = true }
+tower = { workspace = true, features = ["util"] }

@@ -13,6 +13,7 @@
 
 pub mod access;
 pub mod audited;
+pub mod catalog_names;
 pub mod console;
 mod db;
 pub mod denials;
@@ -29,6 +30,8 @@ mod router;
 pub mod run_as;
 pub mod sandboxes;
 pub mod serve;
+pub mod statement_read;
+pub mod statement_start;
 pub mod usage;
 
 pub use krishiv_platform_http::{KeptBudget, TraceContext};
