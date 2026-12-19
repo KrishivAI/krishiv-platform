@@ -1727,3 +1727,32 @@ async fn a_refused_change_leaves_a_denied_record_that_names_its_object()
     assert!(!json!(denied).to_string().contains("not for the record"));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_name_is_looked_up_by_its_normalised_key_and_a_nul_names_no_job()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    // Stored decomposed (`e` and a combining acute), asked for precomposed.
+    let made = created(&app, &jobs, sql_job("Cafe\u{301}")).await?;
+    let found = send(&app, "GET", &format!("{jobs}/caf%C3%A9"), None, None).await?;
+    assert_eq!(found.body["id"], made["id"], "{}", found.body);
+    let taken = send(&app, "POST", &jobs, Some(sql_job("CAF\u{c9}")), None).await?;
+    assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
+    for (method, path, body) in [
+        ("GET", "a%00", None),
+        ("PATCH", "a%00", Some(json!({"name": "b"}))),
+        ("DELETE", "a%00", None),
+        ("GET", "a%00/runs", None),
+    ] {
+        let answer = send(&app, method, &format!("{jobs}/{path}"), body, Some("\"1\"")).await?;
+        assert_eq!(
+            answer.status,
+            StatusCode::NOT_FOUND,
+            "{method} {path}: {}",
+            answer.body
+        );
+    }
+    Ok(())
+}
