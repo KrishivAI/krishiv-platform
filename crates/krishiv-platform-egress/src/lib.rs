@@ -8,6 +8,7 @@
 //! - [`wanted`]: what is attached, as platformd writes it: the sandboxes, their networks, policies and forwards.
 //! - [`rules`]: whether a sandbox may reach a host, a port and the addresses the host's name gave.
 //! - [`proxy`]: the listeners of every attached sandbox, opened and closed as the wanted state changes.
+//! - [`program`]: the program itself.
 //! - [`state_dir`]: the program's way to the wanted state, two files in a directory.
 //!
 //! **Who is calling** is told by the network, not by a secret: a listener is bound to the proxy's address on one
@@ -26,6 +27,7 @@
 //! - **Kubernetes.** A backend for it must refuse this proxy until sandboxes have a credential there. The program's own
 //!   refusal is the second line, not the first.
 
+pub mod program;
 pub mod proxy;
 pub mod rules;
 pub mod state_dir;

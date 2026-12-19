@@ -3,6 +3,7 @@
 //! The backend on a real Docker Engine: the suite that every backend passes, and what only this one has.
 
 mod certificates;
+mod egress;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -88,6 +89,7 @@ async fn build() -> Result<String> {
     for (example, name) in [
         ("sandbox-docker-test-agent", "agent"),
         ("sandbox-docker-test-files", "files"),
+        ("sandbox-docker-test-proxy", "proxy"),
     ] {
         // Without debug information, as every change of the programs makes a new image.
         let to = folder.path().join(name);

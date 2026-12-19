@@ -11,12 +11,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# The programs of the test image, built beside the tests: the agent and its helper.
+# The programs of the test image, built beside the tests: the agent, its helper and the egress proxy.
 [[example]]
 name = "sandbox-docker-test-agent"
 
 [[example]]
 name = "sandbox-docker-test-files"
+
+[[example]]
+name = "sandbox-docker-test-proxy"
 
 [dependencies]
 bollard = { workspace = true }
