@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# The benchmarks (`benches/` of krishiv-router, krishiv-platform-catalog and krishiv-platform-computes), measured by
+# The benchmarks (`benches/` of krishiv-router, krishiv-platform-catalog, krishiv-platform-computes and
+# krishiv-platform-identity), measured by
 # CodSpeed in CPU simulation: instruction counts on a simulated CPU, so a run on a shared GitHub-hosted runner gives
 # the same numbers each time. CodSpeed compares a pull request with main and reports the change on the pull request
 # (the `CodSpeed Performance Analysis` check). Not part of `gates-ready`. GitHub-hosted only: no secret, the upload
@@ -14,7 +15,8 @@ on:
   workflow_dispatch:
 permissions: {}
 concurrency:
-  group: codspeed-${{ github.ref }}
+  # By PR number: a merged PR's late run has `refs/heads/main` as its ref and would cancel main's measurement.
+  group: codspeed-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
@@ -34,7 +36,7 @@ jobs:
         # renovate: datasource=crate depName=cargo-codspeed
         run: cargo install cargo-codspeed --locked --version 6.1.0
       - name: build the benchmarks
-        run: cargo codspeed build -m simulation --locked -p krishiv-router -p krishiv-platform-catalog -p krishiv-platform-computes --features krishiv-platform-computes/bench
+        run: cargo codspeed build -m simulation --locked -p krishiv-router -p krishiv-platform-catalog -p krishiv-platform-computes -p krishiv-platform-identity --features krishiv-platform-computes/bench
       - name: run the benchmarks
         uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:

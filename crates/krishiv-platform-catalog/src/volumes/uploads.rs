@@ -15,6 +15,10 @@
 //! A crash between the store's start and recording the id leaves an upload nobody can name: the bucket's
 //! `AbortIncompleteMultipartUpload` lifecycle rule removes it (a deployment requirement).
 
+use crate::volumes::records;
+use crate::volumes::upload_route::START_UPLOAD;
+use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_types::ApiError;
 use std::time::Duration;
 
 use krishiv_platform_ext::storage::{
@@ -206,6 +210,9 @@ pub enum UploadError {
     /// The database failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The call's audit record was not written, so nothing changed.
+    #[error("the audit record was not written")]
+    Record(Box<ApiError>),
 }
 
 impl From<sqlx::Error> for UploadError {
@@ -222,7 +229,7 @@ impl UploadError {
             Self::Handle(e) => e.class(),
             Self::Plan(e) => Some(e.class()),
             Self::Commit(e) => e.class(),
-            Self::Storage(_) | Self::Store(_) => None,
+            Self::Storage(_) | Self::Store(_) | Self::Record(_) => None,
         }
     }
 }
@@ -322,6 +329,18 @@ pub async fn start<B: StorageBackend>(
     start: &Start<'_>,
     asker: &Asker<'_>,
 ) -> Result<Started, UploadError> {
+    start_recorded(store, (org_id, workspace_id), backend, start, asker, None).await
+}
+
+/// [`start`], with `recorder`'s `file.upload` record written in the transaction that cuts the handle.
+pub(crate) async fn start_recorded<B: StorageBackend>(
+    store: &Store,
+    (org_id, workspace_id): (Uuid, Uuid),
+    backend: &B,
+    start: &Start<'_>,
+    asker: &Asker<'_>,
+    recorder: Option<&Recorder>,
+) -> Result<Started, UploadError> {
     let cut = Cut {
         volume_id: start.volume_id,
         path: start.path,
@@ -340,6 +359,16 @@ pub async fn start<B: StorageBackend>(
             .map_err(HandleError::from)?;
     }
     let handle = handles::cut_capped(&mut tx, &cut, UPLOAD_LIFETIME).await?;
+    if let Some(recorder) = recorder {
+        let of = records::Of {
+            volume_id: start.volume_id,
+            file_id: Some(handle.file_id),
+            path: Some(start.path.as_str()),
+        };
+        records::changed(&mut tx, recorder, &START_UPLOAD, of)
+            .await
+            .map_err(|e| UploadError::Record(Box::new(e)))?;
+    }
     tx.commit().await?;
     let at = Target {
         org_id,

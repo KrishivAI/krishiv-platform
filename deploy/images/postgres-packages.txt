@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# What our postgres image is made of (postgres-image.sh). `base` is the official image it starts from, by digest
+# (amd64 and arm64). Every other line is a Debian or PGDG package of that image whose files are kept; all others stay
+# out. Patterns after a name keep only the matching files of that package (and its license): the other tools of
+# util-linux, and libexslt, need libraries nothing else here uses. A base bump that makes postgres need another library stops the build with the library's name: add its package.
+base postgres@sha256:dd87c419ad69e8562b03fd781b009f1c3c8bc23e01aa3b95621b7397385691f8
+base-files
+bash
+coreutils
+dash
+findutils
+grep
+libacl1
+libattr1
+libaudit1
+libc-bin
+libc6
+libcap-ng0
+libcap2
+libcom-err2
+libgcc-s1
+libgmp10
+libgssapi-krb5-2
+libicu76
+libk5crypto3
+libkeyutils1
+libkrb5-3
+libkrb5support0
+libldap2
+liblz4-1
+liblzma5
+libnss-wrapper
+libpam0g
+libpcre2-8-0
+libpq5
+libreadline8t64
+libsasl2-2
+libselinux1
+libssl3t64
+libstdc++6
+libsystemd0
+libtinfo6
+libuuid1
+libxml2
+libxslt1.1 usr/lib/*/libxslt.so.*
+libxxhash0
+libzstd1
+netbase
+postgresql-16
+postgresql-client-16
+sed
+tzdata
+util-linux usr/bin/setpriv
+zlib1g

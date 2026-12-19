@@ -12,8 +12,8 @@
 //! Each handler's body runs as a task of its own, so a client that goes away cannot stop it between the store of
 //! objects and the database.
 //!
-//! **Not here yet:** the `file.upload`, `file.commit` and `file.upload_abort` audit records (the
-//! one-record-per-change helper, AU-T5).
+//! Each call leaves its action's record in the transaction of its change (`file.upload` with the handle's cut), or a
+//! `failed` one when an allowed call does not happen. The URLs of a resumed upload leave none.
 
 use std::future::Future;
 
@@ -22,6 +22,7 @@ use axum::Json;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
@@ -38,7 +39,6 @@ use krishiv_platform_types::{
 use uuid::Uuid;
 
 use crate::quota::OverQuota;
-use crate::volumes::FilePath;
 use crate::volumes::api::{
     CompleteRequest, CompletedPart, FileEntry, HandleRequest, UploadAnswer, UploadPart,
     UploadPartUrl, UploadRequest, UploadState,
@@ -48,6 +48,7 @@ use crate::volumes::files;
 use crate::volumes::handles::HandleError;
 use crate::volumes::route::{Files, entry, failed, path_refusal, refused, writers};
 use crate::volumes::uploads::{self, Asker, PlanError, Start, UploadError, Uploader};
+use crate::volumes::{FilePath, records};
 
 /// The error class of an upload to a store that gives no part URLs (a folder).
 pub const UPLOAD_UNAVAILABLE_CLASS: &str = "KRISHIV_UPLOAD_UNAVAILABLE";
@@ -274,26 +275,67 @@ impl<B: StorageBackend> Files<B> {
         Ok((kind, call.target(file, handle.as_uuid())))
     }
 
-    async fn start_upload(&self, call: &Call, body: UploadRequest) -> Result<Response, ApiError> {
+    /// The `failed` record of `entry`'s change by `call`, and what to answer.
+    pub(crate) async fn unchanged(
+        &self,
+        call: &Call,
+        recorder: &Recorder,
+        entry: &'static RouteEntry,
+        (file_id, path): (Option<Uuid>, Option<&str>),
+        error: ApiError,
+    ) -> ApiError {
+        let of = records::Of {
+            volume_id: call.volume_id,
+            file_id,
+            path,
+        };
+        let tenant = (call.caller.org_id, call.workspace_id);
+        records::change_failed(&self.store, tenant, recorder, entry, of, error).await
+    }
+
+    async fn start_upload(
+        &self,
+        call: &Call,
+        body: UploadRequest,
+        recorder: &Recorder,
+    ) -> Result<Response, ApiError> {
         let path = body.file_path().map_err(|e| path_refusal(&e))?;
+        match self.start_at(call, &path, body, recorder).await {
+            Ok(answer) => Ok(answer),
+            Err(error) => {
+                let of = (None, Some(path.as_str()));
+                Err(self
+                    .unchanged(call, recorder, &START_UPLOAD, of, error)
+                    .await)
+            }
+        }
+    }
+
+    async fn start_at(
+        &self,
+        call: &Call,
+        path: &FilePath,
+        body: UploadRequest,
+        recorder: &Recorder,
+    ) -> Result<Response, ApiError> {
         let plan = body.plan().map_err(|e| plan_refusal(&e))?;
         let (kind, _) = self.opening(call, None).await?;
         let asker = call.asker(kind);
         let start = Start {
             volume_id: call.volume_id,
-            path: &path,
+            path,
             if_version: body.if_version,
             replace_head: false,
             plan: &plan,
         };
         let backend = self.backend.as_ref();
-        let started = uploads::start(
+        let started = uploads::start_recorded(
             &self.store,
-            call.caller.org_id,
-            call.workspace_id,
+            (call.caller.org_id, call.workspace_id),
             backend,
             &start,
             &asker,
+            Some(recorder),
         )
         .await
         .map_err(refusal)?;
@@ -355,8 +397,31 @@ impl<B: StorageBackend> Files<B> {
         call: &Call,
         body: CompleteRequest,
         reservation: Option<&Reservation>,
+        recorder: &Recorder,
     ) -> Result<Response, ApiError> {
         let (kind, at) = self.upload(call, body.handle).await?;
+        match self
+            .complete_at(call, (kind, at), body, reservation, recorder)
+            .await
+        {
+            Ok(answer) => Ok(answer),
+            Err(error) => {
+                let of = (Some(at.file_id), None);
+                Err(self
+                    .unchanged(call, recorder, &COMPLETE_UPLOAD, of, error)
+                    .await)
+            }
+        }
+    }
+
+    async fn complete_at(
+        &self,
+        call: &Call,
+        (kind, at): (Uploader, Target),
+        body: CompleteRequest,
+        reservation: Option<&Reservation>,
+        recorder: &Recorder,
+    ) -> Result<Response, ApiError> {
         let etags: Vec<(u16, String)> =
             body.parts.into_iter().map(|p| (p.number, p.etag)).collect();
         let (mut tx, done) = uploads::complete_open(
@@ -369,6 +434,7 @@ impl<B: StorageBackend> Files<B> {
         .await
         .map_err(refusal)?;
         let body = call.file_answer(&mut tx, done.file_id).await?;
+        record_of(&mut tx, call, recorder, &COMPLETE_UPLOAD, done.file_id).await?;
         let answer = StoredAnswer::new(StatusCode::OK, body);
         idempotency::commit(tx, reservation, &answer).await?;
         Ok(answer.into_response())
@@ -379,11 +445,32 @@ impl<B: StorageBackend> Files<B> {
         call: &Call,
         body: HandleRequest,
         reservation: Option<&Reservation>,
+        recorder: &Recorder,
     ) -> Result<Response, ApiError> {
         let (kind, at) = self.upload(call, body.handle).await?;
-        let tx = uploads::abort_open(&self.store, self.backend.as_ref(), &at, &call.asker(kind))
-            .await
-            .map_err(refusal)?;
+        match self.abort_at(call, (kind, at), reservation, recorder).await {
+            Ok(answer) => Ok(answer),
+            Err(error) => {
+                let of = (Some(at.file_id), None);
+                Err(self
+                    .unchanged(call, recorder, &ABORT_UPLOAD, of, error)
+                    .await)
+            }
+        }
+    }
+
+    async fn abort_at(
+        &self,
+        call: &Call,
+        (kind, at): (Uploader, Target),
+        reservation: Option<&Reservation>,
+        recorder: &Recorder,
+    ) -> Result<Response, ApiError> {
+        let mut tx =
+            uploads::abort_open(&self.store, self.backend.as_ref(), &at, &call.asker(kind))
+                .await
+                .map_err(refusal)?;
+        record_of(&mut tx, call, recorder, &ABORT_UPLOAD, at.file_id).await?;
         let answer = StoredAnswer::without_body(StatusCode::NO_CONTENT);
         idempotency::commit(tx, reservation, &answer).await?;
         Ok(answer.into_response())
@@ -407,6 +494,23 @@ fn end_of(micros: i64) -> Result<String, ApiError> {
         .map_err(|_| internal(Cause::new("a handle's end is not a time")))
 }
 
+/// Writes `entry`'s record of the file `file_id`, in the change's own transaction.
+pub(crate) async fn record_of(
+    tx: &mut TenantTx,
+    call: &Call,
+    recorder: &Recorder,
+    entry: &'static RouteEntry,
+    file_id: Uuid,
+) -> Result<(), ApiError> {
+    let path = files::path_of(&mut *tx, file_id).await.map_err(failed)?;
+    let of = records::Of {
+        volume_id: call.volume_id,
+        file_id: Some(file_id),
+        path: path.as_deref(),
+    };
+    records::changed(tx, recorder, entry, of).await
+}
+
 /// A declared plan's refusal: `400` naming the field.
 fn plan_refusal(error: &PlanError) -> ApiError {
     let field = match error {
@@ -425,6 +529,7 @@ fn plan_refusal(error: &PlanError) -> ApiError {
 pub(crate) fn refusal(error: UploadError) -> ApiError {
     match error {
         UploadError::Plan(e) => plan_refusal(&e),
+        UploadError::Record(e) => *e,
         UploadError::Handle(e) | UploadError::Commit(CommitError::Handle(e)) => handle_refusal(e),
         UploadError::Commit(e @ CommitError::HandleEmpty) => classed(
             ApiError::new(
@@ -581,21 +686,23 @@ where
             &START_UPLOAD,
             move |caller: Option<Extension<Caller>>,
                   Path((ws, vol)): Path<(String, String)>,
+                  recorder: Recorder,
                   ApiJson(body): ApiJson<UploadRequest>| async move {
                 let call = Call::new(caller, &ws, &vol).map_err(HttpError)?;
-                to_its_end(async move { start.start_upload(&call, body).await }).await
+                to_its_end(async move { start.start_upload(&call, body, &recorder).await }).await
             },
         )?
         .mount(
             &COMPLETE_UPLOAD,
             move |caller: Option<Extension<Caller>>,
                   Path((ws, vol)): Path<(String, String)>,
+                  recorder: Recorder,
                   IdempotentRequest(reservation): IdempotentRequest,
                   ApiJson(body): ApiJson<CompleteRequest>| async move {
                 let call = Call::new(caller, &ws, &vol).map_err(HttpError)?;
                 to_its_end(async move {
                     complete
-                        .complete_upload(&call, body, reservation.as_ref())
+                        .complete_upload(&call, body, reservation.as_ref(), &recorder)
                         .await
                 })
                 .await
@@ -605,12 +712,15 @@ where
             &ABORT_UPLOAD,
             move |caller: Option<Extension<Caller>>,
                   Path((ws, vol)): Path<(String, String)>,
+                  recorder: Recorder,
                   IdempotentRequest(reservation): IdempotentRequest,
                   ApiJson(body): ApiJson<HandleRequest>| async move {
                 let call = Call::new(caller, &ws, &vol).map_err(HttpError)?;
-                to_its_end(
-                    async move { abort.abort_upload(&call, body, reservation.as_ref()).await },
-                )
+                to_its_end(async move {
+                    abort
+                        .abort_upload(&call, body, reservation.as_ref(), &recorder)
+                        .await
+                })
                 .await
             },
         )?

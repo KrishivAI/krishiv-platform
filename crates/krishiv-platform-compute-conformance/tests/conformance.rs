@@ -49,6 +49,10 @@ enum Flaw {
     NoGracefulStop,
     /// `stop` answers before the member has ended.
     StopReturnsEarly,
+    /// The first `start` is refused with a retryable error: allowed, and said.
+    FirstStartRefused,
+    /// `list` gives a reference to another process with the same identity, state and end time.
+    ListsAnother,
 }
 
 #[derive(Clone)]
@@ -103,6 +107,9 @@ impl Fake {
         Ok(f(&mut g))
     }
 }
+
+/// What [`Flaw::ListsAnother`] puts behind a listed name.
+const OTHER: &str = " (another)";
 
 fn reference(name: &str) -> BackendRef {
     let mut m = Map::new();
@@ -183,6 +190,11 @@ impl ComputeBackend for Fake {
             *n += 1;
             *n
         };
+        if flaw == Flaw::FirstStartRefused && pid == 1 {
+            return Err(BackendError::Unavailable {
+                reason: "port taken".into(),
+            });
+        }
         self.with(|o| match o.get_mut(&k) {
             Some(obj) => {
                 if obj.process.is_none() || flaw == Flaw::StartsTwice {
@@ -276,7 +288,8 @@ impl ComputeBackend for Fake {
     async fn observe(&self, r: &BackendRef) -> Result<Observed, BackendError> {
         let k = Self::key(r)?;
         let flaw = self.flaw;
-        let obj = self.with(|o| o.get(&k).cloned())?;
+        let other = k.strip_suffix(OTHER);
+        let obj = self.with(|o| o.get(other.unwrap_or(&k)).cloned())?;
         Ok(match obj {
             None => Observed {
                 state: ObservedState::Absent,
@@ -294,7 +307,11 @@ impl ComputeBackend for Fake {
                 } else {
                     obj.state
                 },
-                address: Some("127.0.0.1:15002".into()),
+                address: Some(if other.is_some() {
+                    "127.0.0.1:15003".into()
+                } else {
+                    "127.0.0.1:15002".into()
+                }),
                 client_endpoints: ClientEndpoints::default(),
                 ready_at: obj.ready_at,
                 finished_at: obj.finished_at,
@@ -312,7 +329,14 @@ impl ComputeBackend for Fake {
     async fn list(&self, _owner: &InstallId) -> Result<Vec<(MemberId, BackendRef)>, BackendError> {
         self.with(|o| {
             o.iter()
-                .map(|(k, obj)| (obj.member, reference(k)))
+                .map(|(k, obj)| {
+                    let other = if self.flaw == Flaw::ListsAnother {
+                        OTHER
+                    } else {
+                        ""
+                    };
+                    (obj.member, reference(&format!("{k}{other}")))
+                })
                 .collect()
         })
     }
@@ -367,10 +391,18 @@ impl Inspect for Fake {
     }
 }
 
-struct NoPause;
+/// Waits for nothing and keeps the steps whose start was refused.
+#[derive(Default)]
+struct NoPause(Mutex<Vec<&'static str>>);
 
 impl Pause for NoPause {
     async fn pause(&self) {}
+
+    fn start_refused(&self, step: &'static str, _error: &BackendError) {
+        if let Ok(mut steps) = self.0.lock() {
+            steps.push(step);
+        }
+    }
 }
 
 fn spec() -> MemberSpec {
@@ -411,13 +443,17 @@ fn rotated() -> TrustMaterial {
 }
 
 async fn run(b: &Fake) -> Result<BackendCaps, ConformanceFailure> {
+    run_with(b, &NoPause::default()).await
+}
+
+async fn run_with(b: &Fake, pause: &NoPause) -> Result<BackendCaps, ConformanceFailure> {
     lifecycle(
         b,
         &InstallId(Uuid::from_u128(5)),
         &spec(),
         &rotated(),
         Duration::from_secs(1),
-        &NoPause,
+        pause,
         3,
         b,
     )
@@ -441,6 +477,18 @@ async fn a_backend_that_follows_the_spec_passes() {
 async fn a_backend_without_a_graceful_stop_passes() {
     let b = Fake::new(Flaw::NoGracefulStop);
     assert_eq!(run(&b).await, Ok(b.capabilities()));
+}
+
+#[tokio::test]
+async fn a_start_that_is_refused_first_passes_and_is_said() {
+    for (flaw, said) in [
+        (Flaw::None, vec![]),
+        (Flaw::FirstStartRefused, vec!["start"]),
+    ] {
+        let (b, pause) = (Fake::new(flaw), NoPause::default());
+        assert_eq!(run_with(&b, &pause).await, Ok(b.capabilities()));
+        assert_eq!(pause.0.into_inner().ok(), Some(said));
+    }
 }
 
 #[tokio::test]
@@ -468,6 +516,7 @@ async fn each_broken_rule_fails_at_its_step() {
         (Flaw::SignalDeletedOk, "signal deleted"),
         (Flaw::MemberDeleteIgnored, "deleted by member"),
         (Flaw::RefDeleteIgnored, "deleted"),
+        (Flaw::ListsAnother, "list running"),
     ] {
         assert_eq!(failed_step(run(&Fake::new(flaw)).await), step);
     }
@@ -484,7 +533,7 @@ async fn a_spec_that_cannot_run_fails_validate() {
         &s,
         &rotated(),
         Duration::ZERO,
-        &NoPause,
+        &NoPause::default(),
         1,
         &b,
     )
@@ -496,7 +545,7 @@ async fn a_spec_that_cannot_run_fails_validate() {
         &spec(),
         &spec().trust,
         Duration::ZERO,
-        &NoPause,
+        &NoPause::default(),
         1,
         &b,
     )

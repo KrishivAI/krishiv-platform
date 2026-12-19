@@ -29,8 +29,10 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 mod common;
+mod records;
 
 use common::{Folder, TestResult, Vol, volume};
+use records::{count, records};
 
 impl Vol {
     /// A write handle for `path`, over the file there when there is one, with `bytes` staged.
@@ -680,6 +682,10 @@ async fn the_route_moves_once_and_replays_its_answer() -> TestResult {
     let (status, folder) = post(&app, &v, "d%2F", "k2", &json!({"to": "e/"})).await?;
     assert_eq!((status, folder), (StatusCode::OK, json!({"moved": 1})));
     assert!(v.live("e/b").await?.is_some());
+    // The replay left none.
+    let records = records(&v).await?;
+    assert_eq!(count(&records, "file.move", "allowed"), 2, "{records:?}");
+    assert_eq!(count(&records, "file.move", "failed"), 0, "{records:?}");
     Ok(())
 }
 
@@ -739,5 +745,10 @@ async fn a_bad_request_moves_nothing() -> TestResult {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(answer["error"]["class"].as_str(), CHANGED, "{answer}");
     assert_eq!(v.rows(a.file_id).await?.len(), 1);
+    let records = records(&v).await?;
+    // A request the route refuses before the move leaves none; the move's own refusals (into itself, a reserved
+    // name, a stale version) are allowed calls that failed.
+    assert_eq!(count(&records, "file.move", "failed"), 3, "{records:?}");
+    assert_eq!(records.len(), 3, "{records:?}");
     Ok(())
 }
