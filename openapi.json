@@ -7772,6 +7772,16 @@
             }
           },
           {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
@@ -7814,7 +7824,7 @@
             }
           }
         },
-        "summary": "Removes what is stored of a flag the server no longer declares. A declared flag answers `409`.",
+        "summary": "Removes what is stored of a flag the server no longer declares. A declared flag answers `409`. In a rolling update, a server not yet updated can remove a flag that a newer one declares.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -7892,6 +7902,16 @@
             }
           },
           {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
@@ -7922,6 +7942,12 @@
             },
             "description": "The flag.",
             "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "description": "The request's support id.",
                 "schema": {
@@ -7986,6 +8012,16 @@
             "name": "scope_id",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
               "type": "string"
             }
           },
@@ -8069,6 +8105,16 @@
             }
           },
           {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
@@ -8099,6 +8145,12 @@
             },
             "description": "The flag.",
             "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "description": "The request's support id.",
                 "schema": {

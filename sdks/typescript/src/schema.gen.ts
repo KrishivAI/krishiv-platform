@@ -496,7 +496,7 @@ export interface paths {
         get: operations["get_flag"];
         put?: never;
         post?: never;
-        /** Removes what is stored of a flag the server no longer declares. A declared flag answers `409`. */
+        /** Removes what is stored of a flag the server no longer declares. A declared flag answers `409`. In a rolling update, a server not yet updated can remove a flag that a newer one declares. */
         delete: operations["delete_flag"];
         options?: never;
         head?: never;
@@ -5234,6 +5234,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -5271,6 +5273,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -5289,6 +5293,8 @@ export interface operations {
             /** @description The flag. */
             200: {
                 headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
@@ -5314,6 +5320,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -5336,6 +5344,8 @@ export interface operations {
             /** @description The flag. */
             200: {
                 headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
@@ -5361,6 +5371,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };

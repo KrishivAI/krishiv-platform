@@ -142,11 +142,11 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/home", Class::Workspace),
     (
         "/api/v1/org/flags",
-        Class::NotInSuite("feature flags: `flag_routes.rs` has its own refusal tests"),
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
     ),
     (
         "/api/v1/org/flags/{flag}",
-        Class::NotInSuite("feature flags: `flag_routes.rs` has its own refusal tests"),
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
     ),
     (
         "/api/v1/w/{ws}/webhooks",

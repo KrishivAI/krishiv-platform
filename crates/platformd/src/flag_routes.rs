@@ -4,7 +4,8 @@
 //! organization admin, and a workspace's values under `/api/v1/w/{ws}/flags`, for its members.
 //!
 //! One `ETag` covers a flag and its rules: it is the flag's version, which a rule's change raises too. A flag
-//! nobody changed is at version 0.
+//! nobody changed is at version 0. A flag removed and declared again starts from 0 once more, so an `ETag` read
+//! before the removal can match again.
 
 use std::collections::BTreeMap;
 
@@ -19,7 +20,7 @@ use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation_routes::workspace_of;
 use krishiv_platform_api::{
     ApiJson, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method, MountError,
-    RouteEntry, store_error,
+    RouteEntry, VersionField, store_error,
 };
 use krishiv_platform_store::flags::{self, FlagChange, Rule, StoredFlag};
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
@@ -184,6 +185,7 @@ pub static UPDATE: RouteEntry = RouteEntry::new(
     Audit::Action("flag.update"),
 )
 .phase(2)
+.versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "update_flag",
     summary: "Changes the organization's default or description of a flag, or archives it.",
@@ -199,9 +201,11 @@ pub static DELETE: RouteEntry = RouteEntry::new(
     Audit::Action("flag.delete"),
 )
 .phase(2)
+.versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "delete_flag",
-    summary: "Removes what is stored of a flag the server no longer declares. A declared flag answers `409`.",
+    summary: "Removes what is stored of a flag the server no longer declares. A declared flag answers `409`. In a \
+              rolling update, a server not yet updated can remove a flag that a newer one declares.",
     request: None,
     answers: &[Answer::empty(204, "The flag is removed.")],
 });
@@ -214,6 +218,7 @@ pub static SET_RULE: RouteEntry = RouteEntry::new(
     Audit::Action("flag_rule.set"),
 )
 .phase(2)
+.versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "set_flag_rule",
     summary: "Gives the organization (`org`) or a workspace (`workspace`) a value of a flag.",
@@ -229,6 +234,7 @@ pub static DELETE_RULE: RouteEntry = RouteEntry::new(
     Audit::Action("flag_rule.delete"),
 )
 .phase(2)
+.versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "delete_flag_rule",
     summary: "Takes a rule of a flag away.",
@@ -507,17 +513,24 @@ async fn update(
     let description = body.description.clone().filter(|new| *new != own);
     let default = body.default.clone().filter(|new| *new != old.default);
     let state = state.filter(|new| *new != old.state);
+    // As a refused description, a refused default or state stays out of the record.
     let (before, after) = (
         text(old.default.as_ref()),
-        text(default.as_ref().and_then(Option::as_ref)),
+        text(
+            default
+                .as_ref()
+                .and_then(Option::as_ref)
+                .filter(|v| flag.accepts(v)),
+        ),
     );
     let mut changes = Vec::new();
     // A refused description stays out of the record: it may be long.
-    let fits = |d: &str| d.chars().count() <= MAX_DESCRIPTION;
+    // The database takes no U+0000.
+    let fits = |d: &str| d.chars().count() <= MAX_DESCRIPTION && !d.contains('\0');
     if let Some(new) = &description {
         changes.push(change(
             "description",
-            old.description.as_deref(),
+            own.as_deref(),
             new.as_deref().filter(|d| fits(d)),
         ));
     }
@@ -525,7 +538,8 @@ async fn update(
         changes.push(change("default", before.as_deref(), after.as_deref()));
     }
     if state.is_some() {
-        changes.push(change("state", Some(&old.state), state));
+        let known = state.filter(|s| matches!(*s, "active" | "archived"));
+        changes.push(change("state", Some(&old.state), known));
     }
     let on = changed(&key, &changes);
     let made = async {
@@ -542,7 +556,10 @@ async fn update(
             .and_then(Option::as_deref)
             .is_some_and(|d| !fits(d))
         {
-            return Err(bad_field("description", "has at most 500 characters"));
+            return Err(bad_field(
+                "description",
+                "has at most 500 characters and no NUL",
+            ));
         }
         if let Some(Some(value)) = &default
             && !flag.accepts(value)
@@ -705,7 +722,9 @@ async fn set_rule(
         .expires_at
         .as_deref()
         .map(str::parse::<Timestamp>)
-        .transpose();
+        .transpose()
+        // To the microsecond, as it is stored, so that the same request again is the same rule.
+        .map(|at| at.and_then(|t| Timestamp::from_microsecond(t.as_microsecond()).ok()));
     let scope_id = scope.id(caller.org_id);
     let before = text(rule.as_ref().map(|r| &r.value));
     let after = text(Some(&body.value).filter(|v| flag.accepts(v)));

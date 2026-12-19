@@ -38,7 +38,7 @@ static REGISTRY: &[Flag] = &[
 
 /// An organization with an admin who is in one workspace, and a member of that workspace.
 struct World {
-    db: TestDb,
+    db: Arc<TestDb>,
     org: Uuid,
     ws: Uuid,
     admin: Uuid,
@@ -46,22 +46,30 @@ struct World {
 }
 
 async fn world() -> Result<World, Box<dyn Error>> {
-    let db = TestDb::new().await?;
+    let db = Arc::new(TestDb::new().await?);
+    organization(db, "a").await
+}
+
+/// An organization of `db` with its own admin, workspace and member.
+async fn organization(db: Arc<TestDb>, name: &'static str) -> Result<World, Box<dyn Error>> {
     let [org, ws, admin, member] = std::array::from_fn(|_| Uuid::new_v4());
     let mut tx = db.store.organization(org).await?;
-    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, $2, $2)")
         .bind(org)
+        .bind(name)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'a')")
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(name)
         .execute(&mut *tx)
         .await?;
     sqlx::query(
         "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
-         VALUES ($1, $2, 'a', 'a', 'a', 'local')",
+         VALUES ($1, $2, $3, $3, $3, 'local')",
     )
     .bind(org)
     .bind(ws)
+    .bind(name)
     .execute(&mut *tx)
     .await?;
     for (id, name) in [(admin, "admin"), (member, "member")] {
@@ -361,5 +369,85 @@ async fn only_a_flag_the_code_no_longer_declares_is_removed() -> TestResult {
     assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
     let gone = w.admin("GET", "org/flags/old.flag", None).await?;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_organization_sees_and_changes_nothing_of_anothers() -> TestResult {
+    let a = world().await?;
+    let b = organization(Arc::clone(&a.db), "b").await?;
+    let flag = "org/flags/console.editor";
+    b.admin(
+        "PATCH",
+        flag,
+        Some(json!({"default": true, "description": "B's."})),
+    )
+    .await?;
+    let theirs = WorkspaceId::from_uuid(b.ws);
+    let rule = format!("{flag}/rules/workspace/{theirs}");
+    let set = b.admin("PUT", &rule, Some(json!({"value": true}))).await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+
+    let read = a.admin("GET", flag, None).await?;
+    assert_eq!(read.body["version"], 0);
+    assert_eq!(read.body["rules"], json!([]));
+    assert_eq!(read.body["default"], Value::Null);
+    let listed = a.admin("GET", "org/flags", None).await?;
+    assert_eq!(listed.body["items"][0], read.body);
+    assert_eq!(a.values().await?["flags"]["console.editor"], false);
+
+    // B's workspace, to A's admin and member.
+    for who in [a.admin, a.member] {
+        let values = a
+            .call(who, "GET", &format!("w/{theirs}/flags"), None, None)
+            .await?;
+        assert_eq!(values.status, StatusCode::NOT_FOUND, "{}", values.body);
+    }
+    let body = Some(json!({"value": false}));
+    assert_eq!(
+        a.admin("PUT", &rule, body).await?.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        a.admin("DELETE", &rule, None).await?.status,
+        StatusCode::NOT_FOUND
+    );
+    // A principal that is nobody in the organization.
+    let ws = WorkspaceId::from_uuid(a.ws);
+    let outside = a
+        .call(Uuid::new_v4(), "GET", &format!("w/{ws}/flags"), None, None)
+        .await?;
+    assert_ne!(outside.status, StatusCode::OK, "{}", outside.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn refused_words_stay_out_of_the_record_and_a_finer_time_is_the_same_rule() -> TestResult {
+    let w = world().await?;
+    let flag = "org/flags/console.editor";
+    let nul = w
+        .admin("PATCH", flag, Some(json!({"description": "a\u{0}b"})))
+        .await?;
+    assert_eq!(nul.status, StatusCode::BAD_REQUEST, "{}", nul.body);
+    let long = "x".repeat(2000);
+    let body = json!({"state": long, "default": long});
+    let refused = w.admin("PATCH", flag, Some(body)).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let mut tx = w.db.store.organization(w.org).await?;
+    let longest: i32 = sqlx::query_scalar(
+        "SELECT coalesce(max(length(changes::text)), 0) FROM org_audit_records WHERE action = 'flag.update'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    drop(tx);
+    assert!(longest < 1000, "{longest}");
+
+    let org = OrgId::from_uuid(w.org);
+    let rule = format!("{flag}/rules/org/{org}");
+    let body = json!({"value": true, "expires_at": "2999-01-01T00:00:00.123456789Z"});
+    let first = w.admin("PUT", &rule, Some(body.clone())).await?;
+    let again = w.admin("PUT", &rule, Some(body)).await?;
+    assert_eq!(first.etag, again.etag);
+    assert_eq!(again.etag.as_deref(), Some("\"1\""));
     Ok(())
 }
