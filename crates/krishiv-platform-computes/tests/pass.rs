@@ -483,6 +483,7 @@ fn executor_with<'a>(
         policy,
         local_users: None,
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
     }
 }
 
@@ -2220,6 +2221,7 @@ async fn a_local_member_takes_the_lowest_user_no_organisation_holds() -> TestRes
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     pass(&exec, &clock, key, 1).await?;
@@ -2241,6 +2243,7 @@ async fn a_start_with_every_user_held_by_other_computes_fails_at_once() -> TestR
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     pass(&exec, &clock, key, 1).await?;
@@ -2273,6 +2276,7 @@ async fn a_start_waits_for_the_user_its_own_compute_is_freeing_and_takes_it() ->
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     pass(&exec, &clock, key, 1).await?;
@@ -2311,6 +2315,7 @@ async fn a_wait_for_a_user_ends_at_the_start_timeout_as_local_users_exhausted() 
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     pass(&exec, &clock, key, 1).await?;
@@ -2349,6 +2354,7 @@ async fn a_timed_out_wait_a_caller_waited_on_is_not_started_again() -> TestResul
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     pass(&exec, &clock, key, 1).await?;
@@ -2389,6 +2395,7 @@ async fn three_timed_out_waits_of_a_restart_stop_the_compute_naming_the_range() 
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     // Each wait: insert, wait, time out at 120 s; then the backoff (1 s, 10 s) before the next, with its cause.
@@ -2456,6 +2463,7 @@ async fn a_starting_member_without_a_user_times_out_on_its_start_not_on_the_rang
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     pass(&exec, &clock, key, 121).await?;
@@ -2488,6 +2496,7 @@ async fn a_member_whose_object_predates_local_users_fails_its_start_and_gets_no_
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     pass(&exec, &clock, key, 1).await?;
@@ -2535,6 +2544,7 @@ async fn a_member_whose_create_answer_was_lost_before_local_users_fails_its_star
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     pass(&exec, &clock, key, 1).await?;
@@ -2572,6 +2582,7 @@ async fn a_pending_member_whose_spec_never_resolved_times_out_on_its_start() -> 
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor_with(&db, &fake, &clock, Policy::default(), &specs)
     };
     pass(&exec, &clock, key, 1).await?;
@@ -2776,6 +2787,7 @@ async fn an_orphaned_members_user_is_held_back_and_never_handed_out() -> TestRes
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     pass(&exec, &clock, other, 1).await?;
@@ -3000,6 +3012,7 @@ async fn a_restart_whose_member_waits_out_third_ends_failed_though_the_pass_stop
     let exec = Executor {
         local_users: Some(&range),
         on_failure: |_| {},
+        on_clock_ahead: |_| {},
         ..executor(&db, &fake, &clock, Policy::default())
     };
     // Two waits: insert, wait, time out at 120 s, the 1 s backoff, insert, wait, time out.

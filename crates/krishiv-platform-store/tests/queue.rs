@@ -307,7 +307,9 @@ async fn work_finished_on_a_clock_that_was_ahead_runs_again_once_the_clock_is_ri
     assert_eq!(hk.pass().await?.finished, vec!["test.ahead"]);
 
     s.clock.advance(-YEAR);
-    assert_eq!(hk.pass().await?.finished, vec!["test.ahead"]);
+    let pass = hk.pass().await?;
+    assert_eq!(pass.finished, vec!["test.ahead"]);
+    assert_eq!(pass.taken_ahead, vec!["test.ahead"], "said once");
     assert!(hk.pass().await?.finished.is_empty());
     s.clock.advance(PERIOD);
     assert_eq!(hk.pass().await?.finished, vec!["test.ahead"]);
@@ -331,7 +333,9 @@ async fn a_lease_from_a_clock_that_was_ahead_counts_as_lapsed() -> Result<(), Bo
         .ok_or("claimed nothing")?;
     tx.commit().await?;
 
-    assert_eq!(hk.pass().await?.finished, vec!["test.ahead_lease"]);
+    let pass = hk.pass().await?;
+    assert_eq!(pass.finished, vec!["test.ahead_lease"]);
+    assert_eq!(pass.taken_ahead, vec!["test.ahead_lease"]);
     let mut tx = s.db.store.cross_organization().await?;
     assert_eq!(
         queue::fence(&mut tx, &dead, s.clock.now(), LEASE).await?,
@@ -356,6 +360,7 @@ async fn a_worker_a_little_behind_keeps_the_due_time_and_the_lease_of_another()
         .await?
         .ok_or("claimed nothing")?;
     let b = Uuid::new_v4();
+    assert!(!a.ahead, "a free row is no sign of a wrong clock");
     // The lease of the worker ahead is live for the one behind.
     assert_eq!(queue::claim(&mut tx, &names, b, behind, LEASE).await?, None);
     // So is the due time it left.

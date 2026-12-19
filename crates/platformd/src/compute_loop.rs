@@ -310,6 +310,15 @@ pub(crate) async fn run(
                 ),
             );
         },
+        on_clock_ahead: |key| {
+            log(
+                "compute_claim_clock_ahead",
+                &format!(
+                    "compute {} of workspace {}: a lease further ahead than a right clock writes was taken over",
+                    key.compute_id, key.workspace_id
+                ),
+            );
+        },
     };
     log("compute_loop", "serving");
     executor

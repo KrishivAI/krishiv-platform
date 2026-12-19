@@ -62,6 +62,9 @@ pub struct PassReport {
     pub lost: Vec<&'static str>,
     /// Pieces whose step failed; each is due again after the loop's retry delay.
     pub failed: Vec<(&'static str, StoreError)>,
+    /// Pieces claimed although their due time or lease was still ahead, because a worker's clock was wrong
+    /// ([`super::Claim::ahead`]); each is also in one of the lists above.
+    pub taken_ahead: Vec<&'static str>,
 }
 
 /// The store's own work, registered by every process that runs the loop: the removal of expired setup and
@@ -365,6 +368,9 @@ impl Housekeeping {
                     claim.name
                 )));
             };
+            if claim.ahead {
+                report.taken_ahead.push(name);
+            }
             match self.run_claimed(&claim, work.as_ref()).await {
                 Ok(true) => report.finished.push(name),
                 Ok(false) => report.lost.push(name),

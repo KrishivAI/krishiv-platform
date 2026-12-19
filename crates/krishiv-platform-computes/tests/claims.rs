@@ -14,6 +14,7 @@ use krishiv_platform_computes::compute_state::{DesiredState, StopReason};
 use krishiv_platform_computes::member::MemberState;
 use krishiv_platform_computes::reconcile::{self, Action, Policy};
 use krishiv_platform_computes::refusal::StartRefusal;
+use krishiv_platform_store::queue::CLOCK_SLACK;
 use krishiv_platform_testkit::TestDb;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -132,6 +133,31 @@ async fn one_holder_at_a_time_and_a_lapsed_lease_moves_with_a_new_epoch() -> Tes
         .await?
         .ok_or("b's fence holds")?;
     fenced.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_from_a_clock_that_was_ahead_counts_as_lapsed() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "c-ahead").await?;
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let behind = later(10)?;
+    let ahead = behind.checked_add(CLOCK_SLACK)?;
+    let first = claimed(&db, a, ahead).await?.ok_or("claim")?;
+    assert!(!first.ahead, "a free claim is no sign of a wrong clock");
+    // Up to the slack the clocks may differ: the lease is live for the worker behind.
+    assert_eq!(claimed(&db, b, behind).await?, None);
+    // One microsecond more is a clock that was wrong.
+    let before = behind.checked_sub(SignedDuration::from_micros(1))?;
+    let second = claimed(&db, b, before).await?.ok_or("taken over")?;
+    assert_eq!((second.key, second.holder, second.epoch), (key, b, 2));
+    assert!(second.ahead);
+    assert!(
+        claims::fence(&db.store, &first, before, LEASE)
+            .await?
+            .is_none(),
+        "the holder that lost its claim writes nothing"
+    );
     Ok(())
 }
 

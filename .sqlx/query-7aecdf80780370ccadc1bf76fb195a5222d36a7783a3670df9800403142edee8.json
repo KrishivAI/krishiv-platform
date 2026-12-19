@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, workspace_id, compute_id FROM compute_claims WHERE due_at <= to_timestamp($1::bigint / 1000000.0) AND (lease_until IS NULL OR lease_until <= to_timestamp($1::bigint / 1000000.0)) ORDER BY due_at, compute_id LIMIT $2",
+  "query": "SELECT org_id, workspace_id, compute_id FROM compute_claims WHERE due_at <= to_timestamp($1::bigint / 1000000.0) AND (lease_until IS NULL OR lease_until <= to_timestamp($1::bigint / 1000000.0) OR lease_until > to_timestamp($3::bigint / 1000000.0)) ORDER BY due_at, compute_id LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -40,6 +40,7 @@
     "parameters": {
       "Left": [
         "Int8",
+        "Int8",
         "Int8"
       ]
     },
@@ -49,5 +50,5 @@
       false
     ]
   },
-  "hash": "38639d67fba3bf23985244fbec04ed76adc92bc9ad36d40c523637a3747f62a6"
+  "hash": "7aecdf80780370ccadc1bf76fb195a5222d36a7783a3670df9800403142edee8"
 }

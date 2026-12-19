@@ -45,6 +45,9 @@ pub struct Claim {
     pub name: String,
     /// The fence of this claim.
     pub fence: Fence,
+    /// The row was taken although its due time or lease was still ahead: a worker's clock was wrong by more than
+    /// [`CLOCK_SLACK`] (the caller logs it).
+    pub ahead: bool,
 }
 
 /// Whether a fenced transaction still holds its claim.
@@ -128,16 +131,21 @@ pub async fn claim(
     let slack_us = micros(CLOCK_SLACK)?;
     let now_us = now.as_microsecond();
     let row = sqlx::query!(
-        "UPDATE queue_tasks SET holder = $1, epoch = epoch + 1, \
+        "UPDATE queue_tasks AS q SET holder = $1, epoch = q.epoch + 1, \
              lease_expires_at = to_timestamp(($2::bigint + $3::bigint) / 1000000.0) \
-         WHERE name = (SELECT name FROM queue_tasks \
+         FROM (SELECT name, \
+                 coalesce(due_at > to_timestamp(($2::bigint + period_us + $5::bigint) / 1000000.0), false) \
+                 OR coalesce(lease_expires_at > to_timestamp(($2::bigint + $3::bigint + $5::bigint) / 1000000.0), \
+                     false) AS ahead \
+             FROM queue_tasks \
              WHERE name = ANY($4::text[]) \
                AND (due_at <= to_timestamp($2::bigint / 1000000.0) \
                  OR due_at > to_timestamp(($2::bigint + period_us + $5::bigint) / 1000000.0)) \
                AND (lease_expires_at IS NULL OR lease_expires_at <= to_timestamp($2::bigint / 1000000.0) \
                  OR lease_expires_at > to_timestamp(($2::bigint + $3::bigint + $5::bigint) / 1000000.0)) \
-             ORDER BY due_at, name LIMIT 1 FOR UPDATE SKIP LOCKED) \
-         RETURNING name, epoch",
+             ORDER BY due_at, name LIMIT 1 FOR UPDATE SKIP LOCKED) AS s \
+         WHERE q.name = s.name \
+         RETURNING q.name, q.epoch, s.ahead AS \"ahead!\"",
         holder,
         now_us,
         lease_us,
@@ -152,6 +160,7 @@ pub async fn claim(
             holder,
             epoch: r.epoch,
         },
+        ahead: r.ahead,
     }))
 }
 

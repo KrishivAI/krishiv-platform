@@ -1209,6 +1209,9 @@ impl Started {
                     .run(stop, |pass| match pass {
                         Err(e) => log_error("housekeeping_failed", None, &e),
                         Ok(report) => {
+                            for name in &report.taken_ahead {
+                                log("housekeeping_clock_ahead", name);
+                            }
                             for (name, e) in &report.failed {
                                 log_error("housekeeping_work_failed", Some(name), e);
                             }

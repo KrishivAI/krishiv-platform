@@ -187,6 +187,9 @@ pub struct Executor<'a, B, S, C> {
     /// Told each member that failed, once its failure is written, and each start that will be tried again: `platformd`
     /// logs it.
     pub on_failure: fn(&MemberFailure<'_>),
+    /// Told each compute claimed although its lease was still ahead, because a worker's clock was wrong
+    /// ([`claims::ComputeClaim::ahead`]): `platformd` logs it.
+    pub on_clock_ahead: fn(&ComputeKey),
 }
 
 /// The `bill_reason` of a member's first interval, from's rules in [`billing`]: the pass's starts are not
@@ -301,6 +304,9 @@ where
             return Ok(Outcome::Idle);
         };
         let key = claim.key;
+        if claim.ahead {
+            (self.on_clock_ahead)(&key);
+        }
         let Some(mut f) = self.fence(&claim).await? else {
             return Ok(Outcome::Lost(key));
         };
