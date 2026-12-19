@@ -101,6 +101,9 @@ pub trait ProjectKind: Send + Sync + 'static {
     /// (`None` after a delete). Safe to repeat: a create whose object exists with the chosen id takes it, and a delete
     /// of an object that is gone does nothing.
     ///
+    /// The loop has checked the deployer's rights of [`ProjectKind::rights`], not `run_as`: a kind that stores
+    /// `change.run_as` checks here that the deployer holds `USE` on it.
+    ///
     /// # Errors
     /// `409` if the object moved since the plan; the kind's own refusal otherwise.
     fn apply<'a>(

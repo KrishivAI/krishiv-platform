@@ -64,9 +64,20 @@ pub(super) async fn deploy(
     body: &Value,
     key: Option<&str>,
 ) -> TestResult<Answered> {
+    deploy_to(w, app, "prod", body, key).await
+}
+
+/// [`deploy`] to the target `target`.
+pub(super) async fn deploy_to(
+    w: &World,
+    app: &Router,
+    target: &str,
+    body: &Value,
+    key: Option<&str>,
+) -> TestResult<Answered> {
     let ws = WorkspaceId::from_uuid(w.ws);
     let mut request = Request::post(format!(
-        "/api/v1/w/{ws}/projects/sales/targets/prod/deployments"
+        "/api/v1/w/{ws}/projects/sales/targets/{target}/deployments"
     ))
     .header("content-type", "application/json");
     if let Some(key) = key {

@@ -10,7 +10,7 @@ use krishiv_platform_types::ErrorCode;
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use serde_json::json;
 
-use super::deploy::{app, deploy, manage, planned};
+use super::deploy::{app, deploy, deploy_to, manage, planned};
 use super::plan::{MAKER_ANN, Schemas, actions, body, plan};
 use super::*;
 
@@ -257,5 +257,214 @@ async fn accepting_records_what_it_does_not_change() -> TestResult {
         hold_of(&w, "schema/w.left").await?,
         ("kept".to_owned(), json!({"comment": "a"}))
     );
+    Ok(())
+}
+
+/// After [`accepted`], a deployment to a second target, which creates `schema/w.other`.
+async fn second(w: &World, kinds: &Arc<Schemas>) -> TestResult {
+    let ann = app(w, w.ann, MAKER_ANN(w), kinds)?;
+    let spec = json!([{"address": "schema/w.other", "spec": {"comment": "o"}}]);
+    let (_, answer) = plan(w, &ann, "staging", &body(b"tar", spec)).await?;
+    let id = answer["id"].as_str().ok_or("a plan without an id")?;
+    let answer = deploy_to(w, &ann, "staging", &json!({"plan": id}), None).await?;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    Ok(())
+}
+
+/// Runs `sql` as the superuser.
+async fn admin(w: &World, sql: String) -> TestResult {
+    let mut connection = w.db.connect_admin().await?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&mut connection)
+        .await?;
+    Ok(())
+}
+
+/// The oldest deployment.
+async fn first_id(w: &World) -> TestResult<Uuid> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let id = sqlx::query_scalar("SELECT id FROM project_deployments ORDER BY created_at LIMIT 1")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Each deployment's outcome and failed steps, oldest first.
+async fn outcomes(w: &World) -> TestResult<Vec<(String, i16)>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let rows = sqlx::query_as(
+        "SELECT outcome, step_failures FROM project_deployments ORDER BY created_at",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
+/// Ends every wait.
+async fn wake(w: &World) -> TestResult {
+    admin(
+        w,
+        "UPDATE project_deployments SET lease_until = clock_timestamp() WHERE lease_until IS NOT NULL"
+            .to_owned(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_database_error_delays_only_its_deployment_and_ends_it_after_five() -> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    accepted(&w, &kinds, changes()).await?;
+    let broken = first_id(&w).await?;
+    second(&w, &kinds).await?;
+    admin(
+        &w,
+        format!(
+            "CREATE FUNCTION broken() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'broken'; END $$; \
+             CREATE TRIGGER broken BEFORE UPDATE OF attempts ON project_deployment_resources FOR EACH ROW \
+             WHEN (OLD.deployment_id = '{broken}') EXECUTE FUNCTION broken();"
+        ),
+    )
+    .await?;
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    assert_eq!(
+        outcomes(&w).await?,
+        [("applying".to_owned(), 1), ("done".to_owned(), 0)]
+    );
+    for failures in 2..5 {
+        wake(&w).await?;
+        run(&w, MAKER_ANN(&w), &kinds).await?;
+        assert_eq!(outcomes(&w).await?[0], ("applying".to_owned(), failures));
+    }
+    wake(&w).await?;
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    assert_eq!(outcomes(&w).await?[0].0, "partial");
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let states: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT state, error_class FROM project_deployment_resources WHERE deployment_id = $1 ORDER BY turn",
+    )
+    .bind(broken)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(states[0].0, "failed", "{states:?}");
+    assert!(states[0].1.is_some(), "{states:?}");
+    assert!(states[1..].iter().all(|s| s.0 == "not_run"), "{states:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_odd_row_does_not_hold_up_the_deployment_beside_it() -> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    accepted(&w, &kinds, changes()).await?;
+    let broken = first_id(&w).await?;
+    second(&w, &kinds).await?;
+    admin(
+        &w,
+        format!(
+            "UPDATE project_deployment_resources SET object_id = NULL WHERE deployment_id = '{broken}'"
+        ),
+    )
+    .await?;
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    assert_eq!(
+        outcomes(&w).await?,
+        [("applying".to_owned(), 1), ("done".to_owned(), 0)]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_holder_that_lost_its_lease_changes_nothing_and_the_next_goes_on() -> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    accepted(&w, &kinds, changes()).await?;
+    // Another holder takes the lease as soon as the attempt is counted.
+    admin(
+        &w,
+        "CREATE FUNCTION taken() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN \
+           UPDATE project_deployments SET lease_number = lease_number + 1 WHERE id = NEW.deployment_id; \
+           RETURN NEW; END $$; \
+         CREATE TRIGGER taken AFTER UPDATE OF attempts ON project_deployment_resources FOR EACH ROW \
+         EXECUTE FUNCTION taken();"
+            .to_owned(),
+    )
+    .await?;
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    assert!(kinds.applied.lock().is_ok_and(|a| a.is_empty()));
+    assert_eq!(outcomes(&w).await?, [("applying".to_owned(), 0)]);
+    admin(
+        &w,
+        "DROP TRIGGER taken ON project_deployment_resources".to_owned(),
+    )
+    .await?;
+    wake(&w).await?;
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    assert_eq!(outcomes(&w).await?, [("done".to_owned(), 0)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deactivated_deployer_is_denied_and_the_record_says_the_loop_wrote_it() -> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    accepted(&w, &kinds, changes()).await?;
+    admin(
+        &w,
+        format!(
+            "UPDATE principals SET state = 'deactivated' WHERE id = '{}'",
+            w.ann
+        ),
+    )
+    .await?;
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    let (_, rows) = state(&w).await?;
+    assert!(
+        rows.iter().any(|r| r.2.as_deref() == Some(NOT_ALLOWED)),
+        "{rows:?}"
+    );
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let records: Vec<(String, String)> =
+        sqlx::query_as("SELECT outcome, details::text FROM audit_records WHERE action = $1")
+            .bind(RESOURCE)
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    assert!(!records.is_empty());
+    for (outcome, details) in records {
+        assert_eq!(outcome, "denied", "{details}");
+        for part in ["apply_loop", "object_id", "action"] {
+            assert!(details.contains(part), "{details}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_object_another_target_manages_is_refused_at_once() -> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    accepted(&w, &kinds, changes()).await?;
+    second(&w, &kinds).await?;
+    // The second target takes over `w.edited` after the first was accepted.
+    admin(
+        &w,
+        "UPDATE managed_objects SET target_id = (SELECT id FROM project_targets WHERE name = 'staging'), \
+           address = 'schema/w.theirs' WHERE address = 'schema/w.edited'"
+            .to_owned(),
+    )
+    .await?;
+    run(&w, MAKER_ANN(&w), &kinds).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let class: Option<String> = sqlx::query_scalar(
+        "SELECT error_class FROM project_deployment_resources WHERE address = 'schema/w.edited'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(class.as_deref(), Some(REFUSED));
     Ok(())
 }

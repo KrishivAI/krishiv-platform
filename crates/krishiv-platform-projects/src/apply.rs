@@ -3,11 +3,12 @@
 //! The apply loop (design note "Deploy", step 2): a housekeeping piece that takes the rows of each `applying`
 //! deployment in the order of [`crate::order`], one step a run.
 //!
-//! A step is two transactions. The first takes the deployment's lease under a new number, asks [`order::next`] and,
-//! before a try, counts the attempt, so that a crash counts too. The second goes on only while the number is still
-//! its own: it reads the deployer's rights again, makes the change through its [`ProjectKind`], and writes the
-//! `managed_objects` row, the state and the audit record together. A refusal marks the resource failed; a store or
-//! internal error leaves it pending with the lease, so that it is tried again when the lease ends.
+//! A step is three transactions, each going on only while the lease's number is still its own. The first takes the
+//! deployment's lease under a new number and nothing else, so that no later error rolls it back. The second asks
+//! [`order::next`] and, before a try, counts the attempt, so that a crash counts too. The third reads the
+//! deployer's rights again, makes the change through its [`ProjectKind`], and writes the `managed_objects` row, the
+//! state and the audit record together. A refusal marks the resource failed. Any other error of a step is counted on
+//! the deployment, which then waits longer each time and after [`MAX_STEP_FAILURES`] ends with the error's class.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -32,6 +33,9 @@ use crate::deploy::missing_rights;
 use crate::order;
 use crate::plan::{self, Kinds};
 
+/// The `by` of a record of what the loop decided.
+const BY_LOOP: &str = "apply_loop";
+
 /// The loop's row in `queue_tasks`.
 pub const NAME: &str = "projects.apply";
 
@@ -53,8 +57,11 @@ pub const STOPPED: &str = "KRISHIV_PROJECT_APPLY_STOPPED";
 /// The class of a resource whose declaration is no longer stored or no longer passes its kind's check.
 pub const UNREADABLE: &str = "KRISHIV_PROJECT_RESOURCE_UNREADABLE";
 
-/// How long a holder has one step, and how long a step that failed waits for its next try.
+/// How long a holder has one step, and how long a step that failed once waits; each further failure doubles it.
 const LEASE_SECONDS: i32 = 30;
+
+/// The failed steps in a row after which a deployment ends.
+pub const MAX_STEP_FAILURES: i16 = 5;
 
 /// How often the loop looks for work: a deployment should not wait long.
 const PERIOD: SignedDuration = SignedDuration::from_secs(5);
@@ -131,13 +138,18 @@ impl Apply {
     /// One step of `due`: nothing if another holder has it.
     async fn step(&self, due: Due) -> Result<(), ApiError> {
         let mut tx = self.workspace(due).await?;
-        let Some(leased) = self.lease(&mut tx, due).await? else {
-            return tx.commit().await.map_err(store_error);
+        let taken = self.lease(&mut tx, due).await?;
+        tx.commit().await.map_err(store_error)?;
+        let Some(number) = taken else {
+            return Ok(());
+        };
+        let mut tx = self.workspace(due).await?;
+        let Some(leased) = held(&mut tx, due.id, number).await? else {
+            return Ok(());
         };
         let rows = resources(&mut tx, due.id).await?;
         let ranked = rows.iter().map(row_of).collect::<Result<Vec<_>, _>>()?;
-        let next = order::next(&ranked, leased.cancel_asked);
-        let tried = match next {
+        let tried = match order::next(&ranked, leased.cancel_asked) {
             order::Step::Try(at) => {
                 sqlx::query(
                     "UPDATE project_deployment_resources SET attempts = attempts + 1 \
@@ -152,7 +164,7 @@ impl Apply {
             }
             order::Step::GiveUp(at) => {
                 let failure = (STOPPED, order::GAVE_UP);
-                self.fail(&mut tx, due, &leased, &rows[at], failure).await?;
+                fail(&mut tx, due, &leased, &rows[at], failure).await?;
                 release(&mut tx, due.id).await?;
                 None
             }
@@ -170,12 +182,47 @@ impl Apply {
         };
         tx.commit().await.map_err(store_error)?;
         match tried {
-            Some(row) => self.apply(due, leased.lease_number, row).await,
+            Some(row) => self.apply(due, number, row).await,
             None => Ok(()),
         }
     }
 
-    /// The second transaction of a try.
+    /// Counts the step of `due` that ended in `error` and makes it wait, in a transaction of its own; after
+    /// [`MAX_STEP_FAILURES`] it ends the deployment, in another, so that the wait stays if ending is refused too.
+    async fn failed(&self, due: Due, error: &ApiError) -> Result<(), ApiError> {
+        let mut tx = self.workspace(due).await?;
+        // Only the lease of this loop, or a free one: the step may have failed before it took it.
+        let counted: Option<(i64, i16)> = sqlx::query_as(
+            "UPDATE project_deployments SET lease_number = lease_number + 1, lease_holder = $2, \
+               lease_until = clock_timestamp() + make_interval(secs => $3 * power(2, least(step_failures, $4))), \
+               step_failures = least(step_failures + 1, 32000) \
+             WHERE id = $1 AND outcome = 'applying' \
+               AND (lease_holder IS NULL OR lease_holder = $2 OR lease_until <= clock_timestamp()) \
+             RETURNING lease_number, step_failures",
+        )
+        .bind(due.id)
+        .bind(self.holder)
+        .bind(f64::from(LEASE_SECONDS))
+        .bind(i32::from(MAX_STEP_FAILURES - 1))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(refused)?;
+        tx.commit().await.map_err(store_error)?;
+        let Some((number, failures)) = counted else {
+            return Ok(());
+        };
+        if failures < MAX_STEP_FAILURES {
+            return Ok(());
+        }
+        let mut tx = self.workspace(due).await?;
+        let Some(leased) = held(&mut tx, due.id, number).await? else {
+            return Ok(());
+        };
+        abandon(&mut tx, due, &leased, error).await?;
+        tx.commit().await.map_err(store_error)
+    }
+
+    /// The last transaction of a try.
     async fn apply(&self, due: Due, number: i64, row: &Resource) -> Result<(), ApiError> {
         let mut tx = self.workspace(due).await?;
         let Some(leased) = held(&mut tx, due.id, number).await? else {
@@ -186,7 +233,15 @@ impl Apply {
                 release(&mut tx, due.id).await?;
                 tx.commit().await.map_err(store_error)
             }
-            Err(error) if matches!(error.code(), ErrorCode::Internal | ErrorCode::Unavailable) => {
+            Err(error)
+                if matches!(
+                    error.code(),
+                    ErrorCode::Internal
+                        | ErrorCode::Unavailable
+                        | ErrorCode::NotReady
+                        | ErrorCode::RateLimited
+                ) =>
+            {
                 Err(error)
             }
             Err(error) => {
@@ -197,8 +252,7 @@ impl Apply {
                     return Ok(());
                 };
                 let class = error.class().unwrap_or(REFUSED).to_owned();
-                self.fail(&mut tx, due, &leased, row, (&class, error.message()))
-                    .await?;
+                fail(&mut tx, due, &leased, row, (&class, error.message())).await?;
                 release(&mut tx, due.id).await?;
                 tx.commit().await.map_err(store_error)
             }
@@ -278,11 +332,24 @@ impl Apply {
             .bind(applied)
             .execute(&mut **tx)
             .await
-            .map_err(refused)?;
+            .map_err(taken)?;
         }
         set_state(tx, due.id, &row.address, order::State::Done).await?;
-        let details = [("address", row.address.as_str()), ("state", "done")];
-        record(tx, due, leased.deployed_by, RESOURCE, &details).await
+        let object = object.to_string();
+        let details = [
+            ("address", row.address.as_str()),
+            ("action", row.action.as_str()),
+            ("object_id", object.as_str()),
+            ("state", "done"),
+        ];
+        record(
+            tx,
+            due,
+            leased.deployed_by,
+            (RESOURCE, Outcome::Allowed),
+            &details,
+        )
+        .await
     }
 
     /// Refuses when the deployer is not active or does not hold a right of the change now.
@@ -326,43 +393,14 @@ impl Apply {
         }
     }
 
-    /// Marks `row` failed with `class` and `message`, and records it.
-    async fn fail(
-        &self,
-        tx: &mut TenantTx,
-        due: Due,
-        leased: &Leased,
-        row: &Resource,
-        (class, message): (&str, &str),
-    ) -> Result<(), ApiError> {
-        sqlx::query(
-            "UPDATE project_deployment_resources SET state = 'failed', error_class = $3, error_message = $4 \
-             WHERE deployment_id = $1 AND address = $2",
-        )
-        .bind(due.id)
-        .bind(&row.address)
-        .bind(class)
-        .bind(message)
-        .execute(&mut **tx)
-        .await
-        .map_err(refused)?;
-        let details = [
-            ("address", row.address.as_str()),
-            ("state", "failed"),
-            ("error_class", class),
-        ];
-        record(tx, due, leased.deployed_by, RESOURCE, &details).await
-    }
-
     /// Takes the lease of `due` under a new number, unless it has ended or a holder's time still runs.
-    async fn lease(&self, tx: &mut TenantTx, due: Due) -> Result<Option<Leased>, ApiError> {
-        sqlx::query_as(
+    async fn lease(&self, tx: &mut TenantTx, due: Due) -> Result<Option<i64>, ApiError> {
+        sqlx::query_scalar(
             "UPDATE project_deployments SET lease_number = lease_number + 1, lease_holder = $2, \
                lease_until = clock_timestamp() + make_interval(secs => $3) \
              WHERE id = $1 AND outcome = 'applying' \
                AND (lease_until IS NULL OR lease_until <= clock_timestamp()) \
-             RETURNING lease_number, target_id, deployed_by, run_as, resolved_hash, \
-               cancel_asked_at IS NOT NULL AS cancel_asked",
+             RETURNING lease_number",
         )
         .bind(due.id)
         .bind(self.holder)
@@ -395,11 +433,12 @@ impl Work for Apply {
         _now: Timestamp,
     ) -> BoxFuture<'a, Result<Step, StoreError>> {
         Box::pin(async move {
-            // The oldest that nobody holds: one whose step failed keeps its lease, so the others go on meanwhile.
+            // The one with the fewest steps that nobody holds, so that a large deployment does not go before every
+            // other; one whose step failed keeps a lease, so the others go on meanwhile.
             let due: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(
                 "SELECT org_id, workspace_id, id FROM project_deployments \
                  WHERE outcome = 'applying' AND (lease_until IS NULL OR lease_until <= clock_timestamp()) \
-                 ORDER BY created_at, id LIMIT 1",
+                 ORDER BY lease_number, created_at, id LIMIT 1",
             )
             .fetch_optional(&mut **tx)
             .await?;
@@ -409,6 +448,13 @@ impl Work for Apply {
             let due = Due { org, workspace, id };
             if let Err(error) = self.step(due).await {
                 (self.on_error)(id, &error);
+                // With nothing written the same one is next again: housekeeping then waits its retry delay.
+                if let Err(error) = self.failed(due, &error).await {
+                    (self.on_error)(id, &error);
+                    return Err(StoreError::from(sqlx::Error::Protocol(
+                        "a deployment's failed step could not be recorded".into(),
+                    )));
+                }
             }
             Ok(Step::More)
         })
@@ -448,6 +494,85 @@ pub(crate) async fn declared(
         .collect()
 }
 
+/// Marks `row` failed with `class` and `message`, and records it.
+async fn fail(
+    tx: &mut TenantTx,
+    due: Due,
+    leased: &Leased,
+    row: &Resource,
+    (class, message): (&str, &str),
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE project_deployment_resources SET state = 'failed', error_class = $3, error_message = $4 \
+         WHERE deployment_id = $1 AND address = $2",
+    )
+    .bind(due.id)
+    .bind(&row.address)
+    .bind(class)
+    .bind(message)
+    .execute(&mut **tx)
+    .await
+    .map_err(refused)?;
+    let outcome = if class == NOT_ALLOWED {
+        Outcome::Denied {
+            chain: None,
+            reason_class: Some(class),
+        }
+    } else {
+        Outcome::Failed {
+            reason_class: class,
+        }
+    };
+    let object = row.object_id.map(|id| id.to_string()).unwrap_or_default();
+    let details = [
+        ("address", row.address.as_str()),
+        ("action", row.action.as_str()),
+        ("object_id", object.as_str()),
+        ("state", "failed"),
+        ("error_class", class),
+        ("by", BY_LOOP),
+    ];
+    record(tx, due, leased.deployed_by, (RESOURCE, outcome), &details).await
+}
+
+/// Ends a deployment whose steps keep failing: its first pending resource fails with the class of `error`, the rest
+/// are not run. It reads no row, so that one the loop cannot read does not stop it.
+async fn abandon(
+    tx: &mut TenantTx,
+    due: Due,
+    leased: &Leased,
+    error: &ApiError,
+) -> Result<(), ApiError> {
+    let class = error.class().unwrap_or(STOPPED);
+    if !leased.cancel_asked {
+        sqlx::query(
+            "UPDATE project_deployment_resources SET state = 'failed', error_class = $2, error_message = $3 \
+             WHERE deployment_id = $1 AND turn = (SELECT min(turn) FROM project_deployment_resources \
+               WHERE deployment_id = $1 AND state = 'pending')",
+        )
+        .bind(due.id)
+        .bind(class)
+        .bind(error.message())
+        .execute(&mut **tx)
+        .await
+        .map_err(refused)?;
+    }
+    sqlx::query(
+        "UPDATE project_deployment_resources SET state = 'not_run' \
+         WHERE deployment_id = $1 AND state = 'pending'",
+    )
+    .bind(due.id)
+    .execute(&mut **tx)
+    .await
+    .map_err(refused)?;
+    let ended = if leased.cancel_asked {
+        order::Ended::Cancelled
+    } else {
+        order::Ended::Partial
+    };
+    end(tx, due, leased, ended).await
+}
+
 /// The lease of `id` while its number is `number`, locked until `tx` ends.
 async fn held(tx: &mut TenantTx, id: Uuid, number: i64) -> Result<Option<Leased>, ApiError> {
     sqlx::query_as(
@@ -464,7 +589,8 @@ async fn held(tx: &mut TenantTx, id: Uuid, number: i64) -> Result<Option<Leased>
 
 async fn release(tx: &mut TenantTx, id: Uuid) -> Result<(), ApiError> {
     sqlx::query(
-        "UPDATE project_deployments SET lease_holder = NULL, lease_until = NULL WHERE id = $1",
+        "UPDATE project_deployments SET lease_holder = NULL, lease_until = NULL, step_failures = 0 \
+         WHERE id = $1",
     )
     .bind(id)
     .execute(&mut **tx)
@@ -488,8 +614,15 @@ async fn end(
     .execute(&mut **tx)
     .await
     .map_err(refused)?;
-    let details = [("outcome", ended.as_str())];
-    record(tx, due, leased.deployed_by, END, &details).await
+    let details = [("outcome", ended.as_str()), ("by", BY_LOOP)];
+    record(
+        tx,
+        due,
+        leased.deployed_by,
+        (END, Outcome::Allowed),
+        &details,
+    )
+    .await
 }
 
 async fn resources(tx: &mut TenantTx, id: Uuid) -> Result<Vec<Resource>, ApiError> {
@@ -521,12 +654,13 @@ async fn set_state(
     .map_err(refused)
 }
 
-/// The record of what the loop did for `deployer`: it has no token and no request.
+/// The record of what the loop did for `deployer`: it has no token and no request. What the loop decided itself
+/// says so in `by`.
 async fn record(
     tx: &mut TenantTx,
     due: Due,
     deployer: Uuid,
-    action: &'static str,
+    (action, outcome): (&'static str, Outcome<'_>),
     details: &[(&str, &str)],
 ) -> Result<(), ApiError> {
     let by = By {
@@ -539,12 +673,7 @@ async fn record(
     };
     let signature = by.signature(tx).await?;
     let id = ProjectDeploymentId::from_uuid(due.id).to_string();
-    let mut record = AuditRecord::new(
-        Uuid::new_v4(),
-        RecordTable::Workspace,
-        action,
-        Outcome::Allowed,
-    );
+    let mut record = AuditRecord::new(Uuid::new_v4(), RecordTable::Workspace, action, outcome);
     signature.sign(&mut record);
     record.object = Some(Object {
         kind: "project_deployment",
@@ -581,6 +710,19 @@ fn action_of(text: &str) -> Result<Action, ApiError> {
         "delete" => Ok(Action::Delete),
         _ => Err(store_error(plan::odd("an action it did not write"))),
     }
+}
+
+/// A refused `managed_objects` row: another target holds the object by now, which no retry changes.
+fn taken(e: sqlx::Error) -> ApiError {
+    if e.as_database_error()
+        .is_some_and(sqlx::error::DatabaseError::is_unique_violation)
+    {
+        return ApiError::new(
+            ErrorCode::Conflict,
+            "Another target manages this object now.",
+        );
+    }
+    refused(e)
 }
 
 fn not_allowed(message: &str) -> ApiError {
