@@ -244,6 +244,7 @@ fn chain_link(link: &Link, path: &[Named]) -> Option<ChainLink> {
         held_by: held_by.to_owned(),
         through,
         role,
+        expires_at: link.expires_at.map(|at| at.to_string()),
     })
 }
 

@@ -1145,6 +1145,7 @@ impl Started {
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
             .chain(krishiv_platform_api::housekeeping::api_work())
+            .chain(krishiv_platform_access::expiry::access_work(&self.store))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(runner) as _])

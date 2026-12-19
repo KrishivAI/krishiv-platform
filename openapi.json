@@ -181,6 +181,11 @@
       "ChainLink": {
         "description": "One link of a decision's chain: the grant, where it sits and how the principal holds it.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end or is no grant.",
+            "format": "date-time",
+            "type": "string"
+          },
           "held_by": {
             "description": "How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),\n`organization_admin`; or `missing`.",
             "type": "string"
@@ -1487,6 +1492,11 @@
       "Grant": {
         "description": "One row of an object's grants.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end; an inherited row\nshows the parent grant's end, and a role has none.",
+            "format": "date-time",
+            "type": "string"
+          },
           "grantee": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The grantee."
@@ -1514,8 +1524,16 @@
       },
       "GrantChange": {
         "additionalProperties": false,
-        "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
+        "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change (an add that asks for another end than the grant has changes it); a call that changes nothing\nwrites nothing.",
         "properties": {
+          "expires_at": {
+            "description": "`POST` on an object of a workspace only: when the grants end (RFC 3339 with an offset, in the future).\nAbsent, a grant that exists keeps its end and a new one has none; `null` removes the end. `MANAGE` takes no\nend.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "grantee": {
             "description": "The grantee's id.",
             "type": "string"
@@ -4388,6 +4406,11 @@
       "Shared": {
         "description": "One row of the shared lists.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "granted_at": {
             "description": "When (RFC 3339).",
             "format": "date-time",
@@ -12898,7 +12921,7 @@
             }
           }
         },
-        "summary": "Adds verbs on an object to a grantee; notifies the members it reaches.",
+        "summary": "Adds verbs on an object to a grantee, with an end if asked; notifies the members it reaches.",
         "x-krishiv-needs": {
           "resource_kind": "object",
           "verb": "manage"
