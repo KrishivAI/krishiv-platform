@@ -3009,13 +3009,17 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "krishiv-platform-identity",
  "libc",
+ "rustls",
  "serde",
  "serde_json",
  "socket2",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "toml",
+ "x509-cert",
 ]
 
 [[package]]

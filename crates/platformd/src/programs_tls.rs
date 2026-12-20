@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The program-internal TLS listener ([`crate::serve::LISTEN_PROGRAMS_TLS`]): the program socket's router over
-//! TCP, each caller proven by its client certificate ([`CertPrograms`]) instead of its socket peer.
+//! TCP, each caller proven by its client certificate ([`CertPrograms`](krishiv_platform_api::internal::CertPrograms)) instead of its socket peer.
 //!
 //! **TLS:** 1.3 only, ALPN `http/1.1`, the aws-lc-rs provider. The client certificate is optional at the TLS layer
 //! (a connection without one reaches only the routes that admit a bootstrap caller; every other route answers
@@ -15,7 +15,8 @@
 //! authority: the listener binds, every handshake fails, and the first handshake after `init` asks for the
 //! certificate, which is then issued without a restart. The client verifier is rebuilt when the program issuing
 //! certificate changes; when its **key** changes (a new authority), every open connection is closed, since a
-//! rebuilt verifier only governs new handshakes.
+//! rebuilt verifier only governs new handshakes. Each process learns of a new key on its own: one that did not
+//! install it sees it at its next ten-minute tick, so its connections close up to ten minutes later.
 //!
 //! **Limits**, counted in this order on accept: at most [`PER_PEER`] unproven connections per peer address, then
 //! [`UNPROVEN`] unproven connections, then [`TOTAL`] connections; over one the connection is closed and counted in
@@ -360,7 +361,7 @@ impl ProgramsTls {
     }
 
     /// Serves `router` on `listener` with the certificates `authority` gives until `shutdown` completes, then lets
-    /// the open requests finish for [`DRAIN`] and closes what is left.
+    /// the open requests finish for up to ten seconds and closes what is left.
     ///
     /// # Errors
     /// None yet: an accept that fails is retried after a pause. The result keeps the listeners one shape.
