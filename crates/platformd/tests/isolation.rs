@@ -146,6 +146,18 @@ const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/alert-rules",
+        Class::NotServed(
+            "alert rules (platformd's `mount_alert_rules`): this suite does not mount them yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/alert-rules/{rule}",
+        Class::NotServed(
+            "alert rules (platformd's `mount_alert_rules`): this suite does not mount them yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/notebook-sessions/{session}",
         Class::NotInSuite("notebooks: this suite does not mount them yet"),
     ),

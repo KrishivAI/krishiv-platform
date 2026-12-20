@@ -123,6 +123,7 @@ use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
 use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
@@ -661,6 +662,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(alert_rule_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
@@ -976,6 +978,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
     let router = mount_queries(router, &queries)?;
+    // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
+    let alert_rules = AlertRules::new(
+        store.clone(),
+        Arc::new(mounts::AdminManaged::new(store.clone())),
+    );
+    let router = mount_alert_rules(router, &alert_rules)?;
     // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
     // answers the admin question.
     let usage = Usage::new(

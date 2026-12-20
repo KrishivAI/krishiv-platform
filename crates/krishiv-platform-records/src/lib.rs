@@ -18,6 +18,7 @@
 //!
 //! OP-1 piece 5 so far: [`alerts`], the alert rules a workspace admin writes.
 
+pub mod alert_routes;
 pub mod alerts;
 pub mod collect;
 pub mod diagnoses;
@@ -36,5 +37,6 @@ use krishiv_platform_api::RouteEntry;
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = queries::query_entries();
     entries.extend(ingest::ingest_entries());
+    entries.extend(alert_routes::alert_rule_entries());
     entries
 }

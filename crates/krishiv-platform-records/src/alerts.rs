@@ -12,7 +12,7 @@
 //!
 //! The run kinds wait for jobs and are refused, and `destinations` must be empty until notification channels exist.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use krishiv_platform_api::IfMatch;
 use serde::Serialize;
@@ -375,7 +375,21 @@ fn rule_of(row: Row) -> Result<Rule, RuleError> {
 /// A [`check`] error, [`RuleError::Full`] or a database error.
 pub async fn create(
     conn: &mut PgConnection,
+    key: (Uuid, Uuid),
+    input: &RuleInput,
+    created_by: &str,
+) -> Result<Rule, RuleError> {
+    create_with_id(conn, key, &new_rule_id(), input, created_by).await
+}
+
+/// [`create`] with the id `id` ([`new_rule_id`]), for a caller that names the rule before it exists.
+///
+/// # Errors
+/// As [`create`].
+pub async fn create_with_id(
+    conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
+    id: &str,
     input: &RuleInput,
     created_by: &str,
 ) -> Result<Rule, RuleError> {
@@ -395,12 +409,11 @@ pub async fn create(
     if count >= MAX_RULES {
         return Err(RuleError::Full);
     }
-    let id = new_rule_id();
     let row: Row = sqlx::query_as(concat!("INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, for_seconds, enabled, destinations, \
          created_by) VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8, $9::text::jsonb, $10) RETURNING ", columns!()))
     .bind(org_id)
     .bind(workspace_id)
-    .bind(&id)
+    .bind(id)
     .bind(&input.name)
     .bind(kind.word())
     .bind(Value::Object(input.params.clone()).to_string())
@@ -413,7 +426,7 @@ pub async fn create(
     sqlx::query("INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) VALUES ($1, $2, $3)")
         .bind(org_id)
         .bind(workspace_id)
-        .bind(&id)
+        .bind(id)
         .execute(&mut *conn)
         .await?;
     rule_of(row)
@@ -487,28 +500,59 @@ async fn lock(
     Ok(Some(rule))
 }
 
-/// Replaces a rule's fields under `If-Match`; the kind stays. `None` for an unknown rule. Arms the rule again when it
-/// is enabled again or its `params` change, and closes its open events when it is disabled.
+/// A change of a rule: each field left `None` is kept. The kind never changes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RuleChange {
+    /// A new name.
+    pub name: Option<String>,
+    /// New parameters, replacing all of them.
+    pub params: Option<Map<String, Value>>,
+    /// A new [`RuleInput::for_seconds`].
+    pub for_seconds: Option<i64>,
+    /// Disables or enables the rule.
+    pub enabled: Option<bool>,
+    /// New destinations.
+    pub destinations: Option<Vec<Value>>,
+}
+
+/// Applies `change` to a rule under `If-Match`, the rule's row locked; `None` for an unknown rule. A change that
+/// changes nothing writes nothing and answers the rule at its version. Arms the rule again when it is enabled again
+/// or its `params` change, and closes its open events when it is disabled.
 ///
 /// # Errors
-/// A [`check`] error, [`RuleError::Stale`] or a database error. A changed kind is [`RuleError::Param`] on `kind`.
+/// [`RuleError::Stale`], a [`check`] error of the changed rule, or a database error.
 pub async fn update(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
     id: &str,
     if_match: &IfMatch,
-    input: &RuleInput,
+    change: &RuleChange,
 ) -> Result<Option<Rule>, RuleError> {
-    let kind = check(input)?;
     let Some(before) = lock(conn, (org_id, workspace_id), id, if_match).await? else {
         return Ok(None);
     };
-    if before.kind != kind {
-        return Err(RuleError::Param {
-            kind: before.kind.word(),
-            name: "kind".to_owned(),
-            why: "a rule's kind cannot change".to_owned(),
-        });
+    let input = RuleInput {
+        name: change.name.clone().unwrap_or_else(|| before.name.clone()),
+        kind: before.kind.word().to_owned(),
+        params: change
+            .params
+            .clone()
+            .unwrap_or_else(|| before.params.clone()),
+        for_seconds: change.for_seconds.unwrap_or(before.for_seconds),
+        enabled: change.enabled.unwrap_or(before.enabled),
+        destinations: change
+            .destinations
+            .clone()
+            .unwrap_or_else(|| before.destinations.clone()),
+    };
+    check(&input)?;
+    if input.name == before.name
+        && input.params == before.params
+        && input.for_seconds == before.for_seconds
+        && input.enabled == before.enabled
+        && input.destinations == before.destinations
+    {
+        return Ok(Some(before));
     }
     let row: Row = sqlx::query_as(concat!("UPDATE alert_rules SET name = $4, params = $5::text::jsonb, for_seconds = $6, enabled = $7, \
          destinations = $8::text::jsonb, version = version + 1, updated_at = statement_timestamp() \
@@ -586,6 +630,49 @@ pub async fn delete(
         .execute(&mut *conn)
         .await?;
     Ok(true)
+}
+
+/// What the evaluator wrote of a rule, for its answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Standing {
+    /// The rule has an open event.
+    pub firing: bool,
+    /// When it last fired, in microseconds since the epoch.
+    pub last_fired_at: Option<i64>,
+}
+
+/// The standing of each rule of `ids` that has a state row.
+///
+/// # Errors
+/// A database error.
+pub async fn standing(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    ids: &[String],
+) -> Result<HashMap<String, Standing>, RuleError> {
+    let rows: Vec<(String, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT s.rule_id, (extract(epoch FROM s.last_fired_at) * 1000000)::bigint, EXISTS (SELECT 1 FROM \
+         alert_events e WHERE e.org_id = s.org_id AND e.workspace_id = s.workspace_id AND e.kind <> 'chart' AND \
+         e.rule_id = s.rule_id AND e.resolved_at IS NULL) FROM alert_rule_state s WHERE s.org_id = $1 AND \
+         s.workspace_id = $2 AND s.rule_id = ANY($3)",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, last_fired_at, firing)| {
+            (
+                id,
+                Standing {
+                    firing,
+                    last_fired_at,
+                },
+            )
+        })
+        .collect())
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use std::error::Error;
 
 use axum::http::HeaderValue;
 use krishiv_platform_api::IfMatch;
-use krishiv_platform_records::alerts::{self, Kind, MAX_RULES, RuleError, RuleInput};
+use krishiv_platform_records::alerts::{self, Kind, MAX_RULES, RuleChange, RuleError, RuleInput};
 use krishiv_platform_testkit::TestDb;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -52,6 +52,15 @@ fn input(name: &str, params: Value) -> RuleInput {
         for_seconds: 0,
         enabled: true,
         destinations: Vec::new(),
+    }
+}
+
+/// A change of the name and the parameters.
+fn change(name: &str, params: Value) -> RuleChange {
+    RuleChange {
+        name: Some(name.to_owned()),
+        params: params.as_object().cloned(),
+        ..RuleChange::default()
     }
 }
 
@@ -208,20 +217,33 @@ async fn a_stale_version_or_a_new_kind_changes_nothing() -> TestResult {
         key,
         &rule.id,
         &version(7)?,
-        &input("renamed", json!({"seconds": 600})),
+        &change("renamed", json!({"seconds": 600})),
     )
     .await;
     assert!(matches!(stale, Err(RuleError::Stale)), "{stale:?}");
     let stale = alerts::delete(&mut tx, key, &rule.id, &version(7)?).await;
     assert!(matches!(stale, Err(RuleError::Stale)), "{stale:?}");
 
-    let mut other_kind = input("slow", json!({"reasons": ["Quota"]}));
-    other_kind.kind = "compute_stopped".to_owned();
-    let refused = alerts::update(&mut tx, key, &rule.id, &version(1)?, &other_kind).await;
+    // A change the checks refuse writes nothing.
+    let bad = RuleChange {
+        for_seconds: Some(60),
+        ..RuleChange::default()
+    };
+    let refused = alerts::update(&mut tx, key, &rule.id, &version(1)?, &bad).await;
     assert!(
-        matches!(refused, Err(RuleError::Param { ref name, .. }) if name == "kind"),
+        matches!(refused, Err(RuleError::ForSeconds("query_long"))),
         "{refused:?}"
     );
+    // A change that changes nothing keeps the version.
+    let same = alerts::update(
+        &mut tx,
+        key,
+        &rule.id,
+        &version(1)?,
+        &change("slow", json!({"seconds": 600})),
+    )
+    .await?;
+    assert_eq!(same, Some(rule.clone()));
     assert_eq!(
         alerts::get(&mut tx, key, &rule.id).await?,
         Some(rule.clone())
@@ -232,7 +254,7 @@ async fn a_stale_version_or_a_new_kind_changes_nothing() -> TestResult {
         key,
         &rule.id,
         &version(1)?,
-        &input("renamed", json!({"seconds": 600})),
+        &change("renamed", json!({"seconds": 600})),
     )
     .await?
     .ok_or("rule gone")?;
@@ -243,7 +265,7 @@ async fn a_stale_version_or_a_new_kind_changes_nothing() -> TestResult {
         key,
         &rule.id,
         &IfMatch::default(),
-        &input("again", json!({"seconds": 600})),
+        &change("again", json!({"seconds": 600})),
     )
     .await?
     .ok_or("rule gone")?;
@@ -256,7 +278,7 @@ async fn a_stale_version_or_a_new_kind_changes_nothing() -> TestResult {
             key,
             unknown,
             &IfMatch::default(),
-            &input("x", json!({"seconds": 60}))
+            &change("x", json!({"seconds": 60}))
         )
         .await?,
         None
@@ -289,14 +311,16 @@ async fn disable_closes_the_rules_events_and_arming_follows_enable_and_params() 
         key,
         &rule.id,
         &version(1)?,
-        &input("renamed", json!({"seconds": 600})),
+        &change("renamed", json!({"seconds": 600})),
     )
     .await?
     .ok_or("rule gone")?;
     assert!(!armed_now(&mut tx, key, &rule.id).await?);
 
-    let mut off = input("renamed", json!({"seconds": 600}));
-    off.enabled = false;
+    let off = RuleChange {
+        enabled: Some(false),
+        ..RuleChange::default()
+    };
     let v3 = alerts::update(&mut tx, key, &rule.id, &version(v2.version)?, &off)
         .await?
         .ok_or("rule gone")?;
@@ -310,8 +334,7 @@ async fn disable_closes_the_rules_events_and_arming_follows_enable_and_params() 
         ]
     );
     // Disabled, a `params` change does not arm.
-    let mut off_params = input("renamed", json!({"seconds": 900}));
-    off_params.enabled = false;
+    let off_params = change("renamed", json!({"seconds": 900}));
     let v4 = alerts::update(&mut tx, key, &rule.id, &version(v3.version)?, &off_params)
         .await?
         .ok_or("rule gone")?;
@@ -323,7 +346,10 @@ async fn disable_closes_the_rules_events_and_arming_follows_enable_and_params() 
         key,
         &rule.id,
         &version(v4.version)?,
-        &input("renamed", json!({"seconds": 900})),
+        &RuleChange {
+            enabled: Some(true),
+            ..RuleChange::default()
+        },
     )
     .await?
     .ok_or("rule gone")?;
@@ -336,7 +362,7 @@ async fn disable_closes_the_rules_events_and_arming_follows_enable_and_params() 
         key,
         &rule.id,
         &version(v5.version)?,
-        &input("renamed", json!({"seconds": 30})),
+        &change("renamed", json!({"seconds": 30})),
     )
     .await?
     .ok_or("rule gone")?;
