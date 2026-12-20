@@ -957,11 +957,6 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
     let router = mount_queries(router, &queries)?;
-    let mcp_reads = Arc::new(StoreReads::new(
-        computes.clone(),
-        queries,
-        Arc::new(RoleCheck::new(store.clone())),
-    ));
     // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
     // answers the admin question.
     let usage = Usage::new(
