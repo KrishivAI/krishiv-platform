@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_claims SET start_turn = $4 WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2bc334196a7dde2284a8263347131413b6ba7363d79d8b4d9017450115b735bf"
+}

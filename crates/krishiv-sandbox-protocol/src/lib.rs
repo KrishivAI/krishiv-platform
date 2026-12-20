@@ -19,6 +19,7 @@
 //! other side (certificates, the credential of [`Open`]) is checked by the callers.
 
 mod config;
+mod end_record;
 mod frame;
 mod message;
 
@@ -29,6 +30,7 @@ pub use config::{
     AgentConfig, ConfigError, Endpoint, Landlock, SandboxCommand, SandboxLimits, SandboxUser,
     check_argv, check_env,
 };
+pub use end_record::EndRecord;
 pub use frame::{ChannelFrame, FrameError, HEADER_LEN, decode, encode};
 pub use message::{
     Bytes, ControlReply, ControlRequest, Credential, DataReply, DataRequest, End, Entry, EntryKind,

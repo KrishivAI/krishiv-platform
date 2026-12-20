@@ -17,6 +17,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use krishiv_platform_api::{Credential, RouteEntry};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
@@ -27,7 +28,8 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    OidcProviderId, OperationId, PersonId, PlatformId as _, SessionId, TeamId, TokenId, WorkspaceId,
+    OidcProviderId, OperationId, PersonId, PlatformId as _, SessionId, TeamId, TokenId, WebhookId,
+    WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -58,12 +60,15 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
     ("cancel_statement", [404, 404, 404, 200]),
+    ("create_catalog", [403, 403, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
     ("create_oidc_provider", [403, 403, 403, 201]),
+    ("create_schema", [404, 403, 404, 201]),
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
     ("create_team", [403, 403, 403, 201]),
+    ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
     ("deactivate_service_principal", [403, 403, 403, 200]),
@@ -75,8 +80,12 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_team", [403, 403, 403, 412]),
+    ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
+    ("drop_catalog", [404, 403, 404, 412]),
+    ("drop_object", [404, 404, 404, 412]),
+    ("drop_schema", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
     ("get_catalog", [404, 200, 404, 200]),
     ("get_compute", [200, 200, 404, 200]),
@@ -97,6 +106,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_statement_result", [404, 404, 404, 409]),
     ("get_team", [403, 403, 403, 200]),
     ("get_usage", [200, 200, 404, 200]),
+    ("get_webhook", [403, 403, 404, 404]),
     ("get_workspace", [200, 200, 404, 200]),
     ("get_workspace_setting", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
@@ -123,9 +133,13 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_table_commits", [404, 404, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
+    ("list_webhook_deliveries", [403, 403, 404, 404]),
+    ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspaces", [200, 200, 200, 200]),
     ("lookup_name", [404, 404, 404, 200]),
+    ("patch_catalog", [404, 403, 404, 412]),
     ("patch_object", [404, 404, 404, 412]),
+    ("patch_schema", [404, 404, 404, 412]),
     ("purge_catalog", [404, 404, 404, 202]),
     ("purge_object", [404, 404, 404, 202]),
     ("purge_schema", [404, 404, 404, 202]),
@@ -137,7 +151,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("remove_member", [403, 403, 404, 204]),
     ("remove_org_grants", [403, 403, 403, 204]),
     ("remove_team_member", [403, 403, 403, 204]),
-    ("restart_compute", [403, 403, 404, 202]),
+    ("rename_object", [404, 404, 404, 412]),
+    ("restart_compute", [403, 403, 404, 409]),
     ("restore_workspace", [403, 403, 403, 200]),
     ("retry_workspace", [403, 403, 403, 409]),
     ("revoke_my_sessions", [204, 204, 204, 204]),
@@ -159,6 +174,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_person", [403, 403, 403, 412]),
     ("update_service_principal", [403, 403, 403, 412]),
     ("update_team", [403, 403, 403, 412]),
+    ("update_webhook", [403, 403, 404, 404]),
     ("update_workspace", [403, 403, 404, 412]),
 ];
 
@@ -241,6 +257,7 @@ impl World {
             compute_internal: None,
             authority_dir: None,
             computes: None,
+            admission: Admission::default(),
             storage_root: None,
             samples_dir: None,
             egress: Egress::default(),
@@ -518,6 +535,8 @@ impl World {
             )
             .await?;
         self.name("op", OperationId::from_uuid(operation));
+        // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
+        self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
         let operation = self
             .plant(
                 "INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by) \
@@ -623,7 +642,13 @@ impl World {
             "create_compute" => json!({"name": "mine", "size": "XS"}),
             "update_compute" => json!({"idle_timeout": 120}),
             "run_statement" => json!({"compute": "etl", "text": "SELECT 1"}),
-            "patch_object" => json!({"comment": "changed"}),
+            "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
+            "create_catalog" | "create_schema" => json!({"name": "walked"}),
+            "rename_object" => json!({"name": "walked"}),
+            "create_webhook" => json!({
+                "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
+            }),
+            "update_webhook" => json!({"name": "renamed"}),
             "add_person" => json!({"name": "New", "email": "new@example.com"}),
             "create_oidc_provider" => json!({
                 "name": "Other", "issuer": "https://other.example.com", "client_id": "krishiv",

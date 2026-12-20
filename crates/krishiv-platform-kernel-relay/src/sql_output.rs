@@ -44,7 +44,7 @@ pub enum RunState {
 }
 
 /// One output of a SQL cell, in the form nbformat gives it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "output_type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Output {
     /// A table or a text.
@@ -65,8 +65,22 @@ pub enum Output {
     },
 }
 
+impl std::fmt::Debug for Output {
+    /// An error without its message, which may quote the statement or a value.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DisplayData { data, metadata } => f
+                .debug_struct("DisplayData")
+                .field("data", data)
+                .field("metadata", metadata)
+                .finish(),
+            Self::Error { .. } => f.debug_struct("Error").finish_non_exhaustive(),
+        }
+    }
+}
+
 /// The forms of a result; at least one is there.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataBundle {
     /// The table ([`TABLE_MIME`]).
@@ -85,14 +99,34 @@ pub struct DataBundle {
     pub text: Option<String>,
 }
 
+impl std::fmt::Debug for DataBundle {
+    /// The sizes in place of the result: results never reach a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DataBundle")
+            .field("table", &self.table)
+            .field("text", &self.text.as_ref().map(String::len))
+            .finish_non_exhaustive()
+    }
+}
+
 /// A result table.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Table {
     /// The columns.
     pub schema: Schema,
     /// The rows: each an object by column name, or a list in the order of the columns (two columns may have one name).
     pub data: Vec<Value>,
+}
+
+impl std::fmt::Debug for Table {
+    /// The sizes in place of the rows and the names of the columns.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Table")
+            .field("columns", &self.schema.fields.len())
+            .field("rows", &self.data.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// A table's columns.
@@ -104,7 +138,7 @@ pub struct Schema {
 }
 
 /// A column.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
     /// Its name.
@@ -112,6 +146,15 @@ pub struct Field {
     /// Its type, as the page shows it.
     #[serde(rename = "type")]
     pub kind: String,
+}
+
+impl std::fmt::Debug for Field {
+    /// The type without the name.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Field")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The metadata of an output: only Krishiv's own key.
@@ -287,6 +330,26 @@ mod tests {
             parsed.map(|p| serde_json::to_value(p.outputs).ok()),
             Ok(Some(outputs))
         );
+    }
+
+    #[test]
+    fn debug_text_never_has_content() -> Result<(), Box<dyn std::error::Error>> {
+        let outputs = json!([
+            {"output_type": "display_data", "metadata": {},
+             "data": {TABLE_MIME: {"schema": {"fields": [{"name": MARKER, "type": "string"}]}, "data": [[MARKER]]},
+                      "text/plain": MARKER}},
+            {"output_type": "error", "ename": "E", "evalue": MARKER, "traceback": [MARKER]}
+        ]);
+        let parsed = parse(&body(&outputs))?;
+        let sent = format!("{parsed:?}");
+        let stored = crate::StoredOutputs::try_from(parsed)?;
+        let kept = format!("{stored:?}");
+        let cell = krishiv_notebook_format::CellId::parse("c1").ok_or("a cell id")?;
+        let shown = format!("{:?}", crate::CellOutput::new(&cell, stored, "v1".into()));
+        for text in [sent, kept, shown] {
+            assert!(!text.contains(MARKER), "{text}");
+        }
+        Ok(())
     }
 
     #[test]
