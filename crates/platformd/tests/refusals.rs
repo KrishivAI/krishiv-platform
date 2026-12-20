@@ -705,7 +705,9 @@ impl World {
                 "name": "second", "owner": {"kind": "person", "id": person}, "purpose": "Walk",
             }),
             "update_agent" => json!({"purpose": "Changed"}),
-            "transfer_agent" => json!({"owner": {"kind": "person", "id": PersonId::from_uuid(self.admin).to_string()}}),
+            "transfer_agent" => {
+                json!({"owner": {"kind": "person", "id": PersonId::from_uuid(self.admin).to_string()}})
+            }
             "create_agent_credential" => json!({}),
             "admit_agent" => json!({"agent": self.named["agent"]}),
             "update_flag" => json!({"description": "changed"}),
