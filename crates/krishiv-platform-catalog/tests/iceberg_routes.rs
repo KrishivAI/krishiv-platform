@@ -5,15 +5,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
+use axum::extract::connect_info::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
 use axum::{Extension, Router};
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_api::{Caller, CallerToken, CapScope, TokenCap};
+use krishiv_platform_api::{Caller, CallerClient, CallerToken, CapScope, TokenCap};
 use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
@@ -1077,6 +1079,73 @@ async fn refusals_by_a_tokens_scope_name_the_token_and_are_capped() -> TestResul
             .await?
     };
     assert_eq!(made, Some(id.to_string()));
+    Ok(())
+}
+
+/// A write's record and a refusal's name the client, the address and the user agent of the call, as the API's records
+/// do.
+#[tokio::test]
+async fn records_name_the_client_address_and_user_agent_of_the_call() -> TestResult {
+    let w = Ws::new().await?;
+    let state = w.state(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let with = |scope| {
+        capped(
+            router(state.clone())
+                .layer(Extension(w.caller))
+                .layer(Extension(CallerClient::Cli))
+                .layer(Extension(ConnectInfo(SocketAddr::from((
+                    [10, 1, 2, 3],
+                    4000,
+                ))))),
+            token(scope, &[]),
+        )
+    };
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    let send = async |app: Router, method: Method, uri: &str, body: Body| {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("user-agent", "krishiv-cli/0.2")
+            .body(body)?;
+        Ok::<_, Box<dyn Error>>(app.oneshot(request).await?.status())
+    };
+    let made = Body::from(serde_json::to_vec(&json!({"namespace": ["a"]}))?);
+    assert_eq!(
+        send(with(CapScope::Write), Method::POST, &base, made).await?,
+        StatusCode::OK
+    );
+    let refused = send(
+        with(CapScope::Read),
+        Method::DELETE,
+        &format!("{base}/a"),
+        Body::empty(),
+    )
+    .await?;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    type Row = (String, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT action || ' ' || outcome, client, host(client_ip), user_agent FROM audit_records ORDER BY 1",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let sent = |what: &str| {
+        (
+            what.to_owned(),
+            Some("cli".to_owned()),
+            Some("10.1.2.3".to_owned()),
+            Some("krishiv-cli/0.2".to_owned()),
+        )
+    };
+    assert_eq!(
+        rows,
+        [sent("schema.create allowed"), sent("schema.drop denied")]
+    );
     Ok(())
 }
 

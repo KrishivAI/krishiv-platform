@@ -4,9 +4,10 @@ import json
 import threading
 import time
 import unittest
+import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from krishiv_platform import ApiError, Client, OperationFailed, models
+from krishiv_platform import ApiDeprecationWarning, ApiError, Client, OperationFailed, models
 
 
 class _Server(ThreadingHTTPServer):
@@ -72,6 +73,20 @@ class ClientTests(unittest.TestCase):
         ]
         self.assertEqual(list(self.client.paginate("list_computes", path={"ws": "w"})), [1, 2, 3])
         self.assertEqual(self.server.seen[1][1], "/api/v1/w/w/computes?page_token=t")
+
+    def test_a_deprecated_operation_is_warned_of_once_on_an_error_too(self) -> None:
+        headers = {"Deprecation": "@1797552000", "Sunset": "Fri, 31 Dec 2027 23:59:59 GMT"}
+        error = {"error": {"code": "not_found", "message": "gone"}}
+        self.server.answers = [(410, headers, error), (200, headers, {})]
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            with self.assertRaises(ApiError):
+                self.client.request("get_me")
+            self.client.request("get_me")
+        self.assertEqual(
+            [(w.category, str(w.message)) for w in seen],
+            [(ApiDeprecationWarning, "get_me is deprecated and stops working after Fri, 31 Dec 2027 23:59:59 GMT")],
+        )
 
     def test_an_error_keeps_its_fields(self) -> None:
         error = {"code": "rate_limited", "message": "slow down", "support_id": "s1"}

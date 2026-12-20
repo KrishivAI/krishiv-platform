@@ -41,7 +41,7 @@ checks.positive_data_acceptance.expected-statuses = [
   "5xx",
 ]
 
-# PROPOSED with the MCP sign-in routes, 2026-12-18: not yet an owner decision. An MCP client's made-up id, and a redirect
+# Decided 2026-12-19, with the MCP sign-in routes. An MCP client's made-up id, and a redirect
 # address that is not on the person's own machine, are `400` as OAuth requires (RFC 6749 section 4.1.2.1, RFC 7591 section
 # 3.2.2): which clients are registered is server state, which no schema can describe.
 [[operations]]
@@ -84,8 +84,8 @@ checks.positive_data_acceptance.expected-statuses = [
 
 # An `Idempotency-Key` sent again with a different request is refused with `422 idempotency_mismatch`: whether a key was
 # used before is server state, which no schema can describe. The POSTs that take a key and that the scan reaches: the
-# eight of the main pass and `sessions:revoke-all`, which only the second pass reaches (security-scans.yml). PROPOSED
-# with the MCP sign-in routes, 2026-12-18, not yet an owner decision: `client-consent`, whose made-up client is a `400` too.
+# eight of the main pass and `sessions:revoke-all`, which only the second pass reaches (security-scans.yml). Decided
+# 2026-12-19, with the MCP sign-in routes: `client-consent`, whose made-up client is a `400` too.
 [[operations]]
 include-name = [
   "POST /api/v1/me/client-consent",

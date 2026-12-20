@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.desired_state = 'stopped' AND p.deleted_at IS NULL AND EXISTS ( SELECT 1 FROM compute_claims c WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3 AND c.start_cause IS NOT NULL AND c.start_turn IS NOT NULL) AS \"waits!\" FROM computes p WHERE p.org_id = $1 AND p.workspace_id = $2 AND p.id = $3 FOR NO KEY UPDATE OF p",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "waits!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6f0fe69894335ebc980bafb9eb7211912fd1a8aee86fb8325bb6c05bb1843020"
+}
