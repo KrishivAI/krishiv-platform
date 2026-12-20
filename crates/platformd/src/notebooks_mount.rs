@@ -11,7 +11,6 @@
 //! fills; a ticket asked for before that is `503 unavailable`.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -24,7 +23,8 @@ use krishiv_platform_catalog::names::name_key;
 use krishiv_platform_catalog::volumes::handles::void_older_generations;
 use krishiv_platform_computes::compute_api;
 use krishiv_platform_computes::home::DEFAULT_COMPUTE;
-use krishiv_platform_identity::signer::{NotebookTicket, Signer};
+use krishiv_platform_identity::compute_token::SignerSlot;
+use krishiv_platform_identity::signer::NotebookTicket;
 use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::seams::{
     ComputeFacts, ComputePick, Computes, FileFacts, Files, SeamFuture, TicketClaims, TicketMint,
@@ -32,7 +32,6 @@ use krishiv_platform_notebooks::seams::{
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, WorkspaceId};
-use krishiv_platform_identity::compute_token::SignerSlot;
 use uuid::Uuid;
 
 /// The notebook routes' state over this process's modules.

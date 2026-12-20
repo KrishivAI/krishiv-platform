@@ -995,10 +995,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = mount_usage(router, &usage)?;
     // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
     // rotation replaces.
-    let router = mount_notebooks(
-        router,
-        &notebooks_mount::notebooks(&store, signer.clone()),
-    )?;
+    let router = mount_notebooks(router, &notebooks_mount::notebooks(&store, signer.clone()))?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let mut kept_root = None;

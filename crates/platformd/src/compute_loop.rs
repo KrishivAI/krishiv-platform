@@ -395,7 +395,7 @@ pub(crate) struct SignerUsers {
 
 impl SignerUsers {
     /// The signer is there and its key is published.
-    fn announce(&self, signer: &Arc<Signer>) {
+    fn announce(&self) {
         if let Some(keys) = &self.keys {
             keys.reload_soon();
         }
@@ -453,8 +453,8 @@ pub(crate) async fn run(
         };
         match started {
             Ok(Some(ready)) => {
-                if let Some(signer) = readers.slot.get() {
-                    users.announce(&signer);
+                if readers.slot.get().is_some() {
+                    users.announce();
                 }
                 break ready;
             }
