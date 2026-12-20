@@ -420,6 +420,7 @@ fn spec() -> MemberSpec {
         engine: EngineArtifact::Binary("/usr/bin/krishiv".into()),
         spark_version: "4.1".into(),
         engine_config: vec![],
+        resource_groups: None,
         environment_ref: None,
         run_as: None,
         trust: TrustMaterial {

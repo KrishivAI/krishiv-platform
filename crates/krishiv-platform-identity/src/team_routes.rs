@@ -12,7 +12,9 @@
 //!
 //! **A change** runs in one organization transaction with its audit record (`team.create`, `.update`, `.delete`
 //! with object `team`; `team.member_add`, `.member_remove` with object `team` and details `principal`), so the
-//! row and the record commit together. A rename to the same name writes nothing and no record.
+//! row and the record commit together. A rename to the same name writes nothing and no record. A change
+//! that is allowed and then refused or fails leaves one record with the outcome `failed`
+//! (`krishiv_platform_api::audited::Attempt`); an unknown team or member leaves none.
 //!
 //! **The answers.** A team with its `ETag` (the version; `If-Match` on `PATCH` and `DELETE`, `412` on another),
 //! `201` with `Location` for a create and a member add (both honour `Idempotency-Key`, stored in the change's own
@@ -44,7 +46,9 @@ use serde_json::{Map, Value};
 
 use crate::authn::Signed;
 use crate::org::{self, Member, Named, NewMember, Team};
-use crate::own::{Context, ListQuery, Paging, may_change, next_token, open, paging, signed};
+use crate::own::{
+    Context, ListQuery, Paging, asked_name, may_change, next_token, open, paging, signed,
+};
 use crate::routes::{AuthApi, commit, internal, store_failure};
 use crate::service_principal_routes::{PRINCIPAL_IN_USE, holdings_words};
 use crate::team::{self, Refused};
@@ -141,16 +145,9 @@ fn refusal(refused: Refused) -> HttpError {
             "The principal is a member of the team already.",
         )
         .with_class(TEAM_MEMBER_EXISTS, None),
+        Refused::Name { name, why } => why.into_api_error("team", "name", &name),
         Refused::Invalid { field, problem } => ApiError::invalid_fields(
-            if field == "principal" {
-                "A team's members are people and service principals of your organization; give one's id."
-                    .to_owned()
-            } else {
-                format!(
-                    "The team name must be 1 to {} characters, with no control characters.",
-                    crate::setup::MAX_NAME_CHARS
-                )
-            },
+            "A team's members are people and service principals of your organization; give one's id.",
             vec![FieldProblem {
                 field: field.to_owned(),
                 problem,
@@ -273,22 +270,35 @@ async fn create(
     let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let made = team::create(&mut tx, org_id, &body)
-        .await
-        .map_err(|e| store_failure(&StoreError::from(e)))?
-        .map_err(refusal)?;
-    record(&context, &mut tx, &org::TEAM_CREATE, &made, &[]).await?;
-    let tag = tag(&made)?;
-    let location = format!("/api/v1/org/teams/{}", made.id);
-    let body =
-        serde_json::to_value(&made).map_err(|_| internal("the team cannot be written as JSON"))?;
-    let stored = StoredAnswer::new(StatusCode::CREATED, body)
-        .location(location)
-        .etag(tag.text());
-    idempotency::commit(tx, reservation.as_ref(), &stored)
-        .await
-        .map_err(HttpError)?;
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let made = team::create(tx, org_id, &body)
+            .await
+            .map_err(|e| store_failure(&StoreError::from(e)))?
+            .map_err(refusal)?;
+        record(&context, tx, &org::TEAM_CREATE, &made, &[]).await?;
+        let tag = tag(&made)?;
+        let location = format!("/api/v1/org/teams/{}", made.id);
+        let body = serde_json::to_value(&made)
+            .map_err(|_| internal("the team cannot be written as JSON"))?;
+        let stored = StoredAnswer::new(StatusCode::CREATED, body)
+            .location(location)
+            .etag(tag.text());
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok(stored)
+    }
+    .await;
+    let object = Object {
+        kind: "team",
+        id: None,
+        name: asked_name(&body.name),
+    };
+    let stored = context
+        .end(attempt, &org::TEAM_CREATE, object, &[], made)
+        .await?;
     Ok(stored.into_response())
 }
 
@@ -308,15 +318,28 @@ async fn update(
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let id = team_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let (changed, wrote) = team::rename(&mut tx, org_id, id, &if_match, &patch)
-        .await
-        .map_err(|e| store_failure(&StoreError::from(e)))?
-        .map_err(refusal)?;
-    if wrote {
-        record(&context, &mut tx, &org::TEAM_UPDATE, &changed, &[]).await?;
+    let team = id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let (changed, wrote) = team::rename(tx, org_id, id, &if_match, &patch)
+            .await
+            .map_err(|e| store_failure(&StoreError::from(e)))?
+            .map_err(refusal)?;
+        if wrote {
+            record(&context, tx, &org::TEAM_UPDATE, &changed, &[]).await?;
+        }
+        Ok(changed)
     }
-    commit(tx).await?;
+    .await;
+    let object = Object {
+        kind: "team",
+        id: Some(&team),
+        name: None,
+    };
+    let changed = context
+        .end(attempt, &org::TEAM_UPDATE, object, &[], made)
+        .await?;
     answer(StatusCode::OK, completed(&api, org_id, changed).await?)
 }
 
@@ -335,22 +358,35 @@ async fn delete(
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let id = team_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let (gone, removed) = team::delete(&mut tx, org_id, id, &if_match, context.signed.principal_id)
-        .await
-        .map_err(|e| store_failure(&e))?
-        .map_err(refusal)?;
-    // No `grant.delete` or `role_binding.set` record is written for what went with the team: its counts are here.
-    let counts = [
-        ("members", removed.members.to_string()),
-        ("org_grants", removed.org_grants.to_string()),
-        ("grants", removed.grants.to_string()),
-        ("role_bindings", removed.role_bindings.to_string()),
-        ("workspace_memberships", removed.memberships.to_string()),
-    ];
-    let details: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    record(&context, &mut tx, &org::TEAM_DELETE, &gone, &details).await?;
-    commit(tx).await?;
+    let team = id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let (gone, removed) = team::delete(tx, org_id, id, &if_match, context.signed.principal_id)
+            .await
+            .map_err(|e| store_failure(&e))?
+            .map_err(refusal)?;
+        // No `grant.delete` or `role_binding.set` record is written for what went with the team: its counts are here.
+        let counts = [
+            ("members", removed.members.to_string()),
+            ("org_grants", removed.org_grants.to_string()),
+            ("grants", removed.grants.to_string()),
+            ("role_bindings", removed.role_bindings.to_string()),
+            ("workspace_memberships", removed.memberships.to_string()),
+        ];
+        let details: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        record(&context, tx, &org::TEAM_DELETE, &gone, &details).await?;
+        Ok(())
+    }
+    .await;
+    let object = Object {
+        kind: "team",
+        id: Some(&team),
+        name: None,
+    };
+    context
+        .end(attempt, &org::TEAM_DELETE, object, &[], made)
+        .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -430,19 +466,38 @@ async fn add_member(
     may_change(&context.signed)?;
     let id = team_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let added = team::add_member(&mut tx, org_id, id, &body.principal)
-        .await
-        .map_err(|e| store_failure(&e))?
-        .map_err(refusal)?;
-    record_member(&context, &mut tx, &org::TEAM_MEMBER_ADD, org_id, id, &added).await?;
-    let location = format!("/api/v1/org/teams/{id}/members/{}", added.id);
-    let body = serde_json::to_value(&added)
-        .map_err(|_| internal("the team member cannot be written as JSON"))?;
-    let stored = StoredAnswer::new(StatusCode::CREATED, body).location(location);
-    idempotency::commit(tx, reservation.as_ref(), &stored)
-        .await
-        .map_err(HttpError)?;
+    let team = id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let added = team::add_member(tx, org_id, id, &body.principal)
+            .await
+            .map_err(|e| store_failure(&e))?
+            .map_err(refusal)?;
+        record_member(&context, tx, &org::TEAM_MEMBER_ADD, org_id, id, &added).await?;
+        let location = format!("/api/v1/org/teams/{id}/members/{}", added.id);
+        let body = serde_json::to_value(&added)
+            .map_err(|_| internal("the team member cannot be written as JSON"))?;
+        let stored = StoredAnswer::new(StatusCode::CREATED, body).location(location);
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok(stored)
+    }
+    .await;
+    // The body's text: kept only when it can stand in a record.
+    let details: Vec<(&str, &str)> = asked_name(&body.principal)
+        .map(|principal| ("principal", principal))
+        .into_iter()
+        .collect();
+    let object = Object {
+        kind: "team",
+        id: Some(&team),
+        name: None,
+    };
+    let stored = context
+        .end(attempt, &org::TEAM_MEMBER_ADD, object, &details, made)
+        .await?;
     Ok(stored.into_response())
 }
 
@@ -459,20 +514,25 @@ async fn remove_member(
     may_change(&context.signed)?;
     let (id, principal) = member_path(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let removed = team::remove_member(&mut tx, org_id, id, &principal, context.signed.principal_id)
-        .await
-        .map_err(|e| store_failure(&e))?
-        .map_err(refusal)?;
-    record_member(
-        &context,
-        &mut tx,
-        &org::TEAM_MEMBER_REMOVE,
-        org_id,
-        id,
-        &removed,
-    )
-    .await?;
-    commit(tx).await?;
+    let team = id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let removed = team::remove_member(tx, org_id, id, &principal, context.signed.principal_id)
+            .await
+            .map_err(|e| store_failure(&e))?
+            .map_err(refusal)?;
+        record_member(&context, tx, &org::TEAM_MEMBER_REMOVE, org_id, id, &removed).await?;
+        Ok(())
+    }
+    .await;
+    let object = Object {
+        kind: "team",
+        id: Some(&team),
+        name: None,
+    };
+    context
+        .end(attempt, &org::TEAM_MEMBER_REMOVE, object, &[], made)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }

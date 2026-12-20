@@ -66,18 +66,20 @@ jobs:
           -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
       - name: docker backend's test image
         timeout-minutes: 10
-        run: docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+        run: |
+          docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+          docker pull "$(sed -n 's/^FROM //p' crates/krishiv-platform-sandbox-docker/tests/docker/image/Dockerfile)"
       # `--ci` profile: a test over 60 seconds fails, as in the gate (instrumented code is slower: a test that fails
       # only here is reported by the failure issue, not loosened).
       - name: tests
         run: >-
           cargo llvm-cov nextest --no-report --workspace --all-features --locked --profile ci --no-tests=fail
-          -E 'not binary_id(krishiv-platform-computes::local)'
+          -E 'not (binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox))'
       - name: cgroup-form tests
         run: >-
           .github/scripts/with-test-cgroup.sh
           cargo llvm-cov nextest --no-report --workspace --all-features --locked --profile ci --no-tests=fail
-          -E 'binary_id(krishiv-platform-computes::local)'
+          -E 'binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox)'
       # What the report leaves out, each with its reason: tests and test support (they are not the product), the
       # xtask (repository tooling, run by its own tests), generated protobuf code and the example and bench folders.
       - name: Report

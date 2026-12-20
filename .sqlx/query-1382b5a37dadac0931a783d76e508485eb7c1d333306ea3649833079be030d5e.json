@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sandbox_intervals SET ended_at = to_timestamp($4::bigint / 1000000.0)\n             WHERE org_id = $1 AND workspace_id = $2 AND sandbox_id = $3 AND ended_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1382b5a37dadac0931a783d76e508485eb7c1d333306ea3649833079be030d5e"
+}

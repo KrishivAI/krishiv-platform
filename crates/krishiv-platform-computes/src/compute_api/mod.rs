@@ -54,10 +54,12 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
+use crate::admission::Admission;
 use crate::engine::EngineCatalog;
 use crate::settings::{IdleRange, WorkspaceDefaults};
 use crate::sizes::SizeList;
@@ -71,8 +73,9 @@ pub use create::{
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
-    Compute, ComputeLimits, ComputeList, ComputePatch, ComputePrincipal, Endpoints, EndpointsNote,
-    FloorReplace, LastFailure, Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
+    AutoBounds, Compute, ComputeLimits, ComputeList, ComputeMode, ComputePatch, ComputePrincipal,
+    Effective, Endpoints, EndpointsNote, Enforcement, FloorReplace, LastFailure, LimitEnforcement,
+    PinnedField, Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
 
 /// What the compute routes ask outside the compute manager: the decision function (identity's, a module crate
@@ -140,6 +143,8 @@ pub struct ComputeRules {
     /// A new `endpoint_label` (lower-case base 32, 26 characters; the tenancy crate's `new_label`, which this
     /// crate does not depend on).
     pub label: fn() -> String,
+    /// The bounds and waits of the queue of starts.
+    pub admission: Admission,
 }
 
 /// What the routes share.
@@ -151,6 +156,8 @@ pub struct ComputeApi {
     pub access: Arc<dyn ComputeAccess>,
     /// The install's rules for a create and an edit.
     pub rules: Arc<ComputeRules>,
+    /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
+    pub metrics: Arc<Metrics>,
 }
 
 impl std::fmt::Debug for ComputeApi {
@@ -169,6 +176,7 @@ impl ComputeApi {
             store,
             access,
             rules: Arc::new(rules),
+            metrics: Arc::default(),
         }
     }
 }
@@ -468,6 +476,9 @@ impl Failure for crate::start::AskError {
             Self::Refused(refusal) => Cause::new("refused: ").words(refusal.error_class()),
             Self::NotFound => Cause::new("no such compute"),
             Self::NotRunning => Cause::new(crate::start::STOPPED),
+            Self::Full(full) => {
+                Cause::new("the queue of compute starts is full: ").words(full.as_str())
+            }
             Self::Store(e) => store_cause(e),
         }
     }

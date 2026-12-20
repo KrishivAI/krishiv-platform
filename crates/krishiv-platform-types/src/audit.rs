@@ -91,9 +91,24 @@ const COMPUTE: &[AuditField] = &[
     plain("engine_setting"),
     plain("profile"),
     plain("limits"),
+    plain("mode"),
+    plain("auto"),
+    plain("pinned"),
     plain("url"),
     plain("flight_sql_url"),
     plain("trusts_install_root"),
+];
+
+/// What a webhook's change may say. The address is `<changed>` only: its path or query may hold a credential.
+const WEBHOOK: &[AuditField] = &[
+    plain("name"),
+    AuditField {
+        name: "url",
+        secret: true,
+    },
+    plain("events"),
+    plain("state"),
+    plain("owner"),
 ];
 
 /// A field that is no secret.
@@ -156,8 +171,11 @@ const fn starting(
     }
 }
 
-/// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself:
-/// a background task, a start-up step or a command on the machine.
+/// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself (a
+/// background task, a start-up step or a command on the machine) or by a route outside the API's route table: the
+/// Iceberg REST catalog's table creates and registers (`object.create`, `object.register`) and `table.*`. Its drops,
+/// renames and namespace writes share the actions of the REST API's routes (`object.drop`, `object.rename`,
+/// `schema.*`).
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
@@ -169,8 +187,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("agent_credential.delete", &["delete_agent_credential"]),
     action("agent_membership.create", &["admit_agent"]),
     action("agent_membership.delete", &["remove_agent"]),
+    action("catalog.create", &["create_catalog"]),
+    action("catalog.drop", &["drop_catalog"]),
     action("catalog.purge", &["purge_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
+    action("catalog.update", &["patch_catalog"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
@@ -204,7 +225,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("mcp_statement.run", &["mcp_run_statement"]),
     action("me.update", &["update_me"]),
     action("network.connection.refused", &[]),
+    action("object.create", &[]),
+    action("object.drop", &["drop_object"]),
     action("object.purge", &["purge_object"]),
+    action("object.register", &[]),
+    action("object.rename", &["rename_object"]),
     action("object.undrop", &["undrop_object"]),
     action("object.update", &["patch_object"]),
     action("oidc_provider.create", &["create_oidc_provider"]),
@@ -241,8 +266,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    action("schema.create", &["create_schema"]),
+    action("schema.drop", &["drop_schema"]),
     action("schema.purge", &["purge_schema"]),
     action("schema.undrop", &["undrop_schema"]),
+    action("schema.update", &["patch_schema"]),
     action("service_principal.create", &["create_service_principal"]),
     action(
         "service_principal.deactivate",
@@ -272,6 +300,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         ],
     ),
     action("session.sign_out", &["sign_out"]),
+    action("table.commit", &[]),
+    AuditAction {
+        records: AuditRecords::DeniedOnly,
+        ..action("table.read", &[])
+    },
     action("team.create", &["create_team"]),
     action("team.delete", &["delete_team"]),
     action("team.member_add", &["add_team_member"]),
@@ -292,6 +325,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.device_deny", &["deny_device_request"]),
     action("token.issue", &["issue_cli_token"]),
     action("token.statement", &["create_statement_token"]),
+    changing("webhook.create", &["create_webhook"], WEBHOOK),
+    action("webhook.delete", &["delete_webhook"]),
+    changing("webhook.update", &["update_webhook"], WEBHOOK),
     starting(
         "workspace.create",
         &["create_workspace"],

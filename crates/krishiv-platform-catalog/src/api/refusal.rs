@@ -13,8 +13,6 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::ErrorCode;
 use uuid::Uuid;
 
-use super::wire::SecurableKind;
-
 /// One refusal.
 pub(super) struct Refusal<'a> {
     pub(super) org: Uuid,
@@ -25,7 +23,8 @@ pub(super) struct Refusal<'a> {
     pub(super) privilege: &'static str,
     /// The caller's wire id and kind.
     pub(super) party: &'a (String, PrincipalKind),
-    pub(super) kind: SecurableKind,
+    /// The refused object's kind word: a securable's ([`super::wire::SecurableKind::word`]), or `workspace` for a create in it.
+    pub(super) kind: &'static str,
     pub(super) id: Uuid,
     pub(super) recorder: &'a Recorder,
 }
@@ -51,7 +50,7 @@ impl Refusal<'_> {
             kind: self.party.1,
         });
         record.object = Some(Object {
-            kind: self.kind.word(),
+            kind: self.kind,
             id: Some(&id),
             name: None,
         });
