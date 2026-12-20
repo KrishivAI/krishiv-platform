@@ -723,10 +723,25 @@ impl Rows<'_> {
     }
 }
 
-#[tokio::test]
-async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
-    // On the heap: the run's future is larger than a test thread's stack.
-    Box::pin(every_operation_run()).await
+/// A thread of its own with a big stack: the run starts the whole server in a debug build, and the frames of that
+/// start-up outgrow a test thread's 2 MiB whenever the server gains a mount.
+#[test]
+fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
+    let run = std::thread::Builder::new()
+        .name("every-operation".to_owned())
+        .stack_size(64 << 20)
+        .spawn(|| -> Result<(), String> {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            runtime
+                .block_on(Box::pin(every_operation_run()))
+                .map_err(|e| e.to_string())
+        })?;
+    run.join()
+        .map_err(|_| "the run panicked")?
+        .map_err(Into::into)
 }
 
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]
