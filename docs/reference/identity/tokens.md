@@ -163,8 +163,9 @@ answer:
 The access token is good for 15 minutes, for the MCP address of that one workspace and for nothing else. With
 `grant_type=refresh_token`, `client_id`, `resource` and `refresh_token` the client gets the next pair; a sign-in lasts
 30 days at most. Each code and each refresh token works once. A second use means that somebody else holds it, so it
-ends the sign-in and every token of it at once. Each issue is in the workspace's audit log as `mcp_token.issue`. Once
-you leave the workspace, the client gets no further token.
+ends the sign-in and every token of it at once. Each issue is in the workspace's audit log as `mcp_token.issue`, and
+so is a second use, as `denied` with the reason `reused`. Once you leave the workspace, the client gets no further
+token.
 
 `POST /api/v1/auth/mcp-token` answers a refusal as RFC 6749 section 5.2 does, `{"error": "...", "error_description":
 "..."}`:
@@ -176,7 +177,7 @@ you leave the workspace, the client gets no further token.
 | `invalid_grant` | The code or refresh token is wrong, used or past its time, or it is for another workspace, or you may no longer use the workspace. |
 | `invalid_target` | `resource` does not have the form of a workspace's MCP address at this install. |
 | `unsupported_grant_type` | Another `grant_type`. |
-| `temporarily_unavailable` | `503`: the install cannot sign tokens yet. Nothing was used up; try again. |
+| `temporarily_unavailable` | `503`: the install cannot sign tokens yet. Nothing was used up; try again. An install that runs no compute of its own never can in this release. Or `429`: too many refused requests came from your address; wait the `Retry-After` seconds. |
 
 The classes of the other routes:
 

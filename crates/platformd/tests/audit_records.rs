@@ -13,20 +13,27 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::{Audit, Credential, RouteEntry};
+use krishiv_platform_catalog::Level;
+use krishiv_platform_catalog::trash::STOP_OBJECTS;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_outbound::Egress;
+use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    AuditRecords, PlatformId as _, SessionId, TokenId, WorkspaceId, audit_action,
+    AuditRecords, PersonId, PlatformId as _, ServicePrincipalId, SessionId, TeamId, TokenId,
+    WebhookId, WorkspaceId, audit_action,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
+use platformd::trash::trash;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -123,6 +130,7 @@ impl World {
             samples_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
+            admission: Admission::default(),
         })
         .await?;
         let public = started.public_addr()?;
@@ -247,18 +255,19 @@ impl World {
         Ok((status, serde_json::from_str(body).unwrap_or(Value::Null)))
     }
 
-    /// The path of `entry` in the first workspace, `last` for its other parameter.
+    /// The path of `entry` in the first workspace, `last` for its other parameter; `a/b` for a path with two others.
     fn path(&self, entry: &RouteEntry, last: &str) -> String {
         let mut out = String::new();
         let mut rest = entry.path;
+        let mut others = last.split('/');
         while let Some((before, after)) = rest.split_once('{') {
             let (name, tail) = after.split_once('}').unwrap_or((after, ""));
             out.push_str(before);
             // The routes of one workspace of the organization name it last, so the caller may name another one.
-            if name == "ws" && (tail.starts_with('/') || last.is_empty()) {
+            if name == "ws" && (before.ends_with("/w/") || last.is_empty()) {
                 out.push_str(&WorkspaceId::from_uuid(self.ws).to_string());
             } else {
-                out.push_str(last);
+                out.push_str(others.next().unwrap_or(last));
             }
             rest = tail;
         }
@@ -286,7 +295,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 55;
+const OPERATIONS: usize = 80;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -318,7 +327,7 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
 /// What one call in a run of [`Run`] sends.
 #[derive(Default)]
 struct Call<'a> {
-    /// The value of the path's last parameter.
+    /// The value of the path's last parameter, or of its last two as `a/b`.
     last: &'a str,
     body: Value,
     /// More header lines.
@@ -362,7 +371,7 @@ impl Run<'_> {
         };
         let expected = match records {
             AuditRecords::DeniedOnly => Vec::new(),
-            // No served operation changes several objects yet; an operation's end is asked for by `ends`.
+            // The calls here change one object each; an operation's end is asked for by `ends`.
             AuditRecords::One | AuditRecords::EachObject | AuditRecords::AcceptAndEnd { .. } => {
                 vec![(action.to_owned(), outcome.to_owned())]
             }
@@ -427,57 +436,217 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 6] = [
+const WITHOUT_ALLOWED: [&str; 7] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
+    // `503` until the install has a secrets store; `platformd`'s `webhook_routes` tests make one over a double.
+    "create_webhook",
     "regenerate_my_recovery_codes",
     "restart_compute",
     "retry_workspace",
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 8] = [
+const WITHOUT_FAILED: [&str; 15] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
+    // `404` for a service principal that is not there; else only an error of ours.
+    "deactivate_service_principal",
     // `404` for a session or a token that is not the caller's; else only an error of ours.
     "delete_my_session",
     "delete_my_token",
+    // `404` for a token that is not the service principal's; else only an error of ours.
+    "delete_service_token",
     // As `approve_device_request`.
     "deny_device_request",
+    // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
+    "explain_access",
+    // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
+    // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
+    "purge_object",
+    // As `deactivate_service_principal`.
+    "reactivate_service_principal",
+    // `404` for a principal that is no member; else only an error of ours.
+    "remove_team_member",
     // Fails only of an error of ours.
     "revoke_my_sessions",
+    // `404` for a person who is not there; else only an error of ours.
+    "revoke_person_sessions",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
 ];
 
-/// The operations on people, teams and service principals, which have no call here yet. The identity crate's route
-/// tests hold the records of their allowed calls. A failed call of one leaves no record yet: when it does, its calls
-/// come here and this list goes.
-const DIRECTORY: [&str; 18] = [
-    "add_person",
-    "add_team_member",
-    "create_service_principal",
-    "create_service_token",
-    "create_team",
-    "deactivate_person",
-    "deactivate_service_principal",
-    "delete_service_principal",
-    "delete_service_token",
-    "delete_team",
-    "reactivate_person",
-    "reactivate_service_principal",
-    "reinvite_person",
-    "remove_team_member",
-    "revoke_person_sessions",
-    "update_person",
-    "update_service_principal",
-    "update_team",
+/// The catalog's writes over the REST API (drops, schema and catalog create, comment changes of catalogs and schemas,
+/// rename), which have no call here yet. `platformd`'s `browse_routes` tests hold the records of their allowed and
+/// refused calls. A failed call of one (a stale `If-Match`, a name taken) leaves no record yet: when it does, its
+/// calls come here and this list goes.
+const CATALOG: [&str; 8] = [
+    "create_catalog",
+    "create_schema",
+    "drop_catalog",
+    "drop_object",
+    "drop_schema",
+    "patch_catalog",
+    "patch_schema",
+    "rename_object",
 ];
+
+/// Catalog rows of the first workspace for the catalog's calls, made in SQL and dropped through the trash. Each pair
+/// is one the call takes and one it refuses after the access check: a twin's name is taken by a live row, and a big
+/// one holds more tables than the purge safety stop.
+struct Lake {
+    /// A live view.
+    notes: String,
+    /// Dropped catalogs, schemas and views: one to undrop and a twin.
+    catalogs: [String; 2],
+    schemas: [String; 2],
+    views: [String; 2],
+    /// Dropped catalogs and schemas: an empty one and a big one.
+    purged_catalogs: [String; 2],
+    purged_schemas: [String; 2],
+    /// A dropped view to purge.
+    gone: String,
+}
+
+impl Lake {
+    async fn new(w: &World) -> Result<Self, Box<dyn Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let mut lake = Rows { tx: &mut tx, w };
+        let main = lake.catalog("lake").await?;
+        let sales = lake.schema(main, "sales").await?;
+        let notes = lake.object(sales, "notes").await?;
+        let mut catalogs = Vec::new();
+        for name in ["c_back", "c_twin", "c_gone", "c_big"] {
+            let id = lake.catalog(name).await?;
+            if name == "c_big" {
+                let big = lake.schema(id, "big").await?;
+                lake.tables(big).await?;
+            }
+            lake.drop(Level::Catalog, id).await?;
+            catalogs.push(id);
+        }
+        let mut schemas = Vec::new();
+        for name in ["s_back", "s_twin", "s_gone", "s_big"] {
+            let id = lake.schema(main, name).await?;
+            if name == "s_big" {
+                lake.tables(id).await?;
+            }
+            lake.drop(Level::Schema, id).await?;
+            schemas.push(id);
+        }
+        let mut views = Vec::new();
+        for name in ["v_back", "v_twin", "v_gone"] {
+            let id = lake.object(sales, name).await?;
+            lake.drop(Level::Object, id).await?;
+            views.push(id);
+        }
+        // The twins' names, live again.
+        lake.catalog("c_twin").await?;
+        lake.schema(main, "s_twin").await?;
+        lake.object(sales, "v_twin").await?;
+        tx.commit().await?;
+        let text = |ids: &[Uuid]| -> [String; 2] { [ids[0].to_string(), ids[1].to_string()] };
+        Ok(Self {
+            notes: notes.to_string(),
+            catalogs: text(&catalogs[..2]),
+            schemas: text(&schemas[..2]),
+            views: text(&views[..2]),
+            purged_catalogs: text(&catalogs[2..]),
+            purged_schemas: text(&schemas[2..]),
+            gone: views[2].to_string(),
+        })
+    }
+}
+
+/// Makes and drops catalog rows in one transaction.
+struct Rows<'a> {
+    tx: &'a mut TenantTx,
+    w: &'a World,
+}
+
+impl Rows<'_> {
+    async fn catalog(&mut self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $3, 'managed', $4, $4) RETURNING id",
+        )
+        .bind(self.w.org)
+        .bind(self.w.ws)
+        .bind(name)
+        .bind(self.w.person)
+        .fetch_one(&mut **self.tx)
+        .await?)
+    }
+
+    async fn schema(&mut self, catalog: Uuid, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $4, $4, $5, $5) RETURNING id",
+        )
+        .bind(self.w.org)
+        .bind(self.w.ws)
+        .bind(catalog)
+        .bind(name)
+        .bind(self.w.person)
+        .fetch_one(&mut **self.tx)
+        .await?)
+    }
+
+    /// A view.
+    async fn object(&mut self, schema: Uuid, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'view', 'relation', $4, $4, $5, $5) RETURNING id",
+        )
+        .bind(self.w.org)
+        .bind(self.w.ws)
+        .bind(schema)
+        .bind(name)
+        .bind(self.w.person)
+        .fetch_one(&mut **self.tx)
+        .await?)
+    }
+
+    /// One table more than the purge safety stop.
+    async fn tables(&mut self, schema: Uuid) -> Result<(), Box<dyn Error>> {
+        sqlx::query(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             SELECT $1, $2, gen_random_uuid(), $3, 'table', 'relation', 't' || n, 't' || n, $4, $4 \
+             FROM generate_series(1, $5::bigint + 1) n",
+        )
+        .bind(self.w.org)
+        .bind(self.w.ws)
+        .bind(schema)
+        .bind(self.w.person)
+        .bind(STOP_OBJECTS)
+        .execute(&mut **self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Drops `id` with what lies in it.
+    async fn drop(&mut self, level: Level, id: Uuid) -> Result<(), Box<dyn Error>> {
+        let (by, now, period) = (
+            self.w.person,
+            Timestamp::now(),
+            SignedDuration::from_hours(168),
+        );
+        let trash = trash();
+        match level {
+            Level::Catalog => trash.drop_catalog(self.tx, id, true, by, now, period).await,
+            Level::Schema => trash.drop_schema(self.tx, id, true, by, now, period).await,
+            Level::Object => trash.drop_object(self.tx, id, by, now, period).await,
+        }?;
+        Ok(())
+    }
+}
 
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]
@@ -614,6 +783,84 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     )
     .await?;
 
+    // The people, the teams and the service principals.
+    let ben = json!({"name": "Ben", "email": "ben@example.com"});
+    let added = run.made("add_person", with("", ben.clone())).await?;
+    let person = text(&added["person"], "id")?;
+    run.fails("add_person", with("", ben.clone())).await?;
+    run.made("update_person", with(&person, json!({"name": "Ben Ito"})))
+        .await?;
+    run.fails("update_person", stale(&person, json!({"name": "Ben"})))
+        .await?;
+    run.made("reinvite_person", to(&person)).await?;
+    run.made("revoke_person_sessions", to(&person)).await?;
+    // The caller is active already, and the last admin.
+    let caller = PersonId::from_uuid(run.w.person).to_string();
+    run.fails("reinvite_person", to(&caller)).await?;
+    run.fails("deactivate_person", with(&caller, json!({})))
+        .await?;
+    run.made("deactivate_person", with(&person, json!({})))
+        .await?;
+    run.made("reactivate_person", to(&person)).await?;
+    run.made("deactivate_person", with(&person, json!({})))
+        .await?;
+    // Another person has the address now.
+    run.made("add_person", with("", ben)).await?;
+    run.fails("reactivate_person", to(&person)).await?;
+
+    let made = run
+        .made("create_service_principal", with("", json!({"name": "ci"})))
+        .await?;
+    let robot = text(&made, "id")?;
+    run.fails("create_service_principal", with("", json!({"name": ""})))
+        .await?;
+    run.made(
+        "update_service_principal",
+        with(&robot, json!({"name": "deploys"})),
+    )
+    .await?;
+    run.fails(
+        "update_service_principal",
+        stale(&robot, json!({"name": "ci"})),
+    )
+    .await?;
+    let made = run
+        .made(
+            "create_service_token",
+            with(&robot, json!({"name": "ci", "scope": "read"})),
+        )
+        .await?;
+    let late = json!({"name": "late", "scope": "read", "expires_at": "2001-01-01T00:00:00Z"});
+    run.fails("create_service_token", with(&robot, late))
+        .await?;
+    let of_robot = format!("{robot}/{}", text(&made["token"], "id")?);
+    run.made("delete_service_token", to(&of_robot)).await?;
+
+    let made = run
+        .made("create_team", with("", json!({"name": "Data"})))
+        .await?;
+    let team = text(&made, "id")?;
+    run.fails("create_team", with("", json!({"name": "data"})))
+        .await?;
+    run.made("update_team", with(&team, json!({"name": "Data-people"})))
+        .await?;
+    run.fails("update_team", stale(&team, json!({"name": "Data"})))
+        .await?;
+    let member = json!({"principal": robot});
+    run.made("add_team_member", with(&team, member.clone()))
+        .await?;
+    run.fails("add_team_member", with(&team, member)).await?;
+    run.made("remove_team_member", to(&format!("{team}/{robot}")))
+        .await?;
+    run.fails("delete_team", stale(&team, Value::Null)).await?;
+    run.made("delete_team", to(&team)).await?;
+
+    run.made("deactivate_service_principal", to(&robot)).await?;
+    run.made("reactivate_service_principal", to(&robot)).await?;
+    run.fails("delete_service_principal", stale(&robot, Value::Null))
+        .await?;
+    run.made("delete_service_principal", to(&robot)).await?;
+
     // Computes, what runs on them and the operations they start.
     let etl = json!({"name": "etl", "size": "XS"});
     let keyed = || Call {
@@ -705,6 +952,134 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.fails("delete_context_item", stale(&item, Value::Null))
         .await?;
     run.made("delete_context_item", to(&item)).await?;
+    // The catalog's comment change, and the trash's undrops and purges.
+    let lake = Lake::new(run.w).await?;
+    run.made("patch_object", with(&lake.notes, json!({"comment": "raw"})))
+        .await?;
+    run.fails("patch_object", stale(&lake.notes, json!({"comment": "x"})))
+        .await?;
+    for (operation, [back, twin]) in [
+        ("undrop_catalog", &lake.catalogs),
+        ("undrop_schema", &lake.schemas),
+        ("undrop_object", &lake.views),
+    ] {
+        run.made(operation, with(back, json!({}))).await?;
+        // A live one has its name.
+        run.fails(operation, with(twin, json!({}))).await?;
+    }
+    for (operation, [gone, big]) in [
+        ("purge_catalog", &lake.purged_catalogs),
+        ("purge_schema", &lake.purged_schemas),
+    ] {
+        run.made(operation, to(gone)).await?;
+        // Above the purge safety stop.
+        run.fails(operation, to(big)).await?;
+    }
+    run.made("purge_object", to(&lake.gone)).await?;
+    // Who may do what, for Ravi and the team Data, neither of them in the workspace.
+    let (ravi, data) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) VALUES \
+         ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com', 'active'), \
+         ($1, $3, 'team', 'Data', 'data', NULL, NULL, 'active')",
+    )
+    .bind(run.w.org)
+    .bind(ravi)
+    .bind(data)
+    .execute(&mut admin)
+    .await?;
+    let person = PersonId::from_uuid(ravi).to_string();
+    let team = TeamId::from_uuid(data).to_string();
+    // His id as a service principal's, which he is not.
+    let nobody = ServicePrincipalId::from_uuid(ravi).to_string();
+    let grant = |object: &str, grantee: &str, verb: &str| {
+        with(
+            "",
+            json!({"object": object, "grantee": grantee, "verbs": [verb]}),
+        )
+    };
+    let here = format!("workspace/{home}");
+    run.made("add_grants", grant(&here, &person, "USE")).await?;
+    run.fails("add_grants", grant(&here, &nobody, "USE"))
+        .await?;
+    run.made(
+        "explain_access",
+        with(
+            "",
+            json!({"principal": person, "verb": "USE", "object": here}),
+        ),
+    )
+    .await?;
+    run.made("remove_grants", grant(&here, &person, "USE"))
+        .await?;
+    run.fails("remove_grants", grant(&here, &nobody, "USE"))
+        .await?;
+    let the_team = format!("team/{team}");
+    run.made("add_org_grants", grant(&the_team, &person, "MANAGE"))
+        .await?;
+    run.fails("add_org_grants", grant(&the_team, &nobody, "MANAGE"))
+        .await?;
+    run.made("remove_org_grants", grant(&the_team, &person, "MANAGE"))
+        .await?;
+    run.fails("remove_org_grants", grant(&the_team, &nobody, "MANAGE"))
+        .await?;
+    run.made(
+        "set_role_binding",
+        with(&team, json!({"roles": ["viewer"]})),
+    )
+    .await?;
+    // Only a member of the workspace has a role there.
+    run.fails(
+        "set_role_binding",
+        with(&person, json!({"roles": ["viewer"]})),
+    )
+    .await?;
+    run.made(
+        "set_org_role_binding",
+        with(&person, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+    // Only a person is an admin of the organization.
+    run.fails(
+        "set_org_role_binding",
+        with(&team, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+
+    // A webhook, put in as the create would: the server here has no secrets store to make its secret.
+    let webhook = Uuid::now_v7();
+    let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
+    sqlx::query(
+        "INSERT INTO webhook_endpoints \
+             (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position, owner_id) \
+         VALUES ($1, $2, $3, 'hook', 'hook', 'https://hooks.example.com/', '{a.b}', 'none', 0, $4)",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(webhook)
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let webhook = WebhookId::from_uuid(webhook).to_string();
+    run.fails(
+        "create_webhook",
+        with(
+            "",
+            json!({"name": "other", "url": "http://hooks.example.com/", "events": ["a.b"]}),
+        ),
+    )
+    .await?;
+    run.made("update_webhook", with(&webhook, json!({"state": "paused"})))
+        .await?;
+    run.fails(
+        "update_webhook",
+        stale(&webhook, json!({"state": "active"})),
+    )
+    .await?;
+    run.fails("delete_webhook", stale(&webhook, Value::Null))
+        .await?;
+    run.made("delete_webhook", to(&webhook)).await?;
 
     // Last: a deleted workspace takes no other call, and a revoked session makes none.
     run.fails("delete_workspace", stale(&home, Value::Null))
@@ -737,7 +1112,7 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     let without = |called: &BTreeSet<&'static str>| -> Vec<&str> {
         operations()
             .into_keys()
-            .filter(|o| !called.contains(o) && !DIRECTORY.contains(o))
+            .filter(|o| !called.contains(o) && !CATALOG.contains(o))
             .collect()
     };
     assert_eq!(without(&run.allowed), WITHOUT_ALLOWED);

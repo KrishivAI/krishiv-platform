@@ -403,6 +403,51 @@ pub async fn start(
     }
 }
 
+/// Sets or clears (`None`) the progress of an operation that has not ended. `false`: nothing changed (there is no such
+/// operation, it has ended, or its progress is that already).
+///
+/// # Errors
+/// `500 internal` when the store refuses.
+pub async fn report(
+    tx: &mut TenantTx,
+    scope: Scope,
+    id: OperationId,
+    progress: Option<&serde_json::Value>,
+) -> Result<bool, ApiError> {
+    let progress = progress.map(ToString::to_string);
+    let done = match scope {
+        Scope::Workspace(workspace_id) => {
+            sqlx::query!(
+                "UPDATE operations SET progress = $3::text::jsonb, version = version + 1 \
+                 WHERE workspace_id = $1 AND id = $2 AND state IN ('pending', 'running') \
+                   AND progress IS DISTINCT FROM $3::text::jsonb",
+                workspace_id,
+                id.as_uuid(),
+                progress,
+            )
+            .execute(&mut **tx)
+            .await
+        }
+        Scope::Organization => {
+            sqlx::query!(
+                "UPDATE org_operations SET progress = $2::text::jsonb, version = version + 1 \
+                 WHERE id = $1 AND state IN ('pending', 'running') \
+                   AND progress IS DISTINCT FROM $2::text::jsonb",
+                id.as_uuid(),
+                progress,
+            )
+            .execute(&mut **tx)
+            .await
+        }
+    }
+    .map_err(sql_error)?;
+    let changed = done.rows_affected() > 0;
+    if changed {
+        notify_move(tx, id).await?;
+    }
+    Ok(changed)
+}
+
 /// Ends a `pending` or `running` operation.
 ///
 /// # Errors

@@ -1,0 +1,1 @@
+- Internal: the `generated` check also compares the TypeScript client with `openapi.json` and runs its tests.

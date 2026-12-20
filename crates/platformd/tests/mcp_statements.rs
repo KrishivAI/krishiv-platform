@@ -14,6 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use krishiv_platform_api::serve::bind_unix;
 use krishiv_platform_catalog::names;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::statement_api::{
     CancelAnswer, ENGINE_NOT_READ_ONLY, EngineFailure, NoAnswer, PageLimits, PageRead, Progress,
     ResultTypes, StatementEngine, Submission, Submitted, Target,
@@ -134,6 +135,13 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
 struct OldEngine;
 
 impl StatementEngine for OldEngine {
+    fn takes_writes<'a>(
+        &'a self,
+        _: &'a krishiv_platform_computes::statement_api::Target,
+    ) -> BoxFuture<'a, Result<bool, NoAnswer>> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn submit<'a>(&'a self, _s: &'a Submission) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         Box::pin(async {
             Ok(Submitted::Refused(EngineFailure {
@@ -784,6 +792,7 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -865,6 +874,13 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
 
     // The socket's answers are counted in the one registry the ops listener's `/metrics` serves.
     let metrics = get_metrics(ops).await?;
+    // Beside them, the queue of starts as the database has it.
+    for line in [
+        "\nkrishiv_platform_admission_start_slots 4\n",
+        "\nkrishiv_platform_admission_starts_queued 0\n",
+    ] {
+        assert!(metrics.contains(line), "{line} in {metrics}");
+    }
     for (code, count) in [("not_found", 2), ("invalid_request", 1)] {
         let series = format!(
             "krishiv_platform_http_requests_total{{route=\"/internal/v1/mcp/statements\",method=\"POST\",code=\"{code}\"}} {count}\n"

@@ -1,0 +1,51 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH pick AS (SELECT name, (due_at > to_timestamp(($2::bigint + period_us + $5::bigint) / 1000000.0) OR coalesce(lease_expires_at > to_timestamp(($2::bigint + $3::bigint + $5::bigint) / 1000000.0), false)) AS ahead FROM queue_tasks WHERE name = ANY($4::text[]) AND (due_at <= to_timestamp($2::bigint / 1000000.0) OR due_at > to_timestamp(($2::bigint + period_us + $5::bigint) / 1000000.0)) AND (lease_expires_at IS NULL OR lease_expires_at <= to_timestamp($2::bigint / 1000000.0) OR lease_expires_at > to_timestamp(($2::bigint + $3::bigint + $5::bigint) / 1000000.0)) ORDER BY due_at, name LIMIT 1 FOR UPDATE SKIP LOCKED) UPDATE queue_tasks t SET holder = $1, epoch = t.epoch + 1, lease_expires_at = to_timestamp(($2::bigint + $3::bigint) / 1000000.0) FROM pick WHERE t.name = pick.name RETURNING t.name, t.epoch, pick.ahead AS \"ahead!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "queue_tasks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "epoch",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "queue_tasks",
+            "name": "epoch"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ahead!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8",
+        "TextArray",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "4a6a11960e8694d19b3ed26db7ad257c68ef23e17561acd98b012e1c348171c8"
+}

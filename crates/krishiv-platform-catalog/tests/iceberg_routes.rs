@@ -5,14 +5,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
+use axum::extract::connect_info::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
 use axum::{Extension, Router};
-use krishiv_platform_api::{Caller, CallerToken, CapScope, TokenCap};
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::{Caller, CallerClient, CallerToken, CapScope, TokenCap};
 use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
@@ -25,7 +28,7 @@ use krishiv_platform_catalog::iceberg::gate::{Gate, Kind, Object, Verb, View, Vi
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, Notice, router};
 use krishiv_platform_catalog::iceberg::store::{LIST_ROUND, LIST_ROUNDS, TableRow};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_testkit::TestDb;
+use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{PlatformId as _, TokenId};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -122,7 +125,7 @@ impl Recheck for Memory {
 }
 
 impl Files for Memory {
-    fn read<'a>(&'a self, path: &'a str, _: u64) -> ReadFuture<'a> {
+    fn read<'a>(&'a self, path: &'a str, max: u64) -> ReadFuture<'a> {
         Box::pin(async move {
             if let Some(error) = &self.read_error {
                 return Err(error.clone());
@@ -134,7 +137,12 @@ impl Files for Memory {
                 .files
                 .lock()
                 .map_err(|e| ReadError::Store(e.to_string()))?;
-            files.get(path).cloned().ok_or(ReadError::Missing)
+            let file = files.get(path).cloned().ok_or(ReadError::Missing)?;
+            if u64::try_from(file.len()).is_ok_and(|len| len <= max) {
+                Ok(file)
+            } else {
+                Err(ReadError::TooLarge)
+            }
         })
     }
 }
@@ -361,6 +369,30 @@ impl Ws {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+}
+
+impl Ws {
+    /// The audit records, oldest first, as `action outcome kind name [privilege]` with their details, and the events
+    /// as `type seq data`.
+    async fn traces(&self) -> Result<(Vec<String>, Vec<(String, i64, Value)>), Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let records = sqlx::query_scalar(
+            "SELECT concat_ws(' ', action, outcome, object_kind, object_name, privilege, \
+                    nullif(details::text, '{}')) FROM audit_records ORDER BY at, id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let events: Vec<(String, i64, String)> =
+            sqlx::query_as("SELECT type, seq, data::text FROM outbox ORDER BY insert_order")
+                .fetch_all(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        let events = events
+            .into_iter()
+            .map(|(kind, seq, data)| Ok((kind, seq, serde_json::from_str(&data)?)))
+            .collect::<Result<_, serde_json::Error>>()?;
+        Ok((records, events))
     }
 }
 
@@ -863,6 +895,260 @@ async fn each_write_needs_its_verb() -> TestResult {
     Ok(())
 }
 
+/// Journey J17 step 5: each write of a namespace or a table leaves one record and one event, a
+/// refused one a record only, and one that fails nothing.
+#[tokio::test]
+async fn each_write_is_audited_and_evented_and_a_refusal_is_audited() -> TestResult {
+    let w = Ws::new().await?;
+    let owner = w.app(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    let rename_uri = format!("/iceberg/v1/{}/tables/rename", w.prefix());
+    for ns in ["a", "b c"] {
+        let body = json!({"namespace": [ns], "properties": {"secret-key": "secret-value"}});
+        call(&owner, Method::POST, &base, Some(body)).await?;
+    }
+    w.table("a", "t").await?;
+    w.table("a", "ext").await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "UPDATE tables SET managed = false FROM objects o WHERE o.id = object_id AND o.name = 'ext'",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    // Refused, each without the verb it needs; and one that fails after the check (the namespace is not empty).
+    let manage = w.app(Fixed {
+        verbs: all_but(Verb::Manage),
+        ..Fixed::default()
+    });
+    let create = w.app(Fixed {
+        verbs: all_but(Verb::Create(Kind::Table)),
+        ..Fixed::default()
+    });
+    let no_schema = w.app(Fixed {
+        verbs: all_but(Verb::Create(Kind::Schema)),
+        ..Fixed::default()
+    });
+    let rename = json!({"source": {"namespace": ["a"], "name": "t"},
+                        "destination": {"namespace": ["b c"], "name": "T 2"}});
+    let table_uri = format!("{base}/a/tables/t");
+    for (app, method, uri, body) in [
+        (&manage, Method::DELETE, &table_uri, None),
+        (&manage, Method::DELETE, &format!("{base}/a"), None),
+        (&create, Method::POST, &rename_uri, Some(rename.clone())),
+        (&manage, Method::POST, &rename_uri, Some(rename.clone())),
+        (
+            &manage,
+            Method::POST,
+            &format!("{base}/a/properties"),
+            Some(json!({"updates": {"k": "v"}})),
+        ),
+        (
+            &no_schema,
+            Method::POST,
+            &base,
+            Some(json!({"namespace": ["c"]})),
+        ),
+    ] {
+        let (status, _) = call(app, method, uri, body).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let (status, _) = call(&owner, Method::DELETE, &format!("{base}/a"), None).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    for (method, uri, body) in [
+        (
+            Method::POST,
+            format!("{base}/a/properties"),
+            Some(json!({"updates": {"k": "v"}, "removals": ["secret-key", "none"]})),
+        ),
+        (Method::POST, rename_uri, Some(rename)),
+        (Method::DELETE, format!("{base}/b%20c/tables/T%202"), None),
+        (Method::DELETE, format!("{base}/a/tables/ext"), None),
+        (Method::DELETE, format!("{base}/a"), None),
+    ] {
+        let (status, body) = call(&owner, method, &uri, body).await?;
+        assert!(status.is_success(), "{uri}: {status} {body}");
+    }
+
+    let (records, events) = w.traces().await?;
+    assert_eq!(
+        records,
+        [
+            "schema.create allowed schema Acme.a",
+            "schema.create allowed schema Acme.`b c`",
+            "object.drop denied table Acme.a.t MANAGE",
+            "schema.drop denied schema Acme.a MANAGE",
+            "object.rename denied schema Acme.`b c` CREATE TABLE",
+            "object.rename denied table Acme.a.t MANAGE",
+            "schema.update denied schema Acme.a MANAGE",
+            "schema.create denied catalog Acme CREATE SCHEMA",
+            r#"schema.update allowed schema Acme.a {"properties_set": "1", "properties_removed": "1"}"#,
+            r#"object.rename allowed table Acme.a.t {"new_name": "Acme.`b c`.`T 2`"}"#,
+            r#"object.drop allowed table Acme.`b c`.`T 2` {"in_trash": "true"}"#,
+            r#"object.drop allowed table Acme.a.ext {"in_trash": "false"}"#,
+            r#"schema.drop allowed schema Acme.a {"in_trash": "true"}"#,
+        ]
+    );
+    let short: Vec<String> = events
+        .iter()
+        .map(|(kind, seq, data)| format!("{kind} {seq} {}", data["full_name"]))
+        .collect();
+    assert_eq!(
+        short,
+        [
+            r#"schema.created 1 "Acme.a""#,
+            r#"schema.created 1 "Acme.`b c`""#,
+            r#"object.altered 2 "Acme.a""#,
+            r#"object.renamed 2 "Acme.a.t""#,
+            r#"object.dropped 3 "Acme.`b c`.`T 2`""#,
+            r#"object.dropped 2 "Acme.a.ext""#,
+            r#"object.dropped 3 "Acme.a""#,
+        ]
+    );
+    let dropped = events.last().map(|(_, _, data)| data);
+    assert_eq!(
+        dropped.map(|d| (&d["kind"], &d["in_trash"])),
+        Some((&json!("schema"), &json!(true)))
+    );
+    // Neither a property's key nor its value is in any of them.
+    assert!(!format!("{records:?}{events:?}").contains("secret"));
+    Ok(())
+}
+
+/// Equal refusals of one minute leave ten records, each with the token whose scope
+/// refused it: the holder may drop the namespace.
+#[tokio::test]
+async fn refusals_by_a_tokens_scope_name_the_token_and_are_capped() -> TestResult {
+    let w = Ws::new().await?;
+    let clock = Arc::new(ManualClock::at(Timestamp::now()));
+    let mut state = w.state(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    state.clock = clock.clone();
+    let id = TokenId::from_uuid(Uuid::new_v4());
+    let with = |scope| {
+        capped(
+            router(state.clone())
+                .layer(Extension(w.caller))
+                .layer(Extension(CallerToken(id))),
+            token(scope, &[]),
+        )
+    };
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    let (status, _) = call(
+        &with(CapScope::Write),
+        Method::POST,
+        &base,
+        Some(json!({"namespace": ["a"]})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let read = with(CapScope::Read);
+    for _ in 0..11 {
+        let (status, _) = call(&read, Method::DELETE, &format!("{base}/a"), None).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    // All of them, and those with the token.
+    let rows = async || -> Result<(i64, i64), Box<dyn Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let found = sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE token_id = $1) FROM audit_records \
+             WHERE action = 'schema.drop' AND outcome = 'denied'",
+        )
+        .bind(id.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(found)
+    };
+    assert_eq!(rows().await?, (10, 10));
+    // The next minute counts anew.
+    clock.advance(SignedDuration::from_mins(1));
+    call(&read, Method::DELETE, &format!("{base}/a"), None).await?;
+    assert_eq!(rows().await?, (11, 11));
+    let made: Option<String> = {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query_scalar("SELECT token_id FROM audit_records WHERE action = 'schema.create'")
+            .fetch_one(&mut *tx)
+            .await?
+    };
+    assert_eq!(made, Some(id.to_string()));
+    Ok(())
+}
+
+/// A write's record and a refusal's name the client, the address and the user agent of the call, as the API's records
+/// do.
+#[tokio::test]
+async fn records_name_the_client_address_and_user_agent_of_the_call() -> TestResult {
+    let w = Ws::new().await?;
+    let state = w.state(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let with = |scope| {
+        capped(
+            router(state.clone())
+                .layer(Extension(w.caller))
+                .layer(Extension(CallerClient::Cli))
+                .layer(Extension(ConnectInfo(SocketAddr::from((
+                    [10, 1, 2, 3],
+                    4000,
+                ))))),
+            token(scope, &[]),
+        )
+    };
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    let send = async |app: Router, method: Method, uri: &str, body: Body| {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("user-agent", "krishiv-cli/0.2")
+            .body(body)?;
+        Ok::<_, Box<dyn Error>>(app.oneshot(request).await?.status())
+    };
+    let made = Body::from(serde_json::to_vec(&json!({"namespace": ["a"]}))?);
+    assert_eq!(
+        send(with(CapScope::Write), Method::POST, &base, made).await?,
+        StatusCode::OK
+    );
+    let refused = send(
+        with(CapScope::Read),
+        Method::DELETE,
+        &format!("{base}/a"),
+        Body::empty(),
+    )
+    .await?;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    type Row = (String, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT action || ' ' || outcome, client, host(client_ip), user_agent FROM audit_records ORDER BY 1",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let sent = |what: &str| {
+        (
+            what.to_owned(),
+            Some("cli".to_owned()),
+            Some("10.1.2.3".to_owned()),
+            Some("krishiv-cli/0.2".to_owned()),
+        )
+    };
+    assert_eq!(
+        rows,
+        [sent("schema.create allowed"), sent("schema.drop denied")]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_namespace_lives_through_the_routes() -> TestResult {
     let w = Ws::new().await?;
@@ -974,6 +1260,56 @@ async fn a_namespace_lives_through_the_routes() -> TestResult {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = call(&app, Method::GET, &format!("{base}/sales"), None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// `catalog.md` section 3.3: the `409` of a taken name, or of a schema that is not empty, goes only to a caller with
+/// the right to create or drop there. One without it gets the `403` a free name gets, word for word.
+#[tokio::test]
+async fn a_taken_name_is_told_only_to_a_caller_with_the_right() -> TestResult {
+    let w = Ws::new().await?;
+    let app = w.app(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    for ns in ["taken", "other"] {
+        call(&app, Method::POST, &base, Some(json!({"namespace": [ns]}))).await?;
+    }
+    w.table("taken", "orders").await?;
+    w.table("other", "mine").await?;
+    let rename = format!("/iceberg/v1/{}/tables/rename", w.prefix());
+    let named = |name: &str| {
+        [
+            (base.clone(), json!({"namespace": [name]})),
+            (
+                format!("{base}/taken/tables"),
+                json!({"name": name, "schema": {"type": "struct", "schema-id": 0, "fields": []}}),
+            ),
+            (
+                rename.clone(),
+                json!({"source": {"namespace": ["other"], "name": "mine"},
+                       "destination": {"namespace": ["taken"], "name": name}}),
+            ),
+        ]
+    };
+    for verbs in [vec![], vec![Verb::Manage]] {
+        let without = w.app(Fixed {
+            verbs,
+            ..Fixed::default()
+        });
+        for taken in ["taken", "orders"] {
+            for ((uri, used), (_, free)) in named(taken).into_iter().zip(named("free")) {
+                let (status, used) = call(&without, Method::POST, &uri, Some(used)).await?;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {used}");
+                let (_, free) = call(&without, Method::POST, &uri, Some(free)).await?;
+                assert_eq!(shape(&used, taken), shape(&free, "free"), "{uri}");
+            }
+        }
+    }
+    let without = w.app(Fixed::default());
+    let (status, body) = call(&without, Method::DELETE, &format!("{base}/taken"), None).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     Ok(())
 }
 
@@ -1702,6 +2038,132 @@ async fn a_commit_that_loses_the_race_is_recorded() -> TestResult {
     assert_eq!(refused, ["CommitFailedException"]);
     assert_eq!(commits, 0);
     assert_eq!(t.written()?, 1);
+    // A commit that did not happen says nothing: its record went with its transaction.
+    let (records, events) = t.w.traces().await?;
+    assert!(
+        records.iter().all(|r| r.starts_with("schema.create ")) && events.len() == 1,
+        "{records:?} {events:?}"
+    );
+    Ok(())
+}
+
+/// The table writes' records and events: one record a write, `object.create` for the commit that
+/// makes a table live, and `object.created` beside `table.committed` there.
+#[tokio::test]
+async fn a_tables_create_and_commit_are_audited_and_evented() -> TestResult {
+    let c = Creates::new().await?;
+    let (status, body) = c.send(Method::POST, "", Some(new_table("T 1"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let set = json!({"requirements": [],
+        "updates": [{"action": "set-properties", "updates": {"secret-key": "secret-value"}}]});
+    let (status, body) = c.send(Method::POST, "/T%201", Some(set.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // No update is no write.
+    let none = json!({"requirements": [], "updates": []});
+    let (status, body) = c.send(Method::POST, "/T%201", Some(none)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (records, events) = c.w.traces().await?;
+    assert_eq!(
+        records,
+        [
+            "schema.create allowed schema Acme.n",
+            r#"object.create allowed table Acme.n.`T 1` {"metadata_version": "1"}"#,
+            r#"table.commit allowed table Acme.n.`T 1` {"metadata_version": "2"}"#,
+        ]
+    );
+    let kinds: Vec<(&str, i64)> = events
+        .iter()
+        .map(|(k, seq, _)| (k.as_str(), *seq))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("schema.created", 1),
+            ("table.committed", 1),
+            ("object.created", 2),
+            ("table.committed", 2)
+        ]
+    );
+    let made = events.get(2).map(|(_, _, data)| data).ok_or("no event")?;
+    assert_eq!(
+        (&made["kind"], &made["full_name"], &made["metadata_version"]),
+        (&json!("table"), &json!("Acme.n.`T 1`"), &json!(1))
+    );
+    assert!(!format!("{records:?}{events:?}").contains("secret"));
+
+    // A stage is no table yet: it is recorded when its first commit makes it live, not before.
+    let mut asked = new_table("s");
+    asked["stage-create"] = json!(true);
+    let (status, staged) = c.send(Method::POST, "", Some(asked)).await?;
+    assert_eq!(status, StatusCode::OK, "{staged}");
+    assert_eq!(c.w.traces().await?.0.len(), 3);
+    let meta = &staged["metadata"];
+    let first = json!({"requirements": [{"type": "assert-create"}], "updates": [
+        {"action": "assign-uuid", "uuid": meta["table-uuid"]},
+        {"action": "add-schema", "schema": meta["schemas"][0], "last-column-id": 2},
+        {"action": "set-current-schema", "schema-id": -1},
+        {"action": "add-spec", "spec": meta["partition-specs"][0]},
+        {"action": "set-default-spec", "spec-id": -1},
+        {"action": "add-sort-order", "sort-order": meta["sort-orders"][0]},
+        {"action": "set-default-sort-order", "sort-order-id": -1},
+        {"action": "set-location", "location": meta["location"]}]});
+    let (status, body) = c.send(Method::POST, "/s", Some(first)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (records, events) = c.w.traces().await?;
+    assert_eq!(
+        records.last().map(String::as_str),
+        Some(r#"object.create allowed table Acme.n.s {"metadata_version": "1"}"#)
+    );
+    assert_eq!(
+        events.last().map(|(k, _, _)| k.as_str()),
+        Some("object.created")
+    );
+    Ok(())
+}
+
+/// Each refusal of the access checker leaves a `denied` record of what was asked and the right it needs, and no event.
+#[tokio::test]
+async fn a_refused_create_register_commit_and_load_is_audited() -> TestResult {
+    let c = Creates::new().await?;
+    let (status, body) = c.send(Method::POST, "", Some(new_table("t"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut asked = new_table("s");
+    asked["stage-create"] = json!(true);
+    let (status, body) = c.send(Method::POST, "", Some(asked)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (before, events) = c.w.traces().await?;
+
+    let only_use = || Fixed {
+        verbs: vec![Verb::Use],
+        ..Fixed::default()
+    };
+    let base = format!("/iceberg/v1/{}/namespaces/n", c.w.prefix());
+    let register =
+        json!({"name": "r", "metadata-location": "s3://root/r/metadata/v1.metadata.json"});
+    for (method, tail, body) in [
+        (Method::POST, "/tables", Some(new_table("u"))),
+        (Method::POST, "/register", Some(register)),
+        (Method::POST, "/tables/t", Some(set_property())),
+        (Method::POST, "/tables/s", Some(set_property())),
+        (Method::GET, "/tables/t", None),
+    ] {
+        let app = c.app(only_use(), &c.memory);
+        let (status, answer) = call(&app, method, &format!("{base}{tail}"), body).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{tail}: {answer}");
+    }
+    let (records, after) = c.w.traces().await?;
+    assert_eq!(
+        records.get(before.len()..).unwrap_or_default(),
+        [
+            "object.create denied schema Acme.n CREATE TABLE",
+            "object.register denied schema Acme.n CREATE TABLE",
+            "table.commit denied table Acme.n.t WRITE",
+            // The stage's first commit: the same refusal as the create's, counted within the minute and recorded again.
+            "object.create denied schema Acme.n CREATE TABLE",
+            "table.read denied table Acme.n.t READ",
+        ]
+    );
+    assert_eq!(after.len(), events.len());
     Ok(())
 }
 
@@ -2241,7 +2703,8 @@ async fn a_commit_sent_with_a_revoked_token_is_refused() -> TestResult {
     let (status, body, _) = t.set().await?;
     assert_eq!(status, StatusCode::OK, "a session has no token: {body}");
     let pointer = t.rows().await?.0;
-    t.token = Some(CallerToken(TokenId::from_uuid(Uuid::new_v4())));
+    let live = CallerToken(TokenId::from_uuid(Uuid::new_v4()));
+    t.token = Some(live);
     let (status, body, _) = t.set().await?;
     assert_eq!(status, StatusCode::OK, "another, live token: {body}");
     assert_ne!(t.rows().await?.0, pointer);
@@ -2254,7 +2717,53 @@ async fn a_commit_sent_with_a_revoked_token_is_refused() -> TestResult {
         json!("KRISHIV_TOKEN_REVOKED")
     );
     assert_eq!(t.rows().await?.0, pointer);
+    let mut tx = t.w.db.store.workspace(t.w.org, t.w.ws).await?;
+    let named: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT token_id FROM audit_records WHERE action = 'table.commit' ORDER BY at, id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    assert_eq!(named, [None, Some(live.0.to_string())]);
     Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_whose_manifests_are_above_the_read_bound_is_refused() -> TestResult {
+    let mut t = Table::new().await?;
+    let list = format!("{}/metadata/snap-1.avro", t.location);
+    t.memory
+        .files
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(list.clone(), b"list".to_vec());
+    let now = i64::try_from(std::time::UNIX_EPOCH.elapsed()?.as_millis())?;
+    let body = json!({"requirements": [], "updates": [{"action": "add-snapshot", "snapshot": {
+        "snapshot-id": 1, "sequence-number": 1, "timestamp-ms": now, "manifest-list": list,
+        "schema-id": 0, "summary": {"operation": "append"}}}]});
+    let message = async |t: &Table| -> Result<String, Box<dyn Error>> {
+        let gate = Fixed {
+            verbs: all_verbs(),
+            ..Fixed::default()
+        };
+        let (status, body, _) = t.commit(gate, body.clone()).await?;
+        assert_eq!(
+            (status, kind(&body)),
+            (StatusCode::BAD_REQUEST, "BadRequestException"),
+            "{body}"
+        );
+        Ok(body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    };
+    // The four bytes fit: the list is read, and is no Avro file.
+    t.limits.max_read = 4;
+    let read = message(&t).await?;
+    assert!(!read.contains("in total"), "{read}");
+    t.limits.max_read = 3;
+    let refused = message(&t).await?;
+    assert!(refused.contains("over 3 bytes in total"), "{refused}");
+    t.unchanged(&[]).await
 }
 
 #[tokio::test]

@@ -1,0 +1,21 @@
+{{/*
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright 2026 Krishiv AI
+
+Preflight: the KrishivCompute CRD must be in the cluster at this chart's revision or a higher one.
+A higher revision is additive inside v1alpha1 (TA2.6), so an older platform chart runs against a newer CRD. `lookup`
+sees nothing under `helm template` and `--dry-run=client`, where the check is skipped. Emits no object.
+*/}}
+{{- $need := include "krishiv.crdRevision" . | int }}
+{{- $name := "krishivcomputes.compute.krishiv.ai" }}
+{{- $probe := lookup "v1" "Namespace" "" "kube-system" }}
+{{- if $probe }}
+{{- $crd := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" $name }}
+{{- if not $crd }}
+{{- fail (printf "the cluster has no %s: install the krishiv-crds chart first" $name) }}
+{{- end }}
+{{- $have := index ($crd.metadata.annotations | default dict) "krishiv.ai/crd-revision" | default "0" | int }}
+{{- if lt $have $need }}
+{{- fail (printf "the cluster's %s is at revision %d, older than the %d this chart needs: upgrade the krishiv-crds chart first" $name $have $need) }}
+{{- end }}
+{{- end }}
