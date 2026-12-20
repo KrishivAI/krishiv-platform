@@ -292,6 +292,21 @@ impl World {
         Err("the rows were never asked for".into())
     }
 
+    /// How many rows of calls are still open.
+    async fn open_rows(&self) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org_id, self.key.workspace_id)
+            .await?;
+        Ok(sqlx::query_scalar(
+            "SELECT count(*) FROM console_statements \
+             WHERE origin = 'mcp' AND state IN ('pending', 'running')",
+        )
+        .fetch_one(&mut *tx)
+        .await?)
+    }
+
     fn cancels(&self) -> usize {
         self.engine.script().cancelled.len()
     }
@@ -700,4 +715,55 @@ async fn the_start_gates_refusal_ends_the_row_and_runs_nothing() -> TestResult {
     assert!(class.is_some());
     assert!(w.engine.script().submitted.is_empty());
     Ok(())
+}
+
+#[tokio::test]
+async fn a_principal_has_four_calls_at_once_and_the_next_one_runs_nothing() -> TestResult {
+    const LONG: Duration = Duration::from_mins(5);
+    let w = World::serving("mcp14", Vec::new()).await?;
+    let mine = w.statement(10, 1_000, LONG);
+    let four = async {
+        tokio::join!(
+            w.run(mine.clone()),
+            w.run(mine.clone()),
+            w.run(mine.clone()),
+            w.run(mine.clone()),
+        )
+    };
+    let checks = async {
+        w.reading(4).await?;
+        let refused = match w.run(mine.clone()).await {
+            Err(McpRefused::Api(refused)) => refused,
+            other => return Err(format!("the fifth call: {other:?}").into()),
+        };
+        assert_eq!(refused.status(), 429);
+        assert_eq!(refused.class(), Some("KRISHIV_AGENT_LIMIT_EXCEEDED"));
+        assert_eq!(w.engine.script().submitted.len(), 4);
+        assert_eq!(w.open_rows().await?, 4);
+
+        // The limit is each principal's own.
+        tokio::select! {
+            answered = w.run(w.statement(10, 1_000, LONG)) => {
+                Err(format!("another principal's call: {answered:?}").into())
+            }
+            reading = w.reading(5) => reading,
+        }
+    };
+    tokio::select! {
+        answered = four => return Err(format!("answered: {answered:?}").into()),
+        checked = checks => checked?,
+    }
+
+    // All of them hung up: once their rows are closed, the principal may call again.
+    for _ in 0..500 {
+        if w.open_rows().await? == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(w.open_rows().await?, 0);
+    tokio::select! {
+        answered = w.run(mine.clone()) => Err(format!("answered: {answered:?}").into()),
+        reading = w.reading(6) => reading,
+    }
 }

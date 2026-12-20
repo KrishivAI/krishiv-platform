@@ -52,5 +52,5 @@ pub use krishiv_platform_http::{
 pub use router::{
     AUDIT_ACTION_LIST, ApiRouter, AuditActionInfo, AuditActions, AuditFieldInfo, Deprecated,
     MountError, Protocol, REFUSED_PATH, STABILITY, VERSION, VersionInfo, frame_entries,
-    split_action,
+    protocol_app, split_action,
 };

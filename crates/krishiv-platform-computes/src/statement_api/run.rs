@@ -189,6 +189,10 @@ pub(super) async fn begin(
                 "This Idempotency-Key was used with another request.",
             )));
         }
+        // Only an MCP statement is counted.
+        Err(StatementError::TooManyAtOnce) => {
+            return Err(internal("a console statement met the MCP limit"));
+        }
         Err(StatementError::Store(e)) => return Err(store_internal(e)),
     };
 

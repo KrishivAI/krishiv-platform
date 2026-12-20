@@ -35,8 +35,9 @@ use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::{AskError, Outside};
 use crate::statements::{
-    self, End, ErrorDetail, Inserted, NOT_RUN, NewStatement, NotRun, OUTCOME_UNKNOWN,
-    OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting, Unsubmitted, Waiting,
+    self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NOT_RUN, NewStatement, NotRun,
+    OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting,
+    Unsubmitted, Waiting,
 };
 
 /// What a page call may take past the statement's time: the engine answers with the rows it has at that time, and
@@ -144,6 +145,26 @@ impl McpRefused {
             _ => Self::Engine(failure),
         }
     }
+}
+
+/// The class of a refused call over one of the limits on tool calls.
+const LIMIT_EXCEEDED: &str = "KRISHIV_AGENT_LIMIT_EXCEEDED";
+
+/// The principal has [`MCP_CALLS_AT_ONCE`] statements open: this one did not run.
+fn too_many_at_once() -> ApiError {
+    let mut facts = serde_json::Map::new();
+    facts.insert("limit".to_owned(), "calls_at_once".into());
+    facts.insert("value".to_owned(), MCP_CALLS_AT_ONCE.into());
+    ApiError::new(
+        ErrorCode::RateLimited,
+        format!(
+            "You have {MCP_CALLS_AT_ONCE} `run_query` calls running in this workspace, which is the limit. This \
+             statement did not run."
+        ),
+    )
+    .with_facts(facts)
+    .with_class(LIMIT_EXCEEDED, None)
+    .with_hint("Wait until one of them has answered, then call again.")
 }
 
 type Answer = oneshot::Sender<Result<McpRows, McpRefused>>;
@@ -299,6 +320,7 @@ impl Work {
                     internal("a new statement's key was used already").0,
                 ));
             }
+            Err(StatementError::TooManyAtOnce) => return Err(McpRefused::api(too_many_at_once())),
             Err(StatementError::Store(e)) => return Err(McpRefused::store(e)),
         }
         match statements::start_for_statement(

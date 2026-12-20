@@ -262,6 +262,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/me/client-consent": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What an MCP client asks for: its request is the query, as `/auth/authorize` takes it. A workspace the caller is no member of is `404`. */
+    get: operations["meClientConsent"];
+    put?: never;
+    /** Allows or denies the MCP client. A console session only: a token is `403 session_required`. */
+    post: operations["meClientConsentDecide"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/me/device-requests/{user_code}": {
     parameters: {
       query?: never;
@@ -2386,6 +2404,50 @@ export interface components {
       context?: string;
       /** @description The console path of its page. */
       path?: string;
+    };
+    /** @description What the consent page shows before the person answers. */
+    ClientConsent: {
+      /** @description The client's name, as it states it: nobody verified it. */
+      client_name: string;
+      /** @description The address the answer goes to. */
+      redirect_uri: string;
+      /** @description The workspace the client would use as the person. */
+      workspace_id: components["schemas"]["WorkspaceId"];
+      /** @description Its name. */
+      workspace_name: string;
+    };
+    /** @description Where the browser goes after the answer. */
+    ClientDecided: {
+      /** @description The client's address with the one-use code, or with `error=access_denied`. */
+      redirect_to: string;
+    };
+    /** @description The person's answer on the consent page. */
+    ClientDecision: {
+      /** @description Whether the client may use the workspace as the person. */
+      allow: boolean;
+      /** @description The request, as the page's address holds it. */
+      request: components["schemas"]["ClientRequest"];
+    };
+    /**
+     * @description An MCP client's request to sign a person in (RFC 6749 section 4.1.1, RFC 7636, RFC 8707): the query of
+     *     `GET /api/v1/auth/authorize`, which the consent page passes on unchanged. A missing field is answered as the
+     *     RFCs say, and a field not named here is ignored.
+     */
+    ClientRequest: {
+      /** @description The client's id. */
+      client_id?: string;
+      /** @description The `S256` challenge. */
+      code_challenge?: string;
+      /** @description `S256`. */
+      code_challenge_method?: string;
+      /** @description One of the client's registered addresses, with any port. */
+      redirect_uri?: string;
+      /** @description The MCP address of one workspace. */
+      resource?: string;
+      /** @description `code`. */
+      response_type?: string;
+      /** @description Sent back unchanged; at most 2,048 bytes. */
+      state?: string;
     };
     DeviceRequest: {
       host: string;
@@ -4954,6 +5016,86 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RecentList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  meClientConsent: {
+    parameters: {
+      query?: {
+        /** @description `code`. */
+        response_type?: string;
+        /** @description The client's id. */
+        client_id?: string;
+        /** @description One of the client's registered addresses, with any port. */
+        redirect_uri?: string;
+        /** @description The PKCE challenge. */
+        code_challenge?: string;
+        /** @description `S256`. */
+        code_challenge_method?: string;
+        /** @description The MCP address of one workspace. */
+        resource?: string;
+        /** @description Sent back as it is, up to 2048 bytes. */
+        state?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ClientConsent"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  meClientConsentDecide: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours. */
+        "Idempotency-Key"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ClientDecision"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ClientDecided"];
         };
       };
       /** @description The error object (TA4.6). */

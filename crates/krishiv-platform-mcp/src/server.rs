@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use krishiv_platform_types::PrincipalRef;
@@ -25,6 +26,7 @@ use serde_json::{Map, Value};
 use crate::config::McpConfig;
 use crate::errors::{invalid_argument, is_token_not_live, secret_in_argument, tool_error};
 use crate::protocol::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
+use crate::reads::{READ_TOOLS, Read, ReadRequest};
 use crate::secret::find_secret_argument;
 use crate::statement::{RunQueryArgs, StatementRequest, StatementRoute};
 use crate::status::{SERVER_NAME, SERVER_VERSION, status_result};
@@ -131,6 +133,11 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                 get(metadata_compute::<V, S>),
             )
             .layer(DefaultBodyLimit::max(BODY_LIMIT))
+            // A `route_layer`, so a path this router does not have stays the enclosing router's.
+            .route_layer(middleware::from_fn_with_state(
+                self.clone(),
+                check_sender::<V, S>,
+            ))
             .with_state(self)
     }
 
@@ -141,7 +148,8 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
             .tools
             .iter()
             .filter(|t| t.server != "engine")
-            .filter(|t| t.name != "run_query" || self.inner.config.serve_run_query)
+            // Every other tool goes over the internal route, which this setting says is there.
+            .filter(|t| t.name == "server_status" || self.inner.config.serve_run_query)
             .map(|t| t.name.as_str())
             .collect()
     }
@@ -154,9 +162,16 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         )
     }
 
-    /// The answer to a request without a good token: `401` with the challenge, or `503` when the token could not be
-    /// checked.
+    /// The answer to a request without a good token: `401` with the challenge, `404` when the workspace has MCP
+    /// switched off, or `503` when the token could not be checked.
     fn refuse(&self, workspace: &str, compute: Option<&str>, refused: TokenRefused) -> Response {
+        if refused == TokenRefused::Off {
+            return (
+                StatusCode::NOT_FOUND,
+                "MCP is switched off in this workspace",
+            )
+                .into_response();
+        }
         if refused == TokenRefused::Unavailable {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -177,7 +192,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         } else {
             format!("Bearer error=\"invalid_token\", resource_metadata=\"{metadata}\"")
         };
-        let mut response = StatusCode::UNAUTHORIZED.into_response();
+        let mut response = (StatusCode::UNAUTHORIZED, "sign in to continue").into_response();
         if let Ok(value) = HeaderValue::from_str(&challenge) {
             response
                 .headers_mut()
@@ -279,12 +294,22 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         }
     }
 
-    /// `403` when the request carries an `Origin` this role does not serve.
-    fn refuse_origin(&self, headers: &HeaderMap) -> Option<Response> {
-        let origin = headers.get(header::ORIGIN)?;
-        let allowed = origin
-            .to_str()
-            .is_ok_and(|o| self.inner.config.origin_allowed(o));
+    /// `403` when the request was sent to a host that is not the install's, or carries an `Origin` this role does not
+    /// serve. Asked before the token is read, at every route.
+    fn refuse_sender(&self, request: &Request) -> Option<Response> {
+        let config = &self.inner.config;
+        // HTTP/1.1 carries the host in `Host`, HTTP/2 in `:authority`, which is the address' authority here. Both
+        // are asked when both are there.
+        let header = request.headers().get(header::HOST);
+        let authority = request.uri().authority();
+        let host_allowed = (header.is_some() || authority.is_some())
+            && header.is_none_or(|h| h.to_str().is_ok_and(|h| config.host_allowed(h)))
+            && authority.is_none_or(|a| config.host_allowed(a.as_str()));
+        if !host_allowed {
+            return Some((StatusCode::FORBIDDEN, "host not allowed").into_response());
+        }
+        let origin = request.headers().get(header::ORIGIN)?;
+        let allowed = origin.to_str().is_ok_and(|o| config.origin_allowed(o));
         (!allowed).then(|| (StatusCode::FORBIDDEN, "origin not allowed").into_response())
     }
 
@@ -295,9 +320,6 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         headers: HeaderMap,
         body: Bytes,
     ) -> Response {
-        if let Some(refused) = self.refuse_origin(&headers) {
-            return refused;
-        }
         let token = match self.authenticate(&headers, &workspace).await {
             Ok(token) => token,
             Err(refused) => return self.refuse(&workspace, compute.as_deref(), refused),
@@ -446,6 +468,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                 }
             }
             "run_query" => self.run_query(&args, token, compute).await?,
+            tool if READ_TOOLS.contains(&tool) => self.read(tool, &args, token).await?,
             _ => return Ok(protocol::error(id, INVALID_PARAMS, "tool not found")),
         };
         Ok(protocol::ok(id, result))
@@ -486,15 +509,46 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         }
     }
 
+    /// One of [`READ_TOOLS`]. The text repeats the structured content: not every client shows both.
+    async fn read(
+        &self,
+        tool: &str,
+        args: &Map<String, Value>,
+        token: &VerifiedToken,
+    ) -> Result<Value, TokenRefused> {
+        let read = match Read::parse(tool, args) {
+            Ok(read) => read,
+            Err(message) => return Ok(tool_error(invalid_argument(message))),
+        };
+        let request = ReadRequest {
+            org_id: token.org_id.clone(),
+            workspace_id: token.workspace_id.clone(),
+            principal: token.principal.clone(),
+            client_id: token.client_id.clone(),
+            jti: token.jti.clone(),
+            read,
+        };
+        match self.inner.statements.read(request).await {
+            Ok(answer) => {
+                let content = Value::Object(answer.result);
+                // Names and statements are what people of the workspace wrote, so the text has the sentence too.
+                Ok(serde_json::json!({
+                    "content": [{"type": "text", "text": format!("{DATA_FRAMING}\n{content:#}")}],
+                    "structuredContent": content,
+                    "isError": false,
+                }))
+            }
+            Err(error) if is_token_not_live(&error) => Err(TokenRefused::Invalid),
+            Err(error) => Ok(tool_error(error)),
+        }
+    }
+
     async fn handle_delete(
         &self,
         workspace: String,
         compute: Option<String>,
         headers: HeaderMap,
     ) -> Response {
-        if let Some(refused) = self.refuse_origin(&headers) {
-            return refused;
-        }
         let token = match self.authenticate(&headers, &workspace).await {
             Ok(token) => token,
             Err(refused) => return self.refuse(&workspace, compute.as_deref(), refused),
@@ -632,7 +686,12 @@ fn envelope(message: &Map<String, Value>) -> Result<Envelope<'_>, Refused> {
 
 /// The server sends no messages of its own, so it offers no SSE stream (the transport's `405` answer).
 async fn not_allowed() -> Response {
-    StatusCode::METHOD_NOT_ALLOWED.into_response()
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, "POST, DELETE")],
+        "send messages with POST",
+    )
+        .into_response()
 }
 
 async fn post_plain<V: TokenVerifier, S: StatementRoute>(
@@ -673,6 +732,18 @@ async fn delete_compute<V: TokenVerifier, S: StatementRoute>(
         .await
 }
 
+/// Refuses a request to another host or from a web page this role does not serve.
+async fn check_sender<V: TokenVerifier, S: StatementRoute>(
+    State(service): State<McpService<V, S>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    match service.refuse_sender(&request) {
+        Some(refused) => refused,
+        None => next.run(request).await,
+    }
+}
+
 async fn metadata_plain<V: TokenVerifier, S: StatementRoute>(
     State(service): State<McpService<V, S>>,
     Path(workspace): Path<String>,
@@ -705,6 +776,13 @@ mod tests {
             &self,
             _request: StatementRequest,
         ) -> Result<crate::statement::StatementText, krishiv_platform_types::ApiError> {
+            Err(krishiv_platform_types::ApiError::not_found())
+        }
+
+        async fn read(
+            &self,
+            _request: crate::reads::ReadRequest,
+        ) -> Result<crate::reads::ReadAnswer, krishiv_platform_types::ApiError> {
             Err(krishiv_platform_types::ApiError::not_found())
         }
     }

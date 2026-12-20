@@ -818,6 +818,101 @@ async fn a_person_put_out_of_the_workspace_gets_no_token_and_keeps_the_refresh_t
 }
 
 #[tokio::test]
+async fn a_client_may_name_the_workspace_by_name_and_with_a_compute() -> TestResult {
+    let w = World::new().await?;
+    w.load_signer()?;
+    let cookie = w.session(Stage::Full).await?;
+    let client = w.client().await?;
+    for address in ["/w/Sales/mcp", "/w/sales/mcp/c/etl"] {
+        let named = format!("{CONSOLE}{address}");
+        let request = changed(&w.request(&client), "resource", Some(&named));
+        let page = w
+            .call(
+                "GET",
+                &with_query(CONSENT, &request)?,
+                As::Cookie(&cookie),
+                None,
+            )
+            .await?;
+        assert_eq!(page.status, StatusCode::OK, "{address}: {}", page.body);
+        let body = json!({"request": request, "allow": true});
+        let allowed = w
+            .call("POST", CONSENT, As::Cookie(&cookie), Some(body))
+            .await?;
+        assert_eq!(
+            allowed.status,
+            StatusCode::OK,
+            "{address}: {}",
+            allowed.body
+        );
+        let code = parameter(text(&allowed.body, "redirect_to")?, "code")?.ok_or("a code")?;
+        // The code is for the workspace, so any address of that workspace redeems it and another one's does not.
+        let form = w.redeem(&client, &code);
+        let elsewhere = format!("{CONSOLE}/w/payroll/mcp");
+        let answer = w
+            .exchange(&changed(&form, "resource", Some(&elsewhere)))
+            .await?;
+        assert_eq!(
+            refused(&answer),
+            (400, Some("invalid_grant")),
+            "{}",
+            answer.1
+        );
+        let (status, body) = w
+            .exchange(&changed(&form, "resource", Some(&named)))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{address}: {body}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unknown_workspace_name_gets_no_consent_and_no_token() -> TestResult {
+    let w = World::new().await?;
+    w.load_signer()?;
+    let cookie = w.session(Stage::Full).await?;
+    let client = w.client().await?;
+    let unknown = format!("{CONSOLE}/w/nowhere/mcp");
+    let request = changed(&w.request(&client), "resource", Some(&unknown));
+
+    let page = w
+        .call(
+            "GET",
+            &with_query(CONSENT, &request)?,
+            As::Cookie(&cookie),
+            None,
+        )
+        .await?;
+    assert_eq!(page.status, StatusCode::NOT_FOUND, "{}", page.body);
+    for (allow, status) in [(true, StatusCode::NOT_FOUND), (false, StatusCode::OK)] {
+        let body = json!({"request": request, "allow": allow});
+        let answer = w
+            .call("POST", CONSENT, As::Cookie(&cookie), Some(body))
+            .await?;
+        assert_eq!(answer.status, status, "{}", answer.body);
+    }
+    let records = w.records("client.consent").await?;
+    assert!(
+        records.iter().all(|(_, _, details)| details
+            .as_ref()
+            .is_none_or(|d| d.get("workspace").is_none())),
+        "{records:?}"
+    );
+
+    let form = w.redeem(&client, &w.code(&client).await?);
+    let answer = w
+        .exchange(&changed(&form, "resource", Some(&unknown)))
+        .await?;
+    assert_eq!(
+        refused(&answer),
+        (400, Some("invalid_grant")),
+        "{}",
+        answer.1
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_token_route_refuses_in_the_words_of_oauth() -> TestResult {
     let w = World::new().await?;
     let client = w.client().await?;

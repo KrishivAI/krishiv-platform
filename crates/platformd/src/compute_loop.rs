@@ -390,10 +390,11 @@ pub(crate) async fn publish(store: &Store, signer: &Signer) -> Result<Vec<String
     Ok(retired)
 }
 
-/// Who waits for the install's signer.
+/// Who in this process waits for the install's signer, which the compute loop loads.
 pub(crate) struct SignerUsers {
-    /// The compute-internal listener's verifier's key set: asked to reload, so a member's first token is known.
-    pub(crate) keys: Option<PlatformKeys>,
+    /// The process's platform key set (the compute-internal listener's and the MCP token check's): asked to reload
+    /// once the signer's key is stored for others to read, so a first token is known.
+    pub(crate) keys: PlatformKeys,
     /// The notebook tickets' signer.
     pub(crate) tickets: SignerSlot,
     /// The MCP clients' token route's signer.
@@ -403,9 +404,7 @@ pub(crate) struct SignerUsers {
 impl SignerUsers {
     /// The signer is there and its key is published.
     fn announce(&self, signer: &Arc<Signer>) {
-        if let Some(keys) = &self.keys {
-            keys.reload_soon();
-        }
+        self.keys.reload_soon();
         self.tickets.fill(signer);
         // The token route of MCP clients signs with the signer from now on.
         let _ = self.mcp.set(Arc::clone(signer));
