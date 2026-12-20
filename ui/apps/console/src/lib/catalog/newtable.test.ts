@@ -88,6 +88,10 @@ describe("type checks", () => {
     expect(fits("0001-01-01", "date", "yyyy-MM-dd")).toBe(true);
     expect(fits("0099-02-29", "date", "yyyy-MM-dd")).toBe(false);
     expect(fits("26-03-31", "date", "yyyy-MM-dd")).toBe(false);
+    // Month and day take one or two digits, the year four: Spark refuses a longer part.
+    expect(fits("2026-0001-05", "date", "yyyy-MM-dd")).toBe(false);
+    expect(fits("05/001/2026", "date", "dd/MM/yyyy")).toBe(false);
+    expect(fits("5/1/2026", "date", "dd/MM/yyyy")).toBe(true);
     expect(fits("31/03/2026", "date", "dd/MM/yyyy")).toBe(true);
     expect(fits("03/31/2026", "date", "dd/MM/yyyy")).toBe(false);
     expect(fits("03/31/2026", "date", "MM/dd/yyyy")).toBe(true);
@@ -133,6 +137,10 @@ describe("suggested types", () => {
     const suggested = (...values: string[]) => suggestType(values, "string", "yyyy-MM-dd");
     expect(suggested("12345678901234567890")).toBe("decimal(20,0)");
     expect(suggested("123456789012345678901234567890123456789")).toBe("string");
+    // Past a double's range or below it: Infinity and 0 are not the number written.
+    expect(suggested("1e400", "2.5")).toBe("string");
+    expect(suggested("1e-400", "2.5")).toBe("string");
+    expect(suggested("0e5", "2.5")).toBe("double");
     expect(suggested("0.1234567890123456789")).toBe("string");
     expect(suggested("1.2345678901234567e5")).toBe("string");
     expect(suggested("+4915112345678", "+4915112345679")).toBe("string");
@@ -204,6 +212,16 @@ describe("statements", () => {
     expect(selectList([placed], "MM/dd/yyyy")).toBe("try_to_date(`placed on`, 'M/d/yyyy') AS `placed on`");
     expect(selectList([{ ...placed, choice: "text" }], "yyyy-MM-dd")).toBe("*");
     expect(writtenType({ ...placed, choice: "text" })).toBe("string");
+  });
+
+  it("turns a fraction read as a number into NULL or an error, as the check says, never cuts it", () => {
+    const price: ColumnPlan = { name: "price", read: "double", type: "bigint", choice: "empty" };
+    expect(selectList([price], "yyyy-MM-dd")).toBe(
+      "CASE WHEN price % 1 = 0 THEN try_cast(price AS bigint) END AS price",
+    );
+    expect(selectList([{ ...price, read: "decimal(10,2)", type: "int", choice: "stop" }], "yyyy-MM-dd")).toBe(
+      "CASE WHEN price % 1 = 0 THEN CAST(price AS int) WHEN price IS NOT NULL THEN raise_error('price: not a whole number') END AS price",
+    );
   });
 
   it("creates, appends by name or replaces", () => {

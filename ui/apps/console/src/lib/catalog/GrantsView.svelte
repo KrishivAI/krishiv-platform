@@ -27,5 +27,6 @@
       <button class="k-btn k-btn--sm" type="button" onclick={() => manages.refetch()}>{c.grantsManageRetry()}</button>
     </div>
   {/if}
-  <GrantsTab {ws} {object} fixed manage={manages.data === true} />
+  <!-- A failed check, even after one that said yes, leaves the rows read-only. -->
+  <GrantsTab {ws} {object} fixed manage={!manages.isError && manages.data === true} />
 {/if}

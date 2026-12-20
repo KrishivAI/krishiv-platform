@@ -280,13 +280,19 @@
   let written = $state<readonly [string, string, string]>();
   const writeRun = createQuery(() => statementQuery(ws, writeId, () => false));
 
+  // The key of a write whose answer did not come: a retry of the same statement on the same compute sends it again,
+  // so a write the server took is not run twice. An answer, or another statement, starts a new key.
+  let writeKey: { of: string; key: string } | undefined;
   async function write() {
     if (!compute || writing || !named) return;
     writing = true;
     writeError = undefined;
     const to = target;
+    const of = JSON.stringify([statement, compute.name]);
+    if (writeKey?.of !== of) writeKey = { of, key: crypto.randomUUID() };
     try {
-      writeId = (await runStatement(ws, statement, compute.name)).id;
+      writeId = (await runStatement(ws, statement, compute.name, writeKey.key)).id;
+      writeKey = undefined;
       written = to;
     } catch (e) {
       writeError = e;
