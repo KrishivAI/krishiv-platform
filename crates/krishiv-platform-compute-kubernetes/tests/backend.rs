@@ -285,6 +285,7 @@ fn spec(n: u128) -> MemberSpec {
             "file:<client-ca>".to_owned(),
         )],
         environment_ref: None,
+        resource_groups: None,
         trust: trust(1),
         run_as: None,
     }
@@ -390,6 +391,22 @@ async fn a_refusal_is_reported_even_when_the_cleanup_fails() {
         matches!(made, Err(BackendError::Invalid { .. })),
         "{made:?}"
     );
+}
+
+/// Every spec of the platform carries a resource-group document; this backend does not give it to the member yet,
+/// so it still makes the member (and logs that the limits are not in force) instead of refusing every start.
+#[tokio::test]
+async fn a_spec_with_resource_groups_still_makes_the_member() -> Result<(), BackendError> {
+    let fake = Fake::default();
+    let b = backend(&fake);
+    let grouped = MemberSpec {
+        resource_groups: Some("{}".to_owned()),
+        ..spec(10)
+    };
+    b.validate(&grouped).await?;
+    b.create(&grouped).await?;
+    assert_eq!(fake.state().objects.len(), 1);
+    Ok(())
 }
 
 #[tokio::test]
