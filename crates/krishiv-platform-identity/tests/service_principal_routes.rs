@@ -217,6 +217,32 @@ impl World {
         Ok(())
     }
 
+    /// A grant on the workspace `ws` that `principal` held until an hour ago, not swept yet.
+    async fn lapsed_grant(&self, ws: Uuid, principal: Uuid) -> TestResult {
+        self.exec(
+            Some(ws),
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+                                 granted_by, granted_at, expires_at) \
+             VALUES ($1, $2, gen_random_uuid(), 'workspace', $2::text, 'USE', '', $3, $4, \
+                     now() - interval '2 hours', now() - interval '1 hour')",
+            &[self.org, ws, principal, self.asha],
+        )
+        .await?;
+        assert_eq!(self.grants_kept(principal).await?, 1);
+        Ok(())
+    }
+
+    /// The rows of `grants` that name `principal`, the lapsed ones too, which only a superuser sees.
+    async fn grants_kept(&self, principal: Uuid) -> Result<i64, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        Ok(
+            sqlx::query_scalar("SELECT count(*) FROM grants WHERE grantee_id = $1")
+                .bind(principal)
+                .fetch_one(&mut admin)
+                .await?,
+        )
+    }
+
     /// The count `sql` (binds `org`, `principal`) answers in the workspace `ws` (`None`: the organization).
     async fn count(
         &self,
@@ -795,6 +821,27 @@ async fn a_delete_is_refused_while_a_membership_or_grant_is_held() -> TestResult
         .await?;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
     assert_eq!(w.count(None, tokens, sp).await?, 0);
+    Ok(())
+}
+
+/// A lapsed grant is no holding: it neither refuses the delete nor, hidden from the server's role, fails it.
+#[tokio::test]
+async fn a_lapsed_grant_does_not_hold_up_a_delete() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("a").await?;
+    let made = w
+        .call(&t, "POST", BASE, None, Some(json!({"name": "bot"})))
+        .await?;
+    let sp = id_of(&made.body)?;
+    let id = made.body["id"].as_str().ok_or("an id")?.to_owned();
+    w.lapsed_grant(ws, sp).await?;
+
+    let gone = w
+        .call(&t, "DELETE", &format!("{BASE}/{id}"), Some("\"1\""), None)
+        .await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    assert_eq!(w.grants_kept(sp).await?, 0);
     Ok(())
 }
 
