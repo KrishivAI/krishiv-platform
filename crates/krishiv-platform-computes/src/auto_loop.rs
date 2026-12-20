@@ -49,7 +49,7 @@ pub const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// Decisions removed per housekeeping step.
 const REMOVED: i64 = 5_000;
 /// Computes stepped per fenced housekeeping transaction: the steps run while that transaction waits, so a batch stays
-/// well inside its idle limit (the 30 s lease) even when every step waits out [`LOCK_WAIT`] (review of #158, P3 4).
+/// well inside its idle limit (the 30 s lease) even when every step waits out its lock wait (`LOCK_WAIT`, 1 s).
 /// A step can wait for two locks (the claim row, then the compute in its `UPDATE`), so a batch waits at most about
 /// 20 s.
 pub const BATCH: i64 = 10;
