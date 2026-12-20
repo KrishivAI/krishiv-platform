@@ -295,7 +295,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 78;
+const OPERATIONS: usize = 79;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
