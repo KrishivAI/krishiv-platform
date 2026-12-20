@@ -64,6 +64,10 @@ impl Engine {
 }
 
 impl StatementEngine for Engine {
+    fn takes_writes<'a>(&'a self, _: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn submit<'a>(&'a self, s: &'a Submission) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         Box::pin(async move {
             let (answer, hold) = {

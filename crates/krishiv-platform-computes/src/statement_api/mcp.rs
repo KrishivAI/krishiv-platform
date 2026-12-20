@@ -20,21 +20,22 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use uuid::Uuid;
 
+use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 
-use super::connect::{ENGINE_NOT_READ_ONLY, READ_ONLY};
 use super::engine::{
     CANCEL_CALL, CancelAnswer, EngineFailure, NoAnswer, PageLimits, PageRead, Progress, Submission,
     Submitted, Target,
 };
 use super::read::release;
 use super::run::{gate_error, refusal_message};
+use super::session_mode::{ENGINE_NOT_READ_ONLY, READ_ONLY};
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::{AskError, Outside};
 use crate::statements::{
-    self, End, ErrorDetail, Inserted, NOT_RUN, NewStatement, OUTCOME_UNKNOWN,
+    self, End, ErrorDetail, Inserted, NOT_RUN, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting, Unsubmitted, Waiting,
 };
 
@@ -220,10 +221,12 @@ impl Work {
                 session_id: self.session_id,
                 operation_id: self.operation_id,
                 engine_handle: None,
+                mode: SessionMode::Read,
             },
             text: self.statement.text.clone(),
             catalog: None,
             schema: None,
+            parameters: Parameters::default(),
         };
         let mut submit = self.api.engine.submit(&submission);
         let submitted = tokio::select! {
@@ -298,8 +301,13 @@ impl Work {
             }
             Err(StatementError::Store(e)) => return Err(McpRefused::store(e)),
         }
-        match statements::start_for_statement(&api.store, &self.compute, &self.statement.outside)
-            .await
+        match statements::start_for_statement(
+            &self.api.store,
+            &self.compute,
+            &self.statement.outside,
+            &self.api.admission,
+        )
+        .await
         {
             Ok(_) => {}
             Err(AskError::Refused(refusal)) => {
@@ -309,6 +317,14 @@ impl Work {
                 })
                 .await;
                 return Err(McpRefused::api(gate_error(refusal)));
+            }
+            Err(AskError::Full(full)) => {
+                full.count(
+                    &self.api.metrics,
+                    crate::start::AskedStart::Statement.class(),
+                );
+                self.not_run_with(NotRun::QueueFull).await;
+                return Err(McpRefused::api(full.statement_error()));
             }
             Err(AskError::NotFound) => {
                 self.not_run().await;
@@ -327,7 +343,7 @@ impl Work {
             let waiting =
                 statements::waiting_for_start(&api.store, &self.compute, &self.statement.outside)
                     .await;
-            if matches!(waiting, Ok(Waiting::Off)) {
+            if matches!(waiting, Ok(Waiting::Off(_))) {
                 self.not_run().await;
                 return Err(McpRefused::api(
                     ApiError::new(
@@ -351,13 +367,20 @@ impl Work {
             }
         };
         // From here the row names its member: a row that ended meanwhile is never submitted.
-        match statements::submitting(&api.store, &self.owner, self.id, member_id, api.clock.now())
-            .await
+        match statements::submitting(
+            &api.store,
+            &self.owner,
+            self.id,
+            member_id,
+            SessionMode::Read,
+            api.clock.now(),
+        )
+        .await
         {
-            Ok(Submitting::Recorded | Submitting::Same) => Ok((member_id, address)),
-            Ok(Submitting::Other(_) | Submitting::Closed) => Err(McpRefused::NoAnswer(Cause::new(
-                "the statement ended before its submit",
-            ))),
+            Ok(Submitting::Recorded | Submitting::Same(_)) => Ok((member_id, address)),
+            Ok(Submitting::Other(..) | Submitting::Closed) => Err(McpRefused::NoAnswer(
+                Cause::new("the statement ended before its submit"),
+            )),
             Err(e) => {
                 // Whether the member was recorded is not known; nothing was submitted.
                 self.finish(&End::NotStarted).await;
@@ -549,8 +572,12 @@ impl Work {
     }
 
     async fn not_run(&self) {
+        self.not_run_with(NotRun::NoMember).await;
+    }
+
+    async fn not_run_with(&self, why: NotRun) {
         let now = self.api.clock.now();
-        let _ = statements::not_run(&self.api.store, &self.owner, self.id, now).await;
+        let _ = statements::not_run(&self.api.store, &self.owner, self.id, why, now).await;
     }
 
     async fn end_unsubmitted(&self, end: &End) {

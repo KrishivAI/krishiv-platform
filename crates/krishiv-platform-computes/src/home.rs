@@ -22,6 +22,7 @@ use krishiv_platform_types::{PlatformId, StatementId};
 use uuid::Uuid;
 
 use crate::ParseError;
+use crate::auto::Auto;
 use crate::compute_state::{
     self, ComputeView, DesiredState, LastEnded, LiveMember, PageState, StopReason,
 };
@@ -106,7 +107,7 @@ async fn default_compute(
     org_id: Uuid,
 ) -> Result<Option<HomeCompute>, StoreError> {
     let Some(c) = sqlx::query!(
-        "SELECT id, name, size, idle_timeout, backend, desired_state, stop_reason, \
+        "SELECT id, name, size, idle_timeout, mode, auto_bounds, pinned, auto_values, backend, desired_state, stop_reason, \
                 coalesce(health_ok AND health_checked_at >= now() - make_interval(secs => $3), false) AS \"healthy!\" \
          FROM computes \
          WHERE org_id = $1 \
@@ -155,11 +156,13 @@ async fn default_compute(
         .unwrap_or(false);
         page_word(page_state(desired, stop_reason, &members, last_failed))
     };
+    let auto = Auto::from_columns(&c.mode, &c.auto_bounds, &c.pinned, &c.auto_values)
+        .map_err(|e| StoreError::Refused(format!("computes: {e}")))?;
     Ok(Some(HomeCompute {
         name: c.name,
         state: state.to_owned(),
         size: c.size,
-        idle_timeout_seconds: c.idle_timeout.and_then(|s| u32::try_from(s).ok()),
+        idle_timeout_seconds: auto.idle_timeout(c.idle_timeout.and_then(|s| u32::try_from(s).ok())),
     }))
 }
 

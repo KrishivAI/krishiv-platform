@@ -8,8 +8,8 @@
 //! id, commits the row `pending` with them and the `Idempotency-Key` ([`insert`]), records the member
 //! ([`submitting`]) and only then submits; the submit's answer makes it `running` ([`submitted`]), the engine's
 //! end makes it final ([`finish`]), and each page read moves the cursor and the row's expiry ([`page_read`]). A
-//! repeat with the same key and request answers the stored row; it may submit again with the same ids only while
-//! [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
+//! repeat with the same key and request answers the stored row; one that only reads may submit again with the same ids
+//! while [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
 //! caller's clock (one clock per decision): the window, the expiry and the housekeeping all compare readings of
 //! it.
 //!
@@ -25,14 +25,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::ParseError;
+use crate::admission::Admission;
 use crate::claims::{ComputeKey, opt_time, time};
-use crate::start::{AskError, Asked, AskedStart, Outside, ask_start, gate_unlocked};
+use crate::refusal::{KRISHIV_COMPUTE_START_QUEUE_FULL, KRISHIV_COMPUTE_START_QUEUE_TIMEOUT};
+use crate::start::{AskError, Asked, AskedStart, Gate, Outside, ask_start, gate_unlocked};
+use crate::start_queue::{self, EndedAs};
 use crate::statement_history::{Ends, record_ends};
 
 /// How long after the row's commit a repeat may submit again with the same ids (well inside the engine's 30
@@ -236,6 +240,8 @@ pub struct Statement {
     pub session_id: Uuid,
     /// `operation_id`.
     pub operation_id: Uuid,
+    /// `writes`: what its session may do, once it names a member (before that [`SessionMode::Read`]).
+    pub mode: SessionMode,
     /// `engine_handle`.
     pub engine_handle: Option<String>,
     /// `page_cursor`.
@@ -419,6 +425,7 @@ struct Raw {
     member_id: Option<Uuid>,
     session_id: Uuid,
     operation_id: Uuid,
+    writes: bool,
     engine_handle: Option<String>,
     page_cursor: Option<String>,
     result_types: Option<Value>,
@@ -444,6 +451,7 @@ impl Raw {
             member_id: self.member_id,
             session_id: self.session_id,
             operation_id: self.operation_id,
+            mode: mode(self.writes),
             engine_handle: self.engine_handle,
             page_cursor: self.page_cursor,
             result_types: self.result_types,
@@ -458,6 +466,15 @@ impl Raw {
             finished_at: opt_time(self.finished_us, "finished_at")?,
             expires_at: time(self.expires_us, "expires_at")?,
         })
+    }
+}
+
+/// The mode of a row's `writes`.
+const fn mode(writes: bool) -> SessionMode {
+    if writes {
+        SessionMode::Write
+    } else {
+        SessionMode::Read
     }
 }
 
@@ -510,7 +527,7 @@ pub async fn insert(
     let raw = sqlx::query_as!(
         Raw,
         "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
-                operation_id, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                 (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
@@ -546,7 +563,7 @@ pub async fn get(store: &Store, owner: &Owner, id: Uuid) -> Result<Option<Statem
     let raw = sqlx::query_as!(
         Raw,
         "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
-                operation_id, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                 (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
@@ -591,23 +608,24 @@ pub async fn belongs_to_another(
 /// What [`submitting`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Submitting {
-    /// The row had no member: `member_id` is recorded now. Submit.
+    /// The row had no member: `member_id` and the session's mode are recorded now. Submit.
     Recorded,
     /// The row names this member already (a repeat to the same member). Submit again with the same ids: the
     /// engine attaches the same text to the operation it has and answers as the first submit. A refusal of the id
-    /// means another text under it, which the platform never sends; the route's reattach then is a guard.
-    Same,
+    /// means another text under it, which the platform never sends; the route's reattach then is a guard. The mode
+    /// is the row's, whatever this call asked: the session was opened with it.
+    Same(SessionMode),
     /// The row names another member: a row's member is written once, so the route **never submits** to the
     /// one it has; it reattaches at the stored member, and when that member is gone the row ends
-    /// [`OUTCOME_UNKNOWN`].
-    Other(Uuid),
+    /// [`OUTCOME_UNKNOWN`]. With the row's mode.
+    Other(Uuid, SessionMode),
     /// Not the owner's, not `pending`, or past the resubmit window by `at`: submit nothing, read the row again.
     Closed,
 }
 
 /// The route is about to submit a `pending` row to `member_id`: written **before** the call, so a `pending` row
 /// with no member was never submitted ([`NOT_RUN`] past the window) and the reattach has one member to ask. The
-/// member is written **once**: a row that names one keeps it ([`Submitting::Same`] or [`Submitting::Other`]). The
+/// member and the session's `mode` are written **once**, together: a row that names one keeps both ([`Submitting::Same`] or [`Submitting::Other`]). The
 /// store holds the window's edge: a row at or past [`RESUBMIT_WINDOW`] from its commit by `at` is
 /// [`Submitting::Closed`]. The row is locked, so this and the housekeeping's end of the row are ordered: either
 /// the member is recorded first (the housekeeping then never ends it [`NOT_RUN`]) or the end comes first and this
@@ -620,6 +638,7 @@ pub async fn submitting(
     owner: &Owner,
     id: Uuid,
     member_id: Uuid,
+    mode: SessionMode,
     at: Timestamp,
 ) -> Result<Submitting, StoreError> {
     let window_start = at
@@ -627,7 +646,7 @@ pub async fn submitting(
         .map_err(|e| StoreError::Refused(format!("console_statements: {at} - window: {e}")))?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
     let row = sqlx::query!(
-        "SELECT member_id, state = 'pending' AND created_at > to_timestamp($5::bigint / 1000000.0) AS \"open!\" \
+        "SELECT member_id, writes, state = 'pending' AND created_at > to_timestamp($5::bigint / 1000000.0) AS \"open!\" \
          FROM console_statements \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 FOR UPDATE",
         owner.org_id,
@@ -641,20 +660,21 @@ pub async fn submitting(
     let found = match row {
         Some(r) if r.open => match r.member_id {
             None => Submitting::Recorded,
-            Some(m) if m == member_id => Submitting::Same,
-            Some(m) => Submitting::Other(m),
+            Some(m) if m == member_id => Submitting::Same(self::mode(r.writes)),
+            Some(m) => Submitting::Other(m, self::mode(r.writes)),
         },
         _ => Submitting::Closed,
     };
     if found == Submitting::Recorded {
         sqlx::query!(
-            "UPDATE console_statements SET member_id = $4, updated_at = to_timestamp($5::bigint / 1000000.0) \
+            "UPDATE console_statements SET member_id = $4, writes = $6, updated_at = to_timestamp($5::bigint / 1000000.0) \
              WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND member_id IS NULL",
             owner.org_id,
             owner.workspace_id,
             id,
             member_id,
             at.as_microsecond(),
+            mode == SessionMode::Write,
         )
         .execute(&mut *tx)
         .await?;
@@ -801,8 +821,54 @@ pub const MEMBER_LOST_MESSAGE: &str = "the member that ran the statement is gone
 pub const ROW_TOO_LARGE_MESSAGE: &str = "a row of the result is larger than the console reads: read it through a \
                                          notebook or a client of the compute";
 
-/// A `pending` row that names **no member** ends `failed` [`NOT_RUN`] (rather than submitting late). `false` when
-/// the row is not the owner's, not `pending`, or names a member (a repeat on another replica recorded one and
+/// Why a statement was never submitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotRun {
+    /// No member took sessions in time, or the compute is not asked to run any more: [`NOT_RUN`].
+    NoMember,
+    /// The compute's start got no start slot in time: `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT`.
+    QueueTimeout,
+    /// The queue of starts was full, or the start lost its place in it: `KRISHIV_COMPUTE_START_QUEUE_FULL`.
+    QueueFull,
+}
+
+impl NotRun {
+    /// The row's class.
+    #[must_use]
+    pub const fn class(self) -> &'static str {
+        match self {
+            Self::NoMember => NOT_RUN,
+            Self::QueueTimeout => KRISHIV_COMPUTE_START_QUEUE_TIMEOUT,
+            Self::QueueFull => KRISHIV_COMPUTE_START_QUEUE_FULL,
+        }
+    }
+
+    /// The row's fixed message.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::NoMember => NOT_RUN_MESSAGE,
+            Self::QueueTimeout => {
+                "the compute got no turn to start in time: the statement did not run and is safe to run again"
+            }
+            Self::QueueFull => {
+                "too many computes wait to start: the statement did not run; send it again later with a new Idempotency-Key"
+            }
+        }
+    }
+}
+
+impl From<EndedAs> for NotRun {
+    fn from(why: EndedAs) -> Self {
+        match why {
+            EndedAs::Timeout => Self::QueueTimeout,
+            EndedAs::OverShare => Self::QueueFull,
+        }
+    }
+}
+
+/// A `pending` row that names **no member** ends `failed` with `why`'s class (rather than submitting late). `false`
+/// when the row is not the owner's, not `pending`, or names a member (a repeat on another replica recorded one and
 /// submits): that row is not this caller's to end.
 ///
 /// # Errors
@@ -811,11 +877,12 @@ pub async fn not_run(
     store: &Store,
     owner: &Owner,
     id: Uuid,
+    why: NotRun,
     at: Timestamp,
 ) -> Result<bool, StoreError> {
     let end = End::Failed {
-        class: NOT_RUN.to_owned(),
-        error: Some(ErrorDetail::Platform(NOT_RUN_MESSAGE)),
+        class: why.class().to_owned(),
+        error: Some(ErrorDetail::Platform(why.message())),
     };
     end_pending(store, owner, id, &end, at, Unsubmitted::Only).await
 }
@@ -1015,12 +1082,13 @@ pub async fn start_for_statement(
     store: &Store,
     key: &ComputeKey,
     outside: &Outside,
+    admission: &Admission,
 ) -> Result<ForStatement, AskError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    if !gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await? {
+    if gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await? != Gate::Open {
         tx.commit().await?;
         return Ok(ForStatement::Starting(
-            ask_start(store, key, AskedStart::Statement, outside).await?,
+            ask_start(store, key, AskedStart::Statement, outside, admission).await?,
         ));
     }
     let serving = serving_member(&mut tx, key).await?;
@@ -1029,7 +1097,7 @@ pub async fn start_for_statement(
         return Ok(ForStatement::Serving { member_id, address });
     }
     Ok(ForStatement::Starting(
-        ask_start(store, key, AskedStart::Statement, outside).await?,
+        ask_start(store, key, AskedStart::Statement, outside, admission).await?,
     ))
 }
 
@@ -1066,9 +1134,11 @@ pub enum Waiting {
     },
     /// The compute should run and the gate passes, but no member takes sessions yet.
     Starting,
-    /// The compute is no longer asked to run (a person stopped or deleted it, or it is gone), or the gate refuses
-    /// now: the statement will not run on this start.
-    Off,
+    /// The gate passes and the compute's start waits for a start slot.
+    Queued,
+    /// The compute is no longer asked to run (a person stopped or deleted it, it is gone, or its start got no start
+    /// slot), or the gate refuses now: the statement will not run on this start.
+    Off(NotRun),
 }
 
 /// The [`Waiting`] of a compute a statement waits on: the start gate on the unlocked compute row and the
@@ -1082,22 +1152,48 @@ pub async fn waiting_for_start(
     outside: &Outside,
 ) -> Result<Waiting, StoreError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    let open = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
-        Ok(open) => open,
-        Err(AskError::Refused(_) | AskError::NotFound | AskError::NotRunning) => false,
+    let gate = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
+        Ok(gate) => gate,
+        Err(
+            AskError::Refused(_) | AskError::NotFound | AskError::NotRunning | AskError::Full(_),
+        ) => Gate::Closed,
         Err(AskError::Store(e)) => return Err(e),
     };
-    let serving = if open {
+    let serving = if gate == Gate::Open {
         serving_member(&mut tx, key).await?
     } else {
         None
     };
+    let ended = if gate == Gate::Closed {
+        ended_turn(&mut tx, key).await?
+    } else {
+        None
+    };
     tx.commit().await?;
-    Ok(match (open, serving) {
-        (false, _) => Waiting::Off,
-        (true, None) => Waiting::Starting,
-        (true, Some((member_id, address))) => Waiting::Serving { member_id, address },
+    Ok(match (gate, serving) {
+        (Gate::Closed, _) => Waiting::Off(ended.map_or(NotRun::NoMember, NotRun::from)),
+        (Gate::Queued, _) => Waiting::Queued,
+        (Gate::Open, None) => Waiting::Starting,
+        (Gate::Open, Some((member_id, address))) => Waiting::Serving { member_id, address },
     })
+}
+
+/// Why the compute's last asked start got no start slot, until the next start is asked.
+async fn ended_turn(
+    tx: &mut sqlx::PgConnection,
+    key: &ComputeKey,
+) -> Result<Option<EndedAs>, StoreError> {
+    let stored = sqlx::query_scalar!(
+        "SELECT start_ended_as FROM compute_claims \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
+    start_queue::ended_as(stored.as_deref())
 }
 
 /// What a [`Reattach`] learned of a `pending` row past the resubmit window.
@@ -1142,6 +1238,8 @@ pub struct HeldOperation {
     pub session_id: Uuid,
     /// `operation_id`.
     pub operation_id: Uuid,
+    /// `writes`: what its session may do.
+    pub mode: SessionMode,
     /// `engine_handle`.
     pub engine_handle: Option<String>,
 }
@@ -1202,6 +1300,7 @@ struct HeldRow {
     owner_principal: Uuid,
     session_id: Uuid,
     operation_id: Uuid,
+    writes: bool,
     engine_handle: Option<String>,
 }
 
@@ -1218,6 +1317,7 @@ impl From<HeldRow> for HeldOperation {
             owner_principal: r.owner_principal,
             session_id: r.session_id,
             operation_id: r.operation_id,
+            mode: mode(r.writes),
             engine_handle: r.engine_handle,
         }
     }
@@ -1365,7 +1465,7 @@ impl StatementHousekeeping {
         let pending: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
             "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
-                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.engine_handle \
+                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
@@ -1385,7 +1485,7 @@ impl StatementHousekeeping {
         let due: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
             "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
-                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.engine_handle \
+                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
@@ -1422,7 +1522,7 @@ impl StatementHousekeeping {
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
-                 s.owner_principal, s.session_id, s.operation_id, s.engine_handle",
+                 s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
             holder.org_id,
             holder.workspace_id,
             now.as_microsecond(),
@@ -1646,6 +1746,7 @@ mod tests {
             member_id: None,
             session_id: Uuid::nil(),
             operation_id: Uuid::nil(),
+            mode: SessionMode::Read,
             engine_handle: None,
             page_cursor: None,
             result_types: None,
@@ -1716,6 +1817,7 @@ mod tests {
                 member_id: Some(Uuid::nil()),
                 session_id: Uuid::nil(),
                 operation_id: Uuid::nil(),
+                mode: krishiv_platform_engine_client::SessionMode::Read,
                 engine_handle: None,
                 address: Some("127.0.0.1:1".to_owned()),
                 owner_principal: Uuid::nil(),

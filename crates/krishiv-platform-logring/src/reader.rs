@@ -17,7 +17,7 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use crate::header::{Header, HeaderError};
-use crate::{DropCounters, End, HEADER_LEN, RingKind, SEGMENT_CAP};
+use crate::{Closing, DropCounters, End, HEADER_LEN, RingKind, SEGMENT_CAP};
 
 /// The collector's shipped place in a ring's stream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -123,6 +123,19 @@ pub fn read(dir: &Path, kind: RingKind, from: &Place, max: usize) -> Result<Batc
 /// # Errors
 /// A segment could not be read, or has a later header version ([`ReadError::Version`], refused by name).
 pub fn live_end(dir: &Path, kind: RingKind) -> Result<Option<End>, ReadError> {
+    Ok(live_header(dir, kind)?.and_then(|h| h.end))
+}
+
+/// When the pipes of a finished log ring closed, with the note its writer was sent. `None` for a ring without an end
+/// mark (its writer still runs or was lost).
+///
+/// # Errors
+/// As [`live_end`].
+pub fn closing(dir: &Path) -> Result<Option<Closing>, ReadError> {
+    Ok(live_header(dir, RingKind::Log)?.and_then(|h| h.end.and(h.closing)))
+}
+
+fn live_header(dir: &Path, kind: RingKind) -> Result<Option<Header>, ReadError> {
     let files = [open(dir, kind, 1)?, open(dir, kind, 2)?];
     let mut live: Option<Header> = None;
     for f in &files {
@@ -132,7 +145,7 @@ pub fn live_end(dir: &Path, kind: RingKind) -> Result<Option<End>, ReadError> {
             live = Some(h);
         }
     }
-    Ok(live.and_then(|h| h.end))
+    Ok(live)
 }
 
 enum Pass {

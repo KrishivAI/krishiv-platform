@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT slots AS \"slots!\", queued AS \"queued!\" FROM compute_start_counts(to_timestamp($1::bigint / 1000000.0))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slots!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "queued!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "30c823dbb38c9624d496f0fbfd9e0beff50ad10b02f4974ef3d67f6afe3dc575"
+}

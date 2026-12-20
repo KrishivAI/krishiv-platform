@@ -42,7 +42,7 @@ use crate::mcp_sign_in::{self, Client, Consent};
 use crate::me::{ClientConsent, ClientDecided, ClientDecision};
 use crate::own::{Context, open, session_required, signed};
 use crate::routes::{AuthApi, Caller as From, commit, internal, store_failure};
-use crate::{auth, me};
+use crate::{auth, me, principal_state};
 
 /// The class of a registration whose redirect addresses are not all on the client's own machine (RFC 7591
 /// `invalid_redirect_uri`), and of a request for an address the client did not register.
@@ -202,10 +202,16 @@ async fn get_consent(
 ) -> Result<Response, HttpError> {
     let signed = signed(signed_in)?;
     let mut tx = open(&api, signed.org_id).await?;
-    let asked = checked(&api, &mut tx, signed.org_id, &request).await;
+    let asked = checked(&api, &mut tx, signed.org_id, &request)
+        .await
+        .map_err(Fault::shown)?;
+    // A token limited to workspaces names no other one. The access gate does not apply that limit here: the route acts
+    // on the caller, not on a workspace.
+    if !signed.workspaces.is_empty() && !signed.workspaces.contains(&asked.workspace.as_uuid()) {
+        return Err(HttpError(ApiError::not_found()));
+    }
+    let workspace = usable(&mut tx, signed.org_id, asked.workspace, signed.principal_id).await?;
     commit(tx).await?;
-    let asked = asked.map_err(Fault::shown)?;
-    let workspace = usable(&api, signed.org_id, asked.workspace, signed.principal_id).await?;
     Ok(ApiJson(ClientConsent {
         client_name: asked.client.name,
         redirect_uri: asked.redirect_uri.to_owned(),
@@ -263,8 +269,8 @@ async fn decided<'a>(
         .await
         .map_err(Fault::shown)?;
     let code = if body.allow {
-        // Read beside the transaction, which is the organization's: the code's redeem asks again.
-        usable(api, org_id, asked.workspace, principal).await?;
+        // The code's redeem asks again.
+        usable(tx, org_id, asked.workspace, principal).await?;
         let consent = Consent {
             client: asked.client.id,
             redirect_uri: asked.redirect_uri,
@@ -422,20 +428,24 @@ pub(crate) fn workspace_of(origin: &str, resource: &str) -> Option<WorkspaceId> 
 }
 
 /// The name of `workspace` when it is live and the person is an active member, themselves or through an active team.
-/// Anything else is one `404`, so nobody learns which workspaces there are.
+/// Anything else is one `404`, so nobody learns which workspaces there are. Read in the caller's transaction, whose
+/// workspace setting is put back after.
 async fn usable(
-    api: &AuthApi,
+    conn: &mut PgConnection,
     org_id: Uuid,
     workspace: WorkspaceId,
     principal: Uuid,
 ) -> Result<String, HttpError> {
-    let mut tx = api
-        .store()
-        .workspace(org_id, workspace.as_uuid())
+    let saved = principal_state::workspace_setting(conn)
         .await
-        .map_err(|e| store_failure(&e))?;
-    let name = member_of(&mut tx, org_id, workspace, principal).await?;
-    commit(tx).await?;
+        .map_err(database)?;
+    principal_state::set_workspace(conn, &workspace.as_uuid().to_string())
+        .await
+        .map_err(database)?;
+    let name = member_of(conn, org_id, workspace, principal).await?;
+    principal_state::set_workspace(conn, &saved)
+        .await
+        .map_err(database)?;
     name.ok_or_else(|| HttpError(ApiError::not_found()))
 }
 

@@ -100,7 +100,7 @@ static PATCH: RouteEntry = RouteEntry::new(
     Audit::Action("job.update"),
 )
 .versioned(VersionField::Version)
-.deprecated("0.1.0", Some("2027-12-31"))
+.deprecated("0.1.0", "2026-12-18", Some("2027-12-31"))
 .preview()
 .doc(Doc {
     operation_id: "update_job",

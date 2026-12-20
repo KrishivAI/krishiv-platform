@@ -29,6 +29,16 @@ pub(super) fn invalid(reason: impl Into<String>) -> BackendError {
     }
 }
 
+/// The shared crate's error as this backend's: the same class and the same text.
+pub(super) fn shared(e: krishiv_platform_backend_common::Error) -> BackendError {
+    use krishiv_platform_backend_common::Error;
+    match e {
+        Error::Unusable(reason) => BackendError::Invalid { reason },
+        Error::Foreign(reason) => BackendError::ForeignRef { reason },
+        Error::Unavailable(reason) => BackendError::Unavailable { reason },
+    }
+}
+
 pub(super) fn still_populated(m: MemberId) -> BackendError {
     BackendError::Unavailable {
         reason: format!(
