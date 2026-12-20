@@ -746,6 +746,13 @@ class Member(TypedDict):
     principal: Required["PrincipalRef"]
 
 
+class MuteAnswer(TypedDict):
+    """`PUT` and `DELETE /tables/{id}/stats/mute` answer: the table's mute after the call."""
+
+    id: Required[str]
+    muted_at: NotRequired[Union[str, None]]
+
+
 class Named(TypedDict):
     """The body that makes or renames a team or a service principal (a merge patch for a rename)."""
 
@@ -1359,6 +1366,23 @@ class StatementsCapability(TypedDict):
     reason: NotRequired[Union["StatementsUnavailable", None]]
 
 
+class StatsItem(TypedDict):
+    """One commit of a [`TableStats`]: the numbers its snapshot's summary gave, each `null` when it gave none."""
+
+    added_records: NotRequired[Union[int, None]]
+    committed_at: Required[str]
+    deleted_records: NotRequired[Union[int, None]]
+    id: Required[int]
+    inconsistent: Required[bool]
+    moved: NotRequired[Union[str, None]]
+    operation: NotRequired[Union[str, None]]
+    snapshot_id: Required[str]
+    total_bytes: NotRequired[Union[int, None]]
+    total_equality_deletes: NotRequired[Union[int, None]]
+    total_position_deletes: NotRequired[Union[int, None]]
+    total_records: NotRequired[Union[int, None]]
+
+
 class SwitchNotebookCompute(TypedDict):
     """Moves a session to another compute."""
 
@@ -1372,6 +1396,14 @@ class SystemHealthBody(TypedDict):
     parts: Required[list["PartReport"]]
     state: Required["HealthState"]
     version: Required["VersionFacts"]
+
+
+class TableStats(TypedDict):
+    """`GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted."""
+
+    items: Required[list["StatsItem"]]
+    muted_at: NotRequired[Union[str, None]]
+    next_page_token: NotRequired[Union["PageToken", None]]
 
 
 class Team(TypedDict):
@@ -1732,6 +1764,7 @@ __all__ = [
     "Me",
     "MePatch",
     "Member",
+    "MuteAnswer",
     "Named",
     "NewFlagRule",
     "NewMember",
@@ -1819,9 +1852,11 @@ __all__ = [
     "StatementPosition",
     "StatementsCapability",
     "StatementsUnavailable",
+    "StatsItem",
     "SupportId",
     "SwitchNotebookCompute",
     "SystemHealthBody",
+    "TableStats",
     "Team",
     "TeamId",
     "TeamRef",
@@ -1924,6 +1959,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_system_health": ("GET", "/api/v1/org/system/health"),
+    "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
@@ -1964,6 +2000,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "mute_table_stats": ("PUT", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -2007,6 +2044,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
+    "unmute_table_stats": ("DELETE", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),
     "update_me": ("PATCH", "/api/v1/me"),
