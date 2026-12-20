@@ -45,7 +45,8 @@ function expectedPolicy(): Record<string, string[]> {
     "style-src": ["'self'"],
     "img-src": ["'self'", "blob:"],
     "font-src": ["'self'"],
-    "connect-src": ["'self'"],
+    // The object store's public origin from the server's configuration (playwright.config.ts), nothing else.
+    "connect-src": ["'self'", "http://store.test:9000"],
     "manifest-src": ["'self'"],
     "worker-src": ["'self'"],
     "frame-src": ["'none'"],

@@ -33,7 +33,7 @@
   import { pairSearch } from "#lib/jobs/pair.ts";
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
-  import { keys } from "#lib/query.ts";
+  import { jobKeys } from "#lib/jobs/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -83,12 +83,12 @@
     onMutate: () => (asked = false),
     onSuccess: (done: Run) => {
       asked = true;
-      client.setQueryData(keys.run(ws, runId), done);
+      client.setQueryData(jobKeys.run(ws, runId), done);
     },
     onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.runTasks(ws, runId) });
-      void client.invalidateQueries({ queryKey: keys.jobRuns(ws, r?.job_id ?? jobName) });
-      void client.invalidateQueries({ queryKey: keys.jobs(ws) });
+      void client.invalidateQueries({ queryKey: jobKeys.runTasks(ws, runId) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, r?.job_id ?? jobName) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
     },
   }));
 </script>

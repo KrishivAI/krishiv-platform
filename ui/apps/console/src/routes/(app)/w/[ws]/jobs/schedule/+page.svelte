@@ -18,8 +18,9 @@
   import * as sm from "#lib/i18n/gen/jobs-schedule.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { lastRun, otherTriggers, runStateView } from "#lib/jobs/model.ts";
-  import { jobsQuery, weekFiresQuery } from "#lib/jobs/queries.ts";
+  import { jobsQuery } from "#lib/jobs/queries.ts";
   import { hourIn, weekBounds, weekHours, weekOf, type Planned, type WeekDay } from "#lib/jobs/schedule.ts";
+  import { weekFiresQuery } from "#lib/jobs/week-query.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
