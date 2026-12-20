@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL, queued_cause = NULL, start_ended_as = $5 WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND ($4::bigint IS NULL OR start_turn = $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "494dfd3cad1e9f9b91593a4c98a487f828cc0fc4b3bad67731f1e7be1f442f43"
+}

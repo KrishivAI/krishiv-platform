@@ -83,8 +83,9 @@ export const PROVIDERS = {
 };
 
 export const CAPABILITIES = {
-  menu: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
-  create: ["query", "notebook", "table"],
+  verbs: { notebook: ["CREATE"], table: ["CREATE"] },
+  pages: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
+  closed: [],
 };
 
 export const VERSION = { platform: "0.1.0", api: "1" };
@@ -789,11 +790,17 @@ export const WS_ROLES = {
   ],
 };
 
-/** `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants?object=table/main.ops.readings`: a direct, an inherited and a role row, one warning. */
+/** `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants?object=table/main.ops.readings`: a direct row with an end, an inherited and a role row, one warning. */
 export const GRANTS = {
   owner: WS_MEMBERS.items[0]?.principal,
   items: [
-    { grantee: bound("data-eng", []).principal, verb: "WRITE", kind: "", source: "direct" },
+    {
+      grantee: bound("data-eng", []).principal,
+      verb: "WRITE",
+      kind: "",
+      source: "direct",
+      expires_at: "2026-12-31T17:00:30Z",
+    },
     {
       grantee: bound("analytics", []).principal,
       verb: "READ",
@@ -1167,7 +1174,10 @@ export const QUERY_RECORD: QueryRecord = {
   statement_class: "query",
 };
 
-export const CAPABILITIES_CREATE_COMPUTE = { ...CAPABILITIES, create: [...CAPABILITIES.create, "compute"] };
+export const CAPABILITIES_CREATE_COMPUTE = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
+};
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
 

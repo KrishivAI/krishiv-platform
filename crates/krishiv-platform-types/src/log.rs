@@ -306,7 +306,24 @@ pub const LOG_FIELDS: &[LogField] = &[
         "The route template the request reached, never the path with its ids.",
     ),
     field("code", FieldSource::Event, "The API's error code."),
+    field("sandbox_id", FieldSource::Event, "The sandbox's id."),
+    field(
+        "endpoint",
+        FieldSource::Event,
+        "The name of the cell's endpoint a sandbox's connection was forwarded to: a fixed word of ours.",
+    ),
+    field(
+        "port",
+        FieldSource::Event,
+        "The port a sandbox asked the egress proxy for; 0 when it named none.",
+    ),
+    field(
+        "backend",
+        FieldSource::Event,
+        "The kind of sandbox backend: a fixed word of ours.",
+    ),
     field("class", FieldSource::Event, "The engine's error class."),
+    field("task", FieldSource::Event, "The queue task's name."),
     field(
         "cause",
         FieldSource::Event,

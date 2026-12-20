@@ -5,9 +5,16 @@
 //! the steps and how to run them.
 
 mod common;
+mod j13_notebook;
 mod j14_scheduled_job;
+mod j15_data_in;
+mod j16_governed_access;
 mod j17_recover_and_branch;
+mod j18_cost_control;
 mod j19_dashboards;
 mod j20_kubernetes;
+mod j21_operate;
+mod j22_agents_as_users;
 mod j23_automation;
+mod jadmin_admin_area;
 mod jdev_projects_as_code;

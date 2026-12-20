@@ -14,8 +14,8 @@
 - Added: `KRISHIV_COMPUTES_LOCAL_ADVERTISED_HOST=none` gives clients no address for `local` computes. The compose install
   sets it: in 0.1, drivers cannot reach a compute of that install.
 - Upgrade: limits of the install `install.sh` makes in 0.1 (`docs/reference/install.md`). Drivers cannot reach a
-  compute; computes run as `platformd`'s own user; a size's CPU and memory limits are not enforced; the computes' logs
-  grow without a limit; a restart of the `platformd` container ends every compute.
+  compute; computes run as `platformd`'s own user; a size's CPU and memory limits are not enforced; a restart of the
+  `platformd` container ends every compute.
 - Added: a compute that failed says why. `GET /computes/{c}` and the list have `last_failure` (`reason`, `message`, `at`)
   while the state is `failed` or `failed_restarting`, with the last lines the engine wrote when it never became ready,
   and `platformd` logs `compute_member_failed`. Before, a failed start was silent.

@@ -11,6 +11,7 @@
   import ObjectView from "#lib/catalog/ObjectView.svelte";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import { title as newTableTitle } from "#lib/i18n/gen/newtable.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -18,43 +19,72 @@
   const ws = $derived(page.params.ws ?? "");
   const segments = $derived(addressParts(page.url.pathname));
   const name = $derived(addressName(segments));
+  // No catalog's name starts with "__", so these addresses are the workspace's branches, Recently deleted and
+  // the new table from a file.
+  const branches = $derived(page.params.path === "__branches");
+  const deleted = $derived(page.params.path === "__deleted");
+  const newTable = $derived(page.params.path === "__new-table");
   const kind = $derived(page.url.searchParams.get("kind") ?? undefined);
   const lookup = createQuery(() => ({
     ...lookupQuery(ws, name ?? "", kind),
-    enabled: name !== undefined,
+    enabled: name !== undefined && !branches && !deleted && !newTable,
     retry: false,
   }));
   const found = $derived(lookup.data?.items[0]);
   const others = $derived(lookup.data?.items.slice(1) ?? []);
 </script>
 
-<svelte:head><title>{segments.at(-1)} · {ws} · {f.productName()}</title></svelte:head>
-<div class="k-page">
-  <div class="k-page-head"><h1>{found?.full_name ?? segments.join(".")}</h1></div>
-  {#if others.length > 0}
-    <p>
-      {m.alsoNamed()}
-      {#each others as o (o.id)}
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page, plus its own query string -->
-        <a href={`?kind=${encodeURIComponent(o.kind)}`}>{o.kind}</a>
-      {/each}
-    </p>
-  {/if}
-  {#if name === undefined}
-    <Empty title={m.objectNotFound()} body="" icon="db" />
-  {:else if lookup.isPending}
+<svelte:head>
+  <title
+    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? newTableTitle() : segments.at(-1)} · {ws} · {f.productName()}</title
+  >
+</svelte:head>
+{#if branches}
+  {#await import("#lib/catalog/BranchesPage.svelte")}
     <Loading />
-  {:else if lookup.isError || !found}
-    <ErrorState read error={lookup.error} title={m.objectNotFound()} onRetry={() => lookup.refetch()} />
-  {:else if found.kind === "catalog" || found.kind === "schema"}
-    {@const kind = found.kind}
-    <!-- Its own chunk: a table's page, the one opened most, does not load it. -->
-    {#await import("#lib/catalog/FolderView.svelte")}
+  {:then { default: BranchesPage }}
+    <BranchesPage {ws} />
+  {/await}
+{:else if deleted}
+  {#await import("#lib/catalog/DeletedPage.svelte")}
+    <Loading />
+  {:then { default: DeletedPage }}
+    {#key ws}<DeletedPage {ws} />{/key}
+  {/await}
+{:else if newTable}
+  {#await import("#lib/catalog/NewTablePage.svelte")}
+    <Loading />
+  {:then { default: NewTablePage }}
+    {#key ws}<NewTablePage {ws} />{/key}
+  {/await}
+{:else}
+  <div class="k-page">
+    <div class="k-page-head"><h1>{found?.full_name ?? segments.join(".")}</h1></div>
+    {#if others.length > 0}
+      <p>
+        {m.alsoNamed()}
+        {#each others as o (o.id)}
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page, plus its own query string -->
+          <a href={`?kind=${encodeURIComponent(o.kind)}`}>{o.kind}</a>
+        {/each}
+      </p>
+    {/if}
+    {#if name === undefined}
+      <Empty title={m.objectNotFound()} body="" icon="db" />
+    {:else if lookup.isPending}
       <Loading />
-    {:then { default: FolderView }}
-      {#key found.id}<FolderView {ws} {kind} id={found.id} parts={segments} />{/key}
-    {/await}
-  {:else}
-    {#key found.id}<ObjectView {ws} id={found.id} />{/key}
-  {/if}
-</div>
+    {:else if lookup.isError || !found}
+      <ErrorState read error={lookup.error} title={m.objectNotFound()} onRetry={() => lookup.refetch()} />
+    {:else if found.kind === "catalog" || found.kind === "schema"}
+      {@const kind = found.kind}
+      <!-- Its own chunk: a table's page, the one opened most, does not load it. -->
+      {#await import("#lib/catalog/FolderView.svelte")}
+        <Loading />
+      {:then { default: FolderView }}
+        {#key found.id}<FolderView {ws} {kind} id={found.id} parts={segments} />{/key}
+      {/await}
+    {:else}
+      {#key found.id}<ObjectView {ws} id={found.id} />{/key}
+    {/if}
+  </div>
+{/if}
