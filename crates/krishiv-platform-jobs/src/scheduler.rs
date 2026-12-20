@@ -9,7 +9,7 @@
 
 use std::ops::DerefMut;
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use krishiv_platform_types::{PlatformId, RunId};
@@ -106,7 +106,7 @@ impl HeldTx for CrossOrgTx {
 /// Who made a change of a run, as its outbox event names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Actor {
-    /// A loop: `jobs.trigger`, `jobs.dispatch`, `jobs.executor`, `jobs.reaper`.
+    /// A loop: `jobs.trigger`, `jobs.dispatch`, `jobs.executor`, `jobs.reaper`, `jobs.sweeper`.
     Loop(&'static str),
     /// The principal of a request.
     Principal(Uuid),
@@ -165,6 +165,18 @@ pub(crate) fn stored(n: u32) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
 }
 
+/// The database's time in microseconds of the Unix epoch, also within a long transaction.
+pub(crate) const DATABASE_NOW: &str =
+    "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint";
+
+/// The database's time, which a pass decides by: copies agree on what is due, whatever their own
+/// clocks say.
+pub(crate) async fn database_now(store: &Store) -> Result<Timestamp, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let micros: i64 = sqlx::query_scalar(DATABASE_NOW).fetch_one(&mut *tx).await?;
+    Timestamp::from_microsecond(micros).map_err(|e| StoreError::from(sqlx::Error::Decode(e.into())))
+}
+
 /// The wait before retry `n` (1 for the first retry): `first` doubled per retry, at most [`MAX_BACKOFF`].
 #[must_use]
 pub fn backoff(first: SignedDuration, n: u32) -> SignedDuration {
@@ -182,7 +194,7 @@ pub const STATEMENT_ENDED: &str = "task_attempt.statement";
 /// The notification that wakes Dispatch: a run or a retry became ready.
 pub const RUN_READY: &str = "run_ready";
 
-/// Inserts attempt 1 of each task of `definition` that waits for no other, ready now, and wakes Dispatch when the
+/// Inserts attempt 1 of each task of `definition` that waits for no other, ready when the run was queued (`not_before` is the run's `queued_at`, which the wait metric reads), and wakes Dispatch when the
 /// transaction commits. The transaction that inserts a run calls it; the rest
 /// of the attempts come from the outcome transaction.
 pub(crate) async fn insert_root_attempts(
@@ -198,7 +210,8 @@ pub(crate) async fn insert_root_attempts(
         sqlx::query(
             "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
                                         task_kind, job_version_id, not_before) \
-             VALUES ($1, $2, $3, $4, 0, 1, $5, $6, $7, now())",
+             VALUES ($1, $2, $3, $4, 0, 1, $5, $6, $7, \
+                     (SELECT queued_at FROM runs WHERE org_id = $1 AND workspace_id = $2 AND id = $3))",
         )
         .bind(org)
         .bind(ws)
