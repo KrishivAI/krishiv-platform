@@ -4,6 +4,7 @@
 //!
 //! - [`Store`]: the four pools and the entry points: a workspace's or an organization's transaction, with the
 //!   tenancy settings already set, and the two named cross-organization entry points.
+//! - [`flags`]: feature flags' rows and a workspace's evaluation.
 //! - [`clock`]: the one clock of decisions, which a test can move.
 //! - [`cost_tag_values`]: which values of a cost tag count under their own name in a month, at most 1,000 from clients.
 //! - [`cost_tags`]: the cost tag keys an organization declares, and the rules for tags on objects and queries.
@@ -23,6 +24,7 @@ pub mod clock;
 pub mod cost_tag_values;
 pub mod cost_tags;
 mod error;
+pub mod flags;
 pub mod install;
 pub mod listen;
 pub mod migrate;
