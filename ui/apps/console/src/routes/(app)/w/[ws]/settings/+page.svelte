@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Workspace settings, `/w/{ws}/settings` (wireframe settings.html): the name,
-     the default compute, the read threshold, the personal schema quota and the download limit, with one Save that
+     the default compute and the personal schema quota, with one Save that
      sends what changed, each setting its own `PUT` with `If-Match`. A `412` reads the settings again, names the other
      person's value beside the field and keeps what was typed. A rename goes last: the address follows it. Workspace
      admins only: anyone else has no menu entry and reads "not found" (X8). What a plan sets (retention) has no route
@@ -290,13 +290,8 @@
           <section class="k-panel" aria-labelledby="{id}-c">
             <div class="k-panel-head"><h2 id="{id}-c">{m.cost()}</h2></div>
             <div class="k-panel-body stack">
-              {@render input("read", m.read(), m.readHelp(), "decimal")}
               {@render input("quota", m.quota(), m.quotaHelp(), "decimal")}
             </div>
-          </section>
-          <section class="k-panel" aria-labelledby="{id}-d">
-            <div class="k-panel-head"><h2 id="{id}-d">{m.downloads()}</h2></div>
-            <div class="k-panel-body stack">{@render input("rows", m.rows(), m.rowsHelp(), "numeric")}</div>
           </section>
         </fieldset>
         {#if done}<div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={saved}>
