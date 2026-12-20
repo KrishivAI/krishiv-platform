@@ -10,7 +10,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { CHANNELS, fieldOfError, validate, type FieldErrors, type FormValues } from "#lib/computes/form.ts";
   import { IDLE_CHOICES, minutesText, price, sizeLine, type ComputeSize } from "#lib/computes/model.ts";
-  import * as shared from "#lib/i18n/gen/compute.ts";
+  import * as shared from "#lib/i18n/gen/compute-state.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";

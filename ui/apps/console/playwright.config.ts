@@ -22,7 +22,8 @@ export default defineConfig({
     url: `http://127.0.0.1:${port}/`,
     // Never a server already on the port (a `vite dev` would be tested instead of the built files): fail instead.
     reuseExistingServer: false,
-    env: { PORT: String(port) },
+    // The upload tests' object store (tests/catalog.spec.ts routes it): its origin joins `connect-src`.
+    env: { PORT: String(port), KRISHIV_OBJECT_STORE_PUBLIC_URL: "http://store.test:9000" },
   },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: "timing.spec.ts" },

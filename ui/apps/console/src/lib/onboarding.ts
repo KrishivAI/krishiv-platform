@@ -5,7 +5,7 @@
 // commands to copy, built from the console's own origin.
 import { api, ApiError, body } from "./api/client";
 import type { components } from "./api/schema.gen";
-import { keys } from "./query";
+import { frameKeys as keys } from "./frame-query";
 
 export type Onboarding = components["schemas"]["Onboarding"];
 export type StepName = components["schemas"]["OnboardingStep"]["step"];

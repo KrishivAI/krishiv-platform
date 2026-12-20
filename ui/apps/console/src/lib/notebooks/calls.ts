@@ -3,7 +3,8 @@
 // The notebook page's calls. Control calls go to `platformd` with the
 // cookie: the notebook session, tickets, presence. The notebook itself is read and saved on the kernel relay
 // (`/k/notebooks/{file id}`, console origin) with a ticket as `Authorization: Bearer` and never the cookie.
-import { api, ApiError, body, dataPlane } from "#lib/api/client.ts";
+import { api, ApiError, body } from "#lib/api/client.ts";
+import { dataPlane } from "#lib/api/data-plane.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 
 export type NotebookSession = components["schemas"]["NotebookSession"];

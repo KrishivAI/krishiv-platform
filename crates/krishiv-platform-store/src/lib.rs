@@ -4,6 +4,7 @@
 //!
 //! - [`Store`]: the four pools and the entry points: a workspace's or an organization's transaction, with the
 //!   tenancy settings already set, and the two named cross-organization entry points.
+//! - [`flags`]: feature flags' rows and a workspace's evaluation.
 //! - [`clock`]: the one clock of decisions, which a test can move.
 //! - [`install`]: the install's identity (organization id, region, cell), written once by `platformd init`.
 //! - [`roles`]: the five database roles and the SQL that makes them.
@@ -15,10 +16,12 @@
 //! - [`owned`]: the kinds of object a principal owns, which modules register and identity lists and moves.
 //! - [`records`]: the records tables' housekeeping work (the denial counter sweeps, the day partitions).
 //! - [`settings`]: the workspace settings that more than one module reads.
+//! - [`table_stats`]: the removal of old table statistics.
 //! - [`webhooks`]: what holds the outbox's rows back for a webhook endpoint that is behind.
 
 pub mod clock;
 mod error;
+pub mod flags;
 pub mod install;
 pub mod listen;
 pub mod migrate;
@@ -30,6 +33,7 @@ pub mod records;
 pub mod roles;
 pub mod settings;
 mod store;
+pub mod table_stats;
 pub mod webhooks;
 
 pub use error::StoreError;
