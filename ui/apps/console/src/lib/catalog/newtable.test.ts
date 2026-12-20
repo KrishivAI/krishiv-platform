@@ -85,6 +85,8 @@ describe("type checks", () => {
   it("dates in each pattern, real calendar days only; timestamps", () => {
     expect(fits("2026-03-31", "date", "yyyy-MM-dd")).toBe(true);
     expect(fits("2026-02-30", "date", "yyyy-MM-dd")).toBe(false);
+    expect(fits("0001-01-01", "date", "yyyy-MM-dd")).toBe(true);
+    expect(fits("0099-02-29", "date", "yyyy-MM-dd")).toBe(false);
     expect(fits("26-03-31", "date", "yyyy-MM-dd")).toBe(false);
     expect(fits("31/03/2026", "date", "dd/MM/yyyy")).toBe(true);
     expect(fits("03/31/2026", "date", "dd/MM/yyyy")).toBe(false);

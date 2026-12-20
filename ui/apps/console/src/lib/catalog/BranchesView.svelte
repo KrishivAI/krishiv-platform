@@ -71,7 +71,7 @@
     try {
       const made = await createBranch(ws, createBody(wanted, life, table?.id));
       done = b.created({ name: made.name });
-      name = "";
+      if (name.trim() === wanted) name = "";
       await reread();
     } catch (error) {
       const why = branchRefusal(error);
