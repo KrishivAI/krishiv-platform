@@ -23,7 +23,7 @@
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
   import { jobQuery } from "#lib/jobs/queries.ts";
-  import { keys } from "#lib/query.ts";
+  import { jobKeys } from "#lib/jobs/keys.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -75,7 +75,7 @@
         }
         if (error instanceof ApiError && error.status === 412) {
           const fresh = await jobQuery(ws, before.id).queryFn();
-          client.setQueryData(keys.job(ws, fresh.id), fresh);
+          client.setQueryData(jobKeys.job(ws, fresh.id), fresh);
           // The next Save sends this person's form against the version now current.
           base = fresh;
           conflict = fresh.current_version;
@@ -84,8 +84,8 @@
       }
     },
     onSuccess: async (j: Job) => {
-      client.setQueryData(keys.job(ws, j.id), j);
-      await client.invalidateQueries({ queryKey: keys.jobs(ws) });
+      client.setQueryData(jobKeys.job(ws, j.id), j);
+      await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
       await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
     },
   }));
