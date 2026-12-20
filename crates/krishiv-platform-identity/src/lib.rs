@@ -17,6 +17,8 @@ pub mod device_routes;
 pub mod field_schema;
 pub mod invitation;
 pub mod jose;
+pub mod mcp_routes;
+pub mod mcp_sign_in;
 pub mod me;
 pub mod oidc_callback;
 pub mod oidc_client;
@@ -35,6 +37,7 @@ pub mod picker;
 mod principal_state;
 pub mod profile;
 pub mod routes;
+pub mod sandbox_key;
 pub mod secret_ref;
 pub mod service_principal;
 pub mod service_principal_routes;
@@ -51,6 +54,8 @@ pub mod token;
 pub mod verifier;
 pub mod webauthn_schema;
 pub mod workspace;
+pub mod workspace_member;
+pub mod workspace_member_routes;
 
 pub use common::{
     ANSWER_NOT_STORED, CreatedToken, NewToken, PUBLIC_SECRET_ANSWERS, Presented, PrincipalKind,

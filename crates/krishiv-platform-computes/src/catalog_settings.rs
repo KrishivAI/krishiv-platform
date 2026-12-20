@@ -14,6 +14,7 @@
 //! krishiv.catalog.<c>.auth             = token
 //! krishiv.catalog.<c>.token            = file:<member-token>
 //! krishiv.catalog.<c>.option.actAsUser = true
+//! krishiv.catalog.<c>.option.write     = true
 //! krishiv.catalog.<c>.storage          = allowed-prefixes
 //! krishiv.catalog.<c>.allowInsecure    = true          (only for an http:// root on a loopback address)
 //! krishiv.io.local.allowedRoots        = <the workspace's managed folder>
@@ -27,10 +28,13 @@
 //!   statement on the token's member, else `KRISHIV_CATALOG_PRINCIPAL_REQUIRED`. The file's path is the stand-in
 //!   [`MEMBER_TOKEN_PATH`], which the backend replaces with the member's own token file, as it does `<client-ca>`. No
 //!   token is ever written into the settings.
+//! - **Writing** (`option.write`): without it the engine takes every table of the catalog as read-only. It gives
+//!   nobody a right: a session that only reads refuses a write, so does the engine role of every statement today,
+//!   and `platformd` checks the statement's principal at each commit.
 //! - **Storage.** In key mode `none` `loadTable` vends no key: the engine reads the managed folder with its own
 //!   I/O (`allowed-prefixes`), confined to the workspace's folder `<root>o/<org>/w/<ws>/` by
 //!   `krishiv.io.local.allowedRoots` (engine `ServerLocations`: whole path components, links resolved). The local
-//!   backend reads that folder in place; the docker backend mounts it at the same absolute path.
+//!   backend reads that folder in place; the docker backend does not mount it, so its members read no managed table.
 //! - **No `${name}` in a statement's text.** The engine would replace it with that setting's value, this file's
 //!   folders and addresses among them; a statement cannot set a variable (its session only reads), so nothing is lost.
 //! - **Which catalogs.** The engine's declared catalogs are fixed at start (server mode), so the list is the
@@ -149,6 +153,7 @@ pub fn catalog_settings(
             (key("auth"), "token".to_owned()),
             (key("token"), format!("file:{MEMBER_TOKEN_PATH}")),
             (key("option.actAsUser"), "true".to_owned()),
+            (key("option.write"), "true".to_owned()),
             (key("storage"), "allowed-prefixes".to_owned()),
         ]);
         if insecure {
@@ -286,6 +291,7 @@ mod tests {
             assert_eq!(get(&s, &k("auth")), Some("token"));
             assert_eq!(get(&s, &k("token")), Some("file:<member-token>"));
             assert_eq!(get(&s, &k("option.actAsUser")), Some("true"));
+            assert_eq!(get(&s, &k("option.write")), Some("true"));
             assert_eq!(get(&s, &k("storage")), Some("allowed-prefixes"));
             assert_eq!(get(&s, &k("allowInsecure")), None, "https needs none");
         }

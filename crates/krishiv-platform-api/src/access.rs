@@ -220,8 +220,10 @@ pub(crate) async fn gate(
     }
 }
 
-/// Why `cap` does not cover `entry` (its `verb` on `resource_kind`, the path's `params`); `None` when it does.
-fn capped(
+/// Why `cap` does not cover `entry` (its `verb` on `resource_kind`, the path's `params`); `None` when it does. The gate
+/// asks this before the decision; a report of what a caller may do asks the same.
+#[must_use]
+pub fn capped(
     cap: &TokenCap,
     entry: &RouteEntry,
     verb: &str,

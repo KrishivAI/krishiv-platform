@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The `platform` issuer's token signer, key-file form, and the one mint that uses it so far: the compute-internal
-//! token of a compute's member (the internal-token row).
+//! The `platform` issuer's token signer, key-file form, and the two mints that use it: the compute-internal token
+//! of a compute's member (the internal-token row) and the notebook ticket.
 //!
 //! **The key.** One P-256 key in [`SIGNER_FILE`] beside the install authority's keys (the authority directory,
 //! owner-only), written under a fresh name and put in place without replacing, as the authority's file is; a file
@@ -15,12 +15,13 @@
 //! numbers. [`Signer::compute_internal_token`] is the compute manager's mint (here because the claims type lives with
 //! the verifier's check): audience [`COMPUTE_INTERNAL_AUDIENCE`], kind `compute`, the member, workspace and
 //! organisation, no workload (a compute a person or a job starts has none), [`COMPUTE_TOKEN_LIFE`].
+//! [`Signer::notebook_ticket`] signs what a browser or a client shows the notebook relay: audience
+//! [`NOTEBOOK_RELAY_AUDIENCE`] alone, so no other listener takes it, and no `kind`, so it is no internal token.
 //!
 //! [`Signer::jwks`] is the `platform` key set as a JWKS document, what a member is given as its verification keys.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::fs;
+use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -37,7 +38,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::authority::{
-    AuthorityError, new_key, owner_only, place_new, remove_stale_temps, rename_noreplace,
+    AuthorityError, new_key, owner_only, remove_stale_temps, rename_noreplace, write_new_key,
 };
 
 /// The signer's file in the authority directory.
@@ -48,10 +49,53 @@ pub const SIGNER_VERSION: u32 = 1;
 pub const PLATFORM_ISSUER: &str = "platform";
 /// A compute-internal token's life (renewed at half).
 pub const COMPUTE_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
+/// The only audience of a notebook ticket: the relay *(mine)*.
+pub const NOTEBOOK_RELAY_AUDIENCE: &str = "krishiv-notebook-relay";
 /// The internal token's caller kind of a compute's member.
 pub const KIND_COMPUTE: &str = "compute";
 
 const TEMP_PREFIX: &str = ".platform-signer.json.";
+
+/// What a notebook ticket says. The times are Unix seconds; [`Signer::notebook_ticket`] adds `iss`, `aud` and `jti`.
+#[derive(Debug, Clone, Serialize)]
+pub struct NotebookTicket<'a> {
+    /// The person it was given to.
+    #[serde(rename = "sub")]
+    pub person_id: Uuid,
+    /// The person's organisation.
+    pub org_id: Uuid,
+    /// The notebook's workspace.
+    pub workspace_id: Uuid,
+    /// The notebook's file.
+    pub file_id: Uuid,
+    /// `read`, `edit` or `run`.
+    pub right: &'a str,
+    /// The kernel a `run` ticket may use; absent from every other ticket.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kernel_id: Option<Uuid>,
+    /// The presence row's generation; an `edit` ticket's only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<i64>,
+    /// `token` when a personal or CLI token asked for it, absent for a signed-in browser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<&'a str>,
+    /// When it was given.
+    #[serde(rename = "iat")]
+    pub issued_at: i64,
+    /// When it ends.
+    #[serde(rename = "exp")]
+    pub expires_at: i64,
+}
+
+/// A [`NotebookTicket`] with the claims the signer adds.
+#[derive(Serialize)]
+struct TicketClaims<'a> {
+    iss: &'a str,
+    aud: &'a str,
+    jti: Uuid,
+    #[serde(flatten)]
+    ticket: &'a NotebookTicket<'a>,
+}
 
 #[derive(Serialize, Deserialize)]
 struct SignerFile {
@@ -150,33 +194,11 @@ impl Signer {
             })
             .map_err(build_err)?,
         );
-        let mut suffix = [0_u8; 8];
-        getrandom::fill(&mut suffix).map_err(build_err)?;
-        let temp = dir.join(format!("{TEMP_PREFIX}{}", u64::from_le_bytes(suffix)));
-        let mut out = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)
-            .map_err(io_err(&temp))?;
-        let written = out.write_all(&text).and_then(|()| out.sync_all());
-        drop(out);
-        let renamed = written.and_then(|()| place_new(&temp, &file, rename));
-        if renamed.is_err() {
-            let _removed = fs::remove_file(&temp);
+        if write_new_key(dir, SIGNER_FILE, TEMP_PREFIX, &text, rename)? {
+            return Ok((made, true));
         }
-        let synced = fs::File::open(dir).and_then(|d| d.sync_all());
-        match renamed {
-            Ok(()) => {
-                synced.map_err(io_err(dir))?;
-                Ok((made, true))
-            }
-            // Another start made it first: theirs is the signer.
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                Self::load(&file).map(|s| (s, false))
-            }
-            Err(e) => Err(io_err(&file)(e)),
-        }
+        // Another start made it first: theirs is the signer.
+        Self::load(&file).map(|s| (s, false))
     }
 
     fn load(file: &Path) -> Result<Self, AuthorityError> {
@@ -303,6 +325,19 @@ impl Signer {
             workload: None,
             person_id: None,
             other: registered,
+        };
+        self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
+    }
+    /// The signed form of `ticket` (see the module doc), each with a fresh `jti`.
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
+    pub fn notebook_ticket(&self, ticket: &NotebookTicket<'_>) -> Result<String, AuthorityError> {
+        let claims = TicketClaims {
+            iss: PLATFORM_ISSUER,
+            aud: NOTEBOOK_RELAY_AUDIENCE,
+            jti: Uuid::new_v4(),
+            ticket,
         };
         self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
     }

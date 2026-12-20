@@ -140,7 +140,7 @@ test("a default compute that is not in the list stays chosen", async ({ page }) 
 test("anyone whose capability report has no settings entry reads not found, and nothing is asked", async ({ page }) => {
   const stubs = await open(page, {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
-      json: { ...CAPABILITIES, menu: CAPABILITIES.menu.filter((e) => e !== "settings") },
+      json: { ...CAPABILITIES, pages: CAPABILITIES.pages.filter((e) => e !== "settings") },
     },
   });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");

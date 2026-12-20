@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT compute_start_recover(to_timestamp($1::bigint / 1000000.0))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "compute_start_recover",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2d3dab4743394d65ce4840724158d4767c9074b3d9416d27f3a504c9fe5d96e0"
+}

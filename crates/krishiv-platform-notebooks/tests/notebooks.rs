@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The notebook routes against a test database: whose rows they are, how long a session lives, who gets a ticket.
+
+use std::collections::{HashMap, HashSet};
+use std::error::Error;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode};
+use axum::{Extension, Router};
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_notebooks::Notebooks;
+use krishiv_platform_notebooks::routes::{entries, mount_notebooks};
+use krishiv_platform_notebooks::seams::{
+    ComputeFacts, ComputePick, Computes, FileFacts, Files, SeamFuture, TicketClaims, TicketMint,
+};
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_testkit::{ManualClock, TestDb};
+use krishiv_platform_types::{
+    ApiError, FileId, KernelId, NotebookSessionId, PersonId, PlatformId, WorkspaceId,
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+mod route;
+
+type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+/// What the catalog, the computes and the signer answer and were asked.
+#[derive(Default)]
+struct Around {
+    /// The path of each file.
+    paths: HashMap<Uuid, String>,
+    /// Who may not read any file.
+    strangers: HashSet<Uuid>,
+    /// Who may read but not write.
+    readers: HashSet<Uuid>,
+    computes: HashMap<String, Uuid>,
+    /// The last handle of a take over is still saving.
+    saving: bool,
+    voided: Vec<(Uuid, i64)>,
+    minted: Vec<TicketClaims>,
+}
+
+#[derive(Clone, Default)]
+struct Fakes(Arc<Mutex<Around>>);
+
+impl Fakes {
+    fn with<T>(&self, f: impl FnOnce(&mut Around) -> T) -> T {
+        f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl Files for Fakes {
+    fn files<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        _workspace: Uuid,
+        files: &'a [Uuid],
+    ) -> SeamFuture<'a, Vec<FileFacts>> {
+        let who = caller.principal_id;
+        let found = self.with(|around| {
+            files
+                .iter()
+                .filter(|_| !around.strangers.contains(&who))
+                .filter_map(|id| {
+                    around.paths.get(id).map(|path| FileFacts {
+                        id: *id,
+                        path: path.clone(),
+                        may_write: !around.readers.contains(&who),
+                    })
+                })
+                .collect()
+        });
+        Box::pin(async move { Ok(found) })
+    }
+
+    fn void_saves<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        file: Uuid,
+        generation: i64,
+    ) -> SeamFuture<'a, ()> {
+        self.with(|around| around.voided.push((file, generation)));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn save_open<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _handle: Uuid,
+        _now: Timestamp,
+    ) -> SeamFuture<'a, bool> {
+        let saving = self.with(|around| around.saving);
+        Box::pin(async move { Ok(saving) })
+    }
+}
+
+impl Computes for Fakes {
+    fn compute<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _workspace: Uuid,
+        pick: ComputePick<'a>,
+    ) -> SeamFuture<'a, Option<ComputeFacts>> {
+        let found = self.with(|around| {
+            around
+                .computes
+                .iter()
+                .find(|(name, id)| match pick {
+                    ComputePick::Name(asked) => asked == name.as_str(),
+                    ComputePick::Id(asked) => asked == **id,
+                    ComputePick::Default => name.as_str() == "default",
+                })
+                .map(|(name, id)| ComputeFacts {
+                    id: *id,
+                    name: name.clone(),
+                })
+        });
+        Box::pin(async move { Ok(found) })
+    }
+}
+
+impl TicketMint for Fakes {
+    fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError> {
+        self.with(|around| around.minted.push(claims.clone()));
+        Ok("ticket".to_owned())
+    }
+}
+
+/// Everybody may use the workspace; `admin` manages it.
+#[derive(Clone, Copy)]
+struct Access {
+    admin: Uuid,
+}
+
+impl AccessCheck for Access {
+    fn check<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        verb: &'static str,
+        resource_kind: &'static str,
+        _entry: &'static RouteEntry,
+        _params: &'a [(String, String)],
+    ) -> CheckFuture<'a> {
+        let allowed = (verb, resource_kind) == ("use", "workspace");
+        Box::pin(async move { allowed.then_some(()).ok_or_else(ApiError::not_found) })
+    }
+}
+
+impl HoldsCheck for Access {
+    fn holds<'a>(
+        &'a self,
+        caller: &'a Caller,
+        verb: &'static str,
+        resource_kind: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        let held = params.iter().any(|(name, _)| name == "ws")
+            && (verb, resource_kind) == ("manage", "workspace")
+            && caller.principal_id == self.admin;
+        Box::pin(async move { Ok(held) })
+    }
+}
+
+struct World {
+    db: TestDb,
+    org: Uuid,
+    ws: Uuid,
+    ann: Uuid,
+    bob: Uuid,
+    /// Manages the workspace.
+    cat: Uuid,
+    file: Uuid,
+    fakes: Fakes,
+    clock: Arc<ManualClock>,
+    notebooks: Notebooks,
+}
+
+async fn world() -> TestResult<World> {
+    let db = TestDb::new().await?;
+    let [org, ws, ann, bob, cat, file, small, large] = std::array::from_fn(|_| Uuid::new_v4());
+    let label = format!("l{}", org.simple());
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'a', 'a', $3, 'local')",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(&label)
+    .execute(&mut *tx)
+    .await?;
+    for (id, name) in [(ann, "ann"), (bob, "bob"), (cat, "cat")] {
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', $3, $3, $4, $4)",
+        )
+        .bind(org)
+        .bind(id)
+        .bind(name)
+        .bind(format!("{name}@example.com"))
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    // The rows a session's compute name is read from.
+    let mut tx = db.store.workspace(org, ws).await?;
+    for (id, name) in [(small, "default"), (large, "big")] {
+        sqlx::query(
+            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+             backend, spark_version, owner_principal, created_by) \
+             VALUES ($1, $2, $3, $4, $4, rpad($4, 26, 'a'), 'shared', 'small', 'sql', 'local', '4.1', $5, $5)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(id)
+        .bind(name)
+        .bind(cat)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    let fakes = Fakes::default();
+    fakes.with(|around| {
+        around
+            .paths
+            .insert(file, "/Volumes/main/default/notes/a.ipynb".to_owned());
+        around.computes = HashMap::from([("default".to_owned(), small), ("big".to_owned(), large)]);
+    });
+    let clock = Arc::new(ManualClock::at("2026-12-18T10:00:00Z".parse()?));
+    let notebooks = Notebooks::new(
+        db.store.clone(),
+        Arc::new(Access { admin: cat }),
+        Arc::new(fakes.clone()),
+        Arc::new(fakes.clone()),
+        Arc::new(fakes.clone()),
+        clock.clone(),
+    );
+    Ok(World {
+        db,
+        org,
+        ws,
+        ann,
+        bob,
+        cat,
+        file,
+        fakes,
+        clock,
+        notebooks,
+    })
+}
+
+impl World {
+    /// The routes as `person` sees them.
+    fn app(&self, person: Uuid) -> TestResult<Router> {
+        let table = RouteTable::new(entries()).map_err(|problem| format!("{problem:?}"))?;
+        let router = ApiRouter::new(table, Listener::Public)
+            .access(Arc::new(Access { admin: self.cat }))
+            .authenticate(Extension(Caller {
+                org_id: self.org,
+                principal_id: person,
+            }));
+        Ok(mount_notebooks(router, &self.notebooks)?.finish((), FrameConfig::default())?)
+    }
+
+    /// One call by `person`; `path` starts after the workspace.
+    async fn call(
+        &self,
+        person: Uuid,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> TestResult<(StatusCode, Value)> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1/w/{ws}/{path}"))
+            .header("user-agent", "notebook-tests");
+        let body = match body {
+            Some(body) => {
+                request = request.header("content-type", "application/json");
+                Body::from(body.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = self.app(person)?.oneshot(request.body(body)?).await?;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1 << 20).await?;
+        let value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)?
+        };
+        Ok((status, value))
+    }
+
+    fn file_id(&self) -> String {
+        FileId::from_uuid(self.file).to_string()
+    }
+
+    async fn open(&self, person: Uuid) -> TestResult<(StatusCode, Value)> {
+        let body = json!({ "file_id": self.file_id() });
+        self.call(person, "POST", "notebook-sessions", Some(body))
+            .await
+    }
+
+    async fn ticket(&self, person: Uuid, right: &str) -> TestResult<(StatusCode, Value)> {
+        let body = json!({ "file_id": self.file_id(), "right": right });
+        self.call(person, "POST", "notebook-tickets", Some(body))
+            .await
+    }
+
+    async fn take_over(&self, person: Uuid) -> TestResult<(StatusCode, Value)> {
+        let body = json!({ "file_id": self.file_id(), "right": "edit", "take_over": true });
+        self.call(person, "POST", "notebook-tickets", Some(body))
+            .await
+    }
+
+    /// A live kernel of `person`'s session, as a start will write it.
+    async fn kernel(&self, person: Uuid, session: &str) -> TestResult<Uuid> {
+        let id = Uuid::new_v4();
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO notebook_kernels \
+             (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no, state) \
+             VALUES ($1, $2, $3, $4, $5, $6, 'python', 1, 'ready')",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .bind(session.parse::<NotebookSessionId>()?.as_uuid())
+        .bind(self.file)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    async fn count(&self, sql: &'static str) -> TestResult<i64> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        Ok(sqlx::query_scalar(sql).fetch_one(&mut *tx).await?)
+    }
+}
+
+/// The text at `name` in an answer.
+fn text<'a>(value: &'a Value, name: &str) -> TestResult<&'a str> {
+    value
+        .get(name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("no text {name} in {value}").into())
+}
