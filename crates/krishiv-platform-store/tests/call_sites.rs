@@ -32,6 +32,58 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/queries.rs",
         "AssertSqlSafe",
     ),
+    // The job and run routes build their reads from fixed column lists and fixed fragments per filter (a
+    // lock suffix, an owner condition, a cursor); every value the caller gives is a bound `$n`, never statement text.
+    ("crates/krishiv-platform-jobs/src/jobs.rs", "AssertSqlSafe"),
+    ("crates/krishiv-platform-jobs/src/runs.rs", "AssertSqlSafe"),
+    // `repair.rs`: the states of an active run, a constant of the crate.
+    (
+        "crates/krishiv-platform-jobs/src/repair.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Trigger loop fires the due triggers of every organization: it reads
+    // them with no holder set and writes each fire under its holder's settings. Its unchecked texts differ only by
+    // the fixed list of active states.
+    (
+        "crates/krishiv-platform-jobs/src/trigger.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/trigger.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Dispatch loop finds the ready attempts of every organization with no
+    // holder set and claims them under their holder's settings. Its unchecked texts share one fixed fragment.
+    (
+        "crates/krishiv-platform-jobs/src/dispatch.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/dispatch.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
+    // holder's settings.
+    (
+        "crates/krishiv-platform-jobs/src/reaper.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/scheduler.rs",
+        ".cross_organization()",
+    ),
+    // The jobs Sweeper finds the runs past their timeout and the session closes still owed of every organization with no
+    // holder set, and writes each under its holder's settings (the jobs specification, section 3).
+    (
+        "crates/krishiv-platform-jobs/src/sweeper.rs",
+        ".cross_organization()",
+    ),
+    // The jobs metric of waiting runs: one number per wait reason over every organization, no tenant's row or id
+    // (the jobs specification, section 14). It writes nothing.
+    (
+        "crates/krishiv-platform-jobs/src/metrics.rs",
+        ".cross_organization()",
+    ),
     // The sandbox manager's loop, admission and orphan sweep (NB1-2): they find the rows of every organization, set a
     // row's holder before they write it, and hand no row to a caller.
     (
@@ -103,6 +155,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // writes nothing.
     (
         "crates/krishiv-platform-computes/src/router_stream.rs",
+        ".cross_organization()",
+    ),
+    // `platformd upgrade-check` lists, for the install's operator, the computes of every organization whose stored
+    // limits wait for confirmation (T8 K2.1): ids, the name and the limits, read with no holder set and rolled back.
+    (
+        "crates/krishiv-platform-computes/src/stored_limits.rs",
         ".cross_organization()",
     ),
 ];
@@ -466,6 +524,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-tenancy/src/runner.rs",
             "crates/krishiv-platform-identity/src/team.rs",
             "crates/krishiv-platform-identity/src/service_principal.rs",
+            "crates/krishiv-platform-identity/src/workspace_member.rs",
         ],
     ),
     // Raised by a changed grant and by a changed workspace role binding; `read::lock_permissions` takes the row
@@ -479,6 +538,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/role_routes.rs",
             "crates/krishiv-platform-access/src/read.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
+            "crates/krishiv-platform-identity/src/workspace_member.rs",
         ],
     ),
     // `org_grant_write`, the `/org/grants` routes' one writer.
@@ -581,7 +641,7 @@ const HISTORY_INSERTS: &[&str] = &[
     "crates/krishiv-platform-computes/src/statement_history.rs",
     "crates/krishiv-platform-store/migrations/20261208174000_records_ingest.sql",
     "crates/krishiv-platform-store/migrations/20261208174100_records_ingest_end.sql",
-    "crates/krishiv-platform-store/migrations/20261218170000_records_diagnoses.sql",
+    "crates/krishiv-platform-store/migrations/20261220100000_records_diagnoses.sql",
 ];
 
 /// Whether `text` inserts into `table`: lower case with whitespace and quotes folded, as [`written_tables`].

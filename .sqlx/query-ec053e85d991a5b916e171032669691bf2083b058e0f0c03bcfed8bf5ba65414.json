@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT start_turn FROM compute_claims WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "start_turn",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "compute_claims",
+            "name": "start_turn"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "ec053e85d991a5b916e171032669691bf2083b058e0f0c03bcfed8bf5ba65414"
+}

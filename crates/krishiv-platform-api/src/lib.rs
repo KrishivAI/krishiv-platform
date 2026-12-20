@@ -24,6 +24,7 @@ pub mod idempotency;
 pub mod operation;
 pub mod operation_routes;
 pub mod page;
+pub mod placement;
 pub mod project_kind;
 mod router;
 pub mod run_as;
@@ -31,7 +32,9 @@ pub mod sandboxes;
 pub mod serve;
 pub mod statement_read;
 pub mod statement_start;
+pub mod task_session;
 pub mod usage;
+pub mod workspace_admin;
 
 pub use krishiv_platform_http::{KeptBudget, TraceContext};
 pub(crate) use krishiv_platform_http::{caller, extract, respond, route};

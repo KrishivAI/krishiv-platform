@@ -10,8 +10,9 @@
 //! operation id attaches when its text is the same, else answers `OPERATION_ALREADY_EXISTS`; of a released one,
 //! `OPERATION_ABANDONED`.
 //!
-//! The admin service's `GetVersion`, `GetReadiness` and `ListQueries` (the compute manager's calls) answer
-//! [`State::admin`], with `ListQueries` counting the running operations.
+//! The admin service's `GetVersion`, `GetReadiness`, `ListQueries`, `GetResourceGroupConfig` and
+//! `ReplaceResourceGroupConfig` (the compute manager's calls) answer [`State::admin`], with `ListQueries` counting
+//! the running operations.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
@@ -27,12 +28,13 @@ use crate::codec::ProstCodec;
 use crate::proto::{
     AdminQuery, Any, ArrowBatch, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo, ExecutePlanRequest,
     ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetReadinessRequest,
-    GetReadinessResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
-    GetVersionResponse, InterruptRequest, InterruptResponse, ListQueriesRequest,
-    ListQueriesResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
-    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, QueryContext,
-    ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest,
-    ReleaseSessionResponse, ResultComplete, RpcStatus, SparkThrowable,
+    GetReadinessResponse, GetResourceGroupConfigRequest, GetResourceGroupConfigResponse,
+    GetStatusRequest, GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest,
+    InterruptResponse, ListQueriesRequest, ListQueriesResponse, OPERATION_STATE_CANCELLED,
+    OPERATION_STATE_FAILED, OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus,
+    QueryContext, ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse,
+    ReleaseSessionRequest, ReleaseSessionResponse, ReplaceResourceGroupConfigRequest,
+    ReplaceResourceGroupConfigResponse, ResultComplete, RpcStatus, SparkThrowable,
 };
 use prost::Message as _;
 use tonic::body::Body;
@@ -163,6 +165,32 @@ pub struct Admin {
     pub member_id: String,
     /// `GetReadiness` answers not ready.
     pub not_ready: bool,
+    /// The resource group document; `None` is a member started without a group file. Kept as it was sent, where
+    /// the engine makes it canonical.
+    pub groups: Option<String>,
+}
+
+/// The fake's etag of a group document: it follows the content, as the engine's does.
+#[must_use]
+pub fn group_etag(document: &str) -> String {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(document, &mut hasher);
+    format!("{:016x}", std::hash::Hasher::finish(&hasher))
+}
+
+/// An error as the engine's admin service sends it: the class in metadata, no `ErrorInfo`.
+fn admin_refusal(code: tonic::Code, class: &'static str) -> Status {
+    let mut status = Status::new(code, format!("[{class}] refused"));
+    for (key, value) in [
+        ("krishiv-error-domain", "krishiv.admin.v1"),
+        ("krishiv-error-class", class),
+        ("krishiv-sql-state", "55000"),
+    ] {
+        status
+            .metadata_mut()
+            .insert(key, tonic::metadata::MetadataValue::from_static(value));
+    }
+    status
 }
 
 impl State {
@@ -771,6 +799,51 @@ impl UnaryService<ListQueriesRequest> for QueriesSvc {
     }
 }
 
+struct GroupsSvc(Fake);
+impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
+    type Response = GetResourceGroupConfigResponse;
+    type Future = BoxFuture<Result<Response<GetResourceGroupConfigResponse>, Status>>;
+    fn call(&mut self, _request: Request<GetResourceGroupConfigRequest>) -> Self::Future {
+        let document = self.0.lock().admin.groups.clone();
+        let file_etag = document.as_deref().map(group_etag).unwrap_or_default();
+        let document = document.unwrap_or_default();
+        let etag = group_etag(&document);
+        Box::pin(async move {
+            Ok(Response::new(GetResourceGroupConfigResponse {
+                document,
+                etag,
+                file_etag,
+            }))
+        })
+    }
+}
+
+struct ReplaceGroupsSvc(Fake);
+impl UnaryService<ReplaceResourceGroupConfigRequest> for ReplaceGroupsSvc {
+    type Response = ReplaceResourceGroupConfigResponse;
+    type Future = BoxFuture<Result<Response<ReplaceResourceGroupConfigResponse>, Status>>;
+    fn call(&mut self, request: Request<ReplaceResourceGroupConfigRequest>) -> Self::Future {
+        let request = request.into_inner();
+        let answer = match &mut self.0.lock().admin.groups {
+            None => Err(admin_refusal(
+                tonic::Code::FailedPrecondition,
+                crate::admin::GROUPS_READ_ONLY,
+            )),
+            Some(held) if group_etag(held) != request.etag => Err(admin_refusal(
+                tonic::Code::FailedPrecondition,
+                crate::admin::PRECONDITION_FAILED,
+            )),
+            Some(held) => {
+                *held = request.document;
+                Ok(Response::new(ReplaceResourceGroupConfigResponse {
+                    etag: group_etag(held),
+                }))
+            }
+        };
+        Box::pin(async move { answer })
+    }
+}
+
 /// The fake's admin service: the same dispatch by method name, under `krishiv.admin.v1.AdminService`.
 #[derive(Clone)]
 struct AdminService(Fake);
@@ -883,6 +956,16 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 "ListQueries" => {
                     Grpc::new(ProstCodec::default())
                         .unary(QueriesSvc(fake), req)
+                        .await
+                }
+                "GetResourceGroupConfig" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(GroupsSvc(fake), req)
+                        .await
+                }
+                "ReplaceResourceGroupConfig" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(ReplaceGroupsSvc(fake), req)
                         .await
                 }
                 _ => Status::unimplemented(method).into_http(),

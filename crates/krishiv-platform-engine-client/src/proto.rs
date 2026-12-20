@@ -728,7 +728,7 @@ message! {
 }
 
 // The admin service (`krishiv.admin.v1`, the engine's `proto/krishiv/admin/v1/admin.proto`): only the readiness
-// probe's and the idle stop's calls.
+// probe's, the idle stop's and the limits' calls.
 
 message! {
     /// `krishiv.admin.v1.GetVersionRequest`.
@@ -784,6 +784,43 @@ message! {
     ListQueriesResponse {
         /// The queries that run or wait.
         queries: Vec<AdminQuery> = 1 repeated message,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.GetResourceGroupConfigRequest`.
+    GetResourceGroupConfigRequest {}
+}
+
+message! {
+    /// `krishiv.admin.v1.GetResourceGroupConfigResponse` (its load time is skipped).
+    GetResourceGroupConfigResponse {
+        /// The document in force, as the engine's canonical JSON; empty without a group file.
+        document: String = 1 scalar string,
+        /// SHA-256 (hex) of `document`.
+        etag: String = 2 scalar string,
+        /// The etag of the file as it is on disk; empty when it cannot be read.
+        file_etag: String = 4 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ReplaceResourceGroupConfigRequest`.
+    ReplaceResourceGroupConfigRequest {
+        /// The new document.
+        document: String = 1 scalar string,
+        /// The etag the caller read.
+        etag: String = 2 scalar string,
+        /// The idempotency key.
+        request_id: String = 3 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ReplaceResourceGroupConfigResponse` (its load time is skipped).
+    ReplaceResourceGroupConfigResponse {
+        /// The etag of the document now in force.
+        etag: String = 1 scalar string,
     }
 }
 

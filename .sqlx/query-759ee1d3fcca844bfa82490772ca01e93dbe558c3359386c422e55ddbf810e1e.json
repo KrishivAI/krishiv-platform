@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT compute_start_woken($1, now()) AS \"woken!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "woken!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "759ee1d3fcca844bfa82490772ca01e93dbe558c3359386c422e55ddbf810e1e"
+}
