@@ -7,14 +7,16 @@ use std::error::Error;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::start::{AskError, Asked, Outside, ask_stop};
 use krishiv_platform_computes::statements::{
     self, End, ErrorDetail, FOLLOW_BATCH, FOLLOW_EVERY, ForStatement, HOUSEKEEPING_PERIOD,
-    HeldOperation, Inserted, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, OUTCOME_UNKNOWN,
-    Origin, Owner, PENDING_BATCH, RESUBMIT_WINDOW, RESULT_LIFE, Reattach, Reattached, Sqlstate,
-    Statement, StatementError, StatementHousekeeping, StatementState, Submitting, statements_work,
+    HeldOperation, Inserted, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, NotRun,
+    OUTCOME_UNKNOWN, Origin, Owner, PENDING_BATCH, RESUBMIT_WINDOW, RESULT_LIFE, Reattach,
+    Reattached, Sqlstate, Statement, StatementError, StatementHousekeeping, StatementState,
+    Submitting, statements_work,
 };
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Housekeeping, Step, Work};
@@ -501,8 +503,8 @@ async fn a_statement_starts_a_stopped_compute_and_takes_a_serving_member_as_it_i
     let db = TestDb::new().await?;
     let k = compute(&db, "s5").await?;
     assert_eq!(
-        statements::start_for_statement(&db.store, &k, &CLEAR).await?,
-        ForStatement::Starting(Asked::Changed)
+        statements::start_for_statement(&db.store, &k, &CLEAR, &Admission::default()).await?,
+        ForStatement::Starting(Asked::Queued { displaced: false })
     );
     let mut tx = db.store.workspace(k.org_id, k.workspace_id).await?;
     let (desired, cause): (String, Option<String>) = sqlx::query_as(
@@ -516,12 +518,12 @@ async fn a_statement_starts_a_stopped_compute_and_takes_a_serving_member_as_it_i
     tx.commit().await?;
     assert_eq!(
         (desired.as_str(), cause.as_deref()),
-        ("running", Some("statement"))
+        ("stopped", Some("statement"))
     );
 
-    let m = member(&db, &k, "running").await?;
+    let m = running(&db, &k).await?;
     assert_eq!(
-        statements::start_for_statement(&db.store, &k, &CLEAR).await?,
+        statements::start_for_statement(&db.store, &k, &CLEAR, &Admission::default()).await?,
         ForStatement::Serving {
             member_id: m,
             address: "127.0.0.1:15003".to_owned()
@@ -838,7 +840,12 @@ async fn a_running_statement_on_a_failed_member_is_lost() -> TestResult {
 
 /// Sets the compute running, with a member that takes sessions.
 async fn running(db: &TestDb, k: &ComputeKey) -> Result<Uuid, Box<dyn Error>> {
-    statements::start_for_statement(&db.store, k, &CLEAR).await?;
+    let mut tx = db.store.workspace(k.org_id, k.workspace_id).await?;
+    sqlx::query("UPDATE computes SET desired_state = 'running' WHERE id = $1")
+        .bind(k.compute_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     member(db, k, "running").await
 }
 
@@ -850,7 +857,7 @@ async fn a_stopped_or_deleted_compute_is_refused_while_its_member_still_serves()
     assert_eq!(ask_stop(&db.store, &stopped, &CLEAR).await?, Asked::Changed);
     // The member is still `running` and takes sessions: the reconcile has not stopped it yet.
     assert!(matches!(
-        statements::start_for_statement(&db.store, &stopped, &CLEAR).await,
+        statements::start_for_statement(&db.store, &stopped, &CLEAR, &Admission::default()).await,
         Err(AskError::Refused(GateRefusal::Stopped(
             StartRefusal::StoppedByUser
         )))
@@ -869,7 +876,7 @@ async fn a_stopped_or_deleted_compute_is_refused_while_its_member_still_serves()
         .await?;
     tx.commit().await?;
     assert!(matches!(
-        statements::start_for_statement(&db.store, &deleted, &CLEAR).await,
+        statements::start_for_statement(&db.store, &deleted, &CLEAR, &Admission::default()).await,
         Err(AskError::Refused(GateRefusal::Stopped(
             StartRefusal::Deleted
         )))
@@ -883,11 +890,11 @@ async fn a_stopped_or_deleted_compute_is_refused_while_its_member_still_serves()
         ..CLEAR
     };
     assert!(matches!(
-        statements::start_for_statement(&db.store, &capped, &quota).await,
+        statements::start_for_statement(&db.store, &capped, &quota, &Admission::default()).await,
         Err(AskError::Refused(GateRefusal::Stopped(_)))
     ));
     assert!(matches!(
-        statements::start_for_statement(&db.store, &capped, &CLEAR).await?,
+        statements::start_for_statement(&db.store, &capped, &CLEAR, &Admission::default()).await?,
         ForStatement::Serving { .. }
     ));
     Ok(())
@@ -1304,7 +1311,7 @@ async fn each_end_writes_its_state_and_an_unsubmitted_row_writes_none() -> TestR
 
     let never = new_statement(&k, "n", 1, t0);
     statements::insert(&db.store, &o, &never).await?;
-    assert!(statements::not_run(&db.store, &o, never.id, t0).await?);
+    assert!(statements::not_run(&db.store, &o, never.id, NotRun::NoMember, t0).await?);
     assert_eq!(history_of(&db, &k, &never).await?, (Vec::new(), None));
     Ok(())
 }

@@ -6,6 +6,7 @@
 //! `krishiv setup`.
 
 mod act_as;
+mod capability_lists;
 pub mod catalog_objects;
 pub mod compute_internal;
 pub mod compute_loop;
@@ -28,11 +29,13 @@ pub mod probe;
 pub mod program_engine;
 pub mod run_as;
 pub mod serve;
+pub mod settings_file;
 pub mod setup;
 mod statement_access;
 pub mod status;
 pub mod trash;
 mod trash_gate;
+pub mod upgrade_check;
 pub mod webhook_routes;
 pub mod webhook_sender;
 

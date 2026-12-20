@@ -37,8 +37,10 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 rustix = { workspace = true }
 sqlx = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml = { workspace = true }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
 

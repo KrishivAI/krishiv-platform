@@ -21,6 +21,8 @@ use krishiv_platform_computes::compute_state::DesiredState;
 use krishiv_platform_computes::local::{self, AdminProbe, Identity, ReadyProbe};
 use krishiv_platform_computes::member::MemberState;
 use krishiv_platform_computes::pass::{Activity, Specs};
+use krishiv_platform_computes::resource_groups;
+use krishiv_platform_computes::settings::{Limits, Profile};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_engine_client::fake::{self, Admin};
@@ -98,6 +100,7 @@ fn compute(backend: &str) -> ComputeRow {
     ComputeRow {
         name: "default".into(),
         kind: "interactive".into(),
+        profile: Profile::Sql,
         size: "S".into(),
         backend: backend.into(),
         spark_version: "4.1".into(),
@@ -213,6 +216,11 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
             .program_ca_pem
     );
     assert_ne!(spec.trust.client_ca_pem, certificate.authority().root_pem());
+    // The groups of the compute's profile, without its limits: those answer `pending` until the pass sets them.
+    assert_eq!(
+        spec.resource_groups,
+        Some(resource_groups::document(Profile::Sql, &Limits::default()).to_string())
+    );
     assert_eq!(
         spec.trust.member_token.expose(),
         format!("token-{}-{id}", key.compute_id)
@@ -310,6 +318,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         revision: 4,
         member_id: String::new(),
         not_ready: false,
+        ..Admin::default()
     };
     let probe = probe_of(&certificate);
     assert_eq!(
@@ -354,6 +363,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         revision: 5,
         member_id: String::new(),
         not_ready: false,
+        ..Admin::default()
     };
     assert_eq!(
         probe.probe(admin, MemberId(id)).await,
@@ -365,6 +375,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         revision: 5,
         member_id: other.to_string(),
         not_ready: false,
+        ..Admin::default()
     };
     assert_eq!(
         probe.probe(admin, MemberId(id)).await,

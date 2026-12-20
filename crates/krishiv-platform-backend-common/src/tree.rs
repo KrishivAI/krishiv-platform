@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! Removal of a tree that customer code may have made unremovable: [`remove_tree`] for `platformd`'s delete of a
-//! member or sandbox that ran as `platformd`'s user, [`empty`] for the `clean` helper, which runs as the member's
-//! user. Both walk a tree of any depth with a bounded number of descriptors: customer code may make a tree deeper
-//! than the descriptor limit, and a tree that cannot be removed would hold its user back for good.
+//! member or sandbox that ran as `platformd`'s user (on `local`, and the directory a `docker` member may write),
+//! [`empty`] for the `clean` helper, which runs as the member's user. Both walk a tree of any depth with a bounded
+//! number of descriptors: customer code may make a tree deeper than the descriptor limit, and a tree that cannot be
+//! removed would hold its user back for good.
 
 use std::ffi::CString;
 use std::io;

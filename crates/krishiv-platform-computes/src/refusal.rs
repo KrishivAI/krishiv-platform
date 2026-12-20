@@ -14,6 +14,10 @@ use crate::compute_state::StopReason;
 pub const KRISHIV_COMPUTE_STOPPED: &str = "KRISHIV_COMPUTE_STOPPED";
 /// The error class of a start that found no user of `compute.local_users` (`local_users_exhausted`).
 pub const KRISHIV_COMPUTE_START_FAILED: &str = "KRISHIV_COMPUTE_START_FAILED";
+/// The error class of a start the queue of starts did not take (K2.2): the queue is full.
+pub const KRISHIV_COMPUTE_START_QUEUE_FULL: &str = "KRISHIV_COMPUTE_START_QUEUE_FULL";
+/// The error class of a start that got no start slot before its deadline (K2.2).
+pub const KRISHIV_COMPUTE_START_QUEUE_TIMEOUT: &str = "KRISHIV_COMPUTE_START_QUEUE_TIMEOUT";
 /// The error class of the workload rule (the name is the spec author's).
 pub const KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED: &str = "KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED";
 
