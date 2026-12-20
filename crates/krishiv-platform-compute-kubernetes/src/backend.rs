@@ -240,6 +240,8 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
                 "the kubernetes backend does not run a Python environment yet",
             ));
         }
+        // `resource_groups` is not given to the member yet: every spec carries one, and the engine must be able to
+        // replace the file, which a mounted secret is not. Until then the member starts with no groups.
         let EngineArtifact::Image(image) = &spec.engine else {
             return Err(invalid(
                 "the kubernetes backend runs an image, not a binary",
@@ -440,6 +442,15 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             return Ok(reference(m));
         }
         let object = self.object(spec)?;
+        if spec.resource_groups.is_some() {
+            tracing::warn!(
+                backend = "kubernetes",
+                org_id = %spec.org_id,
+                workspace_id = %spec.workspace_id,
+                compute_id = %spec.compute_id,
+                "the member starts with no resource groups file; stored limits answer pending and are not enforced on any backend yet"
+            );
+        }
         match self.write_all(spec, &object).await {
             Ok(()) => Ok(reference(m)),
             Err(e) => {

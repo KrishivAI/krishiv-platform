@@ -22,15 +22,17 @@ use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::Outcome;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
 use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege, SetupCompute,
 };
 use krishiv_platform_computes::operations::{self, EndAnswer};
-use krishiv_platform_computes::settings::{IdleRange, WorkspaceDefaults};
+use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
@@ -151,6 +153,7 @@ fn rules() -> Result<ComputeRules, Box<dyn Error>> {
         backends: vec!["local".to_owned(), "registered".to_owned()],
         spark_version: "4.1".to_owned(),
         label,
+        admission: Admission::default(),
     })
 }
 
@@ -161,6 +164,7 @@ struct World {
     principal: Uuid,
     access: Arc<Access>,
     app: Router,
+    metrics: Arc<Metrics>,
 }
 
 fn header_id(request: &Request, name: &str) -> Option<Uuid> {
@@ -185,6 +189,10 @@ async fn authenticate(mut request: Request, next: Next) -> Response {
 
 impl World {
     async fn new() -> Result<Self, Box<dyn Error>> {
+        Self::with(rules()?).await
+    }
+
+    async fn with(rules: ComputeRules) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
         let mut tx = db.store.organization(org).await?;
@@ -205,7 +213,8 @@ impl World {
         .await?;
         tx.commit().await?;
         let access = Arc::new(Access::default());
-        let api = ComputeApi::new(db.store.clone(), access.clone(), rules()?);
+        let api = ComputeApi::new(db.store.clone(), access.clone(), rules);
+        let metrics = Arc::clone(&api.metrics);
         let table = RouteTable::new(compute_api::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
         let app = compute_api::mount(
@@ -223,6 +232,7 @@ impl World {
             principal: Uuid::new_v4(),
             access,
             app,
+            metrics,
         })
     }
 
@@ -259,6 +269,17 @@ impl World {
         .await?;
         tx.commit().await?;
         Ok(id)
+    }
+
+    /// The column of confirmed limits.
+    async fn confirmed(&self, id: Uuid) -> Result<Limits, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let text: String =
+            sqlx::query_scalar("SELECT limits_confirmed::text FROM computes WHERE id = $1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        Ok(Limits::from_json(&serde_json::from_str(&text)?)?)
     }
 
     async fn exec(&self, sql: &str, id: Uuid) -> TestResult {
@@ -693,6 +714,7 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "privileges",
         "endpoints",
         "endpoints_note",
+        "enforcement",
         "statements",
         "wake",
         "engine_setting",
@@ -700,6 +722,11 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "spark_version",
         "idle_timeout",
         "limits",
+        // T8 K2.4.
+        "mode",
+        "auto",
+        "pinned",
+        "effective",
         "running_queries",
         "queued_queries",
         "running_since",
@@ -808,6 +835,7 @@ impl World {
                     holder: c.holder,
                     epoch: c.epoch,
                     generation: self.claim(compute).await?.3,
+                    queued: false,
                 });
             }
         }
@@ -837,6 +865,10 @@ async fn a_start_answers_its_operation_and_a_second_start_the_same_one() -> Test
     assert_eq!(body["kind"], "compute.start");
     assert_eq!(body["state"], "running");
     assert_eq!(body["target"]["type"], "compute");
+    assert_eq!(body["progress"]["state"], "queued");
+    assert_eq!(body["progress"]["class"], "interactive");
+    let since = body["progress"]["queued_since"].as_str().ok_or("since")?;
+    since.parse::<jiff::Timestamp>()?;
     let op = op_id(&body)?;
     assert_eq!(
         headers[header::LOCATION],
@@ -848,13 +880,19 @@ async fn a_start_answers_its_operation_and_a_second_start_the_same_one() -> Test
         held.map(|u| OperationId::from_uuid(u).to_string()),
         Some(op.clone())
     );
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "stopped", "until a pass gets its start slot");
     assert_eq!(moved, generation + 1);
+
+    let (_, _, shown) = w
+        .get(&format!("{}/ETL", w.base()), Some(w.principal), None)
+        .await?;
+    assert_eq!(shown["state"], "starting");
 
     // Still starting: the same operation.
     let (status, _, again) = w.post(&format!("{}/ETL:start", w.base())).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{again}");
     assert_eq!(op_id(&again)?, op);
+    assert_eq!(again["progress"], body["progress"], "waits since the first");
 
     // The pass ends it (here by hand, after it took the cause) and clears the column; a stale end ends nothing.
     let held = held.ok_or("held")?;
@@ -1378,6 +1416,8 @@ async fn a_registered_patch_keeps_or_resets_its_check_and_reads_back_its_trust()
         )
         .await?;
     assert_eq!(status, StatusCode::CREATED, "{reg}");
+    assert_eq!(reg["enforcement"]["concurrency"], "not_applicable");
+    assert_eq!(reg["enforcement"]["time_limit_seconds"], Value::Null);
     let id = reg["id"]
         .as_str()
         .ok_or("an id")?
@@ -1442,6 +1482,22 @@ async fn a_registered_patch_keeps_or_resets_its_check_and_reads_back_its_trust()
     assert_eq!(moved["endpoints"]["spark_connect"], "other.example.com:443");
     assert_eq!(moved["trusts_install_root"], true);
 
+    // A limit 0.1 took is kept and says it never applies; `null` is accepted for the one that is refused.
+    let (status, _, kept) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "limits": { "time_limit_seconds": 60, "max_queued": null } }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(
+        kept["enforcement"],
+        serde_json::json!({ "concurrency": "not_applicable", "memory_per_query_bytes": null,
+                            "time_limit_seconds": "not_applicable", "max_queued": null })
+    );
+
     // `limits: null` removes every limit.
     let (status, _, open) = w
         .json("PATCH", &uri, &serde_json::json!({ "limits": null }), None)
@@ -1454,6 +1510,11 @@ async fn a_registered_patch_keeps_or_resets_its_check_and_reads_back_its_trust()
     for (body, name, want) in [
         (serde_json::json!({ "url": null }), "url", ""),
         (serde_json::json!({ "profile": null }), "profile", ""),
+        (
+            serde_json::json!({ "limits": { "max_queued": 0 } }),
+            "limits",
+            "KRISHIV_COMPUTE_LIMIT_INVALID",
+        ),
         (
             serde_json::json!({ "engine_setting": null }),
             "engine_setting",
@@ -1533,6 +1594,11 @@ async fn a_refused_create_names_its_class_and_writes_nothing() -> TestResult {
             "KRISHIV_COMPUTE_LIMIT_INVALID",
         ),
         (
+            serde_json::json!({ "name": "a", "size": "S", "limits": { "max_queued_time_s": 60 } }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_LIMIT_INVALID",
+        ),
+        (
             serde_json::json!({ "name": "a", "size": "S", "backend": "docker" }),
             StatusCode::BAD_REQUEST,
             "KRISHIV_COMPUTE_BACKEND_UNAVAILABLE",
@@ -1559,6 +1625,12 @@ async fn a_refused_create_names_its_class_and_writes_nothing() -> TestResult {
                              "url": "sc://h/;use_ssl=true" }),
             StatusCode::BAD_REQUEST,
             "KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "backend": "registered", "limits": { "max_queued": 3 },
+                             "url": "sc://h/;use_ssl=true" }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_LIMIT_INVALID",
         ),
         (
             serde_json::json!({ "name": "-a", "size": "S" }),
@@ -1602,6 +1674,203 @@ async fn a_refused_create_names_its_class_and_writes_nothing() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_limit_stored_by_0_1_is_confirmed_by_a_patch_that_names_it() -> TestResult {
+    // `World::compute` writes the row as 0.1 does: `concurrency` 4, without the column of confirmed limits.
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    assert_eq!(w.confirmed(id).await?, Limits::default());
+
+    // Another field, and another limit, leave it unconfirmed.
+    let mut want = Limits::default();
+    for change in [
+        serde_json::json!({ "idle_timeout": 1200 }),
+        serde_json::json!({ "limits": { "max_queued": 3 } }),
+    ] {
+        let (status, _, answer) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["limits"]["concurrency"], 4);
+        want.max_queued = answer["limits"]["max_queued"]
+            .as_u64()
+            .map(u32::try_from)
+            .transpose()?;
+        assert_eq!(w.confirmed(id).await?, want);
+    }
+
+    // Its name confirms it, with the value it has; `null` takes a limit out of both.
+    let (status, _, answer) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "limits": { "concurrency": 4, "max_queued": null } }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    want = Limits {
+        concurrency: Some(4),
+        ..Limits::default()
+    };
+    assert_eq!(w.confirmed(id).await?, want);
+    let (status, _, answer) = w
+        .json("PATCH", &uri, &serde_json::json!({ "limits": null }), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(w.confirmed(id).await?, Limits::default());
+
+    // A compute created now has its limits confirmed.
+    let (status, _, made) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "new", "size": "S", "limits": { "concurrency": 2 } }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let made: ComputeId = made["id"].as_str().ok_or("an id")?.parse()?;
+    want.concurrency = Some(2);
+    assert_eq!(w.confirmed(made.as_uuid()).await?, want);
+    Ok(())
+}
+
+#[tokio::test]
+async fn auto_never_holds_a_field_that_a_person_named() -> TestResult {
+    let w = World::new().await?;
+    let uri = format!("{}/etl", w.base());
+    let body = serde_json::json!({ "name": "etl", "size": "S", "auto": { "concurrency_max": 6 } });
+    let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["mode"], "auto");
+    assert_eq!(made["pinned"], serde_json::json!([]));
+    assert_eq!(made["auto"]["concurrency_max"], 6);
+    assert_eq!(made["limits"]["concurrency"], Value::Null);
+    assert_eq!(
+        made["effective"],
+        serde_json::json!({ "idle_timeout": 600, "concurrency": 6 })
+    );
+    assert_eq!(made["enforcement"]["concurrency"], "pending");
+
+    let id = made["id"]
+        .as_str()
+        .ok_or("an id")?
+        .parse::<ComputeId>()?
+        .as_uuid();
+    let chosen = "UPDATE computes SET auto_values = '{\"idle_timeout\": 300, \"concurrency\": 5}' \
+                  WHERE org_id = $1 AND workspace_id = $2 AND id = $3";
+    w.exec(chosen, id).await?;
+    w.running_member(id, "{}").await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["idle_timeout"], 600);
+    assert_eq!(
+        c["effective"],
+        serde_json::json!({ "idle_timeout": 300, "concurrency": 5 })
+    );
+    assert_eq!(c["idle_stop_at"], "2026-12-08T10:35:00Z");
+
+    let steps = [
+        // Lower bounds hold at once, and a field that no one named keeps Auto's value.
+        (
+            serde_json::json!({ "auto": { "concurrency_max": 4 }, "engine_setting": "lts" }),
+            serde_json::json!([]),
+            serde_json::json!({ "idle_timeout": 300, "concurrency": 4 }),
+        ),
+        (
+            serde_json::json!({ "idle_timeout": 900 }),
+            serde_json::json!(["idle_timeout"]),
+            serde_json::json!({ "idle_timeout": 900, "concurrency": 4 }),
+        ),
+        // Given free again, the person's value is the one Auto starts from; another limit pins nothing.
+        (
+            serde_json::json!({ "pinned": [], "limits": { "max_queued": 3 } }),
+            serde_json::json!([]),
+            serde_json::json!({ "idle_timeout": 900, "concurrency": 4 }),
+        ),
+        (
+            serde_json::json!({ "limits": { "concurrency": 9 } }),
+            serde_json::json!(["concurrency"]),
+            serde_json::json!({ "idle_timeout": 900, "concurrency": 9 }),
+        ),
+        (
+            serde_json::json!({ "pinned": ["idle_timeout"], "limits": null, "auto": null }),
+            serde_json::json!(["idle_timeout", "concurrency"]),
+            serde_json::json!({ "idle_timeout": 900, "concurrency": null }),
+        ),
+    ];
+    for (change, pinned, effective) in steps {
+        let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::OK, "{change}: {c}");
+        assert_eq!(c["pinned"], pinned, "{change}");
+        assert_eq!(c["effective"], effective, "{change}");
+    }
+
+    // `fixed` drops Auto's values, and they do not come back with `auto`.
+    let (status, _, c) = w
+        .json("PATCH", &uri, &serde_json::json!({ "pinned": [] }), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{c}");
+    w.exec(chosen, id).await?;
+    for mode in ["fixed", "auto"] {
+        let (status, _, c) = w
+            .json("PATCH", &uri, &serde_json::json!({ "mode": mode }), None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        assert_eq!(c["mode"], mode);
+        assert_eq!(
+            c["effective"],
+            serde_json::json!({ "idle_timeout": 900, "concurrency": null })
+        );
+    }
+
+    for (change, field) in [
+        (serde_json::json!({ "mode": "cost" }), "mode"),
+        (serde_json::json!({ "mode": "fast" }), "mode"),
+        (serde_json::json!({ "mode": null }), "mode"),
+        (serde_json::json!({ "pinned": ["size"] }), "pinned"),
+        (
+            serde_json::json!({ "auto": { "concurrency_max": 0 } }),
+            "auto",
+        ),
+    ] {
+        let (status, _, answer) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{change}: {answer}");
+        assert!(
+            answer.to_string().contains(&format!("\"{field}\"")),
+            "{answer}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_of_0_1_and_a_registered_one_are_fixed() -> TestResult {
+    let w = World::new().await?;
+    w.compute("old", "shared", 'o').await?;
+    let (_, _, c) = w.read(&format!("{}/old", w.base())).await?;
+    assert_eq!(c["mode"], "fixed");
+    assert_eq!(
+        c["effective"],
+        serde_json::json!({ "idle_timeout": 600, "concurrency": 4 })
+    );
+
+    let mut body = serde_json::json!({ "name": "far", "size": "S", "backend": "registered",
+                                       "url": "sc://h/;use_ssl=true" });
+    let (status, _, c) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{c}");
+    assert_eq!(c["mode"], "fixed");
+    let auto = serde_json::json!({ "mode": "auto" });
+    let (status, _, c) = w
+        .json("PATCH", &format!("{}/far", w.base()), &auto, None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
+    body["name"] = "further".into();
+    body["mode"] = "auto".into();
+    let (status, _, c) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() -> TestResult {
     let w = World::new().await?;
     let id = w.compute("etl", "shared", 'e').await?;
@@ -1611,7 +1880,7 @@ async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() ->
     assert_eq!(before["limits"]["concurrency"], 4);
 
     let change = serde_json::json!({ "idle_timeout": 1200, "engine_setting": "lts",
-                                     "limits": { "time_limit_seconds": 60 } });
+                                     "limits": { "time_limit_seconds": 60, "max_queued": 0 } });
     let (status, headers, after) = w
         .json("PATCH", &uri, &change, Some(("if-match", &tag)))
         .await?;
@@ -1623,6 +1892,13 @@ async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() ->
         "a merge keeps the other limits"
     );
     assert_eq!(after["limits"]["time_limit_seconds"], 60);
+    assert_eq!(after["limits"]["max_queued"], 0);
+    assert_eq!(
+        after["enforcement"],
+        serde_json::json!({ "concurrency": "pending", "memory_per_query_bytes": null,
+                            "time_limit_seconds": "pending", "max_queued": "pending" }),
+        "no limit reaches a member yet"
+    );
     assert_eq!(
         after["generation"],
         before["generation"].as_i64().ok_or("gen")? + 1
@@ -1860,7 +2136,7 @@ async fn setup_makes_default_started_owned_named_for_the_mcp_and_audited() -> Te
     let (cause, _, desired, _) = w.claim(id).await?;
     assert_eq!(
         (cause.as_deref(), desired.as_str()),
-        (Some("start"), "running")
+        (Some("start"), "stopped")
     );
     assert_eq!(mcp_compute(&w).await?, Some(id));
 
@@ -1982,6 +2258,80 @@ async fn the_sizes_are_the_installs_list_in_order_with_availability() -> TestRes
     Ok(())
 }
 
+#[tokio::test]
+async fn the_installs_admission_settings_bound_a_start() -> TestResult {
+    let mut rules = rules()?;
+    rules.admission.queue_max_per_workspace = 1;
+    rules.admission.queue_max_wait_s = 20;
+    let w = World::with(rules).await?;
+    let first = w.compute("one", "shared", 'e').await?;
+    w.compute("two", "shared", 'f').await?;
+
+    let (status, _, body) = w.post(&format!("{}/one:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let mut admin = w.db.connect_admin().await?;
+    let (entry, operation): (f64, f64) = sqlx::query_as(
+        "SELECT extract(epoch FROM q.deadline - q.queued_at)::float8, \
+                extract(epoch FROM c.operation_deadline - q.queued_at)::float8 \
+         FROM compute_start_queue q JOIN compute_claims c USING (org_id, workspace_id, compute_id) \
+         WHERE q.compute_id = $1",
+    )
+    .bind(first)
+    .fetch_one(&mut admin)
+    .await?;
+    assert!((entry - 20.0).abs() < 1.0, "the entry waits {entry} s");
+    assert!(
+        operation < 300.0,
+        "the operation follows the setting: {operation} s"
+    );
+
+    let (status, _, body) = w.post(&format!("{}/two:start", w.base())).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["error"]["class"], "KRISHIV_COMPUTE_START_QUEUE_FULL");
+    assert_eq!(body["error"]["details"]["reason"], "over_share", "{body}");
+    assert!(w.metrics.render().contains(
+        "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 1\n"
+    ));
+    Ok(())
+}
+
+/// Two callers of `:start` wait on one operation: it lasts as long as the later one's wait, as the entry does.
+#[tokio::test]
+async fn a_start_that_joins_a_waiting_one_gives_the_operation_its_deadline() -> TestResult {
+    let w = World::new().await?;
+    let key = w.compute("one", "shared", 'e').await?;
+    let uri = format!("{}/one:start", w.base());
+    let (status, _, first) = w.post(&uri).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    // 290 of the first one's 300 seconds have passed.
+    let mut admin = w.db.connect_admin().await?;
+    for past in [
+        "UPDATE compute_claims SET operation_deadline = operation_deadline - interval '290 seconds' \
+         WHERE compute_id = $1",
+        "UPDATE compute_start_queue SET deadline = deadline - interval '290 seconds' WHERE compute_id = $1",
+    ] {
+        sqlx::query(past).bind(key).execute(&mut admin).await?;
+    }
+    let (status, _, second) = w.post(&uri).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{second}");
+    assert_eq!(second["id"], first["id"]);
+    let (left, apart): (f64, f64) = sqlx::query_as(
+        "SELECT extract(epoch FROM c.operation_deadline - now())::float8, \
+                extract(epoch FROM c.operation_deadline - q.deadline)::float8 \
+         FROM compute_start_queue q JOIN compute_claims c USING (org_id, workspace_id, compute_id) \
+         WHERE q.compute_id = $1",
+    )
+    .bind(key)
+    .fetch_one(&mut admin)
+    .await?;
+    assert!(left > 200.0, "{left} s left");
+    assert!(
+        apart.abs() < 0.01,
+        "the entry and the operation end {apart} s apart"
+    );
+    Ok(())
+}
+
 /// Every audit record of the workspace, oldest first: `[action, outcome, reason_class]`, and the whole record.
 async fn audit(w: &World) -> Result<(Vec<Value>, Vec<Value>), Box<dyn Error>> {
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
@@ -2077,14 +2427,15 @@ async fn a_create_a_change_and_a_delete_each_leave_one_record() -> TestResult {
             "{r}"
         );
     }
-    // Only what changed: the engine setting was `stable` already.
+    // Only what changed: the engine setting was `stable` already; the person's `idle_timeout` pins that knob.
     let fields: Vec<&Value> = all[1]["changes"]
         .as_array()
         .ok_or("changes")?
         .iter()
         .map(|c| &c["field"])
         .collect();
-    assert_eq!(fields, ["idle_timeout", "limits"], "{}", all[1]);
+    assert_eq!(fields, ["idle_timeout", "limits", "pinned"], "{}", all[1]);
+    assert_eq!(all[1]["changes"][2]["after"], "idle_timeout", "{}", all[1]);
     assert_eq!(all[1]["changes"][0]["before"], "600", "{}", all[1]);
     assert_eq!(all[1]["changes"][0]["after"], Value::Null, "{}", all[1]);
     Ok(())

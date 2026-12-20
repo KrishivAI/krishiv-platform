@@ -763,6 +763,8 @@ async fn a_comment_changes_by_version_and_leaves_a_record_and_an_event() -> Test
             "object.update allowed",
             "object.update allowed",
             "object.update denied",
+            // The stale `If-Match`: allowed, then refused.
+            "object.update failed",
             "object.altered 2",
             "object.altered 3",
         ]
