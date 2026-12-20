@@ -30,6 +30,7 @@ use std::fmt;
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
 
@@ -62,8 +63,8 @@ use tower::ServiceExt as _;
 
 use crate::install_authority::InstallAuthority;
 use crate::serve::{
-    AUTHORITY_DIR, LISTEN_NOT_IP, LISTEN_PROGRAMS_TLS, LISTEN_PROGRAMS_TLS_NAMES, ServeError,
-    listen_loopback, log,
+    AUTHORITY_DIR, INSTALL_ROOT_FILE, LISTEN_NOT_IP, LISTEN_PROGRAMS_TLS,
+    LISTEN_PROGRAMS_TLS_NAMES, ServeError, listen_loopback, log,
 };
 
 /// The reason word for a listen address equal to another listener's, or a wildcard on the same port as one.
@@ -76,24 +77,34 @@ pub struct ProgramsTlsConfig {
     pub addr: SocketAddr,
     /// The server certificate's names ([`LISTEN_PROGRAMS_TLS_NAMES`]).
     pub names: ListenerNames,
+    /// Where the install root's PEM is written for the router ([`INSTALL_ROOT_FILE`]); `None`: nowhere.
+    pub root_file: Option<PathBuf>,
 }
 
 impl ProgramsTlsConfig {
-    /// Reads [`LISTEN_PROGRAMS_TLS`] and [`LISTEN_PROGRAMS_TLS_NAMES`] through `var`; unset or empty address: no
-    /// listener. Any address is taken, wildcard included (the listener is TLS only), but an IPv4-mapped one and one
+    /// Reads [`LISTEN_PROGRAMS_TLS`], [`LISTEN_PROGRAMS_TLS_NAMES`] and [`INSTALL_ROOT_FILE`] through `var`; unset
+    /// or empty address: no listener. Any address is taken, wildcard included (the listener is TLS only), but an IPv4-mapped one and one
     /// that collides with a listener of `others` (`(variable, address)`).
     ///
     /// # Errors
     /// [`ServeError::Config`]: [`LISTEN_NOT_IP`], [`crate::serve::LISTEN_MAPPED_ADDRESS`],
-    /// [`LISTEN_ADDRESS_TAKEN`], the names' code, or [`AUTHORITY_DIR`] unset (`has_authority` false): the
-    /// certificates come from the install authority.
+    /// [`LISTEN_ADDRESS_TAKEN`], the names' code, [`AUTHORITY_DIR`] unset (`has_authority` false): the
+    /// certificates come from the install authority, or a root file that is not an absolute path or is set without
+    /// the listener.
     pub fn from_vars(
         var: impl Fn(&str) -> Option<String>,
         others: &[(&str, SocketAddr)],
         has_authority: bool,
     ) -> Result<Option<Self>, ServeError> {
+        let root_file = var(INSTALL_ROOT_FILE).filter(|text| !text.is_empty());
         let Some(text) = var(LISTEN_PROGRAMS_TLS).filter(|text| !text.is_empty()) else {
-            return Ok(None);
+            return match root_file {
+                None => Ok(None),
+                Some(_) => Err(ServeError::Config(format!(
+                    "{INSTALL_ROOT_FILE} is set but {LISTEN_PROGRAMS_TLS} is not: the root is for the router's \
+                     connections to that listener"
+                ))),
+            };
         };
         let addr: SocketAddr = text.parse().map_err(|e| {
             ServeError::Config(format!(
@@ -114,7 +125,18 @@ impl ProgramsTlsConfig {
         }
         let names = ListenerNames::parse(&var(LISTEN_PROGRAMS_TLS_NAMES).unwrap_or_default())
             .map_err(|e| ServeError::Config(format!("{LISTEN_PROGRAMS_TLS_NAMES}: {e}")))?;
-        Ok(Some(Self { addr, names }))
+        let root_file = root_file.map(PathBuf::from);
+        if let Some(path) = root_file.as_ref().filter(|path| !path.is_absolute()) {
+            return Err(ServeError::Config(format!(
+                "{INSTALL_ROOT_FILE}: `{}` is not an absolute path",
+                path.display()
+            )));
+        }
+        Ok(Some(Self {
+            addr,
+            names,
+            root_file,
+        }))
     }
 }
 

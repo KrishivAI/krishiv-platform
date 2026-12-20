@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::path::Path;
 
 use axum::routing::get;
 use rustls::ClientConfig;
@@ -23,7 +24,7 @@ type Res = Result<(), Box<dyn std::error::Error>>;
 const INSTALL: &str = "6f1c2a8e-4b4d-4c55-9a3e-2f43d8d1c001";
 const NAME: &str = "platformd-programs";
 
-fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
     let map: HashMap<String, String> = pairs
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -122,6 +123,33 @@ fn bad_settings_are_refused_by_name() {
         ));
         assert!(text.contains(word), "{pairs:?}: {text}");
     }
+}
+
+#[test]
+fn the_root_file_is_an_absolute_path_beside_the_listener() -> Res {
+    let listener = [
+        (LISTEN_PROGRAMS_TLS, "0.0.0.0:8443"),
+        (LISTEN_PROGRAMS_TLS_NAMES, NAME),
+    ];
+    let config = ProgramsTlsConfig::from_vars(vars(&listener), &[], true)?.ok_or("no config")?;
+    assert_eq!(config.root_file, None);
+    let with = |path: &'static str| {
+        let mut pairs = listener.to_vec();
+        pairs.push((INSTALL_ROOT_FILE, path));
+        vars(&pairs)
+    };
+    let config = ProgramsTlsConfig::from_vars(with("/run/krishiv/root.pem"), &[], true)?
+        .ok_or("no config")?;
+    assert_eq!(
+        config.root_file.as_deref(),
+        Some(Path::new("/run/krishiv/root.pem"))
+    );
+    let text = refusal(ProgramsTlsConfig::from_vars(with("root.pem"), &[], true));
+    assert!(text.contains("not an absolute path"), "{text}");
+    let alone = vars(&[(INSTALL_ROOT_FILE, "/run/krishiv/root.pem")]);
+    let text = refusal(ProgramsTlsConfig::from_vars(alone, &[], true));
+    assert!(text.contains(LISTEN_PROGRAMS_TLS), "{text}");
+    Ok(())
 }
 
 #[test]

@@ -67,6 +67,8 @@ pub struct InstallAuthority {
     asked: Arc<Notify>,
     /// Counts the renewed issuing certificates this process adopted: the program TLS listener rebuilds on a change.
     renewed: watch::Sender<u64>,
+    /// Where the root's PEM is written each time the authority is read or made; `None`: nowhere.
+    root_file: Option<PathBuf>,
 }
 
 /// What the install keeps about its authority.
@@ -104,7 +106,16 @@ impl InstallAuthority {
             metrics,
             asked: Arc::new(Notify::new()),
             renewed: watch::Sender::new(0),
+            root_file: None,
         }
+    }
+
+    /// Writes the root's PEM to `root_file` each time the authority is read or made (the router trusts the program
+    /// TLS listener with it).
+    #[must_use]
+    pub fn with_root_file(mut self, root_file: Option<PathBuf>) -> Self {
+        self.root_file = root_file;
+        self
     }
 
     /// Changes each time this process adopts renewed issuing certificates.
@@ -239,6 +250,19 @@ impl InstallAuthority {
             );
         }
         self.metrics.install_authority_not_after(unix_seconds(end));
+        if let Some(path) = &self.root_file {
+            let (path, pem) = (path.clone(), authority.root_pem().to_owned());
+            tokio::task::spawn_blocking(move || write_root(&path, &pem).map_err(|e| (path, e)))
+                .await
+                .map_err(|e| ServeError::Serve(io::Error::other(e)))?
+                .map_err(|(path, e)| {
+                    ServeError::Serve(io::Error::new(
+                        e.kind(),
+                        format!("the install root file {}: {e}", path.display()),
+                    ))
+                })?;
+            log("install_authority", "root file written");
+        }
         let certificate = Arc::new(ProgramCertificate::new(
             Arc::new(authority),
             ROLE_STATEMENTS,
@@ -284,6 +308,38 @@ impl InstallAuthority {
             })
         }
     }
+}
+
+/// Writes `pem` to `path` whole or not at all: a file beside it, mode 0444 and synced, renamed over `path`.
+///
+/// # Errors
+/// The file's create, write, sync or rename.
+pub(crate) fn write_root(path: &Path, pem: &str) -> io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+    let mut temp_name = std::ffi::OsString::from(".");
+    temp_name.push(name);
+    temp_name.push(".tmp");
+    let temp = path.with_file_name(temp_name);
+    // A file left by a stopped write is read-only: it is removed, not opened.
+    match std::fs::remove_file(&temp) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o444)
+        .open(&temp)?;
+    file.write_all(pem.as_bytes())?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o444))?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&temp, path)
 }
 
 /// Runs a file step of the authority off the async threads.

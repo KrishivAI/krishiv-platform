@@ -210,6 +210,10 @@ pub const LISTEN_COMPUTE_INTERNAL: &str = "KRISHIV_LISTEN_COMPUTE_INTERNAL";
 pub const LISTEN_PROGRAMS_TLS: &str = "KRISHIV_LISTEN_PROGRAMS_TLS";
 /// The program TLS listener's server-certificate names: comma-separated DNS names, at least one.
 pub const LISTEN_PROGRAMS_TLS_NAMES: &str = "KRISHIV_LISTEN_PROGRAMS_TLS_NAMES";
+/// An absolute path `platformd` writes the install root's PEM to (mode 0444, by a rename) each time it reads or
+/// makes the install authority, for the router to trust the program TLS listener with; optional, and only with
+/// [`LISTEN_PROGRAMS_TLS`].
+pub const INSTALL_ROOT_FILE: &str = "KRISHIV_INSTALL_ROOT_FILE";
 /// The install authority's directory (`computes.md` section 6.8), under `platformd`'s data directory and
 /// readable by its user only; optional (unset or empty: no authority, and no program certificate for the engine
 /// calls). The first start or first use after `init` that finds no authority and no record of one makes it, with
@@ -858,11 +862,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
     let metrics = Arc::new(Metrics::new());
     let authority = config.authority_dir.as_ref().map(|dir| {
-        Arc::new(InstallAuthority::new(
-            store.clone(),
-            dir.clone(),
-            Arc::clone(&metrics),
-        ))
+        Arc::new(
+            InstallAuthority::new(store.clone(), dir.clone(), Arc::clone(&metrics)).with_root_file(
+                config
+                    .programs_tls
+                    .as_ref()
+                    .and_then(|tls| tls.root_file.clone()),
+            ),
+        )
     });
     if let Some(authority) = &authority {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
