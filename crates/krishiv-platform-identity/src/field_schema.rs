@@ -182,12 +182,12 @@ pub fn new_password() -> RefOr<Schema> {
     }))
 }
 
-/// The name a CLI gives itself on a device sign-in (`device::client_name`).
+/// The name a CLI or an MCP client gives itself at a sign-in (`device::client_name`).
 #[must_use]
 pub fn client_name() -> RefOr<Schema> {
     read(serde_json::json!({
         "type": "string",
-        "description": "The client's name, shown on the device page: 1 to 200 characters, no control character.",
+        "description": "The client's name, shown on the page where the person allows it: 1 to 200 characters, no control character.",
         "minLength": 1,
         "maxLength": CLIENT_NAME_CHARS,
         "pattern": NAME,
@@ -205,6 +205,36 @@ pub fn me_time_zone() -> RefOr<Schema> {
         "description": "The time zone: an IANA name, or `null` to follow the browser again. Every listed name is \
             taken; another name is taken when the server's database knows it, otherwise it is `400 time_zone`.",
         "enum": names,
+    }))
+}
+
+/// The name of a team or a service principal (`krishiv_platform_types::names::resource_name_key`).
+pub fn resource_name() -> RefOr<Schema> {
+    name_but(&krishiv_platform_types::names::RESERVED_NAMES)
+}
+
+/// A resource's name in the form every resource has, not the form of an id and not one of `reserved`, in any case.
+pub fn name_but(reserved: &[&str]) -> RefOr<Schema> {
+    // A reserved name in any case: every letter as either case, so the schema needs no case-insensitive flag.
+    let mut not: Vec<serde_json::Value> = reserved
+        .iter()
+        .map(|name| {
+            let any_case: String = name
+                .chars()
+                .map(|c| format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()))
+                .collect();
+            serde_json::json!({"pattern": format!("^{any_case}$")})
+        })
+        .collect();
+    // The form of an id, whatever the prefix: letters, `_`, then 26 characters of the id alphabet in either case.
+    not.push(serde_json::json!({"pattern": "^[A-Za-z]+_[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{26}$"}));
+    read(serde_json::json!({
+        "description": "1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id \
+                        and not a reserved name.",
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$",
+        // `not` under `krishiv-platform-http`'s `NOT_MARK`: utoipa's model drops a bare `not`, the document renames it.
+        "x-krishiv-not": {"anyOf": not},
     }))
 }
 
@@ -228,6 +258,7 @@ mod tests {
             org_name(),
             me_name(),
             me_time_zone(),
+            resource_name(),
         ] {
             let text = serde_json::to_string(&schema).unwrap_or_default();
             assert!(text.contains("description"), "{text}");

@@ -5,15 +5,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
+use axum::extract::connect_info::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
 use axum::{Extension, Router};
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_api::{Caller, CallerToken, CapScope, TokenCap};
+use krishiv_platform_api::{Caller, CallerClient, CallerToken, CapScope, TokenCap};
 use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
@@ -1080,6 +1082,73 @@ async fn refusals_by_a_tokens_scope_name_the_token_and_are_capped() -> TestResul
     Ok(())
 }
 
+/// A write's record and a refusal's name the client, the address and the user agent of the call, as the API's records
+/// do.
+#[tokio::test]
+async fn records_name_the_client_address_and_user_agent_of_the_call() -> TestResult {
+    let w = Ws::new().await?;
+    let state = w.state(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let with = |scope| {
+        capped(
+            router(state.clone())
+                .layer(Extension(w.caller))
+                .layer(Extension(CallerClient::Cli))
+                .layer(Extension(ConnectInfo(SocketAddr::from((
+                    [10, 1, 2, 3],
+                    4000,
+                ))))),
+            token(scope, &[]),
+        )
+    };
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    let send = async |app: Router, method: Method, uri: &str, body: Body| {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header("user-agent", "krishiv-cli/0.2")
+            .body(body)?;
+        Ok::<_, Box<dyn Error>>(app.oneshot(request).await?.status())
+    };
+    let made = Body::from(serde_json::to_vec(&json!({"namespace": ["a"]}))?);
+    assert_eq!(
+        send(with(CapScope::Write), Method::POST, &base, made).await?,
+        StatusCode::OK
+    );
+    let refused = send(
+        with(CapScope::Read),
+        Method::DELETE,
+        &format!("{base}/a"),
+        Body::empty(),
+    )
+    .await?;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    type Row = (String, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT action || ' ' || outcome, client, host(client_ip), user_agent FROM audit_records ORDER BY 1",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let sent = |what: &str| {
+        (
+            what.to_owned(),
+            Some("cli".to_owned()),
+            Some("10.1.2.3".to_owned()),
+            Some("krishiv-cli/0.2".to_owned()),
+        )
+    };
+    assert_eq!(
+        rows,
+        [sent("schema.create allowed"), sent("schema.drop denied")]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_namespace_lives_through_the_routes() -> TestResult {
     let w = Ws::new().await?;
@@ -1485,6 +1554,9 @@ struct Table {
     token: Option<CallerToken>,
 }
 
+/// `(seq, snapshot, moved, operation, total records)`.
+type StatsRow = (i64, i64, Option<String>, Option<String>, Option<i64>);
+
 impl Table {
     async fn new() -> Result<Self, Box<dyn Error>> {
         let w = Ws::new().await?;
@@ -1578,6 +1650,16 @@ impl Table {
             .fetch_one(&mut *tx)
             .await?;
         Ok((pointer, refused, commits))
+    }
+
+    /// Each `table_commit_stats` row, oldest first.
+    async fn stats(&self) -> Result<Vec<StatsRow>, Box<dyn Error>> {
+        let mut tx = self.w.db.store.workspace(self.w.org, self.w.ws).await?;
+        Ok(sqlx::query_as(
+            "SELECT seq, snapshot_id, moved, operation, total_records FROM table_commit_stats ORDER BY seq",
+        )
+        .fetch_all(&mut *tx)
+        .await?)
     }
 
     /// Nothing of a refused commit is left, short of `refused` rows.
@@ -1749,6 +1831,58 @@ async fn a_commit_writes_its_metadata_and_swaps_the_pointer() -> TestResult {
     assert_eq!(
         body["metadata"]["metadata-log"].as_array().map(Vec::len),
         Some(2)
+    );
+    Ok(())
+}
+
+/// A row of statistics is written when the head of `main` moves, and for no other commit.
+#[tokio::test]
+async fn a_move_of_main_writes_the_numbers_of_the_new_head() -> TestResult {
+    let t = Table::new().await?;
+    let snapshot = |id: i64, parent: Option<i64>, total: &str| {
+        json!({"snapshot-id": id, "parent-snapshot-id": parent, "sequence-number": id, "timestamp-ms": 1000,
+               "manifest-list": format!("{}/metadata/snap-{id}.avro", t.location), "schema-id": 0,
+               "summary": {"operation": "append", "added-records": "1", "total-records": total}})
+    };
+    {
+        let mut files = t.memory.files.lock().map_err(|e| e.to_string())?;
+        let stored = files.get_mut(&t.base).ok_or("no base")?;
+        let mut metadata: Value = serde_json::from_slice(stored)?;
+        metadata["last-sequence-number"] = json!(2);
+        metadata["snapshots"] = json!([snapshot(1, None, "1"), snapshot(2, Some(1), "2")]);
+        metadata["current-snapshot-id"] = json!(2);
+        metadata["refs"] = json!({"main": {"snapshot-id": 2, "type": "branch"}});
+        *stored = serde_json::to_vec(&metadata)?;
+    }
+    let point = |name: &str, id: i64| {
+        json!({"requirements": [], "updates": [{"action": "set-snapshot-ref", "ref-name": name, "type": "branch",
+                                                "snapshot-id": id}]})
+    };
+    for body in [
+        set_property(),
+        point("side", 1),
+        point("main", 1),
+        point("main", 2),
+    ] {
+        let gate = Fixed {
+            verbs: all_verbs(),
+            ..Fixed::default()
+        };
+        let (status, answer, _) = t.commit(gate, body).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let row = |seq, id, moved: &str, total| {
+        (
+            seq,
+            id,
+            Some(moved.to_owned()),
+            Some("append".to_owned()),
+            Some(total),
+        )
+    };
+    assert_eq!(
+        t.stats().await?,
+        [row(3, 1, "rollback", 1), row(4, 2, "forward", 2)]
     );
     Ok(())
 }
@@ -2279,6 +2413,13 @@ async fn a_staged_create_goes_live_with_its_first_commit() -> TestResult {
         {"action": "set-properties", "updates": {"k": "v"}}]});
     let (status, body) = c.send(Method::POST, "/s", Some(commit.clone())).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // A first commit with no snapshot says nothing of data.
+    let mut tx = c.w.db.store.workspace(c.w.org, c.w.ws).await?;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM table_commit_stats")
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(rows, 0);
+    drop(tx);
     let file = body["metadata-location"].as_str().ok_or("no file")?;
     assert!(file.contains("/metadata/00000000000000000001-"), "{file}");
     assert_eq!(body["metadata"]["schemas"], meta["schemas"]);

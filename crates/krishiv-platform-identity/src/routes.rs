@@ -25,6 +25,7 @@ use axum::http::header::{SET_COOKIE, USER_AGENT};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
+use krishiv_platform_api::workspace_admin::WorkspaceAdmin;
 use krishiv_platform_api::{ApiJson, ApiRouter, Audit, HttpError, MountError, RouteEntry};
 use krishiv_platform_store::clock::{Clock, SystemClock};
 use krishiv_platform_store::owned::OwnedKind;
@@ -72,6 +73,7 @@ pub struct AuthApi {
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
+    workspace_admin: Option<Arc<dyn WorkspaceAdmin>>,
     owned: Arc<Vec<OwnedKind>>,
 }
 
@@ -92,6 +94,7 @@ impl AuthApi {
             clock: Arc::new(SystemClock),
             passkeys: None,
             setup_compute: None,
+            workspace_admin: None,
             owned: Arc::new(Vec::new()),
         }
     }
@@ -102,6 +105,19 @@ impl AuthApi {
     pub fn with_setup_compute(mut self, maker: Arc<dyn SetupCompute>) -> Self {
         self.setup_compute = Some(maker);
         self
+    }
+
+    /// The same state with the decision a change of a workspace's members takes under its own locks
+    /// ([`WorkspaceAdmin`]); without one, those changes answer `500` and write nothing.
+    #[must_use]
+    pub fn with_workspace_admin(mut self, admin: Arc<dyn WorkspaceAdmin>) -> Self {
+        self.workspace_admin = Some(admin);
+        self
+    }
+
+    /// The decision of [`Self::with_workspace_admin`].
+    pub(crate) fn workspace_admin(&self) -> Option<&Arc<dyn WorkspaceAdmin>> {
+        self.workspace_admin.as_ref()
     }
 
     /// The same state with the kinds of object a principal owns, as the modules register them
@@ -184,6 +200,11 @@ impl AuthApi {
         format!("{}/device", self.origin())
     }
 
+    /// The console's page where a person allows or denies an MCP client, at [`Self::origin`].
+    pub(crate) fn consent_page(&self) -> String {
+        format!("{}/authorize", self.origin())
+    }
+
     /// The registered owned kinds.
     pub(crate) fn owned_kinds(&self) -> &[OwnedKind] {
         &self.owned
@@ -224,6 +245,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &auth::INVITATION,
         &auth::DEVICE,
         &auth::TOKEN,
+        &auth::CLIENTS,
+        &auth::AUTHORIZE,
     ]
 }
 
@@ -245,6 +268,7 @@ where
         .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)?
         .mount(&auth::INVITATION, crate::invitation::get)
         .and_then(crate::device_routes::mount_auth)
+        .and_then(crate::mcp_routes::mount_auth)
 }
 
 /// Where the request came from: the `User-Agent` and the peer's address when the listener gives one.

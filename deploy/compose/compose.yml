@@ -52,6 +52,9 @@ services:
       KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS: "true"
       KRISHIV_COMPUTES_LOCAL_ROOT: /var/lib/krishiv/computes
       KRISHIV_COMPUTES_LOCAL_PORTS: 8480-8499
+      # Each member's stdout and stderr go to its own log writer (the image carries it), which keeps them in a ring
+      # of two 16 MiB files in the member's logs/ folder: a busy compute cannot fill the volume with logs.
+      KRISHIV_COMPUTES_LOCAL_LOG_WRITER: /usr/libexec/krishiv/krishiv-logwriter
       # No address for clients: these ports are not published, so drivers cannot reach a compute (0.1).
       KRISHIV_COMPUTES_LOCAL_ADVERTISED_HOST: none
       # The sample bundle the release image ships (deploy/images/platformd-image.sh). Set only here, where the

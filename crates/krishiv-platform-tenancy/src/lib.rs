@@ -14,7 +14,10 @@ pub mod runner;
 pub mod settings;
 pub mod workspaces;
 
+use std::sync::Arc;
+
 use axum::extract::FromRef;
+use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 use krishiv_platform_identity::tenancy::{
     ORG, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE, WORKSPACE_DELETE,
@@ -42,15 +45,19 @@ pub fn entries() -> Vec<&'static RouteEntry> {
 }
 
 /// Mounts the eleven tenancy entries (the organization, the seven workspace ones, the setting's two) on `router`.
+/// `catalog` is what the workspace routes ask about a workspace's name (`tenancy.md` section 3 rule 6).
 ///
 /// # Errors
 /// [`MountError`] when an entry is not in the router's table or is mounted already.
-pub fn mount<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+pub fn mount<S>(
+    router: ApiRouter<S>,
+    catalog: &Arc<dyn CatalogNames>,
+) -> Result<ApiRouter<S>, MountError>
 where
     S: Clone + Send + Sync + 'static,
     Store: FromRef<S>,
 {
-    workspaces::mount(router)
+    workspaces::mount(router, catalog)
         .and_then(org::mount)
         .and_then(settings::mount)
 }

@@ -77,6 +77,8 @@ fn the_registry_names_only_operations_that_make_the_action() {
 
 /// Registered operations whose routes are written but that `serve` does not mount yet, so this test cannot see them:
 /// the projects routes (`krishiv-platform-projects`), whose own route tests hold their records. The list only shrinks.
+/// Whoever mounts them takes the entry out of this list and adds the routes' new path parameters to `OBJECT_PARAMS`
+/// (or, for a secret, to `SECRET_PARAMS`) where a recorded route has them.
 const NOT_SERVED_YET: [&str; 1] = ["get_project_deployment_bundle"];
 
 /// The path parameters whose value no record may hold: a code is a secret.

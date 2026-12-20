@@ -98,15 +98,16 @@ export const PROVIDERS = {
 };
 
 export const CAPABILITIES = {
-  menu: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
-  create: ["query", "notebook", "table"],
+  verbs: { notebook: ["CREATE"], table: ["CREATE"] },
+  pages: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
+  closed: [],
 };
 
 /** An admin whose menu has Audit, with the id the member list gives Asha Rao. */
 export const AUDIT_OVERRIDES = {
   "GET /api/v1/me": { json: { ...ME, id: "usr_01jde6x3rgf8xsrbaebxn7q35a" } },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
-    json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "audit"] },
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "audit"] },
   },
 };
 
@@ -823,42 +824,123 @@ export const addedPerson = (sent: { name: string; email: string }) => ({
 
 // The catalog tree: two catalogs; main has two schemas; sales holds a table named with a reserved word
 // (inserted quoted), a view and a function (a leaf).
+const CATALOG_ROW = { owner: "usr_asha", created_at: "2026-11-02T09:00:00Z", version: 1 };
 export const CATALOGS = {
   items: [
-    { id: "cat_main", name: "main", kind: "managed", role: "workspace", comment: null },
-    { id: "cat_samples", name: "samples", kind: "system", role: "system", comment: null },
+    { id: "cat_main", name: "main", kind: "managed", comment: "The workspace's own tables.", ...CATALOG_ROW },
+    { id: "cat_samples", name: "samples", kind: "foreign", comment: null, ...CATALOG_ROW },
   ],
 };
 export const SCHEMAS: Record<string, unknown> = {
   cat_main: {
     items: [
-      { id: "sch_sales", catalog: "cat_main", name: "sales", personal_of: null, comment: null },
-      { id: "sch_ops", catalog: "cat_main", name: "ops", personal_of: null, comment: null },
+      { id: "sch_sales", catalog_id: "cat_main", name: "sales", personal_of: null, comment: null, ...CATALOG_ROW },
+      { id: "sch_ops", catalog_id: "cat_main", name: "ops", personal_of: null, comment: null, ...CATALOG_ROW },
     ],
   },
   cat_samples: { items: [] },
 };
+const object = (id: string, kind: string, name: string, details: Record<string, unknown> = {}) => ({
+  id,
+  schema_id: "sch_sales",
+  kind,
+  name,
+  full_name: `main.sales.${name}`,
+  comment: null,
+  updated_at: "2026-12-10T09:00:00Z",
+  details,
+  ...CATALOG_ROW,
+});
 export const OBJECTS: Record<string, unknown> = {
   sch_sales: {
     items: [
-      { id: "tbl_order", schema: "sch_sales", kind: "table", name: "order", format: "iceberg", version: '"1"' },
-      { id: "vw_daily", schema: "sch_sales", kind: "view", name: "daily totals", version: '"1"' },
-      { id: "fun_tax", schema: "sch_sales", kind: "function", name: "tax", version: '"1"' },
+      object("tbl_order", "table", "order", { format: "iceberg" }),
+      object("vw_daily", "view", "daily totals"),
+      object("fun_tax", "function", "tax"),
     ],
   },
   sch_ops: { items: [] },
 };
+// `GET …/catalogs/{cat}` and `GET …/schemas/{sch}` by id: the list rows above.
+export const CATALOG_BY_ID: Record<string, unknown> = Object.fromEntries(CATALOGS.items.map((c) => [c.id, c]));
+export const SCHEMA_BY_ID: Record<string, unknown> = Object.fromEntries(
+  Object.values(SCHEMAS).flatMap((l) => (l as { items: { id: string }[] }).items.map((x) => [x.id, x])),
+);
 export const OBJECT_ORDER = {
   id: "tbl_order",
-  schema: "sch_sales",
+  schema_id: "sch_sales",
   kind: "table",
   name: "order",
-  format: "iceberg",
-  version: '"1"',
+  full_name: "main.sales.order",
+  owner: "usr_asha",
+  comment: "One row per order.",
+  created_at: "2026-11-02T09:00:00Z",
+  updated_at: "2026-12-10T09:00:00Z",
+  version: 1,
+  details: { format: "iceberg", managed: true, location: "s3://acme-data/main/sales/order", size_bytes: 2_500_000 },
   columns: [
-    { name: "order_id", type: "bigint", nullable: false },
-    { name: "amount", type: "decimal(12,2)", nullable: true },
+    { name: "order_id", type: "bigint", nullable: false, comment: "The order's key.", masked: false },
+    { name: "amount", type: "decimal(12,2)", nullable: true, comment: null, masked: false },
   ],
+};
+
+/** The answers a catalog page needs beside the tree: the lookup of its name, and what the object itself reads. */
+export const lookedUp = (id: string, kind: string, full_name: string): Overrides => ({
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: { id, kind, full_name } },
+});
+export const VOLUME_PAGE: Overrides = {
+  ...lookedUp("vol_landing", "volume", "main.raw.landing"),
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/vol_landing": {
+    json: {
+      ...OBJECT_ORDER,
+      id: "vol_landing",
+      kind: "volume",
+      name: "landing",
+      full_name: "main.raw.landing",
+      comment: null,
+      details: { managed: true },
+      columns: [],
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_landing/files": {
+    json: {
+      files: [
+        {
+          file_id: "fil_1",
+          path: "readme.txt",
+          size: 2048,
+          version: 1,
+          modified_at: "2026-11-27T09:30:00Z",
+        },
+      ],
+      folders: ["incoming/"],
+    },
+  },
+};
+/** A dropped schema with a table dropped with it, and a table on its own whose name was taken since. */
+export const DROPPED_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": {
+    json: {
+      retention_days: 7,
+      items: [
+        ["sch_old", "schema", "main.archive", null, 1, false],
+        ["tbl_old", "table", "main.archive.orders", "sch_old", 0, false],
+        ["tbl_tmp", "table", "main.ops.tmp", null, 0, true],
+      ].map(([id, kind, name, within, children, name_taken]) => ({
+        id,
+        kind,
+        name,
+        dropped_at: "2026-11-27T09:30:00Z",
+        dropped_by: "usr_asha",
+        dropped_by_name: "Asha Rao",
+        purge_after: "2026-12-04T09:30:00Z",
+        within,
+        children,
+        grants: 1,
+        name_taken,
+      })),
+    },
+  },
 };
 
 // The Queries pages against the served `GET …/queries` (`QueryRecord`): two live and five ended, Asha's own
@@ -1028,7 +1110,10 @@ export const QUERY_RECORD: QueryRecord = {
   statement_class: "query",
 };
 
-export const CAPABILITIES_CREATE_COMPUTE = { ...CAPABILITIES, create: [...CAPABILITIES.create, "compute"] };
+export const CAPABILITIES_CREATE_COMPUTE = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
+};
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
 
@@ -1627,6 +1712,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     if (schemas) return SCHEMAS[schemas[1] ?? ""];
     const objects = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/schemas\/([^/]+)\/objects$/.exec(path);
     if (objects) return OBJECTS[objects[1] ?? ""];
+    const catalog = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/catalogs\/([^/:]+)$/.exec(path);
+    if (catalog && CATALOG_BY_ID[catalog[1] ?? ""]) return CATALOG_BY_ID[catalog[1] ?? ""];
+    const schema = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/schemas\/([^/:]+)$/.exec(path);
+    if (schema && SCHEMA_BY_ID[schema[1] ?? ""]) return SCHEMA_BY_ID[schema[1] ?? ""];
     const one = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/([^/:]+)(\/[a-z]+)?$/.exec(path);
     const compute = one && COMPUTES.items.find((c) => c.name === one[1]);
     if (compute) {

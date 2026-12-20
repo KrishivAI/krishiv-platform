@@ -20,6 +20,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_access::cache::Cache;
+use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
@@ -27,6 +28,7 @@ use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
@@ -44,14 +46,14 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
-use krishiv_platform_identity::{TokenKind, TokenScope, oidc_provider_routes, own};
+use krishiv_platform_identity::{TokenKind, TokenScope, mcp_sign_in, oidc_provider_routes, own};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::init_identity;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
-    OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId,
-    WorkspaceId,
+    McpClientId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId,
+    TeamId, TokenId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -64,6 +66,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 enum Class {
     /// Under `/api/v1/w/{ws}/`: the other organization's workspace is absent.
     Workspace,
+    /// Under `/api/v1/w/{ws}/`, an answer of figures that names no id (the workspace's health): as
+    /// [`Class::Workspace`], except that the caller's own answer is not required to show an id of its own.
+    WorkspaceFigures,
     /// Under `/api/v1/org/`: the caller's organization; the answer holds nothing of the other one.
     Org,
     /// `/api/v1/me` and under it: the caller's own; the answer holds nothing of the other organization.
@@ -83,6 +88,9 @@ enum Class {
     /// A pending device sign-in request by its user code: the other organization's is absent
     /// ([`the_other_organizations_device_request_is_absent`]).
     Device,
+    /// What an MCP client asks for: the other organization's client or workspace is absent
+    /// ([`the_other_organizations_client_and_workspace_are_absent_to_a_consent`]).
+    Consent,
     /// In the table, served by no module yet (its handler is another row's); the reason names the row.
     NotServed(&'static str),
     /// Served by `platformd`'s own router, but not mounted by this suite, so its tenant isolation is not tested
@@ -120,6 +128,12 @@ const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/computes/{compute}/decisions",
+        Class::NotServed(
+            "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/compute-sizes",
         Class::NotServed(
             "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
@@ -137,12 +151,75 @@ const CLASSES: &[(&str, Class)] = &[
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
         ),
     ),
+    (
+        "/api/v1/w/{ws}/audit",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/audit/{record}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/org/audit",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/org/audit/{record}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/notebook-sessions/{session}",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/notebook-presence/{file}",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/kernels",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),
+    ("/api/v1/w/{ws}/health", Class::WorkspaceFigures),
+    ("/api/v1/w/{ws}/me/capabilities", Class::Workspace),
+    (
+        "/api/v1/org/flags",
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
+    ),
+    (
+        "/api/v1/org/flags/{flag}",
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
+    ),
+    (
+        "/api/v1/w/{ws}/webhooks",
+        Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/webhooks/{webhook}",
+        Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/webhooks/{webhook}/deliveries",
+        Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/flags",
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
+    ),
     ("/api/v1/auth/setup/{code}", Class::PreAuth),
     ("/api/v1/auth/oidc/{provider}/callback", Class::PreAuth),
     ("/api/v1/auth/methods", Class::PreAuth),
+    ("/api/v1/auth/authorize", Class::PreAuth),
     (
         "/api/v1/auth/invitations/{code}",
         // The code's text names its organization and only that organization's rows are read, as the setup
@@ -158,6 +235,7 @@ const CLASSES: &[(&str, Class)] = &[
         Class::NotServed("credentials list, ID1-2 follow-up"),
     ),
     ("/api/v1/me/device-requests/{user_code}", Class::Device),
+    ("/api/v1/me/client-consent", Class::Consent),
     (
         "/api/v1/org",
         Class::NotServed("organization read, TN1-1 part c"),
@@ -202,6 +280,12 @@ const CLASSES: &[(&str, Class)] = &[
     (
         "/api/v1/org/settings/{key}",
         Class::NotServed("organization settings, TN1-1 part c"),
+    ),
+    (
+        "/api/v1/org/system/health",
+        // An organization admin's page of the install's own state (no object of any organization), mounted by
+        // `serve` only; its refusals are in `tests/system_health.rs`.
+        Class::NotInSuite("system health, OP1-c2: the install's state, no organization's object"),
     ),
     ("/api/v1/org/role-bindings", Class::Org),
     ("/api/v1/org/grants", Class::Org),
@@ -251,6 +335,9 @@ fn public_gets() -> Vec<&'static RouteEntry> {
         .collect()
 }
 
+/// Where the registered MCP clients are answered.
+const CLIENT_REDIRECT: &str = "http://127.0.0.1/callback";
+
 /// One organization of the test: a workspace, an admin (workspace admin and organization admin), a team the admin
 /// is in, a service principal that is a member, a session of the admin, and the admin's token.
 struct Side {
@@ -270,6 +357,8 @@ struct Side {
     token_id: String,
     /// The user code of a pending device sign-in request of the organization.
     user_code: String,
+    /// A registered MCP client of the organization.
+    client: Uuid,
     /// A workspace operation and an organization operation.
     ws_op: OperationId,
     org_op: OperationId,
@@ -292,6 +381,7 @@ impl Side {
             self.sp,
             self.session,
             self.provider,
+            self.client,
             self.catalog,
             self.schema,
             self.table,
@@ -500,6 +590,16 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
     .await?
     .map_err(|r| format!("the token is made: {r:?}"))?;
     let device = device::start(&mut tx, org, "isolation", None).await?;
+    let client = mcp_sign_in::register(
+        &mut tx,
+        org,
+        "isolation",
+        &[CLIENT_REDIRECT.to_owned()],
+        None,
+    )
+    .await?
+    .ok_or("the client is registered")?
+    .id;
     tx.commit().await?;
     let mut ops = Vec::new();
     for scope in [Scope::Workspace(ws), Scope::Organization] {
@@ -533,6 +633,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         token: made.text.expose().to_owned(),
         token_id: made.id.to_string(),
         user_code: device.user_code.expose().to_owned(),
+        client,
         ws_op: ops[0],
         org_op: ops[1],
     })
@@ -572,6 +673,8 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
             authenticate,
         ));
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
+    // The health page with no part: `unavailable`, `200` for the caller's own workspace.
+    let router = mount_health(router, &Health::new(db.store.clone()))?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
         .mount_audit_actions()?;
@@ -583,6 +686,9 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
+    // No pages: who sees the workspace is asked before any page is.
+    let capabilities = Capabilities::new(Arc::new(RoleCheck::new(db.store.clone())), &[], &[]);
+    let router = mount_capabilities(router, &capabilities)?;
     let usage = Usage::new(
         db.store.clone(),
         Arc::new(SystemClock),
@@ -711,6 +817,10 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
     }
 }
 
+/// The [`Class::Workspace`] routes whose answer names no object at all, so it cannot show one of the caller's own: the
+/// capabilities are kinds, pages and verbs.
+const NAMES_NO_OBJECT: &[&str] = &["/api/v1/w/{ws}/me/capabilities"];
+
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
 fn assert_own_only(answer: &Value, me: &Side, other: &Side, what: &str) {
     assert!(leaks(answer, other).is_empty(), "{what}: {answer}");
@@ -782,6 +892,57 @@ async fn the_other_organizations_device_request_is_absent() -> TestResult {
     Ok(())
 }
 
+/// The consent page's read shows the caller's own client and workspace; with the other organization's client it answers
+/// as with a client that is not registered, and with the other's workspace as with one that does not exist.
+#[tokio::test]
+async fn the_other_organizations_client_and_workspace_are_absent_to_a_consent() -> TestResult {
+    let w = world().await?;
+    let tested = public_gets()
+        .iter()
+        .filter(|e| {
+            CLASSES
+                .iter()
+                .any(|(p, c)| *p == e.path && *c == Class::Consent)
+        })
+        .count();
+    assert_eq!(tested, 1, "the consent GETs served");
+    let path = |client: Uuid, ws: Uuid| {
+        format!(
+            "/api/v1/me/client-consent?response_type=code&client_id={}&redirect_uri={CLIENT_REDIRECT}\
+             &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256\
+             &resource=https://krishiv.example.com/w/{}/mcp",
+            McpClientId::from_uuid(client),
+            WorkspaceId::from_uuid(ws),
+        )
+    };
+    for (me, other) in w.pairs() {
+        let (status, answer) = w.send(me, "GET", &path(me.client, me.ws), None).await?;
+        assert_eq!(status, StatusCode::OK, "own request: {answer}");
+        assert!(leaks(&answer, other).is_empty(), "own request: {answer}");
+        for (theirs, none, refused) in [
+            (
+                path(other.client, me.ws),
+                path(Uuid::new_v4(), me.ws),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                path(me.client, other.ws),
+                path(me.client, Uuid::new_v4()),
+                StatusCode::NOT_FOUND,
+            ),
+        ] {
+            let (status, theirs) = w.send(me, "GET", &theirs, None).await?;
+            let (absent_status, absent) = w.send(me, "GET", &none, None).await?;
+            assert_eq!(status, refused, "the other's: {theirs}");
+            assert_eq!(
+                (status, error_shape(&theirs)),
+                (absent_status, error_shape(&absent))
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Every workspace `GET` with the other organization's workspace answers as an absent workspace does, both ways;
 /// with its own workspace it answers `200` and shows nothing of the other side.
 #[tokio::test]
@@ -789,16 +950,17 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
     let w = world().await?;
     let absent = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
     let mut tested = 0;
+    let mut figures = 0;
     for entry in public_gets() {
-        if CLASSES
+        let class = CLASSES
             .iter()
             .find(|(p, _)| *p == entry.path)
-            .map(|(_, c)| *c)
-            != Some(Class::Workspace)
-        {
-            continue;
+            .map(|(_, c)| *c);
+        match class {
+            Some(Class::Workspace) => tested += 1,
+            Some(Class::WorkspaceFigures) => figures += 1,
+            _ => continue,
         }
-        tested += 1;
         for (me, other) in w.pairs() {
             for i in 0..workspace_queries(entry.path, "").len() {
                 let uri = |ws: &str| {
@@ -815,7 +977,12 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                     "GET {} own: {own}",
                     uri(&me.ws_id())
                 );
-                assert_own_only(&own, me, other, &format!("GET {} own", uri(&me.ws_id())));
+                let what = format!("GET {} own", uri(&me.ws_id()));
+                if class == Some(Class::WorkspaceFigures) || NAMES_NO_OBJECT.contains(&entry.path) {
+                    assert!(leaks(&own, other).is_empty(), "{what}: {own}");
+                } else {
+                    assert_own_only(&own, me, other, &what);
+                }
                 let (status, theirs) = w.send(me, "GET", &uri(&other.ws_id()), None).await?;
                 assert_eq!(
                     status,
@@ -844,7 +1011,8 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 7, "the workspace GETs served");
+    assert_eq!(tested, 8, "the workspace GETs served");
+    assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
