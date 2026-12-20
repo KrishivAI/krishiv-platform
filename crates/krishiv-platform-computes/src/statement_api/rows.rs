@@ -1692,6 +1692,7 @@ mod tests {
         let array = proto_type(|t| {
             t.array = Some(proto::ArrayType {
                 element_type: Some(Box::new(month.clone())),
+                contains_null: true,
             });
         });
         let st = proto_type(|t| {
@@ -1854,6 +1855,7 @@ mod tests {
             proto_type(|t| {
                 t.array = Some(proto::ArrayType {
                     element_type: Some(Box::new(element)),
+                    contains_null: true,
                 });
             })
         };

@@ -337,7 +337,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The caller's rights in one workspace: menu entries, what they may create, installed slots. Not yet in api.md. */
+    /** What the caller may do in one workspace: the kinds they may create, the open pages and the closed ones with a reason. */
     get: operations["wsCapabilities"];
     put?: never;
     post?: never;
@@ -3135,14 +3135,19 @@ export interface components {
       next_page_token?: string;
     };
     Capabilities: {
-      /** @description Menu entries the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings). */
-      menu: string[];
-      /** @description Kinds the caller may create. */
-      create: string[];
-      slots?: string[];
-      edition?: string;
-      organization_admin?: boolean;
-      /** @description Computes on which the caller holds Monitor (C19): the Queries page offers "everyone" only when this is not empty. Absent: none. */
+      /** @description By object kind, what the caller may do with the kind in the workspace: `CREATE`. A kind with nothing allowed is left out. */
+      verbs: {
+        [key: string]: string[];
+      };
+      /** @description Pages the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings). */
+      pages: string[];
+      /** @description The other pages, each with the reason it is closed. */
+      closed: {
+        page: string;
+        /** @description role, edition, phase or setting; a later server may send others. */
+        reason: string;
+      }[];
+      /** @description Computes on which the caller holds Monitor (C19): the Queries page offers "everyone" only when this is not empty. Absent: none. The server does not send it yet. */
       monitor?: string[];
     };
     ErrorBody: {

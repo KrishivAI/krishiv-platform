@@ -200,8 +200,13 @@ async fn a_workspace_read_takes_every_row_of_the_holders_there_and_no_one_elses(
     grant(&w, w.other_ws, READ_TABLE, other_table, w.me).await?;
 
     let read = read_workspace(&w.db.store, w.org, w.ws, w.me).await?;
-    let mut rows = read.rows.clone();
+    let mut rows: Vec<_> = read
+        .rows
+        .iter()
+        .map(|row| (row.kind, row.id.clone(), row.verb, row.grantee))
+        .collect();
     rows.sort_by_key(|row| row.0.word());
+    assert_eq!(read.holds_for, None);
     assert_eq!(
         rows,
         vec![
@@ -459,5 +464,121 @@ async fn the_callers_principal_and_team_rows_are_held_until_the_deciding_transac
         deciding.commit().await?;
         writer.await?.map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+/// Gives every row on `object` an end `seconds` from now; a past end gets an earlier `granted_at`, as the constraint
+/// wants. Runs as a superuser: the application's role cannot see a row it has made lapse.
+async fn ends_in(w: &World, object: Uuid, seconds: f64) -> TestResult {
+    let mut admin = w.db.connect_admin().await?;
+    let done = sqlx::query(
+        "UPDATE grants SET granted_at = now() - interval '2 hours', \
+         expires_at = clock_timestamp() + make_interval(secs => $2) WHERE object_id = $1::text",
+    )
+    .bind(object)
+    .bind(seconds)
+    .execute(&mut admin)
+    .await?;
+    assert!(done.rows_affected() > 0, "no row on {object}");
+    Ok(())
+}
+
+/// A table's path in `w.ws`, with `USE` on its schema for `me`, without an end.
+async fn table_path(w: &World) -> Result<([Node; 4], Uuid), Box<dyn Error>> {
+    let (catalog, schema, table) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    grant(w, w.ws, USE_SCHEMA, schema, w.me).await?;
+    let path = [
+        node(Kind::Workspace, w.ws),
+        node(Kind::Catalog, catalog),
+        node(Kind::Schema, schema),
+        node(Kind::Table, table),
+    ];
+    Ok((path, table))
+}
+
+/// No sweep runs here: the end alone takes the right away, for the read of some paths and of the whole workspace
+/// (the Iceberg gate's and the statement check's).
+#[tokio::test]
+async fn a_row_gives_nothing_from_its_end_on_while_the_table_still_holds_it() -> TestResult {
+    let w = world().await?;
+    let (path, table) = table_path(&w).await?;
+    let paths: [&[Node]; 1] = [&path];
+    grant(&w, w.ws, READ_TABLE, table, w.me).await?;
+
+    ends_in(&w, table, 3600.0).await?;
+    for got in [
+        read(&w.db.store, w.org, w.ws, w.me, &paths).await?,
+        read_workspace(&w.db.store, w.org, w.ws, w.me).await?,
+    ] {
+        assert_eq!(got.rows.len(), 2, "{:?}", got.rows);
+        assert_eq!(
+            got.rows.iter().filter(|r| r.expires_at.is_some()).count(),
+            1,
+            "{:?}",
+            got.rows
+        );
+        let holds = got.holds_for.ok_or("no bound on how long it holds")?;
+        assert!(
+            holds > Duration::from_secs(3000) && holds <= Duration::from_secs(3600),
+            "{holds:?}"
+        );
+        let decision = got.decide(w.ws, &path, Verb::Read);
+        assert_eq!(decision.outcome, Outcome::Allowed);
+        assert!(decision.chain[3].expires_at.is_some());
+        assert!(decision.chain[2].expires_at.is_none());
+    }
+
+    ends_in(&w, table, -1.0).await?;
+    for got in [
+        read(&w.db.store, w.org, w.ws, w.me, &paths).await?,
+        read_workspace(&w.db.store, w.org, w.ws, w.me).await?,
+    ] {
+        assert_eq!(got.rows.len(), 1, "{:?}", got.rows);
+        assert_eq!(got.holds_for, None);
+        assert_eq!(got.decide(w.ws, &path, Verb::Read).outcome, Outcome::Hidden);
+    }
+    let batch = decide_many(&w.db.store, w.org, w.ws, w.me, Verb::Read, &paths).await?;
+    assert_eq!(batch[0].outcome, Outcome::Hidden);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_chain_names_a_grant_with_an_end_only_when_no_other_gives_the_right() -> TestResult {
+    let w = world().await?;
+    let (path, table) = table_path(&w).await?;
+    let paths: [&[Node]; 1] = [&path];
+    grant(&w, w.ws, READ_TABLE, table, w.me).await?;
+    ends_in(&w, table, 3600.0).await?;
+    let link = |got: &krishiv_platform_access::read::Read| {
+        got.decide(w.ws, &path, Verb::Read)
+            .chain
+            .last()
+            .map(|l| (l.how, l.expires_at.is_some()))
+    };
+    let alone = read(&w.db.store, w.org, w.ws, w.me, &paths).await?;
+    assert_eq!(link(&alone), Some((How::Direct, true)));
+
+    // The team's grant has no end: it is the one that still holds tomorrow.
+    grant(&w, w.ws, READ_TABLE, table, w.team).await?;
+    let both = read(&w.db.store, w.org, w.ws, w.me, &paths).await?;
+    assert_eq!(link(&both), Some((How::Team(w.team), false)));
+    Ok(())
+}
+
+/// The time to live is an hour here, so only the row's own end can drop the entry.
+#[tokio::test]
+async fn the_cache_does_not_serve_a_decision_past_the_end_of_a_row_it_was_read_from() -> TestResult
+{
+    let w = world().await?;
+    let (path, table) = table_path(&w).await?;
+    let paths: [&[Node]; 1] = [&path];
+    grant(&w, w.ws, READ_TABLE, table, w.me).await?;
+    let cache = Cache::new(Duration::from_secs(3600));
+    let ask = |verb| cache.decide_many(&w.db.store, w.org, w.ws, w.me, verb, &paths);
+    ends_in(&w, table, 8.0).await?;
+    assert_eq!(ask(Verb::Read).await?[0].outcome, Outcome::Allowed);
+    assert_eq!(cache.len(), 1);
+    tokio::time::sleep(Duration::from_millis(8100)).await;
+    assert_eq!(ask(Verb::Read).await?[0].outcome, Outcome::Hidden);
     Ok(())
 }

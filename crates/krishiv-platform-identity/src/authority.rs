@@ -16,8 +16,8 @@
 //!
 //! | Group | Engine role | For |
 //! |---|---|---|
-//! | [`STATEMENTS_GROUP`] | [`STATEMENTS_ROLE`] | every statement today; the role cannot write |
-//! | [`WRITES_GROUP`] | [`ENGINE_ROLE`] | statements that may write; no caller sends it yet |
+//! | [`STATEMENTS_GROUP`] | [`STATEMENTS_ROLE`] | a statement that only reads; the role cannot write |
+//! | [`WRITES_GROUP`] | [`ENGINE_ROLE`] | a statement that may write |
 //!
 //! The program's own role is the higher one because the engine caps an end user's role at the caller's; the engine
 //! lets only `admin` write. `admin` also may run client code and write outside the workspace's catalogs, so
@@ -1025,6 +1025,43 @@ impl Authority {
 const TEMP_PREFIX: &str = ".keys.json.";
 /// A temp file older than this is a crashed start's, not a concurrent one's.
 const STALE_TEMP: Duration = Duration::from_secs(600);
+
+/// Writes `text` to the new key file `name` in `dir`: owner-only and synced under a fresh temp name first, then put
+/// in place without replacing. `false` when a file of that name is there by then: another start made it first.
+pub(crate) fn write_new_key(
+    dir: &Path,
+    name: &str,
+    temp_prefix: &str,
+    text: &[u8],
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<bool, AuthorityError> {
+    let io_err = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| AuthorityError::Io { path, source }
+    };
+    let file = dir.join(name);
+    let mut suffix = [0_u8; 8];
+    getrandom::fill(&mut suffix).map_err(build_err)?;
+    let temp = dir.join(format!("{temp_prefix}{}", u64::from_le_bytes(suffix)));
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(io_err(&temp))?;
+    let written = out.write_all(text).and_then(|()| out.sync_all());
+    drop(out);
+    let renamed = written.and_then(|()| place_new(&temp, &file, rename));
+    if renamed.is_err() {
+        let _removed = fs::remove_file(&temp);
+    }
+    let synced = fs::File::open(dir).and_then(|d| d.sync_all());
+    match renamed {
+        Ok(()) => synced.map(|()| true).map_err(io_err(dir)),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(io_err(&file)(e)),
+    }
+}
 
 /// Removes the temp files `prefix…` of `dir` older than [`STALE_TEMP`] that a crashed start left (each holds private
 /// keys). Best effort: one that cannot be read or removed is left.

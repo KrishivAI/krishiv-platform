@@ -382,6 +382,18 @@ impl World {
         events.sort();
         Ok((records, events))
     }
+
+    /// The `reason_class` of every `failed` record, sorted.
+    async fn reasons(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let reasons = sqlx::query_scalar(
+            "SELECT reason_class FROM audit_records WHERE outcome = 'failed' ORDER BY 1",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(reasons)
+    }
 }
 
 /// The `name` of each item of a list's answer.
@@ -503,6 +515,8 @@ async fn a_schema_comes_back_before_what_lies_in_it_and_a_taken_name_needs_anoth
         (&json!("schema"), &json!("main.sales"), &json!(1))
     );
     assert_eq!(code(&w.undrop(w.admin, &object).await?), (409, "conflict"));
+    // Both were allowed and then refused: each leaves a `failed` record, its code as the reason.
+    assert_eq!(w.reasons().await?, ["conflict", "not_ready"]);
     let path = format!("{object}:undrop");
     for bad in ["", "__x", &"n".repeat(256)] {
         let answer = w
@@ -645,7 +659,12 @@ async fn a_purge_above_the_safety_stop_says_by_how_much() -> TestResult {
         error.contains("\"objects\":51") && error.contains("\"limit_objects\":50"),
         "{error}"
     );
-    assert_eq!(w.traces().await?, (vec![], vec![]));
+    // Allowed and then refused: the purge is taken back and leaves one `failed` record, and no event.
+    assert_eq!(
+        w.traces().await?,
+        (vec!["schema.purge failed".to_owned()], vec![])
+    );
+    assert_eq!(w.reasons().await?, ["KRISHIV_PURGE_TOO_LARGE"]);
     Ok(())
 }
 
@@ -676,7 +695,11 @@ async fn a_row_another_change_holds_or_wrote_answers_unavailable() -> TestResult
     });
     waits?;
     assert_eq!(code(&answer?), (503, "unavailable"));
-    assert_eq!(w.traces().await?, (vec![], vec![]));
+    // Each one was allowed and then failed: taken back, with its `failed` record.
+    assert_eq!(
+        w.traces().await?,
+        (vec!["object.undrop failed".to_owned(); 2], vec![])
+    );
     assert_eq!(w.undrop(w.admin, &what).await?.0, StatusCode::OK);
     Ok(())
 }

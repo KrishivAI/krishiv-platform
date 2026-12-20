@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The program's configuration: a TOML file whose `[dataplane]` table holds the keys below. Unknown keys are refused,
+//! so a misspelt key is an error at start, never a default taken in silence.
+//!
+//! ```toml
+//! [dataplane]
+//! listen = "127.0.0.1:9460"                       # plain TCP, behind the TLS terminator
+//! ops_listen = "127.0.0.1:9461"                   # /livez, /readyz, /metrics
+//! platformd_socket = "/run/krishiv/internal.sock" # where the ticket keys are loaded from
+//! console_origin = "https://console.example.com"  # the only origin whose pages may save
+//! max_connections = 1024                          # further clients wait
+//! header_timeout_ms = 10000                       # a request's head, and an idle connection
+//! request_deadline_ms = 120000                    # a request, its whole upload included
+//! answer_timeout_ms = 120000                      # until the client has taken the answer
+//! stop_timeout_ms = 25000                         # what is running at a stop
+//! ```
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use axum::http::HeaderValue;
+use serde::Deserialize;
+
+/// Why the configuration is not used: the program does not start.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// The file cannot be read.
+    #[error("dataplane config {}: {source}", path.display())]
+    Read {
+        /// The file.
+        path: PathBuf,
+        /// Why.
+        source: std::io::Error,
+    },
+    /// The file is not valid TOML of the keys below, or names an unknown key.
+    #[error("dataplane config: {0}")]
+    Parse(#[from] toml::de::Error),
+    /// A value is out of its range.
+    #[error("dataplane config: {0}")]
+    Invalid(&'static str),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    dataplane: DataplaneConfig,
+}
+
+/// The `[dataplane]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DataplaneConfig {
+    /// Where the TLS terminator connects.
+    pub listen: SocketAddr,
+    /// Where `/livez`, `/readyz` and `/metrics` are served.
+    pub ops_listen: SocketAddr,
+    /// `platformd`'s program-internal Unix socket.
+    pub platformd_socket: PathBuf,
+    /// The console's origin, as a browser writes it.
+    pub console_origin: String,
+    /// The connections open at once (default 1024). Further ones wait in the listener's queue.
+    #[serde(default = "max_connections")]
+    pub max_connections: usize,
+    /// The bound on a request's head, and on the time between two requests of a connection, in milliseconds (default
+    /// 10000).
+    #[serde(default = "header_timeout")]
+    pub header_timeout_ms: u64,
+    /// The bound on a request until its answer starts, its whole upload included, in milliseconds. The default of
+    /// 120000 lets the largest notebook (64 MiB) arrive at 4.5 Mbit/s. An upload holds memory until it ends, so a
+    /// longer time lets slow uploads keep others waiting for longer.
+    #[serde(default = "two_minutes")]
+    pub request_deadline_ms: u64,
+    /// The bound on sending an answer, in milliseconds (default 120000).
+    #[serde(default = "two_minutes")]
+    pub answer_timeout_ms: u64,
+    /// How long a stop waits for the requests that are running, in milliseconds (default 25000).
+    #[serde(default = "stop_timeout")]
+    pub stop_timeout_ms: u64,
+}
+
+const fn max_connections() -> usize {
+    1_024
+}
+
+const fn header_timeout() -> u64 {
+    10_000
+}
+
+const fn two_minutes() -> u64 {
+    120_000
+}
+
+const fn stop_timeout() -> u64 {
+    25_000
+}
+
+/// The most connections that may be configured.
+const MAX_CONNECTIONS: usize = 65_536;
+
+/// The longest header and stop timeouts: a minute.
+const MAX_SHORT_MS: u64 = 60_000;
+
+/// The longest request deadline and answer timeout: ten minutes.
+const MAX_LONG_MS: u64 = 600_000;
+
+impl DataplaneConfig {
+    /// Parses the text of a config file.
+    ///
+    /// # Errors
+    /// Not TOML, an unknown or missing key, a number out of its range, or a console origin that no browser sends.
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let config = toml::from_str::<File>(text)?.dataplane;
+        if !(1..=MAX_CONNECTIONS).contains(&config.max_connections) {
+            return Err(ConfigError::Invalid("max_connections is 1 to 65536"));
+        }
+        for ms in [config.header_timeout_ms, config.stop_timeout_ms] {
+            if !(1..=MAX_SHORT_MS).contains(&ms) {
+                return Err(ConfigError::Invalid(
+                    "header_timeout_ms and stop_timeout_ms are 1 to 60000",
+                ));
+            }
+        }
+        for ms in [config.request_deadline_ms, config.answer_timeout_ms] {
+            if !(1..=MAX_LONG_MS).contains(&ms) {
+                return Err(ConfigError::Invalid(
+                    "request_deadline_ms and answer_timeout_ms are 1 to 600000",
+                ));
+            }
+        }
+        config.origin()?;
+        Ok(config)
+    }
+
+    /// Reads and parses a config file.
+    ///
+    /// # Errors
+    /// As [`DataplaneConfig::parse`], or the file cannot be read.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_owned(),
+            source,
+        })?;
+        Self::parse(&text)
+    }
+
+    /// The console's origin as a header value. It is compared byte by byte with what a browser sends, so a form that no
+    /// browser sends is refused here and not found out by every save failing.
+    pub(crate) fn origin(&self) -> Result<HeaderValue, ConfigError> {
+        const WRONG: ConfigError = ConfigError::Invalid(
+            "console_origin is like https://console.example.com: lower case, no path, no default port",
+        );
+        let (host, default_port) = if let Some(host) = self.console_origin.strip_prefix("https://")
+        {
+            (host, ":443")
+        } else if let Some(host) = self.console_origin.strip_prefix("http://") {
+            (host, ":80")
+        } else {
+            return Err(WRONG);
+        };
+        let fits = host.bytes().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']')
+        });
+        if host.is_empty() || host.starts_with(':') || host.ends_with(default_port) || !fits {
+            return Err(WRONG);
+        }
+        HeaderValue::from_str(&self.console_origin).map_err(|_| WRONG)
+    }
+
+    pub(crate) const fn header_timeout(&self) -> Duration {
+        Duration::from_millis(self.header_timeout_ms)
+    }
+
+    pub(crate) const fn request_deadline(&self) -> Duration {
+        Duration::from_millis(self.request_deadline_ms)
+    }
+
+    pub(crate) const fn answer_timeout(&self) -> Duration {
+        Duration::from_millis(self.answer_timeout_ms)
+    }
+
+    pub(crate) const fn stop_timeout(&self) -> Duration {
+        Duration::from_millis(self.stop_timeout_ms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::expect_used, reason = "tests")]
+
+    use super::*;
+
+    const LEAST: &str = "[dataplane]\nlisten = \"127.0.0.1:1\"\nops_listen = \"127.0.0.1:2\"\n\
+        platformd_socket = \"/s\"\nconsole_origin = \"https://c.example.com\"\n";
+
+    #[test]
+    fn the_documented_example_is_the_defaults() {
+        let example: String = include_str!("config.rs")
+            .lines()
+            .skip_while(|l| *l != "//! ```toml")
+            .skip(1)
+            .take_while(|l| *l != "//! ```")
+            .map(|l| format!("{}\n", l.trim_start_matches("//! ")))
+            .collect();
+        let documented = DataplaneConfig::parse(&example).expect("the example");
+        let least = DataplaneConfig::parse(LEAST).expect("the least");
+        let same = DataplaneConfig {
+            listen: documented.listen,
+            ops_listen: documented.ops_listen,
+            platformd_socket: documented.platformd_socket.clone(),
+            console_origin: documented.console_origin.clone(),
+            ..least
+        };
+        assert_eq!(documented, same);
+    }
+
+    #[test]
+    fn unknown_keys_and_values_out_of_range_are_refused() {
+        for line in [
+            "max_connection = 5",
+            "max_connections = 0",
+            "max_connections = 65537",
+            "header_timeout_ms = 0",
+            "header_timeout_ms = 60001",
+            "request_deadline_ms = 0",
+            "request_deadline_ms = 600001",
+            "answer_timeout_ms = 0",
+            "stop_timeout_ms = 60001",
+        ] {
+            assert!(
+                DataplaneConfig::parse(&format!("{LEAST}{line}\n")).is_err(),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_origin_is_what_a_browser_sends() {
+        let with = |origin: &str| {
+            DataplaneConfig::parse(&LEAST.replace("https://c.example.com", origin)).is_ok()
+        };
+        for origin in [
+            "https://c.example.com:8443",
+            "http://localhost:3000",
+            "http://[::1]:3000",
+        ] {
+            assert!(with(origin), "{origin}");
+        }
+        for origin in [
+            "",
+            "*",
+            "null",
+            "c.example.com",
+            "https://",
+            "https://:8443",
+            "https://C.example.com",
+            "https://c.example.com/",
+            "https://c.example.com:443",
+            "http://c.example.com:80",
+            "https://a@c.example.com",
+        ] {
+            assert!(!with(origin), "{origin}");
+        }
+    }
+
+    #[test]
+    fn a_missing_file_is_named() {
+        let e = DataplaneConfig::load(Path::new("/nonexistent/dataplane.toml")).expect_err("none");
+        assert!(e.to_string().contains("/nonexistent/dataplane.toml"), "{e}");
+    }
+}

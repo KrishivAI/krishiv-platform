@@ -53,14 +53,22 @@ describe("entries without a page in this build", () => {
       WORKSPACE_PAGES,
       (e) => e.id,
     ).map((e) => e.id);
-    expect(shown).toEqual(["home", "catalog", "sql", "jobs", "computes", "queries", "access", "settings"]);
+    expect(shown).toEqual(["home", "catalog", "sql", "computes", "queries", "access", "settings"]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
-    expect(created).toEqual(["/sql", "/jobs/new", "/computes/new"]);
+    expect(created).toEqual(["/sql", "/computes/new"]);
   });
 
-  it("are exactly the ones whose route is missing", () => {
-    for (const e of WORKSPACE_MENU)
-      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(e.path === "" || pages.has(e.path.slice(1)));
+  // The one entry that stays hidden although its pages are here: the server does not serve the job routes yet. Row
+  // JB1-5, which mounts them, removes this exception.
+  const HIDDEN_UNTIL_SERVED = "jobs";
+
+  it("are exactly the ones whose route is missing, and jobs until the server serves its routes", () => {
+    for (const e of WORKSPACE_MENU) {
+      const page = e.path === "" || pages.has(e.path.slice(1));
+      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && e.id !== HIDDEN_UNTIL_SERVED);
+    }
+    expect(pages.has(HIDDEN_UNTIL_SERVED)).toBe(true);
+    expect(NEW_PAGES.has("job")).toBe(false);
   });
 });
 

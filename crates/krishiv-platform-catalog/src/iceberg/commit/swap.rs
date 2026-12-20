@@ -24,6 +24,7 @@ use krishiv_platform_store::{Store, StoreError, TenantTx};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::iceberg::cap::Sent;
 use crate::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal, admit};
 use crate::iceberg::commit::hooks::HookRefusal;
 use crate::iceberg::commit::requirements::CommitFailed;
@@ -95,6 +96,8 @@ pub struct Commit {
     pub principal: Uuid,
     /// The bearer token the request was sent with; `None` for a session.
     pub token: Option<CallerToken>,
+    /// The request's client, address and user agent, for the audit record.
+    pub sent: Sent,
     /// The caller as the outbox event's `actor`, as JSON text.
     pub actor: String,
     /// The compute member that sent it.
@@ -423,6 +426,7 @@ async fn audit(
             principal: commit.principal,
         },
         token: commit.token,
+        sent: commit.sent.clone(),
         support_id: &commit.support_id,
     };
     let subject = Subject::table_named(table.table_id, &table.full_name);

@@ -90,6 +90,7 @@ use crate::backend::{
     MemberToken, Observed, ObservedState, TrustMaterial, WriterLost, check_client_ca,
     check_compute_internal,
 };
+use krishiv_platform_backend_common::tree::remove_tree;
 
 mod acl;
 pub mod admin_probe;
@@ -100,10 +101,9 @@ pub mod events;
 mod files;
 mod last_output;
 pub mod launch;
-pub mod member_key;
+pub mod own_file;
 mod procfs;
 mod records;
-mod tree;
 pub mod users;
 mod writer;
 
@@ -112,6 +112,7 @@ pub use admin_probe::{AdminProbe, ProbeTls, server_name};
 use errors::{also, foreign, invalid, spawn_error, still_populated, unavailable};
 
 use files::{make_dir, read_object, uuid_field, write_replace};
+use own_file::OwnFile;
 use procfs::{alive, boot_id, proc_stat, same_boot, still_running};
 
 /// The backend's kind (`computes.backend`).
@@ -126,6 +127,10 @@ const MOVE_POLL: Duration = Duration::from_millis(5);
 /// How long `stop` and `delete` wait for the process to end after `SIGKILL` before they answer
 /// [`BackendError::Unavailable`] (a process in uninterruptible sleep).
 const KILL_WAIT: Duration = Duration::from_secs(5);
+/// How long after a never-ready member's end its output is waited for in its log ring (the writer drains the pipe and
+/// writes the end mark), and how often the mark is looked for meanwhile.
+const DRAIN_WAIT: Duration = Duration::from_secs(1);
+const DRAIN_POLL: Duration = Duration::from_millis(20);
 
 /// How old a half object (a member directory with no readable `member.json`) must be before
 /// [`LocalBackend::new`] removes it.
@@ -138,6 +143,8 @@ const MEMBER_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 const TLS_CERT_KEY: &str = "krishiv.server.tls.certFile";
 /// See [`TLS_CERT_KEY`].
 const TLS_KEY_KEY: &str = "krishiv.server.tls.keyFile";
+/// The engine setting that names the member's resource-group file.
+const GROUPS_FILE_KEY: &str = "krishiv.workload.resourceGroups.file";
 
 /// The trust files of the identity directory.
 const CERT_FILE: &str = "cert.pem";
@@ -1074,7 +1081,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
     /// Writes the trust files: `0600` in `platformd`'s own identity directory, or `0644` in a member's identity
     /// directory under `compute.local_users` (made by `create` with its access list: readable by the member
     /// only through its named entry), whose key is the member's own `0600` file in its directory instead,
-    /// written by the helper ([`Self::write_key`]), since the engine refuses a key others may read.
+    /// written by the helper ([`Self::write_own`]), since the engine refuses a key others may read.
     async fn write_trust(
         &self,
         m: MemberId,
@@ -1110,7 +1117,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(unavailable(KEY_FILE, &e)),
             }
-            self.write_key(m, uid, users, t.private_key_pem.as_bytes())
+            self.write_own(m, uid, users, OwnFile::Key, t.private_key_pem.as_bytes())
                 .await?;
         }
         Ok(())
@@ -1169,6 +1176,12 @@ impl<P: ReadyProbe> LocalBackend<P> {
                 args.push(setting);
             }
         }
+        // The engine replaces this file when the compute's limits change; the spec cannot name another one.
+        if spec.resource_groups.is_some() {
+            let file = self.groups_path(spec.member_id, spec.run_as);
+            args.push("--conf".to_owned());
+            args.push(format!("{GROUPS_FILE_KEY}={}", file.display()));
+        }
         // Without a cgroup nothing tells the engine its size, and its own default is 80% of the machine for every
         // member. With one, the engine reads the cgroup's limit.
         if self.cgroups.is_none()
@@ -1186,6 +1199,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
         let ours = |key: &str| {
             key == TLS_CERT_KEY
                 || key == TLS_KEY_KEY
+                || (spec.resource_groups.is_some() && key == GROUPS_FILE_KEY)
                 || (own_events.is_some()
                     && [
                         events::PATH_KEY,
@@ -1229,13 +1243,31 @@ impl<P: ReadyProbe> LocalBackend<P> {
     }
 
     /// The last lines member `m` wrote to stderr, when it ended and was never ready ([`Observed::last_output`]).
-    /// `None` with a log writer (the ring holds its output).
+    /// With a log writer, the last lines of its log ring (stdout and stderr together): its writer drains the pipe
+    /// after the member's end, so within [`DRAIN_WAIT`] of that end the read waits for the ring's end mark first, at
+    /// most that long (the first observation of the end is the one the failure keeps).
     async fn start_output(&self, m: MemberId, s: &StateFile) -> Option<String> {
-        if s.ready_at.is_some() || self.config.log_writer.is_some() {
+        if s.ready_at.is_some() {
             return None;
         }
-        let path = self.dir(m).join("logs").join("stderr.log");
-        tokio::task::spawn_blocking(move || last_output::read(&path))
+        if self.config.log_writer.is_none() {
+            let path = self.dir(m).join("logs").join("stderr.log");
+            return tokio::task::spawn_blocking(move || last_output::read(&path))
+                .await
+                .ok()
+                .flatten();
+        }
+        let ring = self.dir(m).join(writer::RING_DIR);
+        let just_ended = s
+            .finished_at
+            .is_none_or(|at| Timestamp::now().duration_since(at).unsigned_abs() < DRAIN_WAIT);
+        if just_ended {
+            let deadline = std::time::Instant::now() + DRAIN_WAIT;
+            while std::time::Instant::now() < deadline && !ring_closed(&ring).await {
+                tokio::time::sleep(DRAIN_POLL).await;
+            }
+        }
+        tokio::task::spawn_blocking(move || last_output::read_ring(&ring))
             .await
             .ok()
             .flatten()
@@ -1344,7 +1376,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
 }
 
 /// Removes a member's directory; a directory already gone is not an error. A tree customer code made
-/// unremovable is given back its permissions, at any depth ([`tree::remove_tree`]).
+/// unremovable is given back its permissions, at any depth ([`remove_tree`]).
 fn remove_dir(dir: &Path) -> Result<(), BackendError> {
     // `member.json` goes first, so a delete cut short leaves a half object, never a whole one without its files.
     match fs::remove_file(dir.join("member.json")) {
@@ -1352,7 +1384,7 @@ fn remove_dir(dir: &Path) -> Result<(), BackendError> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(unavailable("delete", &e)),
     }
-    tree::remove_tree(dir).map_err(|e| unavailable("delete", &e))
+    remove_tree(dir).map_err(|e| unavailable("delete", &e))
 }
 
 /// The file in a member's data directory that names its `compute.local_users` user, written by `create` before
@@ -1479,6 +1511,10 @@ impl<P: ReadyProbe> ComputeBackend for LocalBackend<P> {
         }
         self.write_trust(spec.member_id, spec.run_as, &spec.trust)
             .await?;
+        if let Some(document) = &spec.resource_groups {
+            self.write_groups(spec.member_id, spec.run_as, document)
+                .await?;
+        }
         // From the pick to `member.json`, which `used_ports` reads, so two creates never pick one port; taken
         // after the trust files, whose key write awaits the helper. Weighed: a create that then finds no free
         // port leaves a half object (directories, user marker, trust files, key), which the half-object sweep
@@ -1908,6 +1944,22 @@ impl<P: ReadyProbe> ComputeBackend for LocalBackend<P> {
         write_replace(&path, token.expose().as_bytes(), mode)
             .map_err(|e| unavailable(TOKEN_FILE, &e))
     }
+}
+
+/// Whether the log ring in `ring` has its writer's end mark (`local/writer.rs`): all the member's output is in it.
+async fn ring_closed(ring: &Path) -> bool {
+    let ring = ring.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        matches!(
+            krishiv_platform_logring::reader::live_end(
+                &ring,
+                krishiv_platform_logring::RingKind::Log
+            ),
+            Ok(Some(_))
+        )
+    })
+    .await
+    .unwrap_or(false)
 }
 
 #[cfg(test)]
