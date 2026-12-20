@@ -15,6 +15,10 @@
 //! have missed events) calls [`Cache::clear`]. An event that adds a right (`grant.changed` included) also drops,
 //! so a new grant is seen at once on a replica that got the event and within [`TTL`] on one that did not.
 //!
+//! **Never past a grant's end** (`grants.expires_at`): no version rises and no event comes at the moment a grant
+//! ends, so an entry lives for the shorter of the time to live and [`Read::holds_for`](read::Read::holds_for), the
+//! time to the first end among the rows its decision was read with, both counted from before the read was sent.
+//!
 //! **Never older than the versions** (section 8's first-step row): each entry keeps the [`Stamp`] its decision was
 //! read under, and [`Cache::decide_many`] reads the stamp now (one short statement, [`read::stamp`]) before it
 //! serves anything: an entry whose stamp differs is not served, so a replica that missed an event, or kept a
@@ -87,10 +91,27 @@ pub struct Cache {
     entries: Mutex<Entries>,
 }
 
+/// A kept decision.
+#[derive(Debug)]
+struct Entry {
+    /// When its read was asked for.
+    at: Instant,
+    /// How long after `at` it is served.
+    lives: Duration,
+    stamp: Stamp,
+    decision: Decision,
+}
+
+impl Entry {
+    fn is_live(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.at) < self.lives
+    }
+}
+
 /// The map and when it was last swept.
 #[derive(Debug, Default)]
 struct Entries {
-    map: HashMap<Key, (Instant, Stamp, Decision)>,
+    map: HashMap<Key, Entry>,
     swept: Option<Instant>,
 }
 
@@ -123,7 +144,7 @@ impl Cache {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The cached decision for `key` at `now`, if one younger than the time to live and read under `stamp` is
+    /// The cached decision for `key` at `now`, if one read under `stamp` and still in its time is
     /// kept; never for `MANAGE`. An entry of another stamp or past its time is removed.
     #[must_use]
     pub fn get(&self, key: &Key, stamp: Stamp, now: Instant) -> Option<Decision> {
@@ -132,10 +153,8 @@ impl Cache {
         }
         let entries = &mut self.entries().map;
         match entries.get(key) {
-            Some((at, kept, decision))
-                if *kept == stamp && now.saturating_duration_since(*at) < self.ttl =>
-            {
-                Some(decision.clone())
+            Some(entry) if entry.stamp == stamp && entry.is_live(now) => {
+                Some(entry.decision.clone())
             }
             Some(_) => {
                 entries.remove(key);
@@ -145,30 +164,44 @@ impl Cache {
         }
     }
 
-    /// Keeps `decision` for `key`, read at `at` under `stamp`; a `MANAGE` decision is not kept, and nothing new is
+    /// Keeps `decision` for `key`, read at `at` under `stamp`, for the time to live or for `holds_for` (the read's,
+    /// [`read::Read::holds_for`]) when that is shorter; a `MANAGE` decision is not kept, and nothing new is
     /// kept while the cache holds its capacity. Expired entries are swept first when the last sweep is [`SWEEP`]
     /// old or more.
-    pub fn put(&self, key: Key, stamp: Stamp, decision: Decision, at: Instant) {
+    pub fn put(
+        &self,
+        key: Key,
+        stamp: Stamp,
+        decision: Decision,
+        at: Instant,
+        holds_for: Option<Duration>,
+    ) {
         if key.verb == Verb::Manage
             || key.path.iter().map(|n| n.id.len()).sum::<usize>() > KEY_BYTES
         {
             return;
         }
         let mut entries = self.entries();
-        let ttl = self.ttl;
+        let lives = holds_for.map_or(self.ttl, |holds| holds.min(self.ttl));
         if entries
             .swept
             .is_none_or(|swept| at.saturating_duration_since(swept) >= SWEEP)
         {
-            entries
-                .map
-                .retain(|_, (kept, _, _)| at.saturating_duration_since(*kept) < ttl);
+            entries.map.retain(|_, entry| entry.is_live(at));
             entries.swept = Some(at);
         }
         if entries.map.len() >= self.capacity && !entries.map.contains_key(&key) {
             return;
         }
-        entries.map.insert(key, (at, stamp, decision));
+        entries.map.insert(
+            key,
+            Entry {
+                at,
+                lives,
+                stamp,
+                decision,
+            },
+        );
     }
 
     /// Drops what the outbox event `event` may have changed (the module doc's table).
@@ -257,7 +290,13 @@ impl Cache {
             for (path, answer) in paths.iter().zip(answers.iter_mut()) {
                 if answer.is_none() {
                     let decision = read.decide(workspace, path, verb);
-                    self.put(key(path), read.stamp, decision.clone(), asked);
+                    self.put(
+                        key(path),
+                        read.stamp,
+                        decision.clone(),
+                        asked,
+                        read.holds_for,
+                    );
                     *answer = Some(decision);
                 }
             }
@@ -322,7 +361,7 @@ mod tests {
         let cache = Cache::default();
         let k = key(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Verb::Use);
         let at = Instant::now();
-        cache.put(k.clone(), S, allowed(), at);
+        cache.put(k.clone(), S, allowed(), at, None);
         assert_eq!(
             cache.get(&k, S, at + Duration::from_millis(4_999)),
             Some(allowed())
@@ -350,7 +389,7 @@ mod tests {
             },
         ] {
             let cache = Cache::default();
-            cache.put(k.clone(), S, allowed(), at);
+            cache.put(k.clone(), S, allowed(), at, None);
             assert_eq!(cache.get(&k, newer, at), None, "{newer:?}");
             assert!(cache.is_empty(), "{newer:?}: the stale entry is removed");
         }
@@ -361,7 +400,7 @@ mod tests {
         let cache = Cache::new(Duration::from_secs(60));
         let k = key(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Verb::Read);
         let at = Instant::now();
-        cache.put(k.clone(), S, allowed(), at);
+        cache.put(k.clone(), S, allowed(), at, None);
         assert_eq!(cache.get(&k, S, at + TTL), None);
     }
 
@@ -370,7 +409,7 @@ mod tests {
         let cache = Cache::default();
         let k = key(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Verb::Manage);
         let at = Instant::now();
-        cache.put(k.clone(), S, allowed(), at);
+        cache.put(k.clone(), S, allowed(), at, None);
         assert!(cache.is_empty());
         assert_eq!(cache.get(&k, S, at), None);
     }
@@ -384,12 +423,14 @@ mod tests {
             S,
             allowed(),
             at,
+            None,
         );
         cache.put(
             key(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Verb::Use),
             S,
             allowed(),
             at + TTL,
+            None,
         );
         assert_eq!(cache.len(), 1);
     }
@@ -402,7 +443,7 @@ mod tests {
             .map(|_| key(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Verb::Use))
             .collect();
         for (n, k) in (0_u64..).zip(&keys) {
-            cache.put(k.clone(), S, allowed(), at + Duration::from_millis(n));
+            cache.put(k.clone(), S, allowed(), at + Duration::from_millis(n), None);
             assert!(cache.len() <= 3, "after put {n}: {}", cache.len());
         }
         assert_eq!(
@@ -420,10 +461,11 @@ mod tests {
             S,
             allowed(),
             at + Duration::from_millis(20),
+            None,
         );
         assert_eq!(cache.len(), 3, "a kept key is refreshed in place");
         // Past the time to live the next put sweeps, and there is room again.
-        cache.put(keys[9].clone(), S, allowed(), at + TTL + SWEEP);
+        cache.put(keys[9].clone(), S, allowed(), at + TTL + SWEEP, None);
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.get(&keys[9], S, at + TTL + SWEEP), Some(allowed()));
     }
@@ -444,8 +486,8 @@ mod tests {
             k
         };
         let (longest, longer) = (with_id(KEY_BYTES), with_id(KEY_BYTES + 1));
-        cache.put(longest.clone(), S, allowed(), at);
-        cache.put(longer.clone(), S, allowed(), at);
+        cache.put(longest.clone(), S, allowed(), at, None);
+        cache.put(longer.clone(), S, allowed(), at, None);
         assert_eq!(cache.get(&longest, S, at), Some(allowed()));
         assert_eq!(cache.get(&longer, S, at), None);
         assert_eq!(cache.len(), 1);
@@ -456,13 +498,14 @@ mod tests {
         let cache = Cache::with_capacity(Duration::from_millis(100), 10);
         let at = Instant::now();
         let first = key(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Verb::Use);
-        cache.put(first, S, allowed(), at);
+        cache.put(first, S, allowed(), at, None);
         let later = at + Duration::from_millis(500);
         cache.put(
             key(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Verb::Use),
             S,
             allowed(),
             later,
+            None,
         );
         assert_eq!(cache.len(), 2, "no sweep within SWEEP of the last one");
         cache.put(
@@ -470,6 +513,7 @@ mod tests {
             S,
             allowed(),
             at + SWEEP,
+            None,
         );
         assert_eq!(
             cache.len(),
@@ -497,7 +541,7 @@ mod tests {
                 key(other_org, w1, p, Verb::Read),
             );
             for k in [&k1, &k2, &k3] {
-                cache.put(k.clone(), S, allowed(), at);
+                cache.put(k.clone(), S, allowed(), at, None);
             }
             cache.on_event(&event(kind, org, Some(w1), Uuid::new_v4()));
             assert_eq!(cache.get(&k1, S, at), None, "{kind}");
@@ -526,8 +570,8 @@ mod tests {
         let k = key(org, w, Uuid::new_v4(), Verb::Run);
         let other = key(Uuid::new_v4(), w, Uuid::new_v4(), Verb::Run);
         let at = Instant::now();
-        cache.put(k.clone(), S, allowed(), at);
-        cache.put(other.clone(), S, allowed(), at);
+        cache.put(k.clone(), S, allowed(), at, None);
+        cache.put(other.clone(), S, allowed(), at, None);
         cache.on_event(&event(
             "team.member_removed",
             org,
@@ -547,7 +591,7 @@ mod tests {
         let gone = [key(org, w1, p, Verb::Use), key(org, w2, p, Verb::Run)];
         let kept = key(org, w1, q, Verb::Use);
         for k in gone.iter().chain([&kept]) {
-            cache.put(k.clone(), S, allowed(), at);
+            cache.put(k.clone(), S, allowed(), at, None);
         }
         cache.on_event(&event("principal.state_changed", org, None, p));
         for k in &gone {
@@ -562,7 +606,7 @@ mod tests {
         let (org, w) = (Uuid::new_v4(), Uuid::new_v4());
         let k = key(org, w, Uuid::new_v4(), Verb::Use);
         let at = Instant::now();
-        cache.put(k.clone(), S, allowed(), at);
+        cache.put(k.clone(), S, allowed(), at, None);
         cache.on_event(&event("run.finished", org, Some(w), Uuid::new_v4()));
         assert!(cache.get(&k, S, at).is_some());
         cache.clear();

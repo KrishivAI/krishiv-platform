@@ -21,6 +21,9 @@ macro_rules! text_enum {
             /// Every value this release writes, in declaration order.
             pub const ALL: &'static [Self] = &[$(Self::$variant),+];
 
+            /// The stored text of every value of [`Self::ALL`], in its order.
+            pub const TEXTS: &'static [&'static str] = &[$($text),+];
+
             /// The stored text.
             #[must_use]
             pub const fn as_str(self) -> &'static str {

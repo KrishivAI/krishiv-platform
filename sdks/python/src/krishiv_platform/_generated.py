@@ -47,6 +47,14 @@ class AutoBounds(TypedDict):
     idle_timeout_min_s: NotRequired[Union[int, None]]
 
 
+class CapabilityReport(TypedDict):
+    """What the caller may do in a workspace."""
+
+    closed: Required[list["ClosedPage"]]
+    pages: Required[list[str]]
+    verbs: Required[dict[str, list[str]]]
+
+
 class CatalogColumn(TypedDict):
     """One column of [`ObjectItem::columns`]."""
 
@@ -79,6 +87,7 @@ class CatalogItem(TypedDict):
 class ChainLink(TypedDict):
     """One link of a decision's chain: the grant, where it sits and how the principal holds it."""
 
+    expires_at: NotRequired[str]
     held_by: Required[str]
     object: Required[str]
     role: NotRequired[str]
@@ -128,6 +137,13 @@ class ClientRequest(TypedDict):
     resource: NotRequired[Union[str, None]]
     response_type: NotRequired[Union[str, None]]
     state: NotRequired[Union[str, None]]
+
+
+class ClosedPage(TypedDict):
+    """A console page that is closed to the caller."""
+
+    page: Required[str]
+    reason: Required["ClosedReason"]
 
 
 class CommitItem(TypedDict):
@@ -496,6 +512,7 @@ class FloorReplace(TypedDict):
 class Grant(TypedDict):
     """One row of an object's grants."""
 
+    expires_at: NotRequired[str]
     grantee: Required["PrincipalRef"]
     kind: Required[str]
     source: Required["GrantSource"]
@@ -504,8 +521,10 @@ class Grant(TypedDict):
 
 class GrantChange(TypedDict):
     """The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-    not are no change; a call that changes nothing writes nothing."""
+    not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+    writes nothing."""
 
+    expires_at: NotRequired[Union[str, None]]
     grantee: Required[str]
     kind: NotRequired[str]
     object: Required[str]
@@ -1193,6 +1212,7 @@ class SetupLink(TypedDict):
 class Shared(TypedDict):
     """One row of the shared lists."""
 
+    expires_at: NotRequired[str]
     granted_at: Required[str]
     granted_by: Required["PrincipalRef"]
     grantee: Required["PrincipalRef"]
@@ -1405,6 +1425,8 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
+
 ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
 
 CredentialId: TypeAlias = str
@@ -1517,6 +1539,7 @@ __all__ = [
     "AuditActions",
     "AuditFieldInfo",
     "AutoBounds",
+    "CapabilityReport",
     "CatalogColumn",
     "CatalogCreate",
     "CatalogItem",
@@ -1526,6 +1549,8 @@ __all__ = [
     "ClientDecision",
     "ClientRegistration",
     "ClientRequest",
+    "ClosedPage",
+    "ClosedReason",
     "CommitItem",
     "Compute",
     "ComputeCreate",
@@ -1713,6 +1738,7 @@ __all__ = [
 
 OPERATIONS: dict[str, tuple[str, str]] = {
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
+    "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
     "add_passkey_begin": ("POST", "/api/v1/me/credentials/passkey:begin"),
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
@@ -1761,6 +1787,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_me": ("GET", "/api/v1/me"),
+    "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
     "get_notebook_session": ("GET", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
@@ -1791,6 +1818,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
+    "list_members": ("GET", "/api/v1/w/{ws}/members"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
@@ -1825,6 +1853,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
     "release_notebook_presence": ("DELETE", "/api/v1/w/{ws}/notebook-presence/{file}"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
+    "remove_member": ("DELETE", "/api/v1/w/{ws}/members/{principal}"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
