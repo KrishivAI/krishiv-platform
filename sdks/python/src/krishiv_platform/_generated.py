@@ -502,6 +502,44 @@ class FirstSteps(TypedDict):
     total: Required[int]
 
 
+class FlagList(TypedDict):
+    """The organization's flags, by key."""
+
+    items: Required[list["FlagView"]]
+
+
+class FlagRule(TypedDict):
+    """A value given to the organization or to a workspace."""
+
+    expires_at: NotRequired[Union[str, None]]
+    scope: Required[str]
+    scope_id: Required[str]
+    value: Required["FlagValue"]
+
+
+class FlagUpdate(TypedDict):
+    """The body of a change; a field left out is kept, and `null` takes the organization's own back."""
+
+    default: NotRequired[Union["FlagValue", None]]
+    description: NotRequired[Union[str, None]]
+    state: NotRequired[Union[str, None]]
+
+
+class FlagView(TypedDict):
+    """A flag, with what the organization changed about it."""
+
+    client_visible: Required[bool]
+    declared: Required[bool]
+    declared_default: NotRequired[Union["FlagValue", None]]
+    default: NotRequired[Union["FlagValue", None]]
+    description: NotRequired[Union[str, None]]
+    key: Required[str]
+    rules: Required[list["FlagRule"]]
+    state: Required[str]
+    variants: NotRequired[Union[list[str], None]]
+    version: Required[int]
+
+
 class FloorReplace(TypedDict):
     """`floor_replace`: the below-floor replace's bound."""
 
@@ -697,6 +735,13 @@ class Named(TypedDict):
     """The body that makes or renames a team or a service principal (a merge patch for a rename)."""
 
     name: Required[str]
+
+
+class NewFlagRule(TypedDict):
+    """The body of a rule."""
+
+    expires_at: NotRequired[Union[str, None]]
+    value: Required["FlagValue"]
 
 
 class NewMember(TypedDict):
@@ -1411,6 +1456,12 @@ class Workspace(TypedDict):
     version: Required[int]
 
 
+class WorkspaceFlags(TypedDict):
+    """The flags' values in a workspace."""
+
+    flags: Required[dict[str, "FlagValue"]]
+
+
 class WorkspaceNamed(TypedDict):
     """The body that makes or renames a workspace: the same wire shape as the other name bodies (one `name`), with the
     workspace name's rules in its schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case)."""
@@ -1440,6 +1491,8 @@ Enforcement: TypeAlias = Union[Literal["locked", "session_default", "pending", "
 ErrorCode: TypeAlias = Union[Literal["invalid_request", "unauthenticated", "permission_denied", "quota_exceeded", "not_found", "conflict", "idempotency_mismatch", "rate_limited", "not_ready", "unavailable", "internal"], str]
 
 ErrorDetails: TypeAlias = Union[list["FieldProblem"], dict[str, Any]]
+
+FlagValue: TypeAlias = Union[bool, str]
 
 GrantId: TypeAlias = str
 
@@ -1590,6 +1643,11 @@ __all__ = [
     "Figures",
     "FirstStep",
     "FirstSteps",
+    "FlagList",
+    "FlagRule",
+    "FlagUpdate",
+    "FlagValue",
+    "FlagView",
     "FloorReplace",
     "Grant",
     "GrantChange",
@@ -1622,6 +1680,7 @@ __all__ = [
     "MePatch",
     "Member",
     "Named",
+    "NewFlagRule",
     "NewMember",
     "NewOidcProvider",
     "NewPasskey",
@@ -1729,6 +1788,7 @@ __all__ = [
     "WebhookDelivery",
     "WireState",
     "Workspace",
+    "WorkspaceFlags",
     "WorkspaceId",
     "WorkspaceNamed",
     "WorkspaceRole",
@@ -1765,6 +1825,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
+    "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
+    "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
@@ -1784,6 +1846,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
+    "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_me": ("GET", "/api/v1/me"),
@@ -1808,6 +1871,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_version": ("GET", "/api/v1/version"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
+    "get_workspace_flags": ("GET", "/api/v1/w/{ws}/flags"),
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
@@ -1816,6 +1880,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
+    "list_flags": ("GET", "/api/v1/org/flags"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
     "list_members": ("GET", "/api/v1/w/{ws}/members"),
@@ -1863,6 +1928,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
+    "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
@@ -1883,6 +1949,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
+    "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),
     "update_me": ("PATCH", "/api/v1/me"),
     "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
     "update_organization": ("PATCH", "/api/v1/org"),
