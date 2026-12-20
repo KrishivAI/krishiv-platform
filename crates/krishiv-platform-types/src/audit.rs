@@ -91,9 +91,24 @@ const COMPUTE: &[AuditField] = &[
     plain("engine_setting"),
     plain("profile"),
     plain("limits"),
+    plain("mode"),
+    plain("auto"),
+    plain("pinned"),
     plain("url"),
     plain("flight_sql_url"),
     plain("trusts_install_root"),
+];
+
+/// What a webhook's change may say. The address is `<changed>` only: its path or query may hold a credential.
+const WEBHOOK: &[AuditField] = &[
+    plain("name"),
+    AuditField {
+        name: "url",
+        secret: true,
+    },
+    plain("events"),
+    plain("state"),
+    plain("owner"),
 ];
 
 /// A field that is no secret.
@@ -302,6 +317,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.device_deny", &["deny_device_request"]),
     action("token.issue", &["issue_cli_token"]),
     action("token.statement", &["create_statement_token"]),
+    changing("webhook.create", &["create_webhook"], WEBHOOK),
+    action("webhook.delete", &["delete_webhook"]),
+    changing("webhook.update", &["update_webhook"], WEBHOOK),
     starting(
         "workspace.create",
         &["create_workspace"],
