@@ -14,7 +14,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use krishiv_platform_api::internal::{InternalClaims, TokenKind};
 use krishiv_platform_identity::authority::AuthorityError;
-use krishiv_platform_identity::signer::{COMPUTE_TOKEN_LIFE, PLATFORM_ISSUER, SIGNER_FILE, Signer};
+use krishiv_platform_identity::signer::{
+    COMPUTE_TOKEN_LIFE, NOTEBOOK_RELAY_AUDIENCE, NotebookTicket, PLATFORM_ISSUER, SIGNER_FILE,
+    Signer,
+};
 use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
 use serde_json::Value;
@@ -182,5 +185,59 @@ fn a_compute_internal_token_verifies_under_the_jwks_and_is_this_members() -> Tes
         token,
         signer.compute_internal_token(org, workspace, member, now)?
     );
+    Ok(())
+}
+
+#[test]
+fn a_notebook_ticket_is_signed_for_the_relay_alone_and_is_no_internal_token() -> TestResult {
+    let dir = Dir::new()?;
+    let (signer, _) = Signer::load_or_create(&dir.0, SystemTime::now())?;
+    let kernel = Uuid::new_v4();
+    let ticket = NotebookTicket {
+        person_id: Uuid::new_v4(),
+        org_id: Uuid::new_v4(),
+        workspace_id: Uuid::new_v4(),
+        file_id: Uuid::new_v4(),
+        right: "run",
+        kernel_id: Some(kernel),
+        generation: None,
+        client: Some("token"),
+        issued_at: 1_000,
+        expires_at: 1_060,
+    };
+    let token = signer.notebook_ticket(&ticket)?;
+    let parts: Vec<&str> = token.split('.').collect();
+    let [header, claims, signature] = parts.as_slice() else {
+        return Err(format!("not a compact JWS: {} parts", parts.len()).into());
+    };
+    let key = VerifyingKey::from_sec1_bytes(&signer.public_key())?;
+    let signature = Signature::from_slice(&decode(signature)?)?;
+    key.verify(format!("{header}.{claims}").as_bytes(), &signature)?;
+
+    let claims = part(claims)?;
+    let jti = claims["jti"].as_str().ok_or("jti")?;
+    assert_eq!(
+        claims,
+        serde_json::json!({
+            "iss": PLATFORM_ISSUER,
+            "aud": NOTEBOOK_RELAY_AUDIENCE,
+            "jti": jti,
+            "sub": ticket.person_id,
+            "org_id": ticket.org_id,
+            "workspace_id": ticket.workspace_id,
+            "file_id": ticket.file_id,
+            "right": "run",
+            "kernel_id": kernel,
+            "client": "token",
+            "iat": 1_000,
+            "exp": 1_060,
+        }),
+        "a claim without a value is absent, so `generation` is not there"
+    );
+    assert!(
+        serde_json::from_value::<InternalClaims>(claims).is_err(),
+        "it has no caller kind"
+    );
+    assert_ne!(token, signer.notebook_ticket(&ticket)?);
     Ok(())
 }
