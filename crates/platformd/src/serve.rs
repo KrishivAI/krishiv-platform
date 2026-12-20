@@ -155,7 +155,7 @@ use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
-use crate::notebooks_mount::{self, SignerSlot};
+use crate::notebooks_mount;
 use crate::program_engine::ProgramEngine;
 use crate::settings_file::Settings;
 use crate::statement_access::DecisionStatements;
@@ -735,8 +735,6 @@ pub struct Started {
     storage_folder: Option<PathBuf>,
     /// Where the compute loop puts the signer for the public listener's compute token route.
     signer: TokenSignerSlot,
-    /// Where the compute loop puts the signer for the notebook tickets.
-    ticket_signer: SignerSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
 }
@@ -979,11 +977,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleCheck::new(store.clone())),
     );
     let router = mount_usage(router, &usage)?;
-    // The notebooks' sessions, presence and tickets; the compute loop fills the signer's slot.
-    let ticket_signer = SignerSlot::default();
+    // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
+    // rotation replaces.
     let router = mount_notebooks(
         router,
-        &notebooks_mount::notebooks(&store, ticket_signer.clone()),
+        &notebooks_mount::notebooks(&store, signer.clone()),
     )?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
@@ -1130,7 +1128,6 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
-        ticket_signer,
         admission: config.admission,
     })
 }
@@ -1400,7 +1397,6 @@ impl Started {
             };
             let signer_users = compute_loop::SignerUsers {
                 keys: platform_keys,
-                tickets: self.ticket_signer,
             };
             let admission = self.admission;
             let metrics = Arc::clone(&self.ready.metrics);

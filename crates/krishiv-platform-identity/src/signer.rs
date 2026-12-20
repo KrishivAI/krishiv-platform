@@ -73,7 +73,6 @@ pub const KIND_COMPUTE: &str = "compute";
 
 const TEMP_PREFIX: &str = ".platform-signer.json.";
 
-/// Every time is in Unix seconds. The first four fields are the key that signs.
 /// What a notebook ticket says. The times are Unix seconds; [`Signer::notebook_ticket`] adds `iss`, `aud` and `jti`.
 #[derive(Debug, Clone, Serialize)]
 pub struct NotebookTicket<'a> {
@@ -115,6 +114,7 @@ struct TicketClaims<'a> {
     ticket: &'a NotebookTicket<'a>,
 }
 
+/// Every time is in Unix seconds. The first four fields are the key that signs.
 #[derive(Serialize, Deserialize)]
 struct SignerFile {
     version: u32,

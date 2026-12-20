@@ -56,7 +56,6 @@ use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::{error_text, log_error};
-use crate::notebooks_mount::SignerSlot as TicketSlot;
 use crate::serve::{ServeError, log};
 use crate::signer_keys::{Missing, SignerKeys};
 
@@ -392,8 +391,6 @@ pub(crate) struct SignerReaders {
 pub(crate) struct SignerUsers {
     /// The compute-internal listener's verifier's key set: asked to reload, so a member's first token is known.
     pub(crate) keys: Option<PlatformKeys>,
-    /// The notebook tickets' signer.
-    pub(crate) tickets: TicketSlot,
 }
 
 impl SignerUsers {
@@ -402,7 +399,6 @@ impl SignerUsers {
         if let Some(keys) = &self.keys {
             keys.reload_soon();
         }
-        self.tickets.fill(signer);
     }
 }
 
