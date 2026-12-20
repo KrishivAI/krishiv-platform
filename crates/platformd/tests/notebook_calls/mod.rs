@@ -36,7 +36,7 @@ pub(crate) async fn run(run: &mut Run<'_>, compute: &str) -> TestResult {
     )
     .await?;
     let kernel = kernel(run.w, &session, id).await?;
-    run.made("stop_kernel", to(&format!("{session} {kernel}")))
+    run.made("stop_kernel", to(&format!("{session}/{kernel}")))
         .await?;
     run.made("delete_notebook_session", to(&session)).await?;
     Ok(())
