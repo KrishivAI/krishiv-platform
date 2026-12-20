@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT desired_state = 'running' AND deleted_at IS NULL AS \"running!\", EXISTS (SELECT 1 FROM compute_claims c WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3 AND c.start_cause IS NOT NULL AND c.start_turn IS NOT NULL) AS \"asked!\" FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "running!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "asked!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "9b356e9996d21fca333e23818a6848ceb86b2af819f06801a82a742548ec712f"
+}

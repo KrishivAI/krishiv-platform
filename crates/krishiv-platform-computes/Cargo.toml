@@ -20,11 +20,13 @@ axum = { workspace = true, features = ["json", "query"] }
 http-body = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-backend-common = { workspace = true }
 krishiv-platform-compute-backend = { workspace = true }
 krishiv-platform-compute-conformance = { workspace = true }
 krishiv-platform-engine-client = { workspace = true }
 krishiv-platform-logring = { workspace = true }
 krishiv-platform-store = { workspace = true }
+krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-types = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }
@@ -46,7 +48,6 @@ bench = []
 divan = { workspace = true }
 http-body-util = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
-krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "time"] }

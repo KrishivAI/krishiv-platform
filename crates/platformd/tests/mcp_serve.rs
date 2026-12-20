@@ -18,11 +18,13 @@ use krishiv_platform_api::CSRF_HEADER;
 use krishiv_platform_computes::local::LocalConfig;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::session::{self, Origin, Stage};
+use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::backend::EngineArtifact;
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
-use platformd::compute_loop::LocalComputes;
-use platformd::compute_specs::LocalEngine;
+use platformd::compute_loop::{Computes, LocalComputes};
+use platformd::compute_specs::MemberEngine;
 use platformd::init::{self, parse_args};
 use platformd::serve::{ServeConfig, ServeError, start};
 use serde_json::{Value, json};
@@ -105,9 +107,10 @@ fn config(
         programs_socket: None,
         compute_internal: None,
         authority_dir: Some(base.join("authority")),
-        computes: Some(LocalComputes {
-            engine: LocalEngine {
-                binary: engine.into(),
+        admission: Admission::default(),
+        computes: Some(Computes::Local(LocalComputes {
+            engine: MemberEngine {
+                artifact: EngineArtifact::Binary(engine.into()),
                 version: "0.3.1".into(),
                 member_id: false,
                 catalogs: false,
@@ -121,7 +124,7 @@ fn config(
                 local_users: None,
                 log_writer: None,
             },
-        }),
+        })),
         storage_root: None,
         samples_dir: None,
         egress: Egress::default(),

@@ -290,7 +290,7 @@ impl StatementComputes for StoreComputes {
             let person = person(request)?;
             let (org, ws, id) = ids(request, compute)?;
             match self.access.decide_unrecorded(org, person, ws, id).await? {
-                RunDecision::Allowed => Ok(()),
+                RunDecision::Allowed { .. } => Ok(()),
                 RunDecision::Denied { chain } => Err(ApiError::permission_denied(
                     "You do not have the privilege RUN on this compute.",
                     chain,

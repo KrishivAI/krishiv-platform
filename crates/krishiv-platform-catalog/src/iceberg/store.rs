@@ -28,6 +28,7 @@ use crate::iceberg::address::{CatalogRef, PageToken};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::wire::UpdateNamespacePropertiesResponse;
 use crate::names::{Name, NameLevel};
+use crate::trash::{Level, Trash};
 
 /// The namespace property kept in `schemas.comment`, not in `properties` (Spark's `COMMENT ON NAMESPACE`).
 pub const COMMENT_PROPERTY: &str = "comment";
@@ -312,7 +313,8 @@ pub struct Page<T> {
 }
 
 /// Fills a page from rounds of candidates in key order (`api.md` item 3): at most [`LIST_ROUNDS`] rounds of
-/// [`LIST_ROUND`]; a token only after a returned row, and only when more candidates may follow.
+/// [`LIST_ROUND`]; a token only after a returned row, and only when another visible row follows or the bound ended the
+/// search for one, so hidden rows behind a full page do not show.
 async fn paged<T, F>(
     conn: &mut PgConnection,
     scope: Uuid,
@@ -330,32 +332,31 @@ where
         Box<dyn std::future::Future<Output = Result<Vec<T>, sqlx::Error>> + Send + 'c>,
     >,
 {
-    let mut items = Vec::new();
+    let token = |last: &T| {
+        PageToken {
+            scope,
+            after: key(last).to_owned(),
+        }
+        .encode()
+    };
+    let mut items: Vec<T> = Vec::new();
     let mut position = after;
     for _ in 0..LIST_ROUNDS {
         let candidates = round(conn, position.clone()).await?;
         let full_round = candidates.len() == usize::try_from(LIST_ROUND).unwrap_or(usize::MAX);
-        let count = candidates.len();
-        for (i, candidate) in candidates.into_iter().enumerate() {
+        for candidate in candidates {
             position = Some(key(&candidate).to_owned());
-            if visible(&candidate) {
-                items.push(candidate);
-                if items.len() == size {
-                    let more = i + 1 < count || full_round;
-                    let next = more.then(|| {
-                        PageToken {
-                            scope,
-                            after: position.clone().unwrap_or_default(),
-                        }
-                        .encode()
-                    });
-                    return Ok(Page {
-                        items,
-                        next,
-                        truncated: false,
-                    });
-                }
+            if !visible(&candidate) {
+                continue;
             }
+            if items.len() == size {
+                return Ok(Page {
+                    next: items.last().map(token),
+                    items,
+                    truncated: false,
+                });
+            }
+            items.push(candidate);
         }
         if !full_round {
             return Ok(Page {
@@ -365,15 +366,9 @@ where
             });
         }
     }
-    // The bound: a page not full after the last round ends short, with a token only after a returned row (a token
-    // never holds a hidden row's key); with none returned it is final and marked truncated.
-    let next = items.last().map(|last| {
-        PageToken {
-            scope,
-            after: key(last).to_owned(),
-        }
-        .encode()
-    });
+    // The bound: the page ends as it is, with a token only after a returned row (a token never holds a hidden row's
+    // key); with none returned it is final and marked truncated.
+    let next = items.last().map(token);
     let truncated = next.is_none();
     Ok(Page {
         items,
@@ -494,7 +489,7 @@ pub struct Writer {
     pub org_id: Uuid,
     /// The workspace.
     pub workspace_id: Uuid,
-    /// The principal: owner and creator of what it makes.
+    /// The principal: owner and creator of what it makes, `deleted_by` of what it drops.
     pub principal: Uuid,
 }
 
@@ -615,7 +610,16 @@ pub async fn update_schema_properties(
     })
 }
 
-/// Drops an empty schema to the trash (`purge_after` fixed at the drop from `trash_micros`).
+/// The version of a live schema's row, for the event of a write the transaction holds its row for.
+pub(crate) async fn schema_version(conn: &mut PgConnection, id: Uuid) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT version FROM schemas WHERE id = $1")
+        .bind(id)
+        .fetch_one(conn)
+        .await
+}
+
+/// Drops an empty schema to the trash (soft, `purge_after` fixed at the drop from `trash_micros`); answers the
+/// row's version after it.
 ///
 /// # Errors
 /// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::NamespaceNotEmpty`] while a live object is in
@@ -623,10 +627,11 @@ pub async fn update_schema_properties(
 /// this until a stage expires; [`IcebergError::NoSuchNamespace`] when it went meanwhile; the store failed.
 pub async fn drop_schema(
     conn: &mut PgConnection,
+    writer: Writer,
     catalog: &CatalogRow,
     schema: &SchemaRow,
     trash_micros: i64,
-) -> Result<(), IcebergError> {
+) -> Result<i64, IcebergError> {
     if catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
@@ -650,15 +655,15 @@ pub async fn drop_schema(
     if occupied {
         return Err(IcebergError::NamespaceNotEmpty(schema.name.clone()));
     }
-    sqlx::query(
-        "UPDATE schemas SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
-         updated_at = now(), version = version + 1 WHERE id = $1",
+    Ok(sqlx::query_scalar(
+        "UPDATE schemas SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
+         updated_at = now(), version = version + 1 WHERE id = $1 RETURNING version",
     )
     .bind(schema.id)
     .bind(trash_micros)
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
+    .bind(writer.principal)
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 /// A live Iceberg table.
@@ -713,6 +718,29 @@ fn table_row(row: &sqlx::postgres::PgRow) -> Result<TableRow, sqlx::Error> {
         policy_version: row.try_get("policy_version")?,
         managed: row.try_get("managed")?,
     })
+}
+
+/// The live, committed Iceberg table with this id, whatever lies above it.
+///
+/// # Errors
+/// The store failed.
+pub async fn table_by_id(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<TableRow>, sqlx::Error> {
+    sqlx::query(concat!(
+        "SELECT ",
+        table_columns!(),
+        " ",
+        table_from!(),
+        " AND o.id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .as_ref()
+    .map(table_row)
+    .transpose()
 }
 
 /// A page of a schema's Iceberg tables after `after` (a key), filtered by `visible`.
@@ -966,46 +994,63 @@ pub async fn unstage(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Er
 }
 
 /// Drops a table (Iceberg `dropTable`): a managed one to the trash with `purge_after` fixed now; an external
-/// one's rows only, its files never touched. `purgeRequested` changes neither: the trash purges a managed table's
+/// one's rows only, with `trash`'s hooks (its grants go too), its files never touched. `purgeRequested` changes neither: the trash purges a managed table's
 /// files after its period, and an external table's files are not ours (the SK3 finding 2: a plain drop never
-/// purges).
+/// purges). Answers the row's version after it, for an external table's deleted row the next one.
 ///
 /// # Errors
 /// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::NoSuchTable`] when it went meanwhile; the store
 /// failed.
 pub async fn drop_table(
     conn: &mut PgConnection,
+    trash: &Trash,
+    writer: Writer,
     catalog: &CatalogRow,
     table: &TableRow,
     trash_micros: i64,
-) -> Result<(), IcebergError> {
+) -> Result<i64, IcebergError> {
     if catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
-    let done = if table.managed {
-        sqlx::query(
-            "UPDATE objects SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
-             updated_at = now(), version = version + 1 WHERE id = $1 AND deleted_at IS NULL",
+    let version: Option<i64> = if table.managed {
+        sqlx::query_scalar(
+            "UPDATE objects SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
+             updated_at = now(), version = version + 1 WHERE id = $1 AND deleted_at IS NULL \
+             RETURNING version",
         )
         .bind(table.id)
         .bind(trash_micros)
-        .execute(&mut *conn)
+        .bind(writer.principal)
+        .fetch_optional(&mut *conn)
         .await?
     } else {
-        sqlx::query("DELETE FROM objects WHERE id = $1 AND deleted_at IS NULL")
-            .bind(table.id)
-            .execute(&mut *conn)
-            .await?
+        sqlx::query_scalar(
+            "DELETE FROM objects WHERE id = $1 AND deleted_at IS NULL RETURNING version + 1",
+        )
+        .bind(table.id)
+        .fetch_optional(&mut *conn)
+        .await?
     };
-    if done.rows_affected() == 0 {
+    let Some(version) = version else {
         return Err(IcebergError::NoSuchTable(table.name.clone()));
+    };
+    if !table.managed {
+        trash
+            .run_hooks(
+                conn,
+                writer.org_id,
+                writer.workspace_id,
+                Level::Object,
+                &[table.id],
+            )
+            .await?;
     }
-    Ok(())
+    Ok(version)
 }
 
 /// Renames a table, into another schema of the same catalog too (Iceberg `renameTable`), under a lock of the live
-/// target schema. The new name passes's create check; the id, and so every grant and edge, stays. A `TableExists`
-/// refusal leaves the transaction aborted (module doc).
+/// target schema. The new name passes the create check; the id, and so every grant and edge, stays. Answers
+/// the row's version after it. A `TableExists` refusal leaves the transaction aborted (module doc).
 ///
 /// # Errors
 /// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::BadName`]; [`IcebergError::NoSuchNamespace`]
@@ -1018,7 +1063,7 @@ pub async fn rename_table(
     table: &TableRow,
     to_schema: &SchemaRow,
     to_name: &str,
-) -> Result<(), IcebergError> {
+) -> Result<i64, IcebergError> {
     if catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
@@ -1027,19 +1072,19 @@ pub async fn rename_table(
     }
     let name = Name::new(NameLevel::Object, to_name)?;
     lock_live_schema(conn, to_schema).await?;
-    let done = sqlx::query(
+    let done: Result<Option<i64>, sqlx::Error> = sqlx::query_scalar(
         "UPDATE objects SET schema_id = $2, name = $3, name_key = $4, updated_at = now(), version = version + 1 \
-         WHERE id = $1 AND deleted_at IS NULL",
+         WHERE id = $1 AND deleted_at IS NULL RETURNING version",
     )
     .bind(table.id)
     .bind(to_schema.id)
     .bind(&name.name)
     .bind(&name.key)
-    .execute(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await;
     match done {
-        Ok(done) if done.rows_affected() == 0 => Err(IcebergError::NoSuchTable(table.name.clone())),
-        Ok(_) => Ok(()),
+        Ok(Some(version)) => Ok(version),
+        Ok(None) => Err(IcebergError::NoSuchTable(table.name.clone())),
         Err(e) if is_unique_violation(&e) => Err(IcebergError::TableExists(format!(
             "{}.{}",
             to_schema.name, name.name
