@@ -9,7 +9,7 @@
   import { api, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
   import { consolePath, openPath, ownPath } from "#lib/nav.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
   import type { Command } from "./menu";

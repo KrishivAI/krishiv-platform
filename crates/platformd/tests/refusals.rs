@@ -81,6 +81,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_compute", [403, 403, 404, 412]),
     ("delete_agent", [403, 403, 403, 412]),
     ("delete_agent_credential", [404, 404, 404, 204]),
+    ("delete_flag", [403, 403, 403, 404]),
+    ("delete_flag_rule", [403, 403, 403, 404]),
     ("delete_my_current_token", [400, 400, 400, 400]),
     ("delete_my_session", [404, 404, 404, 204]),
     ("delete_my_token", [404, 404, 404, 204]),
@@ -101,6 +103,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_client_consent", [400, 400, 400, 400]),
     ("get_compute", [200, 200, 404, 200]),
     ("get_device_request", [404, 404, 404, 404]),
+    ("get_flag", [403, 403, 403, 404]),
     ("get_home", [200, 200, 404, 200]),
     ("get_me", [200, 200, 200, 200]),
     ("get_my_capabilities", [200, 200, 404, 200]),
@@ -122,6 +125,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_webhook", [403, 403, 404, 404]),
     ("get_workspace", [200, 200, 404, 200]),
     ("get_workspace_setting", [200, 200, 404, 200]),
+    ("get_workspace_flags", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
     ("list_catalogs", [200, 200, 404, 200]),
     ("list_agent_credentials", [404, 404, 404, 200]),
@@ -129,6 +133,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_compute_sizes", [200, 200, 404, 200]),
     ("list_computes", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),
+    ("list_flags", [403, 403, 403, 200]),
     ("list_grants", [200, 200, 404, 200]),
     ("list_kernels", [200, 200, 404, 200]),
     ("list_members", [403, 403, 404, 200]),
@@ -174,6 +179,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("restart_compute", [403, 403, 404, 409]),
     ("restore_workspace", [403, 403, 403, 200]),
     ("retry_workspace", [403, 403, 403, 409]),
+    ("set_flag_rule", [403, 403, 403, 404]),
     ("revoke_my_sessions", [204, 204, 204, 204]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
     ("run_statement", [404, 200, 404, 200]),
@@ -191,6 +197,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_compute", [403, 403, 404, 412]),
     ("transfer_agent", [403, 403, 403, 200]),
     ("update_agent", [404, 404, 404, 412]),
+    ("update_flag", [403, 403, 403, 404]),
     ("update_me", [412, 412, 412, 412]),
     ("update_oidc_provider", [403, 403, 403, 412]),
     ("update_organization", [403, 403, 403, 412]),
@@ -512,6 +519,9 @@ impl World {
         let ws = WorkspaceId::from_uuid(self.ws).to_string();
         self.name("ws", &ws);
         self.name("key", "run_code");
+        self.name("flag", "old.flag");
+        self.name("scope", "workspace");
+        self.name("scope_id", &ws);
         self.name("kernel", "kernel-1");
         self.name("file", "analysis.ipynb");
         let dropped = self
@@ -698,6 +708,8 @@ impl World {
             "transfer_agent" => json!({"owner": {"kind": "person", "id": PersonId::from_uuid(self.admin).to_string()}}),
             "create_agent_credential" => json!({}),
             "admit_agent" => json!({"agent": self.named["agent"]}),
+            "update_flag" => json!({"description": "changed"}),
+            "set_flag_rule" => json!({"value": true}),
             "add_person" => json!({"name": "New", "email": "new@example.com"}),
             "create_oidc_provider" => json!({
                 "name": "Other", "issuer": "https://other.example.com", "client_id": "krishiv",

@@ -215,6 +215,12 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
              VALUES ($1, $2, 'history', 30, 'p-1')",
             "INSERT INTO system_exports (org_id, workspace_id, table_name, position) \
              VALUES ($1, $2, 'query_history', 1)",
+            "INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             history_order, cause, rule, rules_version, facts) \
+             VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}')",
+            "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             due_at) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), now())",
+            "INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ($1, $2)",
         ] {
             sqlx::query(statement)
                 .bind(org)
@@ -286,6 +292,8 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
+    INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, 'console.x', {p}); \
+    INSERT INTO flag_rules (org_id, flag_key, value) VALUES ({org}, 'console.x', 'true'); \
     INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, gen_random_uuid(), 'team', 'x', 'MANAGE', '', {p}, {p}); \
     INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ({org}, {p}, 'org_admin', {p}); \
@@ -377,6 +385,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     FROM volume_files; \
     INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) \
     SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
+    SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
@@ -531,6 +541,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("file_write_handles", "org_id", "replace_head = true"),
     ("file_versions", "org_id", "checksum = 'renamed'"),
     ("commit_log", "org_id", "support_id = 'renamed'"),
+    ("table_commit_stats", "org_id", "operation = 'renamed'"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
     ("computes", "org_id", "kind = 'job'"),
@@ -575,6 +586,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
     ("device_requests", "org_id", "polled_at = now()"),
+    ("flags", "org_id", "state = 'archived'"),
+    ("flag_rules", "org_id", "version = 2"),
     ("oauth_clients", "org_id", "name = 'renamed'"),
     ("oauth_consents", "org_id", "redirect_uri = 'renamed'"),
     ("oauth_refresh_tokens", "org_id", "used_at = now()"),
@@ -615,6 +628,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),
     ("ingest_positions", "org_id", "stream = 'renamed'"),
+    ("query_diagnoses", "org_id", "rule = 'renamed'"),
+    ("query_diagnoses_due", "org_id", "tries = 1"),
+    ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
     ("audit_records", "org_id", "object_name = 'renamed'"),
     ("org_audit_records", "org_id", "object_name = 'renamed'"),
     ("audit_denial_counts", "org_id", "name = 'renamed'"),

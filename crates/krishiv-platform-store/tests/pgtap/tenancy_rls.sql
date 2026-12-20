@@ -18,6 +18,7 @@
 -- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
 -- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression; on
+-- `query_diagnoses_due` the owner's `owner_insert` for both functions' queue, the same expression; on
 -- `grants` the application role's restrictive `unexpired` and the owner's `owner_select` and `owner_delete`, which reach
 -- lapsed rows only, for `grants_lapse()` and the two triggers, ID1-e), and the position role reads
 -- nothing, unless it is `positioned` (`position_apply`, the testkit's `POSITIONED`): then it also has the position
@@ -138,6 +139,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('commit_log', 'org_id', 'workspace',
          'INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), 1, ''x'', gen_random_uuid())', 'support_id = ''renamed''',
+         false, NULL, false, NULL),
+        ('table_commit_stats', 'org_id', 'workspace',
+         'INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), 1, 1, 2)', 'operation = ''renamed''',
          false, NULL, false, NULL),
         ('refused_commits', 'org_id', 'workspace',
          'INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) '
@@ -335,6 +340,13 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
+        ('flags', 'org_id', 'organization',
+         'INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, ''k.'' || replace(gen_random_uuid()::text, ''-'', ''''), gen_random_uuid())',
+         'state = ''archived''', false, NULL, false, NULL),
+        ('flag_rules', 'org_id', 'organization',
+         -- The parent goes in the session's own organization, so another's rule reaches `flag_rules`' own policy.
+         'WITH f AS (INSERT INTO flags (org_id, key, owner_id) VALUES (coalesce(nullif(current_setting(''krishiv.org_id'', true), '''')::uuid, {org}), ''k.'' || replace(gen_random_uuid()::text, ''-'', ''''), gen_random_uuid()) RETURNING key) INSERT INTO flag_rules (org_id, flag_key, value) SELECT {org}, key, ''true'' FROM f',
+         'version = 2', false, NULL, false, NULL),
         ('oauth_clients', 'org_id', 'organization',
          'INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb''])',
          'name = ''renamed''', false, NULL, false, NULL),
@@ -511,6 +523,20 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position) '
          'VALUES ({org}, ''cmp-1'', ''mem-1'', gen_random_uuid()::text, ''{"line": 1}'')',
          'updated_at = now()', false, NULL, false, NULL),
+        -- A query's stored diagnosis, its queue and the workspace's first pass (OP-1 piece 6): not positioned.
+        ('query_diagnoses', 'org_id', 'workspace',
+         'INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, '
+         'history_order, cause, rule, rules_version, facts) VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', '
+         'gen_random_uuid()::text, now(), 1, ''unknown'', ''none'', 1, ''{}'')',
+         'rule = ''renamed''', false, NULL, false, NULL),
+        ('query_diagnoses_due', 'org_id', 'workspace',
+         'INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at) '
+         'VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', gen_random_uuid()::text, now(), now())',
+         'tries = 1', false, NULL, false, NULL),
+        ('query_diagnoses_first_pass', 'org_id', 'workspace',
+         'INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ({org}, {ws}) '
+         'ON CONFLICT (org_id, workspace_id) DO UPDATE SET began_at = now()',
+         'began_at = now()', false, NULL, false, NULL),
         ('audit_records', 'org_id', 'workspace',
          'INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) '
          'VALUES ({org}, {ws}, now(), gen_random_uuid(), ''platform'', ''job.create'', ''allowed'')',
@@ -625,6 +651,8 @@ BEGIN
     INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 1, 's3://x/m', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version)
+    SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 's3://x/r', 'dismissed'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -754,6 +782,10 @@ BEGIN
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('d' || o, 'UTF8')), sha256(convert_to('u' || o, 'UTF8')),
            'krishiv', now() + interval '10 minutes'
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO flags (org_id, key, owner_id)
+    SELECT tap_tests.id(o), 'console.x', gen_random_uuid() FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO flag_rules (org_id, flag_key, value)
+    SELECT tap_tests.id(o), 'console.x', 'true' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO oauth_clients (org_id, id, name, redirect_uris)
     SELECT tap_tests.id(o), tap_tests.id('p' || o), 'client', ARRAY['http://127.0.0.1/cb']
     FROM unnest(ARRAY['a', 'b']) AS o;
@@ -932,6 +964,15 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position)
     SELECT tap_tests.id(o), 'cmp-1', 'mem-1', 'events', '{"line": 7}' FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, history_order,
+                                 cause, rule, rules_version, facts)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), now()
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO query_diagnoses_first_pass (org_id, workspace_id)
+    SELECT tap_tests.id(o), tap_tests.id(w) FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome)
     SELECT tap_tests.id(o), tap_tests.id(w), now(), gen_random_uuid(), 'platform', 'job.create', 'allowed'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
@@ -1079,6 +1120,17 @@ BEGIN
         RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_select'),
                        (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
                        tbl || ': owner_select reaches the holder''s rows only, tenancy''s expression');
+    ELSIF tbl = 'query_diagnoses_due' THEN
+        -- The table `query_history_end()` and `query_history_rewrite()` queue into (OP-1 piece 6; the testkit's
+        -- `OWNER_POLICIES`): the owner's insert only.
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'owner_insert'],
+                                 tbl || ': exactly the two policies and the owner''s insert');
+        RETURN NEXT policy_roles_are('public', tbl, 'owner_insert', ARRAY['krishiv_platform_owner'],
+                                     tbl || ': owner_insert is the migration owner''s only');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_insert', 'INSERT', tbl || ': owner_insert only inserts');
+        RETURN NEXT is((SELECT with_check FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_insert'),
+                       (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
+                       tbl || ': owner_insert reaches the holder''s rows only, tenancy''s expression');
     ELSIF tbl = 'grants' THEN
         -- A grant with an end (ID1-e; the testkit's `RESTRICTIVE_POLICIES` and `OWNER_POLICIES`).
         RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'unexpired', 'owner_select',
