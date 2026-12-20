@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The root key: what wraps organization keys, outside the database.
 //!
 //! The root wraps organization keys only, never a data key or a value. Implementations: the file root of the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The suite on in-memory doubles: a bytes-AAD root with 200-byte `Wrapped`, a map-AAD root under
 //! the `krishiv-aad` rule, the switched states, and a root that ignores its AAD and must fail.
 #![expect(
