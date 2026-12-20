@@ -87,6 +87,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("drop_object", [404, 404, 404, 412]),
     ("drop_schema", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
+    ("get_audit_record", [404, 404, 404, 404]),
     ("get_catalog", [404, 200, 404, 200]),
     ("get_compute", [200, 200, 404, 200]),
     ("get_device_request", [404, 404, 404, 404]),
@@ -96,6 +97,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_object", [404, 404, 404, 200]),
     ("get_oidc_provider", [403, 403, 403, 200]),
     ("get_operation", [200, 200, 404, 200]),
+    ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_org_operation", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
     ("get_person", [403, 403, 403, 200]),
@@ -158,6 +160,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("revoke_my_sessions", [204, 204, 204, 204]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
     ("run_statement", [404, 200, 404, 200]),
+    ("search_audit", [200, 200, 404, 200]),
+    ("search_org_audit", [403, 403, 403, 200]),
     ("set_org_role_binding", [403, 403, 403, 200]),
     ("set_role_binding", [403, 403, 404, 200]),
     ("set_workspace_setting", [403, 403, 404, 412]),
@@ -488,6 +492,10 @@ impl World {
 
         let ws = WorkspaceId::from_uuid(self.ws).to_string();
         self.name("ws", &ws);
+        self.name(
+            "record",
+            "aud_20261212_00000000-0000-0000-0000-000000000000",
+        );
         self.name("key", "run_code");
         let dropped = self
             .plant(
