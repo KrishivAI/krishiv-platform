@@ -2,7 +2,8 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api/client";
-import { keys, makeQueryClient, needsSecondFactor, refreshedBy } from "./query";
+import { makeQueryClient, needsSecondFactor, refreshedBy } from "./frame-query";
+import { keys } from "./query";
 
 const err = (status: number, code: string) => new ApiError(status, { code, message: "x", support_id: "s-1" });
 const errWithClass = (status: number, code: string, cls: string) =>
