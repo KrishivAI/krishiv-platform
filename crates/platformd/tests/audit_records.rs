@@ -297,7 +297,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 83;
+const OPERATIONS: usize = 85;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -493,15 +493,17 @@ const WITHOUT_FAILED: [&str; 18] = [
 /// rename), which have no call here yet. `platformd`'s `browse_routes` tests hold the records of their allowed and
 /// refused calls. A failed call of one (a stale `If-Match`, a name taken) leaves no record yet: when it does, its
 /// calls come here and this list goes.
-const CATALOG: [&str; 8] = [
+const CATALOG: [&str; 10] = [
     "create_catalog",
     "create_schema",
     "drop_catalog",
     "drop_object",
     "drop_schema",
+    "mute_table_stats",
     "patch_catalog",
     "patch_schema",
     "rename_object",
+    "unmute_table_stats",
 ];
 
 /// Catalog rows of the first workspace for the catalog's calls, made in SQL and dropped through the trash. Each pair

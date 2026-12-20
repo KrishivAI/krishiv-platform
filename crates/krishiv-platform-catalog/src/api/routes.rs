@@ -21,8 +21,9 @@ use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
 
 use super::wire::{
-    CatalogCreate, CatalogItem, CommitItem, DropAnswer, DroppedList, LookupAnswer, ObjectItem,
-    ObjectPatch, PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, UndropAnswer, UndropRequest,
+    CatalogCreate, CatalogItem, CommitItem, DropAnswer, DroppedList, LookupAnswer, MuteAnswer,
+    ObjectItem, ObjectPatch, PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, TableStats,
+    UndropAnswer, UndropRequest,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -142,6 +143,10 @@ const NOT_EMPTY: Answer = Answer::empty(
 );
 
 const NO_READ: Answer = Answer::empty(403, "The caller sees the table but has no `READ` on it.");
+const MUTE_403: Answer = Answer::empty(
+    403,
+    "The caller sees the table but neither owns it nor has `MANAGE` on it.",
+);
 const NOT_VISIBLE: Answer = Answer::empty(404, "No such securable, or the caller cannot see it.");
 const UNDROP_404: Answer = Answer::empty(
     404,
@@ -359,6 +364,67 @@ pub static TABLE_COMMITS: RouteEntry = RouteEntry::new(
     answers: &[
         Answer::json(200, "A page of commits.", page_of::<CommitItem>),
         NO_READ,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/tables/{id}/stats`.
+pub static TABLE_STATS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/tables/{id}/stats",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["id"])
+.doc(Doc {
+    operation_id: "get_table_stats",
+    summary: "The table's statistics trend: the numbers of each commit that moved the head of `main`, newest first, \
+              and its `muted_at`. Needs `READ` on the table, as its commits do.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of statistics.", schema::<TableStats>),
+        NO_READ,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `PUT /api/v1/w/{ws}/tables/{id}/stats/mute`.
+pub static TABLE_MUTE: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/tables/{id}/stats/mute",
+    WS_USE,
+    Audit::Action("table.stats.mute"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "mute_table_stats",
+    summary: "Retires the table from the freshness and volume checks: no alert about its statistics is raised or \
+              kept open. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The table's mute.", schema::<MuteAnswer>),
+        MUTE_403,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `DELETE /api/v1/w/{ws}/tables/{id}/stats/mute`.
+pub static TABLE_UNMUTE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/tables/{id}/stats/mute",
+    WS_USE,
+    Audit::Action("table.stats.unmute"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "unmute_table_stats",
+    summary: "Puts a muted table back under the freshness and volume checks. Unmuting a table that is not muted \
+              changes nothing. Needs ownership of the table or `MANAGE` on it.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The table's mute.", schema::<MuteAnswer>),
+        MUTE_403,
         NOT_VISIBLE,
     ],
 });

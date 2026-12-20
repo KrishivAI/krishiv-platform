@@ -330,6 +330,17 @@ impl World {
         Ok(body)
     }
 
+    async fn mute(&self, who: Uuid, id: Uuid, on: bool) -> Result<Answer, Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let uri = format!("/api/v1/w/{ws}/tables/{id}/stats/mute");
+        let request = if on {
+            Request::put(uri)
+        } else {
+            Request::delete(uri)
+        };
+        self.send(who, request.body(Body::empty())?).await
+    }
+
     async fn patch(
         &self,
         who: Uuid,
@@ -714,6 +725,82 @@ async fn the_commits_come_newest_first_to_who_may_read_the_table() -> TestResult
     assert_eq!(w.traces().await?, ["table.read denied"]);
     w.grant(w.reader, "READ", "table", table).await?;
     assert_eq!(w.get(w.reader, &path).await?.0, 200);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_stats_trend_comes_newest_first_to_who_may_read_the_table_and_shows_the_mute()
+-> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let view = w.object(w.schema, "view", "relation", "v").await?;
+    w.run(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                         operation, total_records) \
+         SELECT $1, $2, $3, n, n * 10, 2, 'append', n * 100 FROM generate_series(1, 3) n",
+        table,
+    )
+    .await?;
+    let path = format!("tables/{table}/stats");
+    let page = w.ok(w.boss, &format!("{path}?page_size=2")).await?;
+    let ids = |page: &Value| -> Vec<Value> {
+        page["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| c["id"].clone())
+            .collect()
+    };
+    assert_eq!(ids(&page), [json!(3), json!(2)]);
+    assert_eq!(page["items"][0]["total_records"], json!(300));
+    assert_eq!(page["muted_at"], Value::Null);
+    let token = page["next_page_token"].as_str().ok_or("no token")?;
+    let page = w
+        .ok(w.boss, &format!("{path}?page_size=2&page_token={token}"))
+        .await?;
+    assert_eq!(ids(&page), [json!(1)]);
+    assert!(page["next_page_token"].is_null());
+    assert_eq!(w.get(w.boss, &format!("tables/{view}/stats")).await?.0, 404);
+
+    w.enter().await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 404);
+    w.grant(w.reader, "WRITE", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 403);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 200);
+
+    let (status, _, muted) = w.mute(w.boss, table, true).await?;
+    assert_eq!(status, 200);
+    let at = muted["muted_at"].clone();
+    assert!(at.is_string());
+    assert_eq!(w.ok(w.boss, &path).await?["muted_at"], at);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mute_takes_manage_keeps_its_first_time_and_leaves_a_record() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    w.enter().await?;
+    assert_eq!(w.mute(w.reader, table, true).await?.0, 404);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.mute(w.reader, table, true).await?.0, 403);
+    assert_eq!(w.mute(w.reader, table, false).await?.0, 403);
+
+    let first = w.mute(w.boss, table, true).await?.2;
+    let again = w.mute(w.boss, table, true).await?.2;
+    assert_eq!(first["muted_at"], again["muted_at"]);
+    let (status, _, gone) = w.mute(w.boss, table, false).await?;
+    assert_eq!(status, 200);
+    assert_eq!(gone["muted_at"], Value::Null);
+    assert_eq!(w.mute(w.boss, table, false).await?.0, 200);
+    let traces = w.traces().await?;
+    assert!(
+        traces.iter().any(|t| t == "table.stats.mute denied")
+            && traces.iter().any(|t| t == "table.stats.unmute denied")
+            && traces.iter().any(|t| t == "table.stats.mute allowed"),
+        "{traces:?}"
+    );
     Ok(())
 }
 

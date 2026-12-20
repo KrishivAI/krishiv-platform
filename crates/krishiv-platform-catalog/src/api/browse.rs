@@ -63,6 +63,7 @@ use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
 use crate::trash::Trash;
 
+mod stats;
 mod writes;
 
 /// The rows one round of a list reads.
@@ -1240,6 +1241,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::OBJECT_PATCH,
         &routes::LOOKUP,
         &routes::TABLE_COMMITS,
+        &routes::TABLE_STATS,
+        &routes::TABLE_MUTE,
+        &routes::TABLE_UNMUTE,
         &routes::CATALOG_CREATE,
         &routes::CATALOG_PATCH,
         &routes::CATALOG_DELETE,
@@ -1275,7 +1279,8 @@ fn mount_lists<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRout
 where
     S: Clone + Send + Sync + 'static,
 {
-    let (catalogs, schemas, objects, commits) = (
+    let (catalogs, schemas, objects, commits, stats) = (
+        browse.clone(),
         browse.clone(),
         browse.clone(),
         browse.clone(),
@@ -1330,6 +1335,23 @@ where
                     .await;
                 commits
                     .answered(page, &caller, workspace, id, &recorder)
+                    .await
+                    .map(axum::Json)
+            },
+        )?
+        .mount(
+            &routes::TABLE_STATS,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(q): ApiQuery<PageQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                let answer = stats.stats(&caller, workspace, id, raw.as_deref(), q).await;
+                stats
+                    .answered(answer, &caller, workspace, id, &recorder)
                     .await
                     .map(axum::Json)
             },
@@ -1493,6 +1515,35 @@ where
                             tagged(version, row.schema().map_err(HttpError)?)
                         }
                     })
+                })
+                .await
+            },
+        )?;
+    }
+    for (entry, mute) in [(&routes::TABLE_MUTE, true), (&routes::TABLE_UNMUTE, false)] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = browse.mute(&write, mute).await;
+                    browse
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
                 })
                 .await
             },

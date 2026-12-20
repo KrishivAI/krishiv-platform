@@ -144,6 +144,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) '
          'VALUES ({org}, {ws}, gen_random_uuid(), 1, 1, 2)', 'operation = ''renamed''',
          false, NULL, false, NULL),
+        ('table_quality_state', 'org_id', 'workspace',
+         'INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), now())', 'muted_at = now()',
+         false, NULL, false, NULL),
         ('refused_commits', 'org_id', 'workspace',
          'INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''dismissed'')', 'reason = ''renamed''',
@@ -646,6 +650,8 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version)
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
+    INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at)
+    SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 's3://x/r', 'dismissed'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);

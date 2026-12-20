@@ -12,6 +12,7 @@
 //! in it doubled. A name may hold a `.`, so only this form says where a part ends. `name` fields hold one
 //! bare part, never quoted.
 
+use krishiv_platform_types::PageToken;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -276,6 +277,56 @@ pub struct CommitItem {
     /// the console's copy button; `null` without a snapshot, and always `null` until the engine parses
     /// `RESTORE TABLE`.
     pub restore_statement: Option<String>,
+}
+
+/// `GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TableStats {
+    /// When the table was muted (RFC 3339), `null` for a table that is not.
+    pub muted_at: Option<String>,
+    /// The commits that moved the head of `main`, newest first.
+    pub items: Vec<StatsItem>,
+    /// The token of the next page, `null` on the last.
+    pub next_page_token: Option<PageToken>,
+}
+
+/// One commit of a [`TableStats`]: the numbers its snapshot's summary gave, each `null` when it gave none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct StatsItem {
+    /// The commit's sequence number on the table (`commit_log.seq`): the list's order.
+    pub id: i64,
+    /// When.
+    pub committed_at: String,
+    /// The snapshot the head of `main` points at (its decimal id as a string).
+    pub snapshot_id: String,
+    /// `forward` or `rollback` for a commit that only moved the head to a snapshot the table had; `null` for a new
+    /// snapshot.
+    pub moved: Option<String>,
+    /// The Iceberg operation of the snapshot (`append`, `overwrite`, `delete`, `replace`).
+    pub operation: Option<String>,
+    /// Rows in the table after the commit.
+    pub total_records: Option<i64>,
+    /// Rows the commit added.
+    pub added_records: Option<i64>,
+    /// Rows the commit deleted.
+    pub deleted_records: Option<i64>,
+    /// Position-delete rows after the commit.
+    pub total_position_deletes: Option<i64>,
+    /// Equality-delete rows after the commit.
+    pub total_equality_deletes: Option<i64>,
+    /// Bytes of the data files after the commit.
+    pub total_bytes: Option<i64>,
+    /// `true` when the summary's numbers contradict each other, so they are not to be trusted.
+    pub inconsistent: bool,
+}
+
+/// `PUT` and `DELETE /tables/{id}/stats/mute` answer: the table's mute after the call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MuteAnswer {
+    /// The table's id.
+    pub id: String,
+    /// When the table was muted (RFC 3339), `null` after an unmute.
+    pub muted_at: Option<String>,
 }
 
 /// `GET /dropped` item: one soft-deleted securable, as the console's "Recently deleted" and the engine's
