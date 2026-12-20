@@ -50,6 +50,9 @@ pub trait TrashRights: Send + Sync {
     /// above.
     fn may_create(&self, parent: &[Step], kind: SecurableKind) -> bool;
 
+    /// The caller may create a workspace branch: `CREATE BRANCH` on the workspace (its admins have it).
+    fn may_branch(&self) -> bool;
+
     /// The caller has `need` on the last step of `path`; `foreign` says the path's catalog is a foreign one. A
     /// securable of a kind no grant can name is there for who has `MANAGE` on what it lies in.
     fn may(&self, need: Need, path: &[Step], foreign: bool) -> bool;

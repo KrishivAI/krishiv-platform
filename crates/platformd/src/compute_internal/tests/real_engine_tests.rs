@@ -548,6 +548,7 @@ impl Lab {
                 Prefix {
                     workspace_id: ws,
                     catalog_id,
+                    branch_id: None,
                 }
                 .encode()
             }),
