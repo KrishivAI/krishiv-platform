@@ -1347,6 +1347,23 @@ export interface paths {
         patch: operations["update_compute"];
         trace?: never;
     };
+    "/api/v1/w/{ws}/computes/{compute}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What Auto changed on the compute (USE; hidden means absent), newest first, kept 30 days. */
+        get: operations["list_compute_auto_decisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/computes/{compute}:restart": {
         parameters: {
             query?: never;
@@ -2453,6 +2470,34 @@ export interface components {
              * @description The shortest idle timeout in seconds; null is one minute.
              */
             idle_timeout_min_s?: number | null;
+        };
+        /** @description One change Auto made. */
+        AutoDecision: {
+            /** @description When (RFC 3339). */
+            at: string;
+            /**
+             * Format: int64
+             * @description The value in effect before (seconds for `idle_timeout`).
+             */
+            from: number;
+            /** @description `idle_timeout` or `concurrency`. */
+            knob: string;
+            /** @description `idle_unused`, `idle_returned`, `install_max`, `queue_wait`, `spill` or `oom`. */
+            reason: string;
+            /** @description The aggregates the decision read (no query, statement or principal). */
+            signals: Record<string, never>;
+            /**
+             * Format: int64
+             * @description Auto's new value.
+             */
+            to: number;
+        };
+        /** @description A page of decisions. */
+        AutoDecisionList: {
+            /** @description Newest first. */
+            items: components["schemas"]["AutoDecision"][];
+            /** @description The next page's token, or null on the last page. */
+            next_page_token?: string | null;
         };
         /** @description What the caller may do in a workspace. */
         CapabilityReport: {
@@ -10144,6 +10189,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Compute"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_compute_auto_decisions: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order decided_at, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of decisions. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoDecisionList"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

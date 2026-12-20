@@ -17,6 +17,9 @@
 pub mod admission;
 pub mod adopt;
 pub mod auto;
+pub mod auto_concurrency;
+pub mod auto_idle;
+pub mod auto_loop;
 pub mod billing;
 pub mod catalog_settings;
 pub mod claims;
