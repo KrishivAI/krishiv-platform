@@ -15,6 +15,7 @@ pub mod quota;
 pub mod samples;
 pub mod trash;
 pub mod volumes;
+pub mod workspace_names;
 
 pub use fold_version::{FoldVersionError, check_fold_version};
 pub use names::{

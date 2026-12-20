@@ -35,7 +35,7 @@ use crate::statements::{
 };
 
 /// A progress call's bound beyond its own wait.
-const PROGRESS_SLACK: Duration = Duration::from_secs(2);
+pub(super) const PROGRESS_SLACK: Duration = Duration::from_secs(2);
 
 /// The class the result route answers for a statement still `pending`.
 pub const NOT_FINISHED: &str = "KRISHIV_STATEMENT_NOT_FINISHED";
@@ -105,6 +105,7 @@ async fn place(
             principal: owner.principal,
             session_id: s.session_id,
             operation_id: s.operation_id,
+            mode: s.mode,
             engine_handle: s.engine_handle.clone(),
         });
     Ok((placement.compute_name, target))
@@ -241,10 +242,26 @@ async fn follow_keeping(
     Ok((s, live))
 }
 
-/// A submit found the operation known (or a repeat found another member recorded): follow it on `member_id`. A
-/// gone member ends the row `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`; no answer leaves it `pending` for the
-/// housekeeping.
-pub(super) async fn reattach(api: &StatementApi, owner: &Owner, s: &Statement, member_id: Uuid) {
+/// Whether an operation was sent before it is followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sent {
+    /// The engine just said that it knows the operation.
+    Known,
+    /// Another submit task recorded the row and may be about to send it.
+    Maybe,
+}
+
+/// Follows the operation on `member_id` instead of sending it: the engine knows it, or another submit recorded the
+/// row first. A gone member ends the row `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`; no answer leaves it `pending` for the
+/// housekeeping, and so does an operation the engine does not know while it may still be on its way
+/// ([`Sent::Maybe`]).
+pub(super) async fn reattach(
+    api: &StatementApi,
+    owner: &Owner,
+    s: &Statement,
+    member_id: Uuid,
+    sent: Sent,
+) {
     let Ok((_, target)) = place(api, owner, s, Some(member_id)).await else {
         return;
     };
@@ -261,6 +278,9 @@ pub(super) async fn reattach(api: &StatementApi, owner: &Owner, s: &Statement, m
     else {
         return;
     };
+    if progress == Progress::Unknown && sent == Sent::Maybe {
+        return;
+    }
     if progress != Progress::Unknown {
         // The engine has it: `running` first, so the row records its member and start.
         let _ = statements::submitted(
@@ -334,7 +354,7 @@ pub(super) async fn state(
 }
 
 /// The answer to a page read of a statement neither `running` nor `succeeded`.
-fn not_succeeded(s: &Statement) -> HttpError {
+pub(super) fn not_succeeded(s: &Statement) -> HttpError {
     let error = match s.state {
         StatementState::Pending | StatementState::Running => ApiError::new(
             ErrorCode::NotReady,
@@ -396,7 +416,17 @@ pub(super) async fn result(
     if token.as_ref().is_some_and(|t| t.len() > MAX_PAGE_TOKEN) {
         return Err(invalid("The page token is not one this route gave."));
     }
-    let row = console_row(&api, &owner, id).await?;
+    Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+}
+
+/// One page of a statement's result, at `token` (none: the first).
+pub(super) async fn page_of(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    token: Option<String>,
+) -> Result<ResultPage, HttpError> {
+    let row = console_row(api, owner, id).await?;
     // A running statement's pages are read as its rows come: a page waits a while for more, then answers what it has
     // (maybe none) with the next page at the same place; the last has no next page once the statement ends.
     if !matches!(
@@ -405,7 +435,7 @@ pub(super) async fn result(
     ) {
         return Err(not_succeeded(&row));
     }
-    let (_, target) = place(&api, &owner, &row, row.member_id).await?;
+    let (_, target) = place(api, owner, &row, row.member_id).await?;
     let target = target.ok_or_else(expired)?;
     // The result's types: the first page reads them from the result's schema, later pages from the row.
     let known = token
@@ -427,7 +457,7 @@ pub(super) async fn result(
     let page = match read {
         Ok(Ok(PageRead::Page(page))) => page,
         Ok(Ok(PageRead::RowTooLarge { bytes })) => {
-            statements::row_too_large(&api.store, &owner, id, api.clock.now())
+            statements::row_too_large(&api.store, owner, id, api.clock.now())
                 .await
                 .map_err(store_internal)?;
             return Err(HttpError(
@@ -454,8 +484,7 @@ pub(super) async fn result(
             // The operation failed or was cancelled while its pages were read: the row takes the engine's end, and
             // the read answers what a statement that is not `succeeded` answers. A failure's message is not this
             // answer's, so its session stays for the state route to answer it.
-            let (ended, _) =
-                follow_keeping(&api, &owner, row, Duration::ZERO, Message::Kept).await?;
+            let (ended, _) = follow_keeping(api, owner, row, Duration::ZERO, Message::Kept).await?;
             if matches!(
                 ended.state,
                 StatementState::Running | StatementState::Succeeded
@@ -491,7 +520,7 @@ pub(super) async fn result(
     };
     statements::page_read(
         &api.store,
-        &owner,
+        owner,
         id,
         page.next_cursor.as_deref(),
         page.types.as_ref().and_then(ResultTypes::to_value).as_ref(),
@@ -499,7 +528,7 @@ pub(super) async fn result(
     )
     .await
     .map_err(store_internal)?;
-    Ok(ApiJson(ResultPage {
+    Ok(ResultPage {
         columns: page
             .columns
             .into_iter()
@@ -516,7 +545,7 @@ pub(super) async fn result(
             rows: CONSOLE_PAGE.rows,
             bytes: CONSOLE_PAGE.bytes,
         },
-    }))
+    })
 }
 
 async fn begin(api: &StatementApi, owner: &Owner) -> Result<TenantTx, HttpError> {
@@ -593,7 +622,7 @@ pub(super) async fn cancel(
 ) -> Result<ApiJson<StatementBody>, HttpError> {
     let (owner, id) = statement_path(caught, path)?;
     // In the request's own task, so a dropped request cannot part the engine's cancel from its record.
-    tokio::spawn(async move { cancel_it(&api, &owner, id, &recorder).await })
+    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder).await })
         .await
         .map_err(|e| {
             internal(if e.is_panic() {
@@ -602,15 +631,16 @@ pub(super) async fn cancel(
                 "the cancel's task was stopped"
             })
         })?
+        .map(ApiJson)
 }
 
-/// The cancel of [`cancel`].
-async fn cancel_it(
+/// Cancels one statement as [`cancel`] says (its audit record included) and answers it as it then is.
+pub(super) async fn cancel_one(
     api: &StatementApi,
     owner: &Owner,
     id: Uuid,
     recorder: &Recorder,
-) -> Result<ApiJson<StatementBody>, HttpError> {
+) -> Result<StatementBody, HttpError> {
     let Some(row) = own_row(api, owner, id).await? else {
         let theirs = statements::belongs_to_another(&api.store, owner, id)
             .await
@@ -699,7 +729,7 @@ async fn cancel_it(
         live.message = None;
     }
     let (compute, _) = place(api, owner, &row, None).await?;
-    Ok(ApiJson(body(&row, &compute, live)))
+    Ok(body(&row, &compute, live))
 }
 
 #[cfg(test)]
@@ -739,6 +769,7 @@ mod tests {
             principal: Uuid::nil(),
             session_id: Uuid::nil(),
             operation_id: Uuid::nil(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         };
         let out = Buffer::default();

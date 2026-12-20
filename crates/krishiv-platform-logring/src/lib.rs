@@ -79,6 +79,19 @@ pub enum End {
     PipesClosed,
 }
 
+/// The size of a [`Closing`] note.
+pub const NOTE_LEN: usize = 16;
+
+/// What a writer adds to its end mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Closing {
+    /// When the pipes closed, in milliseconds since 1970-01-01 UTC.
+    pub at_ms: i64,
+    /// The record that came on the writer's second pipe (`--note-on-stdout`): how the work in a sandbox ended, as its
+    /// agent wrote it. The writer keeps the bytes and does not read them; `None` when none came.
+    pub note: Option<[u8; NOTE_LEN]>,
+}
+
 /// The writer's cumulative drop counters, carried in every header it writes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DropCounters {

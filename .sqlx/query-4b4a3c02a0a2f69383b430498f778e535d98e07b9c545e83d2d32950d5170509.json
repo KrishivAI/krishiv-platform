@@ -1,0 +1,92 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.start_cause, c.operation_id, c.start_turn, c.queued_cause, o.kind AS \"kind?\", coalesce(o.progress->>'state' = 'queued', false) AS \"queued!\", (extract(epoch FROM c.operation_deadline) * 1000000)::bigint AS deadline_us FROM compute_claims c LEFT JOIN operations o ON o.org_id = c.org_id AND o.workspace_id = c.workspace_id AND o.id = c.operation_id WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "start_cause",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_claims",
+            "name": "start_cause"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "operation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_claims",
+            "name": "operation_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "start_turn",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "compute_claims",
+            "name": "start_turn"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "queued_cause",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_claims",
+            "name": "queued_cause"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "queued!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "deadline_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "4b4a3c02a0a2f69383b430498f778e535d98e07b9c545e83d2d32950d5170509"
+}

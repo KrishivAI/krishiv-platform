@@ -15,6 +15,7 @@ use axum::http::{Method, Request, StatusCode, Uri, header};
 use hyper_util::rt::TokioIo;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_catalog::volumes::api::{FileEntry, FileList, FileRead, UploadAnswer};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_ext::storage::sigv4::Method as StoreMethod;
 use krishiv_platform_ext::storage::{PartUrl, checksum};
 use krishiv_platform_ext_tests::http::{get_from, put_to};
@@ -174,6 +175,7 @@ impl World {
             samples_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
+            admission: Admission::default(),
         })
     }
 
