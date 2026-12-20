@@ -287,6 +287,8 @@ ids! {
     /// An agent's credential: a client id and a secret (the prefix is ours). An agent itself is a service principal,
     /// `sp_...`.
     AgentCredentialId => "agc", "agent credential";
+    /// A program that registered itself to sign a person in to MCP (the prefix is ours).
+    McpClientId => "mcpc", "MCP client";
     /// A proposal (the prefix is ours).
     ProposalId => "prp", "proposal";
     /// A term, relationship or verified query of a workspace's context (the prefix is ours).
@@ -317,6 +319,12 @@ ids! {
     SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.
     ProjectDeploymentId => "dep", "project deployment";
+    /// A file of a volume: a rename or a move keeps it. The prefix is ours, like the two below.
+    FileId => "fil", "file";
+    /// A person's session for one notebook.
+    NotebookSessionId => "nbs", "notebook session";
+    /// A kernel of a notebook session.
+    KernelId => "krn", "kernel";
     /// A plan of a project for a target, which a deployment applies. The prefix is ours.
     ProjectPlanId => "pln", "project plan";
     /// A zero-copy branch (the catalog's `branches`; the prefix is ours, C2).
