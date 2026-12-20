@@ -94,6 +94,26 @@ pub fn read_only_unavailable(compute_id: &str) -> ApiError {
     .with_class(READ_ONLY_UNAVAILABLE, None)
 }
 
+/// [`COMPUTE_STARTING`]: the compute did not answer within the statement's time. Nothing ran; the start goes on.
+#[must_use]
+pub fn compute_starting() -> ApiError {
+    ApiError::new(
+        ErrorCode::Unavailable,
+        "The compute is still starting. The statement did not run; try it again in about a minute.",
+    )
+    .with_class(COMPUTE_STARTING, None)
+}
+
+/// [`STATEMENT_NOT_ALLOWED`] with the engine's `reason`: the read-only session refused the statement before it ran.
+#[must_use]
+pub fn statement_not_allowed(reason: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::PermissionDenied,
+        format!("`run_query` runs read-only statements only: {reason}"),
+    )
+    .with_class(STATEMENT_NOT_ALLOWED, None)
+}
+
 /// An argument error, worded as the engine words it.
 #[must_use]
 pub fn invalid_argument(message: String) -> ApiError {

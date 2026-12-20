@@ -516,16 +516,15 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             .map_request(split_action)
             .service(routes);
         let mut inner = Router::new();
-        // A route with its own error body is a root of one path.
+        // A route with its own error body or deadline is a root of one path.
         let mut roots: Vec<ProtocolRoot> = self
             .mounted
             .iter()
-            .filter_map(|entry| {
-                Some(ProtocolRoot {
-                    root: entry.path,
-                    errors: entry.errors?.write,
-                    deadline: None,
-                })
+            .filter(|entry| entry.errors.is_some() || entry.deadline.is_some())
+            .map(|entry| ProtocolRoot {
+                root: entry.path,
+                errors: entry.errors.map(|own| own.write),
+                deadline: entry.deadline,
             })
             .collect();
         for protocol in self.protocols {
@@ -549,7 +548,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             );
             roots.push(ProtocolRoot {
                 root: protocol.root,
-                errors: protocol.errors,
+                errors: Some(protocol.errors),
                 deadline: protocol.deadline,
             });
         }
