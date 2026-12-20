@@ -10,6 +10,7 @@ use krishiv_platform_identity::mcp_sign_in::{
     self, CODE_PREFIX, Consent, Grant, REFRESH_PREFIX, Spent, issue_code, org_of, redeem_code,
     refresh, register,
 };
+use krishiv_platform_identity::person;
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
@@ -229,7 +230,7 @@ async fn a_code_is_good_once_and_its_second_use_ends_the_consent() -> TestResult
 
     assert!(matches!(
         w.spend(&code, REDIRECT, VERIFIER).await?,
-        Spent::Reused
+        Spent::Reused(_)
     ));
     assert_eq!(w.left().await?, (0, 0, 0));
     assert!(matches!(w.refresh(&text).await?, Spent::Refused));
@@ -296,7 +297,7 @@ async fn a_refresh_token_is_good_once_and_its_second_use_ends_every_token() -> T
     assert_eq!(first, second);
     let (_, three) = good(w.refresh(&two).await?)?;
     assert_eq!(w.left().await?, (1, 3, 1));
-    assert!(matches!(w.refresh(&one).await?, Spent::Reused));
+    assert!(matches!(w.refresh(&one).await?, Spent::Reused(_)));
     assert_eq!(w.left().await?, (0, 0, 0));
     assert!(matches!(w.refresh(&three).await?, Spent::Refused));
     Ok(())
@@ -358,7 +359,7 @@ async fn a_reuse_racing_a_refresh_ends_the_new_token_too() -> TestResult {
             .await
             .map_err(|e| e.to_string())?;
         tx.commit().await?;
-        SendResult::Ok(matches!(spent, Spent::Reused))
+        SendResult::Ok(matches!(spent, Spent::Reused(_)))
     });
     w.blocked_on_a_lock(pid_rx.await?).await?;
     held.commit().await?;
@@ -391,6 +392,49 @@ async fn signing_out_everywhere_ends_every_consent_and_its_tokens() -> TestResul
     // The ended session consents to nothing more.
     let mut tx = w.db.store.organization(w.org).await?;
     assert!(issue_code(&mut tx, w.org, &w.consent()).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admins_reset_ends_every_consent_and_its_tokens() -> TestResult {
+    let w = World::new().await?;
+    let (_, text) = w.signed_in("j1").await?;
+    let code = w.code().await?;
+    assert_eq!(w.left().await?, (2, 1, 1));
+    let mut tx = w.db.store.organization(w.org).await?;
+    person::reset(&mut tx, w.org, w.person).await?;
+    tx.commit().await?;
+    assert_eq!(w.left().await?, (0, 0, 0));
+    assert!(matches!(w.refresh(&text).await?, Spent::Refused));
+    assert!(matches!(
+        w.spend(&code, REDIRECT, VERIFIER).await?,
+        Spent::Refused
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reactivated_person_gets_no_consent_back() -> TestResult {
+    let w = World::new().await?;
+    let (_, text) = w.signed_in("j1").await?;
+    let code = w.code().await?;
+    // The last admin cannot be deactivated.
+    w.admin("DELETE FROM org_role_bindings WHERE role = 'org_admin'")
+        .await?;
+    let mut tx = w.db.store.organization(w.org).await?;
+    let done = person::deactivate(&mut tx, &[], w.org, w.person, w.person, None).await?;
+    assert!(done.is_ok_and(|d| d.changed));
+    tx.commit().await?;
+    assert_eq!(w.left().await?, (0, 0, 0));
+    let mut tx = w.db.store.organization(w.org).await?;
+    let back = person::reactivate(&mut tx, w.org, w.person, w.person).await?;
+    assert!(back.is_ok_and(|(_, changed)| changed));
+    tx.commit().await?;
+    assert!(matches!(w.refresh(&text).await?, Spent::Refused));
+    assert!(matches!(
+        w.spend(&code, REDIRECT, VERIFIER).await?,
+        Spent::Refused
+    ));
     Ok(())
 }
 

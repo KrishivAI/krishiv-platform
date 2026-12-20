@@ -3,8 +3,9 @@
 # Copyright 2026 Krishiv AI
 #
 # The host CLI of the compose form (I4, I5, I9). install.sh writes it to
-# <dir>/krishiv; it finds its install folder from its own path. The single-binary form's <dir>/krishiv is a
-# link to platformd, which answers `status --json`, `setup --open | --print` and `admin init` (and `init`) of the
+# <dir>/bin/krishiv-host; it finds its install folder from its own path. <dir>/krishiv stays for one release as a
+# pointer to it (`krishiv` is the engine's command; `krishiv platform ...` finds either). The single-binary form's
+# <dir>/bin/krishiv-host and <dir>/krishiv are links to platformd, which answers `status --json`, `setup --open | --print` and `admin init` (and `init`) of the
 # commands below, with the same answers, and its own `serve`, `migrate` and `probe --ready`; `start`
 # and `stop` are this script's only (ux K1d).
 #
@@ -17,7 +18,7 @@
 #   krishiv start | stop
 set -u
 
-here=$(cd "$(dirname "$0")" && pwd) || exit 1
+here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 PROJECT=krishiv
 dc() { docker compose --project-directory "$here" -p "$PROJECT" -f "$here/compose.yml" "$@"; }
 # platformd inside its container; stdin from /dev/null so nothing here ever waits on a terminal.

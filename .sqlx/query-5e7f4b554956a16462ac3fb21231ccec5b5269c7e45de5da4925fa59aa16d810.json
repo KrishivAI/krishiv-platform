@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3\n                 AND state IN ('destroyed', 'refused') AND local_uid IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5e7f4b554956a16462ac3fb21231ccec5b5269c7e45de5da4925fa59aa16d810"
+}

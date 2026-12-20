@@ -419,12 +419,23 @@ async fn operations_move_once_and_answer_in_ta4_8_shape() -> TestResult {
         (running.state, running.version),
         (OperationState::Running, 2)
     );
+    let half = json!({"half": true});
+    for (progress, changed) in [(Some(&half), true), (Some(&half), false), (None, true)] {
+        let set = operation::report(&mut tx, scope, op.id, progress).await?;
+        assert_eq!(set, changed, "{progress:?}");
+        let now = operation::get(&mut tx, scope, op.id).await?.progress;
+        assert_eq!(now.as_ref(), progress);
+    }
     let again = operation::start(&mut tx, scope, op.id).await;
     assert_eq!(again.err().map(|e| e.code()), Some(ErrorCode::NotReady));
     let made = ResourceRef::of(WorkspaceId::from_uuid(f.workspace));
     let done = operation::finish(&mut tx, scope, op.id, &Outcome::Succeeded(Some(made))).await?;
-    assert_eq!((done.state, done.version), (OperationState::Succeeded, 3));
+    assert_eq!((done.state, done.version), (OperationState::Succeeded, 5));
     assert!(done.finished_at.is_some());
+    assert!(
+        !operation::report(&mut tx, scope, op.id, Some(&half)).await?,
+        "ended"
+    );
     let late = operation::finish(&mut tx, scope, op.id, &Outcome::Cancelled).await;
     assert_eq!(late.err().map(|e| e.code()), Some(ErrorCode::NotReady));
     let body = serde_json::to_value(operation::get(&mut tx, scope, op.id).await?)?;
@@ -476,6 +487,20 @@ async fn operations_move_once_and_answer_in_ta4_8_shape() -> TestResult {
         Some(ErrorCode::NotFound),
         "a workspace's operation is not the organization's"
     );
+    tx.commit().await?;
+    let mut tx = f.db.store.organization(f.caller.org_id).await?;
+    let op = operation::create(
+        &mut tx,
+        f.caller.org_id,
+        Scope::Organization,
+        "test.work",
+        target,
+        f.caller.principal_id,
+    )
+    .await?;
+    assert!(operation::report(&mut tx, Scope::Organization, op.id, Some(&half)).await?);
+    let shown = operation::get(&mut tx, Scope::Organization, op.id).await?;
+    assert_eq!(shown.progress, Some(half));
     tx.commit().await?;
     Ok(())
 }

@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# The KrishivCompute smoke test on a kind cluster: the generated CRD, a sample
+# object and the operator's Pod and Service against a live API server with Pod Security `restricted`
+# (.github/scripts/k8s-smoke.sh, the same script a local kind cluster runs). GitHub-hosted only: a cluster
+# never starts on vps2's shared runners, and a fork's pull request runs here like ours.
+# Not a required check yet: it joins `gates-ready` with J20's journeys.
+name: kubernetes
+on:
+  pull_request:
+    paths:
+      - charts/**
+      - crates/krishiv-operator/**
+      - crates/krishiv-platform-compute-kubernetes/**
+      - .github/scripts/k8s-smoke.sh
+      - .github/workflows/kubernetes.yml
+  push:
+    branches: [main]
+    paths:
+      - charts/**
+      - crates/krishiv-operator/**
+      - crates/krishiv-platform-compute-kubernetes/**
+      - .github/scripts/k8s-smoke.sh
+      - .github/workflows/kubernetes.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kubernetes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kind-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Pinned with their sha256; a bump changes both lines here.
+      KIND_VERSION: v0.33.0
+      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      KUBECTL_VERSION: v1.37.4
+      KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: kind and kubectl (checksummed)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSLo "$RUNNER_TEMP/bin/kind" "https://kind.sigs.k8s.io/dl/$KIND_VERSION/kind-linux-amd64"
+          curl -fsSLo "$RUNNER_TEMP/bin/kubectl" "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          (cd "$RUNNER_TEMP/bin" && printf '%s  kind\n%s  kubectl\n' "$KIND_SHA256" "$KUBECTL_SHA256" | sha256sum -c -)
+          chmod +x "$RUNNER_TEMP/bin/kind" "$RUNNER_TEMP/bin/kubectl"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Charts render
+        run: |
+          helm template crds charts/krishiv-crds >/dev/null
+          helm template ci charts/krishiv --set installId=ci \
+            --set platformd.consoleUrl=https://console.example \
+            --set platformd.allowPlainHttpInCluster=true >/dev/null
+      - name: Cluster
+        run: kind create cluster --image "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5" --name krishiv-smoke --wait 5m
+      - name: Smoke test
+        run: .github/scripts/k8s-smoke.sh
+      - name: Cluster state on failure
+        if: failure()
+        run: kubectl get all,events -A | tail -100
