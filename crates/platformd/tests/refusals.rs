@@ -134,6 +134,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_catalogs", [200, 200, 404, 200]),
     ("list_agent_credentials", [404, 404, 404, 200]),
     ("list_agents", [200, 200, 200, 200]),
+    ("list_compute_auto_decisions", [200, 200, 404, 200]),
     ("list_compute_sizes", [200, 200, 404, 200]),
     ("list_computes", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),

@@ -1,0 +1,120 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT compute_id, session_id, query_id, (extract(epoch FROM ended_at) * 1000000)::bigint AS \"ended_us!\", (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, queued_ns, spill_bytes, peak_memory_bytes, error_class IS NOT DISTINCT FROM $5 AS \"oom!\", (ended_by = 'engine' AND NOT result_cache_hit AND wall_ns IS DISTINCT FROM 0) AS \"usage!\" FROM query_history WHERE org_id = $1 AND workspace_id = $2 AND ended_at >= to_timestamp($3::bigint / 1000000.0) AND ended_at <= to_timestamp($4::bigint / 1000000.0)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "compute_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "query_history",
+            "name": "compute_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "session_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "query_history",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "query_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "query_history",
+            "name": "query_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ended_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "started_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "queued_ns",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "query_history",
+            "name": "queued_ns"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "spill_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "query_history",
+            "name": "spill_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "peak_memory_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "query_history",
+            "name": "peak_memory_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "oom!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "usage!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null,
+      true,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "2fdf60f8ca1799da5bd68db66b8b98c91be02d80a4b0ffa7fabcc1dfcb414e36"
+}
