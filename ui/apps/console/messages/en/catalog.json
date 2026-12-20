@@ -9,6 +9,8 @@
   "tabHistory": "History",
   "tabBranches": "Branches",
   "tabGrants": "Grants",
+  "grantsManageFailed": "Whether you can change these grants is not known: the check failed. The grants are shown read-only.",
+  "grantsManageRetry": "Check again",
   "deletedTitle": "Recently deleted",
   "newTableTitle": "Table from a file",
   "deletedIntro": "Dropped catalogs, schemas, tables, views, functions and volumes stay here for {days} days. Undrop brings each back with its grants.",

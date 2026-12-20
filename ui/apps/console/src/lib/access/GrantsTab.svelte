@@ -168,7 +168,8 @@
   let rowEnd: EndField | undefined = $state();
   const setEnd = createMutation(() => ({
     // The write makes a grant that is not there, so the list is read again first: a row that someone removed, or that
-    // ended while the dialog was open, is not given back. `undefined`: nothing was written.
+    // ended while the dialog was open, is not given back. A removal or end between that read and the write can still
+    // be undone: closing it needs a conditional write in the API (a known limit). `undefined`: nothing was written.
     mutationFn: async (c: Ending) => {
       const row = directRow((await grants.refetch({ throwOnError: true })).data, c);
       return row && !ended(row.expires_at, Date.now()) ? add(c) : undefined;

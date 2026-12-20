@@ -47,6 +47,8 @@
   }));
   const list = $derived(sch === "" ? schemas : tables);
   const shown = $derived(tbl === "" ? list : table);
+  // A failed "Show more" keeps the rows already read; only the list view has one.
+  const pagingFailed = $derived(tbl === "" && list.isFetchNextPageError);
   type Child = { id: string; name: string } & Partial<ForeignTable>;
   const children = $derived<Child[]>(
     sch === ""
@@ -100,14 +102,14 @@
   <h2>{tbl !== "" ? m.dbColumns() : sch !== "" ? m.dbTables() : m.dbSchemas()}</h2>
   {#if shown.isPending}
     <Loading />
-  {:else if shown.isError && !list.isFetchNextPageError && needsCompute(shown.error)}
+  {:else if shown.isError && !pagingFailed && needsCompute(shown.error)}
     <Empty title={m.dbNoCompute({ name: parts[0] ?? "" })} body={m.dbNoComputeBody()} icon="cpu">
       {#snippet actions()}
         <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.dbComputes()}</a>
         <button class="k-btn" type="button" onclick={() => shown.refetch()}>{m.dbRetry()}</button>
       {/snippet}
     </Empty>
-  {:else if shown.isError && !list.isFetchNextPageError}
+  {:else if shown.isError && !pagingFailed}
     <ErrorState read error={shown.error} onRetry={() => shown.refetch()} />
   {:else if tbl !== "" && table.data}
     {@const t = table.data}

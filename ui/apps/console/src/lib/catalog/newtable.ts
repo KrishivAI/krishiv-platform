@@ -100,7 +100,9 @@ const TIMESTAMP = new RegExp(
 const INT_RANGE = { bigint: 2n ** 63n, int: 2n ** 31n } as const;
 
 function realDate(y: number, m: number, d: number): boolean {
-  const t = new Date(Date.UTC(y, m - 1, d));
+  // setUTCFullYear, not Date.UTC: Date.UTC reads years 0-99 as 1900-1999.
+  const t = new Date(0);
+  t.setUTCFullYear(y, m - 1, d);
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
 }
 

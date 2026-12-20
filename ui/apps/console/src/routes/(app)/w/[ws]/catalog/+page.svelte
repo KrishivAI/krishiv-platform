@@ -28,6 +28,12 @@
   // Connections join the page when the caller may use any; a server without them yet answers 404 and the page is whole.
   const connections = createInfiniteQuery(() => ({ ...connectionsQuery(ws), retry: false }));
   const linked = $derived(connections.data?.pages.flatMap((p) => p.items) ?? []);
+  // A server without the connections routes answers 404: then there is no list, and nothing to say.
+  const connectionsFailed = $derived(
+    connections.isError &&
+      !connections.isFetchNextPageError &&
+      !(connections.error instanceof ApiError && connections.error.status === 404),
+  );
   const pathOf = (parts: string[]) => parts.map(encodeURIComponent).join("/");
 
   let name = $state("");
@@ -123,6 +129,9 @@
       {/each}
     </ul>
     <More list={connections} label={m.folderMore()} />
+  {:else if connectionsFailed}
+    <h2>{x.connections()}</h2>
+    <ErrorState error={connections.error} onRetry={() => connections.refetch()} />
   {/if}
 </div>
 
