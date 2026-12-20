@@ -2038,6 +2038,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/tables/{id}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The table's statistics trend: the numbers of each commit that moved the head of `main`, newest first, and its `muted_at`. Needs `READ` on the table, as its commits do. */
+        get: operations["get_table_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/tables/{id}/stats/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Retires the table from the freshness and volume checks: no alert about its statistics is raised or kept open. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it. */
+        put: operations["mute_table_stats"];
+        post?: never;
+        /** Puts a muted table back under the freshness and volume checks. Unmuting a table that is not muted changes nothing. Needs ownership of the table or `MANAGE` on it. */
+        delete: operations["unmute_table_stats"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/usage": {
         parameters: {
             query?: never;
@@ -3430,6 +3465,13 @@ export interface components {
             /** @description The principal. */
             principal: components["schemas"]["PrincipalRef"];
         };
+        /** @description `PUT` and `DELETE /tables/{id}/stats/mute` answer: the table's mute after the call. */
+        MuteAnswer: {
+            /** @description The table's id. */
+            id: string;
+            /** @description When the table was muted (RFC 3339), `null` after an unmute. */
+            muted_at?: string | null;
+        };
         /** @description The body that makes or renames a team or a service principal (a merge patch for a rename). */
         Named: {
             /** @description 1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name. */
@@ -4503,6 +4545,57 @@ export interface components {
         };
         /** @description `statements.reason`. */
         StatementsUnavailable: ("no_member" | "engine_has_no_statements" | "engine_lacks_compute_audience" | "job_compute" | "registered") | string;
+        /** @description One commit of a [`TableStats`]: the numbers its snapshot's summary gave, each `null` when it gave none. */
+        StatsItem: {
+            /**
+             * Format: int64
+             * @description Rows the commit added.
+             */
+            added_records?: number | null;
+            /** @description When. */
+            committed_at: string;
+            /**
+             * Format: int64
+             * @description Rows the commit deleted.
+             */
+            deleted_records?: number | null;
+            /**
+             * Format: int64
+             * @description The commit's sequence number on the table (`commit_log.seq`): the list's order.
+             */
+            id: number;
+            /** @description `true` when the summary's numbers contradict each other, so they are not to be trusted. */
+            inconsistent: boolean;
+            /**
+             * @description `forward` or `rollback` for a commit that only moved the head to a snapshot the table had; `null` for a new
+             *     snapshot.
+             */
+            moved?: string | null;
+            /** @description The Iceberg operation of the snapshot (`append`, `overwrite`, `delete`, `replace`). */
+            operation?: string | null;
+            /** @description The snapshot the head of `main` points at (its decimal id as a string). */
+            snapshot_id: string;
+            /**
+             * Format: int64
+             * @description Bytes of the data files after the commit.
+             */
+            total_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description Equality-delete rows after the commit.
+             */
+            total_equality_deletes?: number | null;
+            /**
+             * Format: int64
+             * @description Position-delete rows after the commit.
+             */
+            total_position_deletes?: number | null;
+            /**
+             * Format: int64
+             * @description Rows in the table after the commit.
+             */
+            total_records?: number | null;
+        };
         /** @description The request's support id: its W3C trace id, also in the `X-Request-Id` header. */
         SupportId: string;
         /** @description Moves a session to another compute. */
@@ -4523,6 +4616,14 @@ export interface components {
             state: components["schemas"]["HealthState"];
             /** @description The version. */
             version: components["schemas"]["VersionFacts"];
+        };
+        /** @description `GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted. */
+        TableStats: {
+            /** @description The commits that moved the head of `main`, newest first. */
+            items: components["schemas"]["StatsItem"][];
+            /** @description When the table was muted (RFC 3339), `null` for a table that is not. */
+            muted_at?: string | null;
+            next_page_token?: components["schemas"]["PageToken"] | null;
         };
         /** @description A team. */
         Team: {
@@ -12117,6 +12218,185 @@ export interface operations {
                 };
             };
             /** @description The caller sees the table but has no `READ` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_table_stats: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of statistics. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableStats"];
+                };
+            };
+            /** @description The caller sees the table but has no `READ` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    mute_table_stats: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The table's mute. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MuteAnswer"];
+                };
+            };
+            /** @description The caller sees the table but neither owns it nor has `MANAGE` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    unmute_table_stats: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The table's mute. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MuteAnswer"];
+                };
+            };
+            /** @description The caller sees the table but neither owns it nor has `MANAGE` on it. */
             403: {
                 headers: {
                     /** @description The request's support id. */
