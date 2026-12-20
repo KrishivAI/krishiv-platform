@@ -28,6 +28,7 @@ use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
@@ -70,6 +71,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 enum Class {
     /// Under `/api/v1/w/{ws}/`: the other organization's workspace is absent.
     Workspace,
+    /// Under `/api/v1/w/{ws}/`, an answer of figures that names no id (the workspace's health): as
+    /// [`Class::Workspace`], except that the caller's own answer is not required to show an id of its own.
+    WorkspaceFigures,
     /// Under `/api/v1/org/`: the caller's organization; the answer holds nothing of the other one.
     Org,
     /// `/api/v1/me` and under it: the caller's own; the answer holds nothing of the other organization.
@@ -164,6 +168,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),
+    ("/api/v1/w/{ws}/health", Class::WorkspaceFigures),
     ("/api/v1/w/{ws}/me/capabilities", Class::Workspace),
     (
         "/api/v1/org/flags",
@@ -253,6 +258,12 @@ const CLASSES: &[(&str, Class)] = &[
     (
         "/api/v1/org/settings/{key}",
         Class::NotServed("organization settings, TN1-1 part c"),
+    ),
+    (
+        "/api/v1/org/system/health",
+        // An organization admin's page of the install's own state (no object of any organization), mounted by
+        // `serve` only; its refusals are in `tests/system_health.rs`.
+        Class::NotInSuite("system health, OP1-c2: the install's state, no organization's object"),
     ),
     ("/api/v1/org/role-bindings", Class::Org),
     ("/api/v1/org/grants", Class::Org),
@@ -649,6 +660,8 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
             authenticate,
         ));
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
+    // The health page with no part: `unavailable`, `200` for the caller's own workspace.
+    let router = mount_health(router, &Health::new(db.store.clone()))?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
         .mount_audit_actions()?;
@@ -1049,16 +1062,17 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
     let w = world().await?;
     let absent = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
     let mut tested = 0;
+    let mut figures = 0;
     for entry in public_gets() {
-        if CLASSES
+        let class = CLASSES
             .iter()
             .find(|(p, _)| *p == entry.path)
-            .map(|(_, c)| *c)
-            != Some(Class::Workspace)
-        {
-            continue;
+            .map(|(_, c)| *c);
+        match class {
+            Some(Class::Workspace) => tested += 1,
+            Some(Class::WorkspaceFigures) => figures += 1,
+            _ => continue,
         }
-        tested += 1;
         for (me, other) in w.pairs() {
             for i in 0..workspace_queries(entry.path, "").len() {
                 let uri = |ws: &str| {
@@ -1076,7 +1090,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                     uri(&me.ws_id())
                 );
                 let what = format!("GET {} own", uri(&me.ws_id()));
-                if NAMES_NO_OBJECT.contains(&entry.path) {
+                if class == Some(Class::WorkspaceFigures) || NAMES_NO_OBJECT.contains(&entry.path) {
                     assert!(leaks(&own, other).is_empty(), "{what}: {own}");
                 } else {
                     assert_own_only(&own, me, other, &what);
@@ -1110,6 +1124,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
         }
     }
     assert_eq!(tested, 8, "the workspace GETs served");
+    assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
