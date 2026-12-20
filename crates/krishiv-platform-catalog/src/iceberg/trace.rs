@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! What a write of a namespace or a table leaves behind: one audit
+//! record and one outbox event, both in the write's own transaction, and for a write the access checker refused one
+//! `denied` record and no event.
+//!
+//! - **The event's subject** is `object` with the securable's id and its row's `version`, as the trash's routes write
+//!   theirs ([`crate::api::trash_routes`]), so a drop, its undrop and its purge are one sequence.
+//! - **A refusal's record** is written in the call's own transaction, which has changed nothing yet: the check comes
+//!   before any change, so nothing else commits with it. Equal refusals are counted, not written again ([`count_denial`]). When
+//!   the record cannot be written the answer is that failure, not the `403`.
+//! - **Both records name the token** the call was sent with: a refusal by a token's scope may be of a principal who
+//!   holds the privilege.
+//! - **A table's create** is recorded when the table goes live, in the swap's transaction: a stage that never commits is
+//!   no table and leaves nothing.
+//! - A property's key and value are the customer's own text: a record and an event hold only how many changed.
+//!
+//! A `403` that is not the access checker's (a write in the `system` catalog) leaves no record: it is the same for
+//! every caller.
+
+use jiff::Timestamp;
+use krishiv_platform_api::CallerToken;
+use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_store::records::audit::{
+    AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
+};
+use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
+use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_types::{ErrorCode, PersonId, PlatformId, ServicePrincipalId};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::api::wire::dotted;
+use crate::iceberg::cap::Sent;
+use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow, Writer};
+
+/// A write of these routes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Act {
+    CreateSchema,
+    UpdateSchema,
+    DropSchema,
+    DropTable,
+    RenameTable,
+    /// A table goes live: its first commit, at once or of a staged create.
+    CreateTable,
+    CommitTable,
+    /// Only ever refused so far ([`crate::iceberg::register`]).
+    RegisterTable,
+    /// A read: only its refusal is recorded.
+    LoadTable,
+}
+
+impl Act {
+    /// The audit registry's action.
+    fn action(self) -> &'static str {
+        match self {
+            Self::CreateSchema => "schema.create",
+            Self::UpdateSchema => "schema.update",
+            Self::DropSchema => "schema.drop",
+            Self::DropTable => "object.drop",
+            Self::RenameTable => "object.rename",
+            Self::CreateTable => "object.create",
+            Self::CommitTable => "table.commit",
+            Self::RegisterTable => "object.register",
+            Self::LoadTable => "table.read",
+        }
+    }
+
+    /// The type of the event [`done`] writes; `None` for a commit, whose `table.committed` the swap writes itself with
+    /// the commit's own number, and for what is never done here.
+    fn event(self) -> Option<&'static str> {
+        match self {
+            Self::CreateSchema => Some("schema.created"),
+            Self::UpdateSchema => Some("object.altered"),
+            Self::DropSchema | Self::DropTable => Some("object.dropped"),
+            Self::RenameTable => Some("object.renamed"),
+            Self::CreateTable => Some("object.created"),
+            Self::CommitTable | Self::RegisterTable | Self::LoadTable => None,
+        }
+    }
+}
+
+/// The securable a write is about, by its name when the write was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Subject {
+    kind: &'static str,
+    id: Uuid,
+    full_name: String,
+}
+
+impl Subject {
+    pub(crate) fn catalog(catalog: &CatalogRow) -> Self {
+        Self {
+            kind: "catalog",
+            id: catalog.id,
+            full_name: dotted(std::slice::from_ref(&catalog.name)),
+        }
+    }
+
+    pub(crate) fn schema(catalog: &CatalogRow, schema: &SchemaRow) -> Self {
+        Self {
+            kind: "schema",
+            id: schema.id,
+            full_name: dotted(&[catalog.name.clone(), schema.name.clone()]),
+        }
+    }
+
+    pub(crate) fn table(catalog: &CatalogRow, schema: &SchemaRow, table: &TableRow) -> Self {
+        Self {
+            kind: "table",
+            id: table.id,
+            full_name: table_name(catalog, schema, &table.name),
+        }
+    }
+
+    /// The table `id` by the name step 1 of a commit found it under.
+    pub(crate) fn table_named(id: Uuid, full_name: &str) -> Self {
+        Self {
+            kind: "table",
+            id,
+            full_name: full_name.to_owned(),
+        }
+    }
+}
+
+/// Who made the call, for its record.
+#[derive(Debug, Clone)]
+pub(crate) struct By<'a> {
+    pub(crate) writer: Writer,
+    /// The bearer token; `None` for a session.
+    pub(crate) token: Option<CallerToken>,
+    /// The client, address and user agent of the call.
+    pub(crate) sent: Sent,
+    pub(crate) support_id: &'a str,
+}
+
+impl By<'_> {
+    /// Puts the call's token, client, address, user agent and support id on `record`.
+    fn fill<'r>(&'r self, record: &mut AuditRecord<'r>, token: Option<&'r str>) {
+        record.token_id = token;
+        record.client = self.sent.client;
+        record.client_ip = self.sent.address;
+        record.user_agent = self.sent.user_agent.as_deref();
+        record.support_id = Some(self.support_id);
+    }
+}
+
+/// A table's full name in `schema`.
+pub(crate) fn table_name(catalog: &CatalogRow, schema: &SchemaRow, name: &str) -> String {
+    dotted(&[catalog.name.clone(), schema.name.clone(), name.to_owned()])
+}
+
+/// The write's record and event ([`Act::event`]), in its transaction. `version` is the row's after the write; `facts` are in both, each
+/// a text, a number or a yes or no, and never a property's key or value.
+pub(crate) async fn done(
+    tx: &mut TenantTx,
+    by: By<'_>,
+    act: Act,
+    subject: &Subject,
+    version: i64,
+    facts: &[(&'static str, Value)],
+) -> Result<(), StoreError> {
+    let (kind, party) = party(tx, by.writer.principal).await?;
+    let id = subject.id.to_string();
+    let token = by.token.map(|t| t.0.to_string());
+    let texts: Vec<(&str, String)> = facts
+        .iter()
+        .map(|(k, v)| (*k, v.as_str().map_or_else(|| v.to_string(), str::to_owned)))
+        .collect();
+    let details: Vec<(&str, &str)> = texts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        act.action(),
+        Outcome::Allowed,
+    );
+    record.principal = Some(Party {
+        id: &party,
+        name: None,
+        kind,
+    });
+    record.object = Some(Object {
+        kind: subject.kind,
+        id: Some(&id),
+        name: Some(&subject.full_name),
+    });
+    record.details = &details;
+    by.fill(&mut record, token.as_deref());
+    write_record(tx, &record).await?;
+
+    let Some(event) = act.event() else {
+        return Ok(());
+    };
+    let mut data = json!({ "id": id, "kind": subject.kind, "full_name": subject.full_name });
+    for (key, value) in facts {
+        data[*key] = value.clone();
+    }
+    outbox::append(
+        tx,
+        &NewEvent {
+            id: Uuid::new_v4(),
+            kind: event.to_owned(),
+            workspace_id: Some(by.writer.workspace_id),
+            subject_type: "object".to_owned(),
+            subject_id: subject.id,
+            seq: version,
+            actor: json!({ "principal_id": by.writer.principal.to_string() }).to_string(),
+            data: data.to_string(),
+            schema: 1,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// The record of a refusal at `now`, committed: `tx` has changed nothing.
+pub(crate) async fn denied(
+    mut tx: TenantTx,
+    by: By<'_>,
+    act: Act,
+    subject: &Subject,
+    privilege: &str,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let (kind, party) = party(&mut tx, by.writer.principal).await?;
+    let id = subject.id.to_string();
+    let token = by.token.map(|t| t.0.to_string());
+    let reason = ErrorCode::PermissionDenied.as_str();
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        act.action(),
+        Outcome::Denied {
+            chain: None,
+            reason_class: Some(reason),
+        },
+    );
+    record.principal = Some(Party {
+        id: &party,
+        name: None,
+        kind,
+    });
+    record.object = Some(Object {
+        kind: subject.kind,
+        id: Some(&id),
+        name: Some(&subject.full_name),
+    });
+    record.privilege = Some(privilege);
+    by.fill(&mut record, token.as_deref());
+    let denial = Denial::Data {
+        principal_id: &party,
+        action: record.action,
+        object_id: &id,
+        reason_class: reason,
+    };
+    let minute =
+        Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now);
+    if count_denial(&mut tx, &denial, minute, record.id).await? != Verdict::CountOnly {
+        write_record(&mut tx, &record).await?;
+    }
+    tx.commit().await
+}
+
+/// The kind of the principal `id` and the id a record names it by.
+async fn party(tx: &mut TenantTx, id: Uuid) -> Result<(PrincipalKind, String), StoreError> {
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    let service = || ServicePrincipalId::from_uuid(id).to_string();
+    Ok(match kind.as_deref() {
+        Some("service") => (PrincipalKind::Service, service()),
+        Some("agent") => (PrincipalKind::Agent, service()),
+        _ => (PrincipalKind::Person, PersonId::from_uuid(id).to_string()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_types::{AuditRecords, audit_action};
+
+    use super::Act;
+
+    const ALL: [Act; 9] = [
+        Act::CreateSchema,
+        Act::UpdateSchema,
+        Act::DropSchema,
+        Act::DropTable,
+        Act::RenameTable,
+        Act::CreateTable,
+        Act::CommitTable,
+        Act::RegisterTable,
+        Act::LoadTable,
+    ];
+
+    #[test]
+    fn every_action_is_in_the_registry_and_only_a_read_leaves_no_allowed_record() {
+        for act in ALL {
+            let entry = audit_action(act.action());
+            let records = entry.map(|e| e.records);
+            let expected = match act {
+                Act::LoadTable => AuditRecords::DeniedOnly,
+                _ => AuditRecords::One,
+            };
+            assert_eq!(records, Some(expected), "{act:?}: {}", act.action());
+        }
+    }
+}

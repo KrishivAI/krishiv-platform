@@ -297,6 +297,8 @@ ids! {
     GrantId => "grt", "grant";
     /// A job.
     JobId => "job", "job";
+    /// A job's trigger.
+    TriggerId => "trg", "job trigger";
     /// A run of a job.
     RunId => "run", "run";
     /// A catalog (`catalog.md` section 3.1).
@@ -305,6 +307,8 @@ ids! {
     TableId => "tbl", "table";
     /// A volume (`catalog.md` section 3.1).
     VolumeId => "vol", "volume";
+    /// A webhook endpoint (`api.md` section 8a).
+    WebhookId => "whk", "webhook";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
@@ -313,6 +317,8 @@ ids! {
     SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.
     ProjectDeploymentId => "dep", "project deployment";
+    /// A plan of a project for a target, which a deployment applies. The prefix is ours.
+    ProjectPlanId => "pln", "project plan";
 }
 
 #[cfg(test)]

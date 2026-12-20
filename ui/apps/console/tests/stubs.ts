@@ -7,6 +7,7 @@
 // the API to go quiet instead.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { projectAnswer } from "./stubs-projects";
 
 export const ME = {
   id: "m-1",
@@ -82,8 +83,9 @@ export const PROVIDERS = {
 };
 
 export const CAPABILITIES = {
-  menu: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
-  create: ["query", "notebook", "table"],
+  verbs: { notebook: ["CREATE"], table: ["CREATE"] },
+  pages: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
+  closed: [],
 };
 
 export const VERSION = { platform: "0.1.0", api: "1" };
@@ -1004,7 +1006,10 @@ export const QUERY_RECORD: QueryRecord = {
   statement_class: "query",
 };
 
-export const CAPABILITIES_CREATE_COMPUTE = { ...CAPABILITIES, create: [...CAPABILITIES.create, "compute"] };
+export const CAPABILITIES_CREATE_COMPUTE = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
+};
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
 
@@ -1155,7 +1160,7 @@ export const job = (name: string, states: string[], extra: Record<string, unknow
   paused: false,
   owner: ASHA_P,
   run_as: ASHA_P,
-  managed_by: "",
+  managed_by: "console",
   created_at: "2026-11-01T10:00:00Z",
   updated_at: "2026-11-27T10:00:00Z",
   version: 7,
@@ -1584,6 +1589,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
         return RUN_212_TASKS;
     }
+    const project = projectAnswer(path, url.searchParams);
+    if (project) return project;
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).
     const record = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/queries\/([^/:]+)$/.exec(path);
     const found = record && QUERIES.find((r) => r.query_id === decodeURIComponent(record[1] ?? ""));

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE computes SET desired_state = 'running', generation = generation + 1, updated_at = now() WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "92a0ae223ee3e8fc11540b9edc8bb6130ff6e0e78303a6af016e7106127807ef"
+}

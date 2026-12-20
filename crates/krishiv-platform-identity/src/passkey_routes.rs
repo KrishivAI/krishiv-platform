@@ -31,6 +31,7 @@ use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiJson, ApiRouter, HttpError, MountError, RouteEntry};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party as RecordParty, PrincipalKind,
@@ -333,34 +334,52 @@ async fn not_set_up(api: &AuthApi, from: &Caller, support: Option<&str>) -> Http
 async fn register_begin(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     if context.signed.session().is_none() {
         return Err(session_required());
     }
     let party = party(&api)?;
     let (org_id, principal_id) = (context.signed.org_id, context.signed.principal_id);
-    let mut tx = open(&api, org_id).await?;
-    let challenge = passkey::register_begin(&mut tx, party, org_id, principal_id)
-        .await
-        .map_err(refusal)?;
     let person = PersonId::from_uuid(principal_id).to_string();
-    context
-        .record(
-            &mut tx,
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let challenge = passkey::register_begin(tx, party, org_id, principal_id)
+            .await
+            .map_err(refusal)?;
+        context
+            .record(
+                tx,
+                &me::PASSKEY_ADD_BEGIN,
+                Object {
+                    kind: "principal",
+                    id: Some(&person),
+                    name: None,
+                },
+                &[("kind", "passkey")],
+            )
+            .await?;
+        Ok(challenge)
+    }
+    .await;
+    let object = Object {
+        kind: "principal",
+        id: Some(&person),
+        name: None,
+    };
+    let challenge = context
+        .end(
+            attempt,
             &me::PASSKEY_ADD_BEGIN,
-            Object {
-                kind: "principal",
-                id: Some(&person),
-                name: None,
-            },
+            object,
             &[("kind", "passkey")],
+            made,
         )
         .await?;
-    commit(tx).await?;
     Ok(ApiJson::<PasskeyChallenge>(challenge).into_response())
 }
 
@@ -369,12 +388,12 @@ async fn register_begin(
 async fn register_finish(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     ApiJson(body): ApiJson<NewPasskey>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     let (Some(id), Some(stage)) = (context.signed.session(), context.signed.stage) else {
         return Err(session_required());
     };
@@ -390,26 +409,50 @@ async fn register_finish(
         client: context.from.user_agent.as_deref(),
         address: address.as_deref(),
     };
-    let mut tx = open(&api, caller.org_id).await?;
-    let registered = match passkey::register_finish(&mut tx, party, &caller, &body, &origin).await {
-        Ok(registered) => registered,
-        Err(e) => return Err(finish_error(tx, e).await),
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let registered = match passkey::register_finish(tx, party, &caller, &body, &origin).await {
+            Ok(registered) => registered,
+            Err(e) => {
+                // A refusal uses the ceremony up.
+                if e.commits() {
+                    attempt.keep().await?;
+                }
+                return Err(refusal(e));
+            }
+        };
+        use_invitation(tx, &caller).await?;
+        let credential = registered.credential.id.to_string();
+        context
+            .record(
+                tx,
+                &me::PASSKEY_ADD_FINISH,
+                Object {
+                    kind: "credential",
+                    id: Some(&credential),
+                    name: registered.credential.name.as_deref(),
+                },
+                &[("kind", "passkey")],
+            )
+            .await?;
+        Ok(registered)
+    }
+    .await;
+    let object = Object {
+        kind: "credential",
+        id: None,
+        name: None,
     };
-    use_invitation(&mut tx, &caller).await?;
-    let credential = registered.credential.id.to_string();
-    context
-        .record(
-            &mut tx,
+    let registered = context
+        .end(
+            attempt,
             &me::PASSKEY_ADD_FINISH,
-            Object {
-                kind: "credential",
-                id: Some(&credential),
-                name: registered.credential.name.as_deref(),
-            },
+            object,
             &[("kind", "passkey")],
+            made,
         )
         .await?;
-    commit(tx).await?;
     let mut response = (
         StatusCode::CREATED,
         ApiJson(Enrolled {

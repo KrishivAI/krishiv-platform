@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sandboxes SET end_kind = $4, end_value = $5, finished_at = to_timestamp($6::bigint / 1000000.0)\n             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2bc7776ae915f1c383c186387cb197becc2c4354172f8bbba77aee21114de6be"
+}

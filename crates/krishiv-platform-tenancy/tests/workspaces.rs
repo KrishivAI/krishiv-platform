@@ -11,14 +11,16 @@ use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use jiff::Timestamp;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_identity::tenancy::{
     ORG, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE, WORKSPACE_DELETE,
     WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
 };
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{PlatformId, WorkspaceId};
+use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -173,7 +175,8 @@ impl Fixture {
             .access(Arc::new(Allow))
             .idempotency(Idempotency::new(self.db.store.clone(), clock))
             .authenticate(Extension(caller));
-        let router = krishiv_platform_tenancy::mount(router)
+        let names: Arc<dyn CatalogNames> = Arc::new(WorkspaceNames);
+        let router = krishiv_platform_tenancy::mount(router, &names)
             .and_then(|r| r.finish(self.db.store.clone(), FrameConfig::default()))
             .map_err(|e| format!("{e:?}"))?;
         Ok(router)
@@ -933,6 +936,20 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         .await?;
     assert_eq!(creating.status, StatusCode::CONFLICT);
     assert_eq!(creating.body["error"]["code"], "not_ready");
+    let failed: Vec<Value> = records(&f)
+        .await?
+        .into_iter()
+        .filter(|r| r["outcome"] == "failed")
+        .map(|r| json!([r["action"], r["reason"], r["object"]]))
+        .collect();
+    assert_eq!(
+        failed,
+        [json!([
+            "workspace_setting.set",
+            "not_ready",
+            ["workspace_setting", "run_code", "run_code"]
+        ])]
+    );
     Ok(())
 }
 
@@ -1231,5 +1248,480 @@ async fn a_restore_that_waits_on_the_lock_past_the_grace_is_refused() -> TestRes
     released?;
     let restored = restored?;
     assert_eq!(restored.status, StatusCode::NOT_FOUND, "{}", restored.body);
+    Ok(())
+}
+
+/// The held old names as `name_key` of the workspace's id, in key order.
+async fn held(f: &Fixture) -> Result<Vec<(String, Uuid)>, Box<dyn Error>> {
+    let mut tx = f.db.store.organization(f.org).await?;
+    Ok(sqlx::query_as(
+        "SELECT name_key, renamed_workspace_id FROM workspace_old_names ORDER BY name_key",
+    )
+    .fetch_all(&mut *tx)
+    .await?)
+}
+
+impl Fixture {
+    async fn rename(&self, id: Uuid, name: &str, version: u32) -> Result<Answer, Box<dyn Error>> {
+        self.call(
+            self.admin,
+            "PATCH",
+            &path(id),
+            Some(json!({ "name": name })),
+            Some(&format!("\"{version}\"")),
+        )
+        .await
+    }
+
+    async fn try_create(&self, name: &str) -> Result<Answer, Box<dyn Error>> {
+        self.call(
+            self.admin,
+            "POST",
+            "/api/v1/org/workspaces",
+            Some(json!({ "name": name })),
+            None,
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_renamed_workspaces_old_name_is_held_for_it() -> TestResult {
+    let f = fixture().await?;
+    let sales = f.create_active("Sales").await?;
+    let other = f.create_active("other").await?;
+    // Another case of one name leaves nothing behind.
+    assert_eq!(f.rename(sales, "SALES", 2).await?.status, StatusCode::OK);
+    assert!(held(&f).await?.is_empty());
+
+    assert_eq!(f.rename(sales, "revenue", 3).await?.status, StatusCode::OK);
+    assert_eq!(held(&f).await?, [("sales".to_owned(), sales)]);
+    // Neither a new workspace nor another one's rename takes it, and a refused rename holds nothing.
+    for refused in [
+        f.try_create("SALES").await?,
+        f.rename(other, "sales", 2).await?,
+    ] {
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert_eq!(
+            refused.body["error"]["class"], "KRISHIV_NAME_RESERVED",
+            "{}",
+            refused.body
+        );
+    }
+    assert_eq!(held(&f).await?, [("sales".to_owned(), sales)]);
+    assert_eq!(f.count("SELECT count(*) FROM workspaces").await?, 2);
+
+    // Its own workspace takes it back; the name it leaves is held in its place.
+    assert_eq!(f.rename(sales, "sales", 4).await?.status, StatusCode::OK);
+    assert_eq!(held(&f).await?, [("revenue".to_owned(), sales)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_held_name_is_free_after_its_days_and_the_next_rename_deletes_the_row() -> TestResult {
+    let f = fixture().await?;
+    let sales = f.create_active("sales").await?;
+    assert_eq!(f.rename(sales, "revenue", 2).await?.status, StatusCode::OK);
+    let mut admin = f.db.connect_admin().await?;
+    let days: i64 = sqlx::query_scalar(
+        "SELECT round(extract(epoch FROM until - created_at) / 86400)::bigint FROM workspace_old_names",
+    )
+    .fetch_one(&mut admin)
+    .await?;
+    assert_eq!(days, 90);
+    sqlx::query("UPDATE workspace_old_names SET until = now() - interval '1 second'")
+        .execute(&mut admin)
+        .await?;
+    assert_eq!(f.try_create("sales").await?.status, StatusCode::ACCEPTED);
+    assert!(held(&f).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_under_another_name_holds_the_old_one_only_when_it_is_free() -> TestResult {
+    let f = fixture().await?;
+    for (name, taken) in [("alpha", true), ("beta", false)] {
+        let id = f.create_active(name).await?;
+        let deleted = f
+            .call(f.admin, "DELETE", &path(id), None, Some("\"2\""))
+            .await?;
+        assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+        if taken {
+            f.create_active(name).await?;
+        }
+        let restored = f
+            .call(
+                f.admin,
+                "POST",
+                &format!("{}:restore", path(id)),
+                Some(json!({ "name": format!("{name}-2") })),
+                None,
+            )
+            .await?;
+        assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+        let expected = if taken {
+            Vec::new()
+        } else {
+            vec![(name.to_owned(), id)]
+        };
+        assert_eq!(held(&f).await?, expected, "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_and_a_restore_that_race_never_leave_a_live_name_held_for_another() -> TestResult {
+    let f = fixture().await?;
+    let id = f.create_active("alpha").await?;
+    let deleted = f
+        .call(f.admin, "DELETE", &path(id), None, Some("\"2\""))
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    // Holds both at the point where names are decided, each with its own row written and not committed.
+    let mut other = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('workspace_names:' || $1::text, 0))",
+    )
+    .bind(f.org)
+    .execute(&mut *other)
+    .await?;
+    let url = format!("{}:restore", path(id));
+    let (restored, created, waiting) = tokio::join!(
+        f.call(
+            f.admin,
+            "POST",
+            &url,
+            Some(json!({"name": "alpha-2"})),
+            None
+        ),
+        f.try_create("alpha"),
+        async {
+            // Until both are seen waiting; the bound only ends a run where one of them never comes.
+            let mut waiting: i64 = 0;
+            for _ in 0..600 {
+                waiting = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                     AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+                )
+                .fetch_one(&mut *other)
+                .await?;
+                if waiting == 2 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            other.commit().await?;
+            Ok::<_, Box<dyn Error>>(waiting)
+        }
+    );
+    assert_eq!(waiting?, 2, "both wait for the organization's names");
+    let (restored, created) = (restored?, created?);
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    let expected = match created.status {
+        StatusCode::ACCEPTED => Vec::new(),
+        StatusCode::BAD_REQUEST => vec![("alpha".to_owned(), id)],
+        other => return Err(format!("{other}: {}", created.body).into()),
+    };
+    assert_eq!(held(&f).await?, expected, "{}", created.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_under_a_name_held_for_another_workspace_is_refused() -> TestResult {
+    let f = fixture().await?;
+    let sales = f.create_active("sales").await?;
+    assert_eq!(f.rename(sales, "revenue", 2).await?.status, StatusCode::OK);
+    let other = f.create_active("other").await?;
+    let deleted = f
+        .call(f.admin, "DELETE", &path(other), None, Some("\"2\""))
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let restored = f
+        .call(
+            f.admin,
+            "POST",
+            &format!("{}:restore", path(other)),
+            Some(json!({ "name": "Sales" })),
+            None,
+        )
+        .await?;
+    assert_eq!(
+        restored.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        restored.body
+    );
+    assert_eq!(
+        restored.body["error"]["class"], "KRISHIV_NAME_RESERVED",
+        "{}",
+        restored.body
+    );
+    // The refusal leaves the workspace deleted and the hold as it was.
+    assert_eq!(held(&f).await?, [("sales".to_owned(), sales)]);
+    assert_eq!(
+        f.count("SELECT count(*) FROM workspaces WHERE deleted_at IS NULL")
+            .await?,
+        1
+    );
+    Ok(())
+}
+
+/// Every record of the organization and its workspaces, oldest first: the action, the outcome, the principal, the
+/// object's kind, id and name, the changes and whether a support id is there.
+async fn records(f: &Fixture) -> Result<Vec<Value>, Box<dyn Error>> {
+    let mut conn = f.db.connect_admin().await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('action', action, 'outcome', outcome, 'principal', principal_id, \
+                'kind', principal_kind, 'object', jsonb_build_array(object_kind, object_id, object_name), \
+                'reason', reason_class, 'changes', changes, 'details', details, 'support', support_id IS NOT NULL)::text \
+         FROM (SELECT at, action, outcome, principal_id, principal_kind, object_kind, object_id, object_name, \
+                      changes, details, support_id, reason_class FROM org_audit_records WHERE org_id = $1 \
+               UNION ALL \
+               SELECT at, action, outcome, principal_id, principal_kind, object_kind, object_id, object_name, \
+                      changes, details, support_id, reason_class FROM audit_records WHERE org_id = $1) r ORDER BY at",
+    )
+    .bind(f.org)
+    .fetch_all(&mut conn)
+    .await?;
+    rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+}
+
+#[tokio::test]
+async fn every_change_leaves_one_record_and_a_refused_one_leaves_none_allowed() -> TestResult {
+    let f = fixture().await?;
+    let id = f.create("sales").await?;
+    let retried = {
+        // The create's operation has ended, so the retry may open another.
+        let mut conn = f.db.connect_admin().await?;
+        sqlx::query("UPDATE org_operations SET state = 'failed', error = '{}', finished_at = now(), version = version + 1 \
+             WHERE org_id = $1")
+            .bind(f.org)
+            .execute(&mut conn)
+            .await?;
+        f.call(f.admin, "POST", &format!("{}:retry", path(id)), None, None)
+            .await?
+    };
+    assert_eq!(retried.status, StatusCode::ACCEPTED, "{}", retried.body);
+    f.activate(id).await?;
+    let renamed = f
+        .call(
+            f.admin,
+            "PATCH",
+            &path(id),
+            Some(json!({"name": "finance"})),
+            None,
+        )
+        .await?;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    let key = "run_code";
+    let set = f
+        .call(
+            f.admin,
+            "PUT",
+            &setting(id, key),
+            Some(json!({"value": true})),
+            None,
+        )
+        .await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    let deleted = f.call(f.admin, "DELETE", &path(id), None, None).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let restored = f
+        .call(
+            f.admin,
+            "POST",
+            &format!("{}:restore", path(id)),
+            Some(json!({"name": "ledger"})),
+            None,
+        )
+        .await?;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    let org = f
+        .call(
+            f.admin,
+            "PATCH",
+            "/api/v1/org",
+            Some(json!({"name": "acme"})),
+            None,
+        )
+        .await?;
+    assert_eq!(org.status, StatusCode::OK, "{}", org.body);
+    // The same name again changes nothing and is not recorded; a member's rename is refused.
+    f.call(
+        f.admin,
+        "PATCH",
+        "/api/v1/org",
+        Some(json!({"name": "acme"})),
+        None,
+    )
+    .await?;
+    let member = f.member().await?;
+    let refused = f
+        .call(
+            member,
+            "PATCH",
+            "/api/v1/org",
+            Some(json!({"name": "mine"})),
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+
+    let records = records(&f).await?;
+    let allowed: Vec<&Value> = records
+        .iter()
+        .filter(|r| r["outcome"] == "allowed")
+        .collect();
+    let actions: Vec<&str> = allowed
+        .iter()
+        .filter_map(|r| r["action"].as_str())
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            "workspace.create",
+            "workspace.retry",
+            "workspace.rename",
+            "workspace_setting.set",
+            "workspace.delete",
+            "workspace.restore",
+            "organization.update",
+        ],
+        "{records:#?}"
+    );
+    let who = PersonId::from_uuid(f.admin.principal_id).to_string();
+    for r in &allowed {
+        assert_eq!(r["principal"], who, "{r}");
+        assert_eq!(r["kind"], "person", "{r}");
+        assert_eq!(r["support"], true, "{r}");
+    }
+    let ws = WorkspaceId::from_uuid(id).to_string();
+    assert_eq!(allowed[0]["object"], json!(["workspace", ws, "sales"]));
+    for accept in &allowed[..2] {
+        assert_eq!(accept["details"]["state"], "accepted", "{accept}");
+    }
+    assert_eq!(allowed[2]["object"], json!(["workspace", ws, "finance"]));
+    assert_eq!(
+        allowed[5]["changes"],
+        json!([{"field": "name", "before": "finance", "after": "ledger"}])
+    );
+    assert_eq!(
+        allowed[2]["changes"],
+        json!([{"field": "name", "before": "sales", "after": "finance"}])
+    );
+    assert_eq!(allowed[3]["object"], json!(["workspace_setting", key, key]));
+    assert_eq!(
+        allowed[3]["details"],
+        json!({"value": "true", "version": "1"})
+    );
+    assert_eq!(
+        allowed[6]["changes"],
+        json!([{"field": "name", "before": "o", "after": "acme"}])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_that_fails_leaves_one_failed_record_and_no_change() -> TestResult {
+    let f = fixture().await?;
+    let id = f.create("sales").await?;
+    let ws = WorkspaceId::from_uuid(id).to_string();
+    let named = |name: &str| Some(json!({ "name": name }));
+    let stale = Some("\"99\"");
+    let retry = format!("{}:retry", path(id));
+    // Its create is still running.
+    let early = f.call(f.admin, "POST", &retry, None, None).await?;
+    assert_eq!(early.status, StatusCode::CONFLICT, "{}", early.body);
+    f.activate(id).await?;
+    let calls = [
+        (
+            "POST",
+            "/api/v1/org/workspaces".to_owned(),
+            named("Sales"),
+            None,
+            409,
+        ),
+        ("PATCH", path(id), named("finance"), stale, 412),
+        ("DELETE", path(id), None, stale, 412),
+        ("POST", retry, None, None, 409),
+        (
+            "PUT",
+            setting(id, "run_code"),
+            Some(json!({"value": true})),
+            stale,
+            412,
+        ),
+        ("PATCH", "/api/v1/org".to_owned(), named("acme"), stale, 412),
+        // Not recorded: a name the rules refuse, and a workspace that is not there.
+        ("PATCH", path(id), named(""), None, 400),
+        ("DELETE", path(Uuid::now_v7()), None, None, 404),
+    ];
+    for (method, path, body, tag, status) in calls {
+        let answer = f.call(f.admin, method, &path, body, tag).await?;
+        assert_eq!(
+            answer.status.as_u16(),
+            status,
+            "{method} {path} {}",
+            answer.body
+        );
+    }
+
+    let records = records(&f).await?;
+    let failed: Vec<Value> = records
+        .iter()
+        .filter(|r| r["outcome"] != "allowed")
+        .map(|r| json!([r["action"], r["outcome"], r["reason"], r["object"]]))
+        .collect();
+    let of = |action: &str, reason: &str, object: Value| json!([action, "failed", reason, object]);
+    let org = krishiv_platform_types::OrgId::from_uuid(f.org).to_string();
+    assert_eq!(
+        failed,
+        [
+            of(
+                "workspace.retry",
+                "not_ready",
+                json!(["workspace", ws, null])
+            ),
+            of(
+                "workspace.create",
+                "conflict",
+                json!(["workspace", null, "Sales"])
+            ),
+            of(
+                "workspace.rename",
+                "conflict",
+                json!(["workspace", ws, null])
+            ),
+            of(
+                "workspace.delete",
+                "conflict",
+                json!(["workspace", ws, null])
+            ),
+            of(
+                "workspace.retry",
+                "conflict",
+                json!(["workspace", ws, null])
+            ),
+            of(
+                "workspace_setting.set",
+                "conflict",
+                json!(["workspace_setting", "run_code", "run_code"])
+            ),
+            of(
+                "organization.update",
+                "conflict",
+                json!(["organization", org, null])
+            ),
+        ],
+        "{records:#?}"
+    );
+    let who = PersonId::from_uuid(f.admin.principal_id).to_string();
+    assert!(
+        records
+            .iter()
+            .all(|r| r["principal"] == who && r["support"] == true)
+    );
+    let now = f.call(f.admin, "GET", &path(id), None, None).await?;
+    assert_eq!(now.body["name"], "sales", "{}", now.body);
     Ok(())
 }

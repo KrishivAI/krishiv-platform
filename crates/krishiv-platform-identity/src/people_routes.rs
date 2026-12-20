@@ -19,7 +19,8 @@
 //!
 //! **A change** runs in one organization transaction with its audit record (`person.add`, `.update`,
 //! `.reinvite`, object `person`), so the row, the code and the record commit together. A rename to the same name,
-//! or a patch of no field, writes nothing and no record.
+//! or a patch of no field, writes nothing and no record. A change that is allowed and then refused or fails leaves
+//! one record with the outcome `failed` (`krishiv_platform_api::audited::Attempt`); an unknown person leaves none.
 //!
 //! **The answers.** A person with its `ETag` (the version; `If-Match` on `PATCH`, `412` on another). An add is
 //! `201` with `Location` and the person with the invitation's code ([`AddedPerson`]); a reinvite `200` with the new
@@ -37,6 +38,7 @@ use axum::extract::{FromRef, FromRequest, Path, RawQuery, Request, State};
 use axum::http::header::{IF_MATCH, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry,
 };
@@ -45,7 +47,7 @@ use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, IdKind, Page, PersonId, PlatformId as _, ServicePrincipalId,
-    SupportId, WorkspaceId,
+    WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -57,11 +59,12 @@ use crate::org::{
     self, AddedPerson, Deactivate, NewPerson, OneUseCode, OwnedObject, Person, PersonPatch,
 };
 use crate::own::{
-    Context, ListQuery, Paging, may_change, next_token, open, paging, session_required, signed,
+    Context, ListQuery, Paging, asked_name, may_change, next_token, open, paging, session_required,
+    signed,
 };
 use crate::people::{self, After};
 use crate::person::{self, Refused};
-use crate::routes::{AuthApi, commit, internal, store_failure};
+use crate::routes::{AuthApi, internal, store_failure};
 
 /// The class of `409` when a person who is not deactivated has the address.
 pub const PERSON_EMAIL_TAKEN: &str = "KRISHIV_PERSON_EMAIL_TAKEN";
@@ -362,34 +365,46 @@ async fn reread(api: &AuthApi, org_id: Uuid, id: Uuid) -> Result<Person, HttpErr
 async fn add(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     ApiJson(body): ApiJson<NewPerson>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     session_only(&context.signed)?;
     let org_id = context.signed.org_id;
     let code = invitation::generate(org_id)?;
-    let mut tx = open(&api, org_id).await?;
-    let added = person::add(&mut tx, org_id, &body)
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let added = person::add(tx, org_id, &body)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        let id = added.id.as_uuid();
+        let invitation = invitation::issue(
+            tx,
+            org_id,
+            id,
+            context.signed.principal_id,
+            InvitationPurpose::Invite,
+            code,
+            &api.origin(),
+        )
         .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    let id = added.id.as_uuid();
-    let invitation = invitation::issue(
-        &mut tx,
-        org_id,
-        id,
-        context.signed.principal_id,
-        InvitationPurpose::Invite,
-        code,
-        &api.origin(),
-    )
-    .await
-    .map_err(db)?;
-    record(&context, &mut tx, &org::PERSON_ADD, id, &added.name, &[]).await?;
-    commit(tx).await?;
+        .map_err(db)?;
+        record(&context, tx, &org::PERSON_ADD, id, &added.name, &[]).await?;
+        Ok((added, invitation))
+    }
+    .await;
+    let object = Object {
+        kind: "person",
+        id: None,
+        name: asked_name(&body.name),
+    };
+    let (added, invitation) = context
+        .end(attempt, &org::PERSON_ADD, object, &[], made)
+        .await?;
     let tag = tag(&added)?;
     let location = HeaderValue::from_str(&format!("/api/v1/org/people/{}", added.id))
         .map_err(|_| internal("the person's address is not a header value"))?;
@@ -418,27 +433,40 @@ fn session_only(signed: &Signed) -> Result<(), HttpError> {
 async fn update(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
     ApiJson(patch): ApiJson<PersonPatch>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     // A read token is refused before its `If-Match` is read.
     may_change(&context.signed)?;
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let renamed = person::rename(&mut tx, org_id, id, &if_match, &patch)
-        .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    if let Some(name) = renamed {
-        record(&context, &mut tx, &org::PERSON_UPDATE, id, &name, &[]).await?;
+    let person = PersonId::from_uuid(id).to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let renamed = person::rename(tx, org_id, id, &if_match, &patch)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        if let Some(name) = renamed {
+            record(&context, tx, &org::PERSON_UPDATE, id, &name, &[]).await?;
+        }
+        Ok(())
     }
-    commit(tx).await?;
+    .await;
+    let object = Object {
+        kind: "person",
+        id: Some(&person),
+        name: None,
+    };
+    context
+        .end(attempt, &org::PERSON_UPDATE, object, &[], made)
+        .await?;
     answer(StatusCode::OK, reread(&api, org_id, id).await?)
 }
 
@@ -446,35 +474,48 @@ async fn update(
 async fn reinvite(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     session_only(&context.signed)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
     let code = invitation::generate(org_id)?;
-    let mut tx = open(&api, org_id).await?;
-    let name = person::pending(&mut tx, org_id, id)
+    let person = PersonId::from_uuid(id).to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let name = person::pending(tx, org_id, id)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        let code = invitation::issue(
+            tx,
+            org_id,
+            id,
+            context.signed.principal_id,
+            InvitationPurpose::Invite,
+            code,
+            &api.origin(),
+        )
         .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    let made = invitation::issue(
-        &mut tx,
-        org_id,
-        id,
-        context.signed.principal_id,
-        InvitationPurpose::Invite,
-        code,
-        &api.origin(),
-    )
-    .await
-    .map_err(db)?;
-    record(&context, &mut tx, &org::PERSON_REINVITE, id, &name, &[]).await?;
-    commit(tx).await?;
-    Ok(ApiJson(made))
+        .map_err(db)?;
+        record(&context, tx, &org::PERSON_REINVITE, id, &name, &[]).await?;
+        Ok(code)
+    }
+    .await;
+    let object = Object {
+        kind: "person",
+        id: Some(&person),
+        name: None,
+    };
+    let code = context
+        .end(attempt, &org::PERSON_REINVITE, object, &[], made)
+        .await?;
+    Ok(ApiJson(code))
 }
 
 /// `POST /api/v1/org/people/{person}:reset-credentials`: deletes the person's credentials, sessions, tokens and MCP
@@ -483,56 +524,73 @@ async fn reinvite(
 async fn reset(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     session_only(&context.signed)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
-    if id == context.signed.principal_id {
-        return Err(HttpError(
-            ApiError::new(
-                ErrorCode::InvalidRequest,
-                "You cannot reset your own sign-in here.",
-            )
-            .with_class(RESET_SELF, None)
-            .with_hint("Change your own credentials on your security page."),
-        ));
-    }
     let code = invitation::generate(org_id)?;
-    let mut tx = open(&api, org_id).await?;
-    if crate::sign_in::methods(&mut tx, org_id).await.map_err(db)? == "oidc_only" {
-        return Err(HttpError(
-            ApiError::new(
-                ErrorCode::Conflict,
-                "The organization signs in with OIDC only, so its provider holds the credentials.",
-            )
-            .with_class(RESET_OIDC_ONLY, None)
-            .with_hint("Sign them out everywhere, or deactivate them."),
-        ));
-    }
-    let name = person::active(&mut tx, org_id, id)
+    let person = PersonId::from_uuid(id).to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        if id == context.signed.principal_id {
+            return Err(HttpError(
+                ApiError::new(
+                    ErrorCode::InvalidRequest,
+                    "You cannot reset your own sign-in here.",
+                )
+                .with_class(RESET_SELF, None)
+                .with_hint("Change your own credentials on your security page."),
+            ));
+        }
+        if crate::sign_in::methods(tx, org_id).await.map_err(db)? == "oidc_only" {
+            // A person who is not there is `404` here too, and leaves no record.
+            person::named(tx, org_id, id)
+                .await
+                .map_err(db)?
+                .map_err(refusal)?;
+            let message =
+                "The organization signs in with OIDC only, so its provider holds the credentials.";
+            return Err(HttpError(
+                ApiError::new(ErrorCode::Conflict, message)
+                    .with_class(RESET_OIDC_ONLY, None)
+                    .with_hint("Sign them out everywhere, or deactivate them."),
+            ));
+        }
+        let name = person::active(tx, org_id, id)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        person::reset(tx, org_id, id).await.map_err(db)?;
+        let code = invitation::issue(
+            tx,
+            org_id,
+            id,
+            context.signed.principal_id,
+            InvitationPurpose::Reset,
+            code,
+            &api.origin(),
+        )
         .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    person::reset(&mut tx, org_id, id).await.map_err(db)?;
-    let made = invitation::issue(
-        &mut tx,
-        org_id,
-        id,
-        context.signed.principal_id,
-        InvitationPurpose::Reset,
-        code,
-        &api.origin(),
-    )
-    .await
-    .map_err(db)?;
-    record(&context, &mut tx, &org::PERSON_RESET, id, &name, &[]).await?;
-    commit(tx).await?;
-    Ok(ApiJson(made))
+        .map_err(db)?;
+        record(&context, tx, &org::PERSON_RESET, id, &name, &[]).await?;
+        Ok(code)
+    }
+    .await;
+    let object = Object {
+        kind: "person",
+        id: Some(&person),
+        name: None,
+    };
+    let code = context
+        .end(attempt, &org::PERSON_RESET, object, &[], made)
+        .await?;
+    Ok(ApiJson(code))
 }
 
 /// `POST /api/v1/org/people/{person}/sessions:revoke-all`: ends every session, CLI token and waiting sign-in of the
@@ -540,25 +598,38 @@ async fn reset(
 async fn revoke_all(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<StatusCode, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let name = person::any(&mut tx, org_id, id)
-        .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    crate::session::end_all(&mut tx, org_id, id)
-        .await
-        .map_err(crate::own::credential_failure)?;
-    record(&context, &mut tx, &org::PERSON_REVOKE_ALL, id, &name, &[]).await?;
-    commit(tx).await?;
+    let person = PersonId::from_uuid(id).to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let name = person::any(tx, org_id, id)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        crate::session::end_all(tx, org_id, id)
+            .await
+            .map_err(crate::own::credential_failure)?;
+        record(&context, tx, &org::PERSON_REVOKE_ALL, id, &name, &[]).await?;
+        Ok(())
+    }
+    .await;
+    let object = Object {
+        kind: "person",
+        id: Some(&person),
+        name: None,
+    };
+    context
+        .end(attempt, &org::PERSON_REVOKE_ALL, object, &[], made)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -571,13 +642,13 @@ async fn revoke_all(
 async fn deactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let body = if bodiless(&headers) {
         Deactivate::default()
@@ -587,72 +658,85 @@ async fn deactivate(
     };
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
-    if id == context.signed.principal_id {
-        return Err(HttpError(
-            ApiError::new(ErrorCode::InvalidRequest, "You cannot deactivate yourself.")
-                .with_class(DEACTIVATE_SELF, None)
-                .with_hint("Another organization admin can deactivate you."),
-        ));
-    }
-    let mut tx = open(&api, org_id).await?;
-    let done = person::deactivate(
-        &mut tx,
-        api.owned_kinds(),
-        org_id,
-        id,
-        context.signed.principal_id,
-        body.reassign_to.as_deref(),
-    )
-    .await
-    .map_err(|e| store_failure(&e))?
-    .map_err(refusal)?;
-    let moved = done
-        .moved
-        .as_ref()
-        .filter(|moved| !moved.objects.is_empty());
-    if done.changed || moved.is_some() {
-        let (owner, objects) = moved.map_or((None, String::new()), |moved| {
-            let owner = if moved.service {
-                ServicePrincipalId::from_uuid(moved.owner).to_string()
-            } else {
-                PersonId::from_uuid(moved.owner).to_string()
-            };
-            let objects = moved
-                .objects
-                .iter()
-                .take(MOVED_NAMED)
-                .map(|(workspace, object)| {
-                    format!(
-                        "{}/{}/{}",
-                        WorkspaceId::from_uuid(*workspace),
-                        object.kind,
-                        object_id(&object.kind, object.id)
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(",");
-            (Some(owner), objects)
-        });
-        let count = moved.map_or(0, |m| m.objects.len()).to_string();
-        let details: Vec<(&str, &str)> = match owner.as_deref() {
-            Some(owner) => vec![
-                ("reassigned_to", owner),
-                ("moved_count", count.as_str()),
-                ("moved", objects.as_str()),
-            ],
-            None => Vec::new(),
-        };
-        record(
-            &context,
-            &mut tx,
-            &org::PERSON_DEACTIVATE,
+    let person = PersonId::from_uuid(id).to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        if id == context.signed.principal_id {
+            return Err(HttpError(
+                ApiError::new(ErrorCode::InvalidRequest, "You cannot deactivate yourself.")
+                    .with_class(DEACTIVATE_SELF, None)
+                    .with_hint("Another organization admin can deactivate you."),
+            ));
+        }
+        let done = person::deactivate(
+            tx,
+            api.owned_kinds(),
+            org_id,
             id,
-            &done.name,
-            &details,
+            context.signed.principal_id,
+            body.reassign_to.as_deref(),
         )
-        .await?;
+        .await
+        .map_err(|e| store_failure(&e))?
+        .map_err(refusal)?;
+        let moved = done
+            .moved
+            .as_ref()
+            .filter(|moved| !moved.objects.is_empty());
+        if done.changed || moved.is_some() {
+            let (owner, objects) = moved.map_or((None, String::new()), |moved| {
+                let owner = if moved.service {
+                    ServicePrincipalId::from_uuid(moved.owner).to_string()
+                } else {
+                    PersonId::from_uuid(moved.owner).to_string()
+                };
+                let objects = moved
+                    .objects
+                    .iter()
+                    .take(MOVED_NAMED)
+                    .map(|(workspace, object)| {
+                        format!(
+                            "{}/{}/{}",
+                            WorkspaceId::from_uuid(*workspace),
+                            object.kind,
+                            object_id(&object.kind, object.id)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                (Some(owner), objects)
+            });
+            let count = moved.map_or(0, |m| m.objects.len()).to_string();
+            let details: Vec<(&str, &str)> = match owner.as_deref() {
+                Some(owner) => vec![
+                    ("reassigned_to", owner),
+                    ("moved_count", count.as_str()),
+                    ("moved", objects.as_str()),
+                ],
+                None => Vec::new(),
+            };
+            record(
+                &context,
+                tx,
+                &org::PERSON_DEACTIVATE,
+                id,
+                &done.name,
+                &details,
+            )
+            .await?;
+        }
+        Ok(())
     }
-    commit(tx).await?;
+    .await;
+    let object = Object {
+        kind: "person",
+        id: Some(&person),
+        name: None,
+    };
+    context
+        .end(attempt, &org::PERSON_DEACTIVATE, object, &[], made)
+        .await?;
     answer(StatusCode::OK, reread(&api, org_id, id).await?)
 }
 
@@ -668,24 +752,37 @@ fn object_id(kind: &str, id: Uuid) -> String {
 async fn reactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let (name, changed) = person::reactivate(&mut tx, org_id, id, context.signed.principal_id)
-        .await
-        .map_err(|e| store_failure(&e))?
-        .map_err(refusal)?;
-    if changed {
-        record(&context, &mut tx, &org::PERSON_REACTIVATE, id, &name, &[]).await?;
+    let person = PersonId::from_uuid(id).to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let (name, changed) = person::reactivate(tx, org_id, id, context.signed.principal_id)
+            .await
+            .map_err(|e| store_failure(&e))?
+            .map_err(refusal)?;
+        if changed {
+            record(&context, tx, &org::PERSON_REACTIVATE, id, &name, &[]).await?;
+        }
+        Ok(())
     }
-    commit(tx).await?;
+    .await;
+    let object = Object {
+        kind: "person",
+        id: Some(&person),
+        name: None,
+    };
+    context
+        .end(attempt, &org::PERSON_REACTIVATE, object, &[], made)
+        .await?;
     answer(StatusCode::OK, reread(&api, org_id, id).await?)
 }
 

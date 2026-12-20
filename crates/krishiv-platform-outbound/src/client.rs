@@ -215,6 +215,21 @@ impl Client {
             .map_err(|_| OutboundError::Deadline(self.limits.deadline))?
     }
 
+    /// Sends `request` once and answers the status alone: the body is never read, so a receiver that answers a
+    /// long page is not an error. For deliveries, where only the status counts.
+    ///
+    /// # Errors
+    /// As [`Client::send`], without [`OutboundError::TooLarge`].
+    pub async fn send_for_status(&self, request: &Request) -> Result<StatusCode, OutboundError> {
+        tokio::time::timeout(self.limits.deadline, async {
+            let (checked, stream) = self.open(request).await?;
+            let (_driver, answer) = exchange_over(stream, &checked, request).await?;
+            Ok(answer.status())
+        })
+        .await
+        .map_err(|_| OutboundError::Deadline(self.limits.deadline))?
+    }
+
     /// `GET`s `url`, following at most [`MAX_REDIRECTS`] redirects, each checked as the first address; the
     /// deadline covers all of them.
     ///
@@ -270,6 +285,18 @@ impl Client {
 
     /// One exchange, unbounded in time (the callers bound it).
     async fn exchange(&self, request: &Request) -> Result<Response, OutboundError> {
+        let (checked, stream) = self.open(request).await?;
+        let (status, headers, body) = self.over(stream, &checked, request).await?;
+        Ok(Response {
+            status,
+            headers,
+            body,
+            url: checked.url,
+        })
+    }
+
+    /// The checked address and the connection to it.
+    async fn open(&self, request: &Request) -> Result<(Checked, Box<dyn Stream>), OutboundError> {
         let checked = self
             .rules
             .check(&request.url, self.resolver.as_ref())
@@ -291,13 +318,7 @@ impl Client {
         } else {
             Box::new(tcp)
         };
-        let (status, headers, body) = self.over(stream, &checked, request).await?;
-        Ok(Response {
-            status,
-            headers,
-            body,
-            url: checked.url,
-        })
+        Ok((checked, stream))
     }
 
     /// The HTTP/1.1 request and its answer over `stream`.
@@ -307,14 +328,7 @@ impl Client {
         checked: &Checked,
         request: &Request,
     ) -> Result<(StatusCode, HeaderMap, Bytes), OutboundError> {
-        let http = |e: hyper::Error| OutboundError::Http(e.to_string());
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .map_err(http)?;
-        // The connection's task ends with the exchange, finished or abandoned at the deadline.
-        let driver = Abort(tokio::spawn(connection));
-        let outgoing = build(checked, request)?;
-        let answer = sender.send_request(outgoing).await.map_err(http)?;
+        let (driver, answer) = exchange_over(stream, checked, request).await?;
         let (parts, body) = answer.into_parts();
         let too_large = OutboundError::TooLarge(self.limits.max_body);
         let declared = parts
@@ -340,6 +354,29 @@ impl Client {
         drop(driver);
         Ok((parts.status, parts.headers, body))
     }
+}
+
+/// Sends the request over `stream` and waits for the answer's head. The connection's task ends when the returned
+/// guard is dropped, so also when the exchange is abandoned at the deadline.
+async fn exchange_over(
+    stream: Box<dyn Stream>,
+    checked: &Checked,
+    request: &Request,
+) -> Result<
+    (
+        Abort<Result<(), hyper::Error>>,
+        http::Response<hyper::body::Incoming>,
+    ),
+    OutboundError,
+> {
+    let http = |e: hyper::Error| OutboundError::Http(e.to_string());
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(http)?;
+    let driver = Abort(tokio::spawn(connection));
+    let outgoing = build(checked, request)?;
+    let answer = sender.send_request(outgoing).await.map_err(http)?;
+    Ok((driver, answer))
 }
 
 /// The request as it goes out: origin-form target, the client's own headers.
