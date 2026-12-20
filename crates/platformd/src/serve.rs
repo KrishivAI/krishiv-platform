@@ -1090,12 +1090,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         None => Console::compiled(CONSOLE_FILES)?,
     };
     // The page sends a file's parts to the store itself, at the address their URLs are signed for.
-    let store_address = config
+    let store_origin = config
         .object_store
         .as_ref()
         .and_then(|store| store.public_address(&config.console_url))
         .and_then(browser_origin);
-    let console = console.connect_to(store_address.as_slice())?;
+    let console = console.connect_to(store_origin.as_slice())?;
     log("console", &format!("{console:?}"));
     let public_router = console.serve(public_router);
     // Outermost, so the console's answers see the same caller address as the API's.
