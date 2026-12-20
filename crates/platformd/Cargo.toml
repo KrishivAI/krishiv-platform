@@ -57,6 +57,7 @@ krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
 krishiv-platform-testkit = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
 tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
 
