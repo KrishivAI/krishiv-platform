@@ -171,8 +171,11 @@ const fn starting(
     }
 }
 
-/// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself:
-/// a background task, a start-up step or a command on the machine.
+/// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself (a
+/// background task, a start-up step or a command on the machine) or by a route outside the API's route table: the
+/// Iceberg REST catalog's table creates and registers (`object.create`, `object.register`) and `table.*`. Its drops,
+/// renames and namespace writes share the actions of the REST API's routes (`object.drop`, `object.rename`,
+/// `schema.*`).
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
@@ -224,8 +227,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "notebook_session.switch_compute",
         &["switch_notebook_compute"],
     ),
+    action("object.create", &[]),
     action("object.drop", &["drop_object"]),
     action("object.purge", &["purge_object"]),
+    action("object.register", &[]),
     action("object.rename", &["rename_object"]),
     action("object.undrop", &["undrop_object"]),
     action("object.update", &["patch_object"]),
@@ -297,6 +302,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         ],
     ),
     action("session.sign_out", &["sign_out"]),
+    action("table.commit", &[]),
+    AuditAction {
+        records: AuditRecords::DeniedOnly,
+        ..action("table.read", &[])
+    },
     action("team.create", &["create_team"]),
     action("team.delete", &["delete_team"]),
     action("team.member_add", &["add_team_member"]),
