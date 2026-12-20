@@ -742,13 +742,7 @@ impl BrowseRoutes {
             .rights(&mut tx, caller, workspace)
             .await?
             .ok_or_else(ApiError::not_found)?;
-        // A hidden object is absent also while another request holds its lock.
-        seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
-        // Locked, so the row read next is the one that is changed.
-        sqlx::query("SELECT 1 FROM objects WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        // A hidden object is absent also while another request holds its lock: the lock comes after this read.
         let mut row = seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
         let kind = row.kind()?;
         // Nobody changes what lies in the `system` catalog, so no grant is missing and no owner can help.
@@ -783,10 +777,17 @@ impl BrowseRoutes {
         };
         let mut attempt = Attempt::begin(tx).await?;
         let made = async {
+            let tx = attempt.tx();
+            // Locked inside the attempt, so a lock that times out leaves a `failed` record, and the row read next
+            // is the one that is changed.
+            sqlx::query("SELECT 1 FROM objects WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .execute(&mut **tx)
+                .await?;
+            row = seen(tx, rights.as_ref(), Level::Object, id).await?;
             let current = u64::try_from(row.version)
                 .map_err(|_| internal(Cause::new("a row's version is negative")))?;
             if_match.check(current)?;
-            let tx = attempt.tx();
             if let Some(comment) = comment {
                 let (version, updated_at): (i64, i64) = sqlx::query_as(
                     "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
