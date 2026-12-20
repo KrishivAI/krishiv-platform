@@ -83,8 +83,9 @@ export const PROVIDERS = {
 };
 
 export const CAPABILITIES = {
-  menu: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
-  create: ["query", "notebook", "table"],
+  verbs: { notebook: ["CREATE"], table: ["CREATE"] },
+  pages: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
+  closed: [],
 };
 
 export const VERSION = { platform: "0.1.0", api: "1" };
@@ -1005,7 +1006,10 @@ export const QUERY_RECORD: QueryRecord = {
   statement_class: "query",
 };
 
-export const CAPABILITIES_CREATE_COMPUTE = { ...CAPABILITIES, create: [...CAPABILITIES.create, "compute"] };
+export const CAPABILITIES_CREATE_COMPUTE = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
+};
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
 

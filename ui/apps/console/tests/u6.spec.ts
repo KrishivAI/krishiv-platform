@@ -56,7 +56,7 @@ const PAGES: {
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
-        json: { ...CAPABILITIES, create: [...CAPABILITIES.create, "connection"] },
+        json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
       },
     },
   },
