@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_mcp::{
-    McpConfig, McpService, StatementRequest, StatementRoute, StatementText, TokenRefused,
-    TokenVerifier, VerifiedToken, Vocabulary, mcp_audience,
+    McpConfig, McpService, Read, ReadAnswer, ReadRequest, StatementRequest, StatementRoute,
+    StatementText, TokenRefused, TokenVerifier, VerifiedToken, Vocabulary, mcp_audience,
 };
 use krishiv_platform_types::{ApiError, ErrorCode, PrincipalKind, PrincipalRef};
 use serde_json::{Value, json};
@@ -63,6 +63,7 @@ impl TokenVerifier for FakeVerifier {
 #[derive(Clone, Default)]
 struct FakeRoute {
     seen: Arc<Mutex<Vec<StatementRequest>>>,
+    reads: Arc<Mutex<Vec<ReadRequest>>>,
 }
 
 impl StatementRoute for FakeRoute {
@@ -88,6 +89,39 @@ impl StatementRoute for FakeRoute {
         }
         Ok(StatementText {
             text: "x\n-\n1\n(1 row)".into(),
+        })
+    }
+
+    async fn read(&self, request: ReadRequest) -> Result<ReadAnswer, ApiError> {
+        let read = request.read.clone();
+        if let Ok(mut reads) = self.reads.lock() {
+            reads.push(request);
+        }
+        let result = match read {
+            Read::QueryHistory { page_token, .. } if page_token.as_deref() == Some("revoked") => {
+                return Err(ApiError::not_found().with_class("KRISHIV_MCP_TOKEN_NOT_LIVE", None));
+            }
+            Read::QueryHistory { .. } => json!({
+                "queries": [{
+                    "id": "q1", "status": "finished", "compute": "c1", "principal": "alice",
+                    "statement": "SELECT ?", "submitted_at": "2026-12-01T00:00:00Z",
+                    "ended_at": null, "duration_ms": 12, "rows_read": 1, "bytes_scanned": 8,
+                    "error_class": null
+                }],
+                "next_page_token": null
+            }),
+            Read::ListComputes { .. } => json!({
+                "computes": [{"id": "cmp_1", "name": "c1", "state": "running", "size": "S"}],
+                "next_page_token": "more"
+            }),
+            Read::GetCompute { compute } if compute == "gone" => return Err(ApiError::not_found()),
+            Read::GetCompute { .. } => json!({
+                "id": "cmp_1", "name": "c1", "state": "running", "size": "S",
+                "limits": {"max_rows": 1000}
+            }),
+        };
+        Ok(ReadAnswer {
+            result: result.as_object().cloned().unwrap_or_default(),
         })
     }
 }
@@ -437,8 +471,17 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
                 .unwrap_or_else(|| unreachable!("a tool entry without a name: {t}"))
         })
         .collect();
-    assert_eq!(names, ["run_query", "server_status"]);
-    let run_query = &tools[0];
+    assert_eq!(
+        names,
+        [
+            "get_compute",
+            "list_computes",
+            "query_history",
+            "run_query",
+            "server_status"
+        ]
+    );
+    let run_query = &tools[3];
     let description = run_query["description"].as_str().unwrap_or_default();
     assert!(description.contains(FRAMING));
     assert!(description.contains("no statement is refused as heavy"));
@@ -522,13 +565,19 @@ async fn server_status_answers_rule_5() {
     assert_eq!(answer.body["result"]["isError"], false);
     assert_eq!(status["name"], "krishiv-platform-mcp");
     assert_eq!(status["readOnly"], true);
-    assert_eq!(status["vocabularyVersion"], "0.1");
-    assert_eq!(status["dataToolsVersion"], "0.1");
+    assert_eq!(status["vocabularyVersion"], "0.2");
+    assert_eq!(status["dataToolsVersion"], "0.2");
     assert_eq!(
         status["majors"],
         json!([{"major": 0, "address": "http://localhost:8470/w/default/mcp"}])
     );
-    assert_eq!(status["previewTools"], json!([]));
+    let preview: Vec<&str> = status["previewTools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(preview, ["get_compute", "list_computes", "query_history"]);
     assert_eq!(status["deprecatedTools"], json!([]));
     assert_eq!(
         status["supportedVersions"],
@@ -652,6 +701,123 @@ async fn route_refusals_are_tool_errors_with_their_class() {
         let error: Value = serde_json::from_str(&tool_text(&answer.body)).unwrap_or(Value::Null);
         assert_eq!(error["krishiv_error_class"], class);
     }
+}
+
+#[tokio::test]
+async fn each_read_tool_reaches_the_route_as_the_token_s_person() {
+    let h = harness(true);
+    let vocabulary = Vocabulary::load().unwrap_or_else(|e| unreachable!("{e}"));
+    let session = open(&h.app, "alice", "/w/default/mcp").await;
+    for (tool, arguments, read) in [
+        (
+            "query_history",
+            json!({"status": "failed", "limit": 5, "page_token": "p2"}),
+            Read::QueryHistory {
+                status: Some("failed".into()),
+                limit: Some(5),
+                page_token: Some("p2".into()),
+            },
+        ),
+        (
+            "list_computes",
+            json!({}),
+            Read::ListComputes {
+                limit: None,
+                page_token: None,
+            },
+        ),
+        (
+            "get_compute",
+            json!({"compute": "c1"}),
+            Read::GetCompute {
+                compute: "c1".into(),
+            },
+        ),
+    ] {
+        let answer = send(
+            &h.app,
+            "POST",
+            "/w/default/mcp",
+            Some("alice"),
+            Some(&session),
+            call(tool, arguments),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{tool}: {:?}", answer.body);
+        assert_ne!(answer.body["result"]["isError"], true, "{tool}");
+        assert!(tool_text(&answer.body).starts_with(FRAMING), "{tool}");
+        // The answer has every field the tool list promises.
+        let content = &answer.body["result"]["structuredContent"];
+        let required = vocabulary
+            .tool(tool)
+            .map(|t| t.result["required"].clone())
+            .unwrap_or_default();
+        let required = required.as_array().cloned().unwrap_or_default();
+        assert!(!required.is_empty(), "{tool}");
+        for field in required {
+            let field = field.as_str().unwrap_or_default();
+            assert!(content.get(field).is_some(), "{tool}: no {field}");
+        }
+        let request = h.route.reads.lock().ok().and_then(|mut reads| reads.pop());
+        let request = request.unwrap_or_else(|| unreachable!("{tool} reached no route"));
+        assert_eq!(request.read, read);
+        assert_eq!(request.principal.id, "usr_alice");
+        assert_eq!(request.workspace_id, "ws_1");
+        assert_eq!(request.jti, "jti-usr_alice");
+    }
+    assert_eq!(h.route.seen.lock().map(|seen| seen.len()).ok(), Some(0));
+}
+
+#[tokio::test]
+async fn a_wrong_argument_or_an_absent_compute_is_the_tool_s_error() {
+    let h = harness(true);
+    let session = open(&h.app, "alice", "/w/default/mcp").await;
+    for (tool, arguments, named) in [
+        ("query_history", json!({"limit": "many"}), "limit"),
+        ("list_computes", json!({"owner": "bob"}), "owner"),
+        ("get_compute", json!({}), "compute"),
+    ] {
+        let answer = send(
+            &h.app,
+            "POST",
+            "/w/default/mcp",
+            Some("alice"),
+            Some(&session),
+            call(tool, arguments),
+        )
+        .await;
+        let text = answer.body.to_string();
+        assert!(text.contains(named), "{tool}: {text}");
+        assert!(answer.body["result"]["structuredContent"].is_null());
+    }
+    assert_eq!(h.route.reads.lock().map(|reads| reads.len()).ok(), Some(0));
+    let answer = send(
+        &h.app,
+        "POST",
+        "/w/default/mcp",
+        Some("alice"),
+        Some(&session),
+        call("get_compute", json!({"compute": "gone"})),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.body["result"]["isError"], true);
+}
+
+#[tokio::test]
+async fn a_read_with_a_token_the_platform_no_longer_holds_is_401() {
+    let h = harness(true);
+    let session = open(&h.app, "alice", "/w/default/mcp").await;
+    let answer = send(
+        &h.app,
+        "POST",
+        "/w/default/mcp",
+        Some("alice"),
+        Some(&session),
+        call("query_history", json!({"page_token": "revoked"})),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

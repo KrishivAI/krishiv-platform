@@ -12,6 +12,8 @@ use krishiv_platform_types::{ApiError, PrincipalRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::reads::{ReadAnswer, ReadRequest};
+
 /// One statement for the internal route (its body). Its `Debug` leaves the statement out: content
 /// stays out of logs.
 #[derive(Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -85,6 +87,12 @@ pub trait StatementRoute: Send + Sync + 'static {
         &self,
         request: StatementRequest,
     ) -> impl Future<Output = Result<StatementText, ApiError>> + Send;
+
+    /// Answers one read tool. A dead token and a refusal come back as [`run`](Self::run)'s do.
+    fn read(
+        &self,
+        request: ReadRequest,
+    ) -> impl Future<Output = Result<ReadAnswer, ApiError>> + Send;
 }
 
 /// `run_query`'s arguments, checked as the engine checks them (`tools.rs`): unknown arguments refused. Its
@@ -154,7 +162,7 @@ impl RunQueryArgs {
     }
 }
 
-fn uint_arg(args: &Map<String, Value>, key: &str) -> Result<Option<u64>, String> {
+pub(crate) fn uint_arg(args: &Map<String, Value>, key: &str) -> Result<Option<u64>, String> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v

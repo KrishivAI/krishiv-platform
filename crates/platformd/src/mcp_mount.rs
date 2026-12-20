@@ -3,8 +3,8 @@
 //! The platform MCP on the public listener: `/w/{workspace}/mcp`, `/w/{workspace}/mcp/c/{compute}` and the
 //! protected-resource metadata, beside the API's router and in a frame of its own.
 //!
-//! The role never touches the store or an engine. Its tokens are checked by [`McpTokens`], and a statement goes to
-//! the program-internal route as a request with this process's program identity, through the same router the
+//! The role never touches the store or an engine. Its tokens are checked by [`McpTokens`], and a statement or a read goes
+//! to a program-internal route as a request with this process's program identity, through the same router the
 //! program-internal socket serves: the checks there hold whether or not the role shares the process.
 
 use std::sync::Arc;
@@ -19,12 +19,15 @@ use krishiv_platform_api::internal::UnixPeer;
 use krishiv_platform_api::{FrameConfig, protocol_app};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_mcp::internal::STATEMENTS;
+use krishiv_platform_mcp::reads::READS;
 use krishiv_platform_mcp::{
-    ConfigError, McpConfig, McpService, StatementRequest, StatementRoute, StatementText, Vocabulary,
+    ConfigError, McpConfig, McpService, ReadAnswer, ReadRequest, StatementRequest, StatementRoute,
+    StatementText, Vocabulary,
 };
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::{ApiError, ErrorCode, ErrorEnvelope, SupportId};
+use serde::de::DeserializeOwned;
 use tower::ServiceExt as _;
 
 use crate::mcp_tokens::McpTokens;
@@ -56,19 +59,20 @@ pub(crate) fn address(console_url: &str) -> Option<String> {
         .then(|| format!("{console_url}/w/default/mcp"))
 }
 
-/// The internal statement route, called inside this process.
+/// The internal statement and read routes, called inside this process.
 struct InProcess {
     programs: Router,
 }
 
 impl InProcess {
-    async fn call(
+    async fn call<T: DeserializeOwned>(
         programs: Router,
-        statement: StatementRequest,
-    ) -> Result<StatementText, ApiError> {
-        let body = serde_json::to_vec(&statement)
-            .map_err(|_| failed().with_cause("the call could not be written as JSON"))?;
-        let mut request = Request::post(STATEMENTS.path)
+        path: &'static str,
+        body: Result<Vec<u8>, serde_json::Error>,
+    ) -> Result<T, ApiError> {
+        let body =
+            body.map_err(|_| failed().with_cause("the call could not be written as JSON"))?;
+        let mut request = Request::post(path)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body))
             .map_err(|_| failed().with_cause("the internal request could not be built"))?;
@@ -100,12 +104,21 @@ impl StatementRoute for InProcess {
         &self,
         request: StatementRequest,
     ) -> impl Future<Output = Result<StatementText, ApiError>> + Send {
-        Self::call(self.programs.clone(), request)
+        let body = serde_json::to_vec(&request);
+        Self::call(self.programs.clone(), STATEMENTS.path, body)
+    }
+
+    fn read(
+        &self,
+        request: ReadRequest,
+    ) -> impl Future<Output = Result<ReadAnswer, ApiError>> + Send {
+        let body = serde_json::to_vec(&request);
+        Self::call(self.programs.clone(), READS.path, body)
     }
 }
 
 fn failed() -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The statement could not be run.")
+    ApiError::new(ErrorCode::Internal, "The call could not be run.")
 }
 
 /// An error the frame makes for an MCP path (its deadline, a failure): plain text, as the role's own refusals.
