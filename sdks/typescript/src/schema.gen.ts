@@ -1013,6 +1013,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The live and the discarding branches, oldest first; a table branch only when the caller sees its table. */
+        get: operations["list_branches"];
+        put?: never;
+        /** Creates a zero-copy branch, metadata only. A workspace branch needs `CREATE BRANCH` on the workspace, a table branch `READ` on its table. */
+        post: operations["create_branch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/branches/{branch}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One branch, by id or by the name of a live one. */
+        get: operations["get_branch"];
+        put?: never;
+        post?: never;
+        /** Discards a branch, by id or by the name of a live one. Its creator or a workspace admin. */
+        delete: operations["discard_branch"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/catalogs": {
         parameters: {
             query?: never;
@@ -1840,6 +1876,53 @@ export interface components {
              */
             idle_timeout_min_s?: number | null;
         };
+        /** @description `POST /branches` body. */
+        BranchCreate: {
+            /**
+             * Format: date-time
+             * @description When it is discarded by itself: 14 days from now when absent, at most 90.
+             */
+            expires_at?: string | null;
+            /** @description 1 to 63 ASCII letters, digits, `-` and `_`, starting with a letter. */
+            name: string;
+            /**
+             * @description What it covers.
+             * @enum {string}
+             */
+            scope: "workspace" | "table";
+            /** @description The table's id or dotted name, for the scope `table` only. */
+            table?: string | null;
+        };
+        /** @description `GET /branches` item: a copy-on-write view of the workspace's managed Iceberg tables, or of one table. */
+        BranchItem: {
+            /** @description When it was created. */
+            created_at: string;
+            /** @description The principal that created it. */
+            created_by: string;
+            /** @description When it is discarded by itself. */
+            expires_at: string;
+            /** @description The branch's id (`br_...`). */
+            id: string;
+            /** @description Its name, unique among the live branches of the workspace in any case. */
+            name: string;
+            /** @description What it covers. */
+            scope: components["schemas"]["BranchScopeWord"];
+            /** @description Its life. A branch past its `expires_at` is `live` until it is discarded, within minutes. */
+            state: components["schemas"]["BranchStateWord"];
+            /** @description The one table, `null` for a workspace branch. */
+            table_id?: string | null;
+            /** @description That table's dotted name now, quoted as the module doc says; `null` for a workspace branch. */
+            table_name?: string | null;
+            /**
+             * @description The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`: the table's catalog, or for a
+             *     workspace branch `workspace`, the workspace's default one. Another catalog's name in its place reads that.
+             */
+            warehouse: string;
+        };
+        /** @description What a branch covers. */
+        BranchScopeWord: ("workspace" | "table") | string;
+        /** @description A branch's life. */
+        BranchStateWord: ("live" | "discarding") | string;
         /** @description What the caller may do in a workspace. */
         CapabilityReport: {
             /** @description The console pages that are not, with the reason. */
@@ -1931,8 +2014,13 @@ export interface components {
         CommitItem: {
             /** @description When. */
             committed_at: string;
-            /** @description Who (principal id; the platform's service principal for maintenance). */
-            committed_by: string;
+            /** @description Who (principal id); `null` for a commit of the platform's own work. */
+            committed_by?: string | null;
+            /**
+             * @description The platform's work that committed (`catalog.branch_cleanup`); `null` for a principal's commit. Exactly one of
+             *     the two is set.
+             */
+            committed_by_work?: string | null;
             /**
              * Format: int64
              * @description The commit's sequence number on the table (`commit_log.seq`): the list's order.
@@ -2925,7 +3013,8 @@ export interface components {
          * @description `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
          *     `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
          *     `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
-         *     `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string.
+         *     `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id
+         *     in `details` is a string.
          */
         ObjectItem: {
             /**
@@ -3404,7 +3493,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan" | "branch") | string;
         };
         /** @description One result column. */
         ResultColumn: {
@@ -7238,6 +7327,250 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Explanation"];
                 };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_branches: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+                page_token?: string;
+                /** @description Only the branches that hold this table, by its id or dotted name: its own and the workspace branches made while it was there. */
+                table?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of branches. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["BranchItem"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description `table`: no such table, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_branch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchCreate"];
+            };
+        };
+        responses: {
+            /** @description The branch. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchItem"];
+                };
+            };
+            /** @description A name that is not one (`KRISHIV_NAME_RESERVED`: a reserved one), a `table` that does not go with the scope or is not a managed Iceberg table, or an `expires_at` that is not in the next 90 days. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller has no `CREATE BRANCH` on the workspace, or sees the table but has no `READ` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such table, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `KRISHIV_BRANCH_EXISTS`: a live branch has the name. `KRISHIV_TOO_MANY_BRANCHES`: the workspace has 50 live branches. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_branch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                branch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The branch. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchItem"];
+                };
+            };
+            /** @description No such branch, or the caller cannot see its table. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    discard_branch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                branch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refused for reads and writes at once; the operation ends when its refs are removed. Sent again by id: the same operation while it is open. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            /** @description The caller sees the branch but neither created it nor is a workspace admin. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such branch, or the caller cannot see its table. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
