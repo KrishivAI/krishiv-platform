@@ -116,7 +116,8 @@ impl World {
             .ok_or("setup makes the default workspace")?;
         made.tx.commit().await?;
         let any: SocketAddr = "127.0.0.1:0".parse()?;
-        let started = start(&ServeConfig {
+        // Its own task: `start` is polled beside this test's future, not under it, so their stack frames do not add up.
+        let config = ServeConfig {
             app: db.options(Role::App),
             cross_org: db.options(Role::CrossOrg),
             position: db.options(Role::Position),
@@ -136,8 +137,8 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
-        })
-        .await?;
+        };
+        let started = tokio::spawn(async move { start(&config).await }).await??;
         let public = started.public_addr()?;
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(started.run(async move {
