@@ -62,7 +62,7 @@ const KILL_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Ends every open session that runs as, or for, one of `agents`, page by page, each page's matches before the next
 /// page is asked for, so that kills start however long the whole list is. Each ended one is counted as it ends. One
-/// that cannot be ended, or does not answer within [`KILL_TIMEOUT`], does not keep the others; the last such failure is
+/// that cannot be ended, or does not answer within `KILL_TIMEOUT`, does not keep the others; the last such failure is
 /// the answer. A page's matches are taken from a different start each time, so a session that stalls its kill is not
 /// always the one that comes first.
 ///
