@@ -19,6 +19,10 @@
 //! ([`Verb::columns`], [`Verb::from_columns`]). A row whose verb or kind is none of these fails the read
 //! ([`StoreError::Schema`]) rather than being skipped.
 //!
+//! **A grant's end** (`grants.expires_at`): a row past its end is not read, by the table's own policy, so no reader
+//! compares it. The read answers each row's end, for the chain, and [`Read::holds_for`], the time the first of its
+//! rows still lives by the database's clock, so that a kept decision does not outlive the rows it was made from.
+//!
 //! **The stamp** ([`Stamp`]): the same statement reads the workspace's permission version (no row reads as 0), the
 //! principal's `principals.event_seq` and its `principals.version`, so a decision is known with the versions it was
 //! made under. Every change of a right in the workspace raises the first; an organization role change of the
@@ -27,6 +31,9 @@
 //! coming `principal.state_changed` writer also raises every workspace's permission version (rule 4). [`stamp`]
 //! reads only the three, which [`crate::cache`] compares before it serves a kept decision.
 
+use std::time::Duration;
+
+use jiff::Timestamp;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use uuid::Uuid;
 
@@ -80,6 +87,21 @@ pub struct Stamp {
     pub principal_version: i64,
 }
 
+/// One grant row of the principal or of a team of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldGrant {
+    /// The kind of the node the row sits on.
+    pub kind: Kind,
+    /// The node's id.
+    pub id: String,
+    /// The verb, with the kind for `CREATE`.
+    pub verb: Verb,
+    /// The principal or its team.
+    pub grantee: Uuid,
+    /// When the grant ends, if it does.
+    pub expires_at: Option<Timestamp>,
+}
+
 /// What one read gives: the subject, whether the workspace is live, and the grant rows by node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
@@ -87,8 +109,11 @@ pub struct Read {
     pub subject: Subject,
     /// The workspace is one of the organization's and is not deleted.
     pub live: bool,
-    /// The grant rows of the principal or one of its teams on the nodes read: kind, node id, verb, grantee.
-    pub rows: Vec<(Kind, String, Verb, Uuid)>,
+    /// The grant rows of the principal or one of its teams on the nodes read.
+    pub rows: Vec<HeldGrant>,
+    /// How long after the read the first of `rows` ends, by the database's clock; `None` when none has an end.
+    /// Nothing decided over this read may be kept longer, counted from before the read was sent.
+    pub holds_for: Option<Duration>,
     /// The versions the read saw, in the same statement as the rest.
     pub stamp: Stamp,
 }
@@ -115,8 +140,13 @@ impl Read {
             .flat_map(|(at, node)| {
                 self.rows
                     .iter()
-                    .filter(move |(kind, id, _, _)| *kind == node.kind && *id == node.id)
-                    .map(move |&(_, _, verb, grantee)| GrantRow { at, verb, grantee })
+                    .filter(move |row| row.kind == node.kind && row.id == node.id)
+                    .map(move |row| GrantRow {
+                        at,
+                        verb: row.verb,
+                        grantee: row.grantee,
+                        expires_at: row.expires_at,
+                    })
             })
             .collect();
         decide(&self.subject, path, &grants, verb)
@@ -124,32 +154,37 @@ impl Read {
 }
 
 /// The columns of the one statement.
-type Row = (
-    Option<String>,
-    Option<String>,
-    Vec<Uuid>,
-    bool,
-    bool,
-    bool,
-    Vec<String>,
-    Vec<Uuid>,
-    Vec<String>,
-    Vec<String>,
-    Vec<String>,
-    Vec<String>,
-    Vec<Uuid>,
-    i64,
-    i64,
-    i64,
-);
+#[derive(sqlx::FromRow)]
+struct Row {
+    state: Option<String>,
+    kind: Option<String>,
+    teams: Vec<Uuid>,
+    org_admin: bool,
+    live: bool,
+    member: bool,
+    role_words: Vec<String>,
+    role_holders: Vec<Uuid>,
+    types: Vec<String>,
+    objects: Vec<String>,
+    verbs: Vec<String>,
+    verb_kinds: Vec<String>,
+    grantees: Vec<Uuid>,
+    /// Each row's end in microseconds since the epoch.
+    ends: Vec<Option<i64>>,
+    /// The microseconds to the first end from the statement's start.
+    first_end_in: Option<i64>,
+    permissions: i64,
+    event_seq: i64,
+    principal_version: i64,
+}
 
 /// The workspace's permission version, the principal's event sequence and the principal's row version (`$1` the
 /// principal, `$2` the workspace), as three columns of a `SELECT`.
 macro_rules! stamp_columns {
     () => {
-        "coalesce((SELECT version FROM workspace_permission_versions WHERE workspace_id = $2), 0), \
-         coalesce((SELECT event_seq FROM principals WHERE id = $1), 0), \
-         coalesce((SELECT version FROM principals WHERE id = $1), 0)"
+        "coalesce((SELECT version FROM workspace_permission_versions WHERE workspace_id = $2), 0) AS permissions, \
+         coalesce((SELECT event_seq FROM principals WHERE id = $1), 0) AS event_seq, \
+         coalesce((SELECT version FROM principals WHERE id = $1), 0) AS principal_version"
     };
 }
 
@@ -321,24 +356,31 @@ async fn read_rows(
            WHERE workspace_id = $2 AND principal_id IN (SELECT id FROM holders) \
          ), \
          rows AS ( \
-           SELECT g.id, g.object_type, g.object_id, g.verb, g.kind, g.grantee_id FROM grants g \
+           SELECT g.id, g.object_type, g.object_id, g.verb, g.kind, g.grantee_id, g.expires_at \
+           FROM grants g \
            WHERE g.workspace_id = $2 AND g.grantee_id IN (SELECT id FROM holders) \
              AND ($5::bool OR (g.object_type, g.object_id) IN (SELECT * FROM unnest($3::text[], $4::text[]))) \
          ) \
          SELECT \
-           (SELECT state FROM principals WHERE id = $1), \
-           (SELECT kind FROM principals WHERE id = $1), \
-           coalesce((SELECT array_agg(team_id ORDER BY team_id) FROM team_members WHERE principal_id = $1), '{}'), \
-           EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin'), \
-           EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL), \
-           EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1), \
-           coalesce((SELECT array_agg(role ORDER BY role, principal_id) FROM roles), '{}'), \
-           coalesce((SELECT array_agg(principal_id ORDER BY role, principal_id) FROM roles), '{}'), \
-           coalesce((SELECT array_agg(object_type ORDER BY id) FROM rows), '{}'), \
-           coalesce((SELECT array_agg(object_id ORDER BY id) FROM rows), '{}'), \
-           coalesce((SELECT array_agg(verb ORDER BY id) FROM rows), '{}'), \
-           coalesce((SELECT array_agg(kind ORDER BY id) FROM rows), '{}'), \
-           coalesce((SELECT array_agg(grantee_id ORDER BY id) FROM rows), '{}'), ",
+           (SELECT state FROM principals WHERE id = $1) AS state, \
+           (SELECT kind FROM principals WHERE id = $1) AS kind, \
+           coalesce((SELECT array_agg(team_id ORDER BY team_id) FROM team_members WHERE principal_id = $1), '{}') \
+             AS teams, \
+           EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin') \
+             AS org_admin, \
+           EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL) AS live, \
+           EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1) AS member, \
+           coalesce((SELECT array_agg(role ORDER BY role, principal_id) FROM roles), '{}') AS role_words, \
+           coalesce((SELECT array_agg(principal_id ORDER BY role, principal_id) FROM roles), '{}') AS role_holders, \
+           coalesce((SELECT array_agg(object_type ORDER BY id) FROM rows), '{}') AS types, \
+           coalesce((SELECT array_agg(object_id ORDER BY id) FROM rows), '{}') AS objects, \
+           coalesce((SELECT array_agg(verb ORDER BY id) FROM rows), '{}') AS verbs, \
+           coalesce((SELECT array_agg(kind ORDER BY id) FROM rows), '{}') AS verb_kinds, \
+           coalesce((SELECT array_agg(grantee_id ORDER BY id) FROM rows), '{}') AS grantees, \
+           coalesce((SELECT array_agg((extract(epoch FROM expires_at) * 1000000)::bigint ORDER BY id) FROM rows), \
+             '{}') AS ends, \
+           (SELECT (extract(epoch FROM min(expires_at) - statement_timestamp()) * 1000000)::bigint FROM rows) \
+             AS first_end_in, ",
         stamp_columns!()
     ))
     .bind(principal)
@@ -349,7 +391,7 @@ async fn read_rows(
     .fetch_one(&mut **tx)
     .await
     .map_err(StoreError::Database)?;
-    let (
+    let Row {
         state,
         kind,
         teams,
@@ -363,10 +405,12 @@ async fn read_rows(
         verbs,
         verb_kinds,
         grantees,
+        ends,
+        first_end_in,
         permissions,
         event_seq,
         principal_version,
-    ) = row;
+    } = row;
     let agent = kind.as_deref() == Some("agent");
     let person = kind.as_deref() == Some("person");
     let state = match state.as_deref() {
@@ -387,18 +431,29 @@ async fn read_rows(
         roles.push((role, holder));
     }
     let mut rows = Vec::with_capacity(types.len());
-    for ((((object_type, object_id), verb), kind), grantee) in types
+    for (((((object_type, object_id), verb), kind), grantee), end) in types
         .into_iter()
         .zip(objects)
         .zip(verbs)
         .zip(verb_kinds)
         .zip(grantees)
+        .zip(ends)
     {
         let node_kind = Kind::from_word(&object_type)
             .ok_or_else(|| StoreError::Schema(format!("grant object type {object_type:?}")))?;
         let verb = Verb::from_columns(&verb, &kind)
             .ok_or_else(|| StoreError::Schema(format!("grant verb {verb:?} kind {kind:?}")))?;
-        rows.push((node_kind, object_id, verb, grantee));
+        let expires_at = end
+            .map(Timestamp::from_microsecond)
+            .transpose()
+            .map_err(|_| StoreError::Schema("grant end out of range".to_owned()))?;
+        rows.push(HeldGrant {
+            kind: node_kind,
+            id: object_id,
+            verb,
+            grantee,
+            expires_at,
+        });
     }
     Ok(Read {
         subject: Subject {
@@ -413,6 +468,8 @@ async fn read_rows(
         },
         live,
         rows,
+        holds_for: first_end_in
+            .map(|micros| Duration::from_micros(u64::try_from(micros).unwrap_or_default())),
         stamp: Stamp {
             permissions,
             principal: event_seq,

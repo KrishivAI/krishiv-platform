@@ -6,11 +6,12 @@
 //!
 //! - **The member's directory** `<members>/<member>` ([`LocalUsers::members`]): made by `create`, mode `0700`
 //!   with the access list of [`acl`](super::acl) (the member's user named `rwx`); the member's working directory
-//!   and `HOME`. It holds one file `platformd` puts there: the member's private key `key.pem`, `0600`, written as
-//!   the member's user by the `key` helper ([`super::member_key`]), since the engine refuses a key others may read
-//!   and `platformd` has no `CAP_CHOWN`. `platformd` opens no path in it by name: the `clean` helper empties it as
+//!   and `HOME`. It holds two files `platformd` puts there: the member's private key `key.pem` and its
+//!   resource-group file, `0600`, written as the member's user by the `key` and `groups` helpers
+//!   ([`super::own_file`]), since the engine refuses a key others may read and a group file of another user's, and
+//!   `platformd` has no `CAP_CHOWN`. `platformd` opens no path in it by name: the `clean` helper empties it as
 //!   the member's user, then `platformd` removes it with `rmdir`; only for a member that never ran does
-//!   `platformd` unlink `key.pem` and `.key.pem.new` by name, through a no-follow descriptor of the directory.
+//!   `platformd` unlink those two and their temporary names by name, through a no-follow descriptor of the directory.
 //! - **The identity directory** `<members>/<member>.identity`: `platformd`'s, the member's user named `r-x`, its
 //!   files `0644`, so the member reads them and can plant nothing there.
 //! - `<data dir>/computes/<member>/` keeps `member.json`, `state.json` and `logs/` (the log writer's ring, which
@@ -30,7 +31,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use super::events::{self, Segment};
-use super::launch::{Call, CleanCall, KeyCall, ReadCall, SegmentRead, Sig, SignalCall};
+use super::launch::{Call, CleanCall, ReadCall, SegmentRead, Sig, SignalCall, WriteCall};
+use super::own_file::OwnFile;
 use super::{
     LocalBackend, LocalUsers, MemberId, ReadyProbe, StateFile, acl, invalid, ref_member,
     unavailable,
@@ -179,7 +181,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
 
     /// The member's directory removed (`rmdir`) and its identity directory with it, with no `clean`: for a
     /// member whose directory was emptied, or whose `run_as` is unknown (a half object, which never ran, so its
-    /// directory can hold only the key `create` had the helper write, which is unlinked by name through the
+    /// directory can hold only the files `create` had the helper write, which are unlinked by name through the
     /// directory's descriptor (an `unlink` never follows a link; `platformd` owns the directory); `rmdir` refuses
     /// anything else). Nothing without `compute.local_users`.
     pub(super) fn remove_user_dirs_unrun(&self, m: MemberId) -> Result<(), BackendError> {
@@ -189,7 +191,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
         let dir = Self::member_dir(users, m);
         match open_dir(&dir) {
             Ok(fd) => {
-                for name in [super::member_key::NAME, super::member_key::TEMP] {
+                for name in OwnFile::ALL.iter().flat_map(|f| [f.name(), f.temp()]) {
                     match rustix::fs::unlinkat(&fd, name, rustix::fs::AtFlags::empty()) {
                         Ok(()) | Err(rustix::io::Errno::NOENT) => {}
                         Err(e) => {
@@ -217,25 +219,30 @@ impl<P: ReadyProbe> LocalBackend<P> {
         }
     }
 
-    /// Writes the member's private key as `<member dir>/key.pem`, `0600`, the member's own file, through the
-    /// helper's `key` call (`local/member_key.rs`): the engine refuses a key group or others may read, and the
-    /// identity directory's files are `0644`. The key goes on the helper's stdin, never in an argument.
-    pub(super) async fn write_key(
+    /// Writes `file` into the member's directory, `0600`, the member's own, through the helper
+    /// (`local/own_file.rs`): the engine refuses a key group or others may read and a group file that is another
+    /// user's, and the identity directory's files are `platformd`'s, `0644`. The content goes on the helper's
+    /// stdin, never in an argument.
+    pub(super) async fn write_own(
         &self,
         m: MemberId,
         uid: u32,
         users: &LocalUsers,
-        pem: &[u8],
+        file: OwnFile,
+        content: &[u8],
     ) -> Result<(), BackendError> {
-        let call = Call::Key(KeyCall {
+        let call = Call::Write(WriteCall {
+            file,
             uid,
             dir: Self::member_dir(users, m),
         });
-        self.helper_io(call, Some(pem.to_vec())).await.map(|_| ())
+        self.helper_io(call, Some(content.to_vec()))
+            .await
+            .map(|_| ())
     }
 
     /// The path the engine reads its key from: `<member dir>/key.pem` for a member with a user
-    /// ([`Self::write_key`]), else `key_in_identity` (the identity directory's own `key.pem`, `0600`).
+    /// ([`Self::write_own`]), else `key_in_identity` (the identity directory's own `key.pem`, `0600`).
     pub(super) fn key_path(
         &self,
         m: MemberId,
@@ -243,9 +250,35 @@ impl<P: ReadyProbe> LocalBackend<P> {
         key_in_identity: &Path,
     ) -> PathBuf {
         match (run_as, &self.config.local_users) {
-            (Some(_), Some(users)) => Self::member_dir(users, m).join(super::member_key::NAME),
+            (Some(_), Some(users)) => Self::member_dir(users, m).join(OwnFile::Key.name()),
             _ => key_in_identity.to_path_buf(),
         }
+    }
+
+    /// The member's resource-group file: in its own directory for a member with a user, else in its data
+    /// directory. The engine writes a replacement beside it and renames, so the directory is one it may write.
+    pub(super) fn groups_path(&self, m: MemberId, run_as: Option<u32>) -> PathBuf {
+        match (run_as, &self.config.local_users) {
+            (Some(_), Some(users)) => Self::member_dir(users, m),
+            _ => self.dir(m),
+        }
+        .join(OwnFile::Groups.name())
+    }
+
+    /// `create`'s part: the member's resource-group file, the engine's own (`0600`).
+    pub(super) async fn write_groups(
+        &self,
+        m: MemberId,
+        run_as: Option<u32>,
+        document: &str,
+    ) -> Result<(), BackendError> {
+        if let Some((uid, users)) = self.users(run_as)? {
+            return self
+                .write_own(m, uid, users, OwnFile::Groups, document.as_bytes())
+                .await;
+        }
+        super::write_replace(&self.groups_path(m, None), document.as_bytes(), 0o600)
+            .map_err(|e| unavailable(OwnFile::Groups.name(), &e))
     }
 
     /// Ends every process of the member's user, through the helper (the hard stop without a cgroup).
