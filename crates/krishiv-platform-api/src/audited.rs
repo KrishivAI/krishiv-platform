@@ -335,7 +335,7 @@ impl Recorder {
     }
 
     /// Writes the record of `entry`'s action on `changed`, allowed, in `tx`: the change's own transaction, before its
-    /// commit.
+    /// commit, or an audited read's, before its answer.
     ///
     /// # Errors
     /// `503` when the database cannot be reached; `500` when it refuses the row, when `entry` makes no record or when
@@ -356,7 +356,9 @@ impl Recorder {
         outcome: Outcome<'_>,
         changed: &Changed<'_>,
     ) -> Result<(), HttpError> {
-        let (Audit::Action(action), Some(caller)) = (entry.audit, self.caller) else {
+        let (Audit::Action(action) | Audit::AuditedRead(action), Some(caller)) =
+            (entry.audit, self.caller)
+        else {
             return Err(HttpError(
                 ApiError::new(ErrorCode::Internal, INTERNAL_MESSAGE)
                     .with_cause("a change with no audit action or no caller was recorded"),

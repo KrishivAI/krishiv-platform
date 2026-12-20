@@ -36,6 +36,7 @@
 mod act;
 mod audit;
 mod create;
+mod decisions;
 mod edit;
 mod read;
 mod setup;
@@ -70,6 +71,7 @@ pub use create::{
     KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE, KRISHIV_COMPUTE_NAME_RESERVED,
     KRISHIV_COMPUTE_NAME_TAKEN,
 };
+pub use decisions::{AutoDecision, AutoDecisionList};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
@@ -353,11 +355,32 @@ pub static RESTART: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `GET /api/v1/w/{ws}/computes/{compute}/decisions`.
+pub static DECISIONS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}/decisions",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.cost(1, 2)
+.lists(&["decided_at", "id"])
+.doc(Doc {
+    operation_id: "list_compute_auto_decisions",
+    summary: "What Auto changed on the compute (USE; hidden means absent), newest first, kept 30 days.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of decisions.",
+        schema::<AutoDecisionList>,
+    )],
+});
+
 /// The routes' entries, for the route table `platformd` assembles.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
-        &LIST, &CREATE, &GET, &PATCH, &DELETE, &START, &STOP, &RESTART, &SIZES,
+        &LIST, &CREATE, &GET, &PATCH, &DELETE, &START, &STOP, &RESTART, &SIZES, &DECISIONS,
     ]
 }
 
@@ -379,7 +402,8 @@ where
         .mount(&START, act::start)?
         .mount(&STOP, act::stop)?
         .mount(&RESTART, act::restart)?
-        .mount(&SIZES, sizes::list)
+        .mount(&SIZES, sizes::list)?
+        .mount(&DECISIONS, decisions::list)
 }
 
 fn caller(caught: Option<axum::Extension<Caller>>) -> Result<Caller, HttpError> {
