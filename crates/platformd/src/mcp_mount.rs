@@ -152,11 +152,12 @@ pub(crate) fn router(
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    reason = "a failed expectation is the test's failure"
-)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        reason = "a failed expectation is the test's failure"
+    )]
+
     use axum::Json;
     use axum::routing::post;
     use serde_json::json;
