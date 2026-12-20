@@ -10,7 +10,10 @@
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use krishiv_sandbox_protocol::End;
+
 use crate::processes::Registry;
+use crate::record::Record;
 
 /// Exit code: the deadline passed, and everything in the sandbox was ended.
 pub const DEADLINE: u8 = 124;
@@ -32,7 +35,11 @@ pub(crate) struct Deadline {
 
 impl Deadline {
     /// Starts the thread.
-    pub(crate) fn start(at_ms: i64, registry: Arc<Registry>) -> std::io::Result<Arc<Self>> {
+    pub(crate) fn start(
+        at_ms: i64,
+        registry: Arc<Registry>,
+        record: Arc<Record>,
+    ) -> std::io::Result<Arc<Self>> {
         let deadline = Arc::new(Self {
             at_ms: Mutex::new(at_ms),
             changed: Condvar::new(),
@@ -45,6 +52,8 @@ impl Deadline {
                 registry.close();
                 // What is left after its limit cannot be ended. The launcher ends the cgroup or the container.
                 let _ = registry.kill_all();
+                // Without a record the launcher goes by the exit code.
+                let _ = record.send(End::Deadline, now_ms());
                 std::process::exit(i32::from(DEADLINE));
             })?;
         Ok(deadline)

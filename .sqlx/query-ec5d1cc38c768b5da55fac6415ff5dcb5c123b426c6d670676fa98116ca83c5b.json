@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE operations SET progress = $3::text::jsonb, version = version + 1 WHERE workspace_id = $1 AND id = $2 AND state IN ('pending', 'running') AND progress IS DISTINCT FROM $3::text::jsonb",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ec5d1cc38c768b5da55fac6415ff5dcb5c123b426c6d670676fa98116ca83c5b"
+}

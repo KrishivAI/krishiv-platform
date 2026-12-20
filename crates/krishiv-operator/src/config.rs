@@ -9,7 +9,7 @@
 //! install_id = "inst-1"                         # the krishiv.ai/install label value it watches
 //! namespace = "krishiv-computes"                # the one namespace of member objects and Pods
 //! image_prefixes = ["ghcr.io/krishiv-ai/"]      # registry prefixes a spec.image must start with
-//! operator_image = "ghcr.io/krishiv-ai/krishiv-operator:0.2.0"  # its own image: runs `fetch`
+//! operator_image = "ghcr.io/krishiv-ai/krishiv-operator:0.2.0"  # its own image: runs `stage` and `fetch`
 //! collector_image = "ghcr.io/krishiv-ai/collector:1"  # the member Pod's collector sidecar
 //! engine_min_version = "0.4.0"                  # the first engine whose `server` takes every setting
 //! fetch_max_entries = 500000                    # optional: the fetch's entry count (default 500,000)
@@ -243,7 +243,7 @@ impl OperatorConfig {
         &self.namespace
     }
 
-    /// The operator's own image: the environment-fetch init container runs it as `krishiv-operator fetch`.
+    /// The operator's own image: the stage and environment-fetch init containers run it.
     #[must_use]
     pub fn operator_image(&self) -> &str {
         &self.operator_image

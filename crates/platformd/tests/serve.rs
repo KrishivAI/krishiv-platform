@@ -19,6 +19,7 @@ use krishiv_platform_catalog::iceberg::ENDPOINTS as ICEBERG_ENDPOINTS;
 use krishiv_platform_catalog::iceberg::routes::ROOT as ICEBERG_ROOT;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_catalog::samples::tpch;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{DEFAULT_WORKSPACE, SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -71,6 +72,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -573,12 +575,13 @@ async fn signs_in_with_the_setup_link_and_admits_changes_from_the_console_only()
     let (id, desired, email, cause, mcp) = &made[0];
     assert_eq!(
         (
-            desired.as_str(),
+            // `stopped` until a pass gets its start slot.
+            ["running", "stopped"].contains(&desired.as_str()),
             email.as_str(),
             cause.as_deref(),
             mcp.as_ref()
         ),
-        ("running", "asha@example.com", Some("start"), Some(id))
+        (true, "asha@example.com", Some("start"), Some(id))
     );
     let session = cookies
         .iter()
@@ -1598,6 +1601,26 @@ async fn a_schema_this_release_may_not_run_on_stops_the_start() -> TestResult {
     Ok(())
 }
 
+/// Keys of names written under another fold cannot be compared with this release's: it does not start.
+#[tokio::test]
+async fn another_fold_version_stops_the_start() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    for change in [
+        "UPDATE install_settings SET value = '999' WHERE key = 'catalog.fold_version'",
+        "DELETE FROM install_settings WHERE key = 'catalog.fold_version'",
+    ] {
+        let done = sqlx::query(change).execute(&mut admin).await?;
+        assert_eq!(done.rows_affected(), 1, "{change}");
+        match start(&config(&db)?).await {
+            Err(ServeError::Names(_)) => {}
+            Err(other) => return Err(format!("{change}: not a fold refusal: {other}").into()),
+            Ok(_) => return Err(format!("{change}: started").into()),
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn readyz_follows_the_compatibility_row() -> TestResult {
     let db = TestDb::new().await?;
@@ -2355,19 +2378,20 @@ async fn wait_published(
 #[tokio::test]
 async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_removed_one()
 -> TestResult {
+    use krishiv_platform_computes::backend::EngineArtifact;
     use krishiv_platform_computes::local::LocalConfig;
     use krishiv_platform_identity::signer::{SIGNER_FILE, Signer};
     use platformd::compute_loop::LocalComputes;
-    use platformd::compute_specs::LocalEngine;
+    use platformd::compute_specs::MemberEngine;
 
     let db = TestDb::new().await?;
     let base = authority_base()?;
     let dir = base.join("authority");
     let mut config = config(&db)?;
     config.authority_dir = Some(dir.clone());
-    config.computes = Some(LocalComputes {
-        engine: LocalEngine {
-            binary: base.join("no-engine-here"),
+    config.computes = Some(platformd::compute_loop::Computes::Local(LocalComputes {
+        engine: MemberEngine {
+            artifact: EngineArtifact::Binary(base.join("no-engine-here")),
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
@@ -2381,7 +2405,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             local_users: None,
             log_writer: None,
         },
-    });
+    }));
     let signer_kid = || {
         Signer::load_or_create(&dir, std::time::SystemTime::now())
             .ok()
@@ -2409,12 +2433,20 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
         )]
     );
     running.stop().await?;
+    let bounds = "SELECT slots, slots_min, slots_initial, slots_max FROM compute_admission";
+    let mut admin = db.connect_admin().await?;
+    let row: (i32, i32, i32, i32) = sqlx::query_as(bounds).fetch_one(&mut admin).await?;
+    assert_eq!(row, (4, 1, 4, 32));
 
-    // Again on the same directory: the same key, no new row.
+    // Again on the same directory: the same key, no new row; the settings file's other limits reach the install's row.
+    config.admission.start_slots_initial = 2;
+    config.admission.start_slots_max = 3;
     let running = run(start(&config).await?)?;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(wait_published(&db, &read_kid, 1).await?, rows);
     running.stop().await?;
+    let row: (i32, i32, i32, i32) = sqlx::query_as(bounds).fetch_one(&mut admin).await?;
+    assert_eq!(row, (2, 1, 2, 3));
 
     // The signer file removed: a new key, and the old one retired, never `current` beside it.
     std::fs::remove_file(dir.join(SIGNER_FILE))?;
@@ -2452,12 +2484,13 @@ type MemberSeen = (Uuid, String, Option<String>, Uuid, Option<String>);
 #[tokio::test]
 #[ignore = "needs a krishiv engine binary in KRISHIV_PLATFORM_TEST_ENGINE"]
 async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() -> TestResult {
+    use krishiv_platform_computes::backend::EngineArtifact;
     use krishiv_platform_computes::backend::MemberId;
     use krishiv_platform_computes::local::LocalConfig;
     use krishiv_platform_computes::statement_api::STATEMENT_GROUPS;
     use krishiv_platform_engine_client::{EngineClient, Ids};
     use platformd::compute_loop::LocalComputes;
-    use platformd::compute_specs::{LocalEngine, program_tls};
+    use platformd::compute_specs::{MemberEngine, program_tls};
 
     let engine = std::env::var_os("KRISHIV_PLATFORM_TEST_ENGINE")
         .ok_or("KRISHIV_PLATFORM_TEST_ENGINE names no engine binary")?;
@@ -2465,9 +2498,9 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
     let base = authority_base()?;
     let mut config = config(&db)?;
     config.authority_dir = Some(base.join("authority"));
-    config.computes = Some(LocalComputes {
-        engine: LocalEngine {
-            binary: engine.into(),
+    config.computes = Some(platformd::compute_loop::Computes::Local(LocalComputes {
+        engine: MemberEngine {
+            artifact: EngineArtifact::Binary(engine.into()),
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
@@ -2481,7 +2514,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             local_users: None,
             log_writer: None,
         },
-    });
+    }));
     let args = parse_args(["--print-link".to_owned()])?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     init::run(&db.store, &args, CONSOLE_URL, &mut stdout, &mut stderr).await?;
@@ -2542,6 +2575,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         operation_id: &operation,
         user_id: &user,
         groups: STATEMENT_GROUPS,
+        mode: krishiv_platform_engine_client::SessionMode::Read,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
     let mut responses = 0;

@@ -18,6 +18,7 @@ pub mod log;
 mod money;
 pub mod names;
 mod page;
+mod parameter;
 mod principal;
 mod revocation;
 mod secret;
@@ -34,8 +35,8 @@ pub use id::{
     AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, GrantId, ID_ALPHABET,
     ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, OidcProviderId, OperationId,
     OrgId, PersonId, PlatformId, ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId,
-    ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, VolumeId, WorkspaceId,
-    has_id_form,
+    ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, TriggerId, VolumeId,
+    WebhookId, WorkspaceId, has_id_form,
 };
 pub use money::{
     CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,
@@ -43,6 +44,7 @@ pub use money::{
     UNIT_PRICE_MAX_INTEGER_DIGITS, UNIT_PRICE_MAX_SCALE, UNIT_PRICE_MAX_TEXT, UnitPrice,
 };
 pub use page::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, PageRequest, PageSize, PageToken};
+pub use parameter::{ParamType, ParamValue, Parameters};
 pub use principal::{PrincipalKind, PrincipalRef};
 pub use revocation::Revocation;
 pub use secret::Secret;
