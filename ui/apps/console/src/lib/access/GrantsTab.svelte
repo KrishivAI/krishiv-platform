@@ -3,7 +3,8 @@
 <!-- Grants of one object, of everyone or of one principal (and its teams): where each row comes from; a direct grant is
      removed here (asks first), an inherited or role row is not. Grant gives a member one verb on the object. `fixed`:
      the page names the object (a catalog page), so there is no object field; `manage` false hides grant and revoke
-     (a person without MANAGE; the server refuses them anyway). -->
+     (a person without MANAGE; the server refuses them anyway). A grant may have an end, given with it or changed on
+     its row; never one of MANAGE. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
@@ -15,8 +16,11 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import EndField from "./EndField.svelte";
+  import { ended, endText } from "./ends.ts";
   import {
     type Grant,
+    type ObjectGrants,
     grantsQuery,
     membersQuery,
     nameOf,
@@ -63,6 +67,11 @@
   }
 
   let done = $state("");
+  let gone = $state("");
+  const unsay = () => {
+    done = "";
+    gone = "";
+  };
   const refresh = () => client.invalidateQueries({ queryKey: keys.grantAll(ws) });
 
   let who = $state(untrack(() => prefill?.grantee ?? ""));
@@ -72,22 +81,47 @@
   let kindError = $state("");
   let whoSelect: HTMLSelectElement | undefined = $state();
   let kindInput: HTMLInputElement | undefined = $state();
-  type Change = { grantee: string; name: string; verb: string; kind: string };
-  const change = ({ grantee, verb, kind }: Change) => ({
+  let grantEnd: EndField | undefined = $state();
+  /** A change, with the object it was asked on: a write that waits keeps it, whatever the page shows by then. */
+  type Change = {
+    ws: string;
+    object: string;
+    filter: string;
+    grantee: string;
+    name: string;
+    verb: string;
+    kind: string;
+  };
+  /** An end to set with a change; `null` takes it away, none leaves the row's as it is. */
+  type Ending = Change & { end?: string | null };
+  const change = ({ object, grantee, verb, kind }: Change) => ({
     object,
     grantee,
     verbs: [verb],
     ...(verb === "CREATE" ? { kind } : {}),
   });
+  const add = async ({ end, ...c }: Ending) =>
+    body(
+      await api.POST("/api/v1/w/{ws}/grants", {
+        params: { path: { ws: c.ws } },
+        body: { ...change(c), ...(end === undefined ? {} : { expires_at: end }) },
+      }),
+    );
+  const directRow = (there: ObjectGrants | undefined, c: Change) =>
+    there?.items.find(
+      (g) => g.source === "direct" && g.grantee.id === c.grantee && g.verb === c.verb && g.kind === c.kind,
+    );
   const give = createMutation(() => ({
-    mutationFn: async (c: Change) =>
-      body(await api.POST("/api/v1/w/{ws}/grants", { params: { path: { ws } }, body: change(c) })),
-    onMutate: () => {
-      done = "";
-    },
-    onSuccess: (_: unknown, c: Change) => {
-      done = m.granted({ verb: verbWord(c.verb, c.kind), name: c.name });
+    mutationFn: add,
+    onMutate: unsay,
+    onSuccess: (there: ObjectGrants, c: Ending) => {
+      // The end the row has now, as the server answers it: a grant that was there keeps its own when none was given.
+      const row = directRow(there, c);
+      const until = row ? row.expires_at : c.end;
+      const what = { verb: verbWord(c.verb, c.kind), name: c.name };
+      done = until ? m.grantedUntil({ ...what, when: endText(until) }) : m.granted(what);
       createKind = "";
+      grantEnd?.clear();
     },
     onSettled: refresh,
   }));
@@ -98,24 +132,30 @@
     kindError = verb === "CREATE" && kind === "" ? m.createKindRequired() : "";
     if (whoError) whoSelect?.focus();
     else if (kindError) kindInput?.focus();
-    else
+    else {
+      // MANAGE has no end field: nothing is read and none is sent.
+      const end = grantEnd ? grantEnd.read() : null;
+      if (end === undefined) return;
       give.mutate({
+        ws,
+        object,
+        filter,
         grantee: who,
         name: members.data?.find((mb) => mb.id === who)?.name ?? who,
         verb,
         kind,
+        ...(end === null ? {} : { end }),
       });
+    }
   }
 
   let revoking = $state<Change | undefined>();
   let revokeOpen = $state(false);
   const revoke = createMutation(() => ({
     mutationFn: async (c: Change) => {
-      await api.DELETE("/api/v1/w/{ws}/grants", { params: { path: { ws } }, body: change(c) });
+      await api.DELETE("/api/v1/w/{ws}/grants", { params: { path: { ws: c.ws } }, body: change(c) });
     },
-    onMutate: () => {
-      done = "";
-    },
+    onMutate: unsay,
     onSuccess: (_: void, c: Change) => {
       done = m.revoked({ verb: verbWord(c.verb, c.kind), name: c.name });
     },
@@ -124,10 +164,62 @@
       return refresh();
     },
   }));
+  const changeOf = (g: Grant): Change => ({
+    ws,
+    object,
+    filter,
+    grantee: g.grantee.id,
+    name: nameOf(g.grantee),
+    verb: g.verb,
+    kind: g.kind,
+  });
   function askRevoke(g: Grant) {
-    revoking = { grantee: g.grantee.id, name: nameOf(g.grantee), verb: g.verb, kind: g.kind };
+    revoking = changeOf(g);
     revokeOpen = true;
   }
+
+  let ending = $state<{ change: Change; end: string | undefined } | undefined>();
+  let endOpen = $state(false);
+  let rowEnd: EndField | undefined = $state();
+  const setEnd = createMutation(() => ({
+    // The write makes a grant that is not there, so the list is read again first: a row that someone removed, or that
+    // ended while the dialog was open, is not given back. A removal or end between that read and the write can still
+    // be undone: closing it needs a conditional write in the API (a known limit). `undefined`: nothing was written.
+    mutationFn: async (c: Ending) => {
+      const there = await client.fetchQuery({ ...grantsQuery(c.ws, c.object, c.filter), staleTime: 0 });
+      const row = directRow(there, c);
+      return row && !ended(row.expires_at, Date.now()) ? add(c) : undefined;
+    },
+    onMutate: unsay,
+    onSuccess: (there: ObjectGrants | undefined, c: Ending) => {
+      const what = { verb: verbWord(c.verb, c.kind), name: c.name };
+      if (!there) gone = m.endGone(what);
+      else done = c.end ? m.endSet({ ...what, when: endText(c.end) }) : m.endRemoved(what);
+    },
+    onSettled: () => {
+      endOpen = false;
+      return refresh();
+    },
+  }));
+  function askEnd(g: Grant) {
+    ending = { change: changeOf(g), end: g.expires_at };
+    endOpen = true;
+  }
+  function submitEnd(c: Change) {
+    const end = rowEnd?.read();
+    if (end !== undefined) setEnd.mutate({ ...c, end });
+  }
+
+  // A minute tick: a grant that ends while the page is open says so, and the rows are read again; the server decides
+  // what is still there.
+  let now = $state(Date.now());
+  $effect(() => {
+    const tick = setInterval(() => {
+      now = Date.now();
+      if (grants.data?.items.some((g) => ended(g.expires_at, now))) void grants.refetch();
+    }, 60_000);
+    return () => clearInterval(tick);
+  });
   const sourceKey = (g: Grant) => `${g.grantee.id} ${g.verb} ${g.kind} ${JSON.stringify(g.source)}`;
 </script>
 
@@ -166,6 +258,9 @@
 {#if done}
   <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
 {/if}
+{#if gone}
+  <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{gone}</div>
+{/if}
 {#if revoke.isError && revoke.variables}
   <ErrorState
     error={revoke.error}
@@ -173,6 +268,16 @@
       verb: verbWord(revoke.variables.verb, revoke.variables.kind),
       name: revoke.variables.name,
       reason: reason(revoke.error),
+    })}
+  />
+{/if}
+{#if setEnd.isError && setEnd.variables}
+  <ErrorState
+    error={setEnd.error}
+    title={m.endFailed({
+      verb: verbWord(setEnd.variables.verb, setEnd.variables.kind),
+      name: setEnd.variables.name,
+      reason: reason(setEnd.error),
     })}
   />
 {/if}
@@ -201,16 +306,39 @@
             <th>{m.colGrantee()}</th>
             <th>{m.colVerb()}</th>
             <th>{m.colSource()}</th>
+            <th>{m.colEnds()}</th>
             {#if manage}<th><span class="sr-only">{m.colActions()}</span></th>{/if}
           </tr>
         </thead>
         <tbody>
           {#each grants.data.items as g (sourceKey(g))}
             {@const word = verbWord(g.verb, g.kind)}
+            {@const over = ended(g.expires_at, now)}
             <tr>
               <td class="lead" data-label={m.colGrantee()}>{nameOf(g.grantee)}</td>
               <td data-label={m.colVerb()}>{word}</td>
               <td data-label={m.colSource()}>{sourceWord(g.source)}</td>
+              <td data-label={m.colEnds()}>
+                <div class="a-ends">
+                  {#if g.expires_at}
+                    <time datetime={g.expires_at}>
+                      {over ? m.endPassed({ when: endText(g.expires_at) }) : endText(g.expires_at)}
+                    </time>
+                  {:else}
+                    {m.endNone()}
+                  {/if}
+                  {#if manage && g.source === "direct" && g.verb !== "MANAGE" && !over}
+                    <button
+                      class="k-btn k-btn--sm"
+                      aria-label={m.endChangeName({ verb: word, name: nameOf(g.grantee) })}
+                      disabled={setEnd.isPending}
+                      onclick={() => askEnd(g)}
+                    >
+                      {m.endChange()}
+                    </button>
+                  {/if}
+                </div>
+              </td>
               {#if manage}
                 <td data-label={m.colActions()}>
                   {#if g.source === "direct"}
@@ -288,6 +416,7 @@
             {#if kindError}<p class="k-field-msg" id="{id}-k-e">{kindError}</p>{/if}
           </div>
         {/if}
+        {#if verb !== "MANAGE"}<EndField bind:this={grantEnd} help={m.endHelpGrant} />{/if}
       </div>
       <div class="a-actions">
         <button class="k-btn k-btn--primary" disabled={give.isPending}>
@@ -310,5 +439,20 @@
     onconfirm={() => revoke.mutate(r)}
   >
     <p>{m.revokeBody({ name: r.name, verb: word, object })}</p>
+  </Confirm>
+{/if}
+
+{#if ending}
+  {@const { change: c, end } = ending}
+  {@const word = verbWord(c.verb, c.kind)}
+  <Confirm
+    bind:open={endOpen}
+    title={m.endChangeTitle({ verb: word, name: c.name })}
+    action={m.endSave()}
+    busy={setEnd.isPending}
+    onconfirm={() => submitEnd(c)}
+  >
+    <p>{m.endChangeBody({ name: c.name, verb: word, object })}</p>
+    {#key ending}<EndField bind:this={rowEnd} initial={end} help={m.endHelp} />{/key}
   </Confirm>
 {/if}

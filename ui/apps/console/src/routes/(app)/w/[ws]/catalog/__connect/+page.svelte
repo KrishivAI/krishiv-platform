@@ -165,6 +165,9 @@
       <Loading lines={5} />
     {:else if list.isError && !list.isFetchNextPageError}
       <ErrorState read error={list.error} onRetry={() => list.refetch()} />
+    {:else if caps.isError && !caps.data}
+      <!-- Without the answer, "no connection to use" would be a guess: say the check failed. -->
+      <ErrorState read error={caps.error} onRetry={() => caps.refetch()} />
     {:else if existing.length === 0 && !canCreate && !list.hasNextPage}
       <Empty title={m.connectNone()} body={m.connectNoneBody()} icon="lock" />
     {:else}

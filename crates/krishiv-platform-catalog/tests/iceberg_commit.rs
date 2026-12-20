@@ -6,6 +6,7 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
+use krishiv_platform_catalog::iceberg::cap::Sent;
 use krishiv_platform_catalog::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal};
 use krishiv_platform_catalog::iceberg::commit::hooks::HookRefusal;
 use krishiv_platform_catalog::iceberg::commit::swap::{
@@ -165,6 +166,7 @@ impl Ws {
             workspace_id: self.ws,
             principal: self.ws,
             token: None,
+            sent: Sent::default(),
             actor: r#"{"type":"test"}"#.to_owned(),
             compute_member: None,
             support_id: "sup".to_owned(),

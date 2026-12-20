@@ -74,6 +74,7 @@ const PAGES: Screen[] = [
   { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
   { name: "workspace-home", path: "/w/acme", ready: "Home" },
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
+  { name: "usage", path: "/w/acme/usage", ready: "Usage", at: NOW, part: ".k-stats" },
   {
     name: "compute-new",
     path: "/w/acme/computes/new",

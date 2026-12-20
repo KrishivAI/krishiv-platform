@@ -40,8 +40,9 @@ const DAYS: &str = "CREATE TABLE days (org_id uuid NOT NULL, id uuid NOT NULL, d
      INSERT INTO records_partitioned_tables VALUES ('days', 'history', 'organization', 'day', 'none'); \
      CREATE TABLE days_1 PARTITION OF days FOR VALUES FROM ('2026-01-01') TO ('2026-01-02');";
 
-const JOBS: &str = "CREATE TABLE jobs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
-     name text, PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('jobs', 'workspace');";
+// Fixture tables are `fx_*`, so they never collide with a migration's real table (the jobs module has `jobs`, `runs`).
+const JOBS: &str = "CREATE TABLE fx_jobs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
+     name text, PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('fx_jobs', 'workspace');";
 
 const NOTES: &str = "CREATE TABLE notes (org_id uuid NOT NULL, id uuid NOT NULL, ws uuid, \
      PRIMARY KEY (org_id, id)); SELECT tenancy_apply('notes', 'organization');";
@@ -181,8 +182,8 @@ fn fixtures() -> Vec<(By, String, String)> {
             "query_history: grants",
         ),
         owner(
-            &format!("{JOBS} REVOKE DELETE ON jobs FROM krishiv_platform_xorg"),
-            "jobs: grants",
+            &format!("{JOBS} REVOKE DELETE ON fx_jobs FROM krishiv_platform_xorg"),
+            "fx_jobs: grants",
         ),
         owner(
             &format!("{NOTES} GRANT DELETE ON notes TO krishiv_platform_xorg"),
@@ -191,9 +192,9 @@ fn fixtures() -> Vec<(By, String, String)> {
         // A workspace table made with the organization kind: its policy and grants are the organization helper's,
         // so only its `NOT NULL` `workspace_id` gives it away (`tenancy.md` section 4 rule 1).
         owner(
-            "CREATE TABLE jobs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
-             PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('jobs', 'organization');",
-            "jobs: a NOT NULL workspace_id under a tenancy policy that does not read krishiv.workspace_id",
+            "CREATE TABLE fx_jobs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
+             PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('fx_jobs', 'organization');",
+            "fx_jobs: a NOT NULL workspace_id under a tenancy policy that does not read krishiv.workspace_id",
         ),
         // The helper's three pins, one fixture each: the table checks compare tables with the helper, so a helper
         // changed in the same migration that remakes every table would pass them all.
@@ -254,8 +255,8 @@ fn fixtures() -> Vec<(By, String, String)> {
             "workspaces.by_name: a unique index without org_id",
         ),
         owner(
-            &format!("{JOBS} CREATE UNIQUE INDEX jobs_name ON jobs (org_id, name)"),
-            "jobs.jobs_name: a unique index without workspace_id",
+            &format!("{JOBS} CREATE UNIQUE INDEX fx_jobs_name ON fx_jobs (org_id, name)"),
+            "fx_jobs.fx_jobs_name: a unique index without workspace_id",
         ),
         owner(
             "DROP INDEX workspaces_region_endpoint_label",
@@ -282,10 +283,10 @@ fn fixtures() -> Vec<(By, String, String)> {
             &format!(
                 "{JOBS} CREATE TABLE steps (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
                  job uuid, PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('steps', 'workspace'); \
-                 CREATE UNIQUE INDEX jobs_org_id ON jobs (org_id, id); \
-                 ALTER TABLE steps ADD FOREIGN KEY (org_id, job) REFERENCES jobs (org_id, id)"
+                 CREATE UNIQUE INDEX fx_jobs_org_id ON fx_jobs (org_id, id); \
+                 ALTER TABLE steps ADD FOREIGN KEY (org_id, job) REFERENCES fx_jobs (org_id, id)"
             ),
-            "steps: a foreign key to jobs without workspace_id",
+            "steps: a foreign key to fx_jobs without workspace_id",
         ),
         owner(
             &format!(
@@ -442,28 +443,28 @@ fn fixtures() -> Vec<(By, String, String)> {
         // A key that carries the tenancy columns but pairs them with the target's other columns.
         owner(
             &format!(
-                "{JOBS} CREATE TABLE runs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
-                 job_org uuid, PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('runs', 'workspace'); \
-                 ALTER TABLE runs ADD FOREIGN KEY (job_org, org_id, workspace_id) \
-                 REFERENCES jobs (org_id, id, workspace_id)"
+                "{JOBS} CREATE TABLE fx_runs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
+                 job_org uuid, PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('fx_runs', 'workspace'); \
+                 ALTER TABLE fx_runs ADD FOREIGN KEY (job_org, org_id, workspace_id) \
+                 REFERENCES fx_jobs (org_id, id, workspace_id)"
             ),
-            "runs: a foreign key pairs org_id with jobs.id, not jobs.org_id",
+            "fx_runs: a foreign key pairs org_id with fx_jobs.id, not fx_jobs.org_id",
         ),
         owner(
             &format!(
-                "{JOBS} CREATE TABLE runs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
-                 PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('runs', 'workspace'); \
-                 ALTER TABLE runs ADD FOREIGN KEY (org_id, workspace_id, id) \
-                 REFERENCES jobs (org_id, id, workspace_id)"
+                "{JOBS} CREATE TABLE fx_runs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
+                 PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('fx_runs', 'workspace'); \
+                 ALTER TABLE fx_runs ADD FOREIGN KEY (org_id, workspace_id, id) \
+                 REFERENCES fx_jobs (org_id, id, workspace_id)"
             ),
-            "runs: a foreign key pairs workspace_id with jobs.id, not jobs.workspace_id",
+            "fx_runs: a foreign key pairs workspace_id with fx_jobs.id, not fx_jobs.workspace_id",
         ),
         owner(
             &format!(
-                "{JOBS} ALTER TABLE jobs ADD FOREIGN KEY (org_id, id) REFERENCES workspaces (org_id, id); \
-                 ALTER TABLE jobs ADD FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (id, org_id)"
+                "{JOBS} ALTER TABLE fx_jobs ADD FOREIGN KEY (org_id, id) REFERENCES workspaces (org_id, id); \
+                 ALTER TABLE fx_jobs ADD FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (id, org_id)"
             ),
-            "jobs: a foreign key pairs org_id with workspaces.id, not workspaces.org_id",
+            "fx_jobs: a foreign key pairs org_id with workspaces.id, not workspaces.org_id",
         ),
         // The helper's policies remade as restrictive: same names, commands, roles and expressions.
         owner(
@@ -577,11 +578,11 @@ async fn well_paired_keys_and_tenant_unique_indexes_pass() -> Result<(), Box<dyn
     let mut owner = db.connect(Role::Owner).await?;
     let mut tx = owner.begin().await?;
     tx.execute(sqlx::AssertSqlSafe(format!(
-        "{JOBS} CREATE UNIQUE INDEX jobs_name ON jobs (org_id, workspace_id, name) INCLUDE (id); \
-         ALTER TABLE jobs ADD FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id); \
-         CREATE TABLE runs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, job uuid, \
-         PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('runs', 'workspace'); \
-         ALTER TABLE runs ADD FOREIGN KEY (workspace_id, org_id, job) REFERENCES jobs (workspace_id, org_id, id)"
+        "{JOBS} CREATE UNIQUE INDEX fx_jobs_name ON fx_jobs (org_id, workspace_id, name) INCLUDE (id); \
+         ALTER TABLE fx_jobs ADD FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id); \
+         CREATE TABLE fx_runs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, job uuid, \
+         PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('fx_runs', 'workspace'); \
+         ALTER TABLE fx_runs ADD FOREIGN KEY (workspace_id, org_id, job) REFERENCES fx_jobs (workspace_id, org_id, id)"
     )))
     .await?;
     let found = catalog::check(&mut tx).await?;

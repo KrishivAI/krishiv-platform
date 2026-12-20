@@ -18,6 +18,18 @@
   align-items: center;
   justify-content: space-between;
 }
+/* A grant's end and the button that changes it: side by side, or the button below where the table is narrow. */
+.a-ends {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-2);
+}
+@media (max-width: 767px) {
+  .a-ends {
+    justify-content: flex-end;
+  }
+}
 .a-bar input {
   width: 16rem;
   max-width: 100%;

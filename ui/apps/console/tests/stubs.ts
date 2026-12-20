@@ -83,8 +83,9 @@ export const PROVIDERS = {
 };
 
 export const CAPABILITIES = {
-  menu: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
-  create: ["query", "notebook", "table"],
+  verbs: { notebook: ["CREATE"], table: ["CREATE"] },
+  pages: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
+  closed: [],
 };
 
 export const VERSION = { platform: "0.1.0", api: "1" };
@@ -132,6 +133,48 @@ export const deviceRequest = () => ({
   requested_at: "2026-11-28T18:21:00Z",
   expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
 });
+
+/** `GET …/usage` by person, as an admin reads it. */
+export const USAGE = {
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  from: "2026-10-29T17:41:00Z",
+  to: "2026-11-28T17:41:00Z",
+  group_by: ["person"],
+  basis: "queries",
+  scope: "workspace",
+  compute_hours: null,
+  totals: { queries: 18_240, wall_ns: 1.0728e15, cpu_ns: 3.2184e15, bytes_scanned: 3_408_486_046_105 },
+  groups: [
+    {
+      person: "sp_nightly",
+      person_name: "nightly-stats",
+      person_kind: "service",
+      queries: 2_880,
+      wall_ns: 7.7148e14,
+      cpu_ns: 2.31e15,
+      bytes_scanned: 2_089_072_092_774,
+    },
+    {
+      person: "usr_asha",
+      person_name: "Asha Rao",
+      person_kind: "person",
+      queries: 15_000,
+      wall_ns: 3.0132e14,
+      cpu_ns: 9.08e14,
+      bytes_scanned: 1_319_413_953_331,
+    },
+    {
+      person: "usr_meera",
+      person_name: "Meera Kapoor",
+      person_kind: "person",
+      queries: 360,
+      wall_ns: 4.2e10,
+      cpu_ns: 4.0e11,
+      bytes_scanned: 734_003_200,
+    },
+  ],
+  truncated: false,
+};
 
 /** The computes pages' clock: the stubs' times are written against it (`page.clock.setFixedTime(NOW)`). */
 export const NOW = "2026-11-28T17:41:00Z";
@@ -747,11 +790,17 @@ export const WS_ROLES = {
   ],
 };
 
-/** `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants?object=table/main.ops.readings`: a direct, an inherited and a role row, one warning. */
+/** `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants?object=table/main.ops.readings`: a direct row with an end, an inherited and a role row, one warning. */
 export const GRANTS = {
   owner: WS_MEMBERS.items[0]?.principal,
   items: [
-    { grantee: bound("data-eng", []).principal, verb: "WRITE", kind: "", source: "direct" },
+    {
+      grantee: bound("data-eng", []).principal,
+      verb: "WRITE",
+      kind: "",
+      source: "direct",
+      expires_at: "2026-12-31T17:00:30Z",
+    },
     {
       grantee: bound("analytics", []).principal,
       verb: "READ",
@@ -1125,7 +1174,10 @@ export const QUERY_RECORD: QueryRecord = {
   statement_class: "query",
 };
 
-export const CAPABILITIES_CREATE_COMPUTE = { ...CAPABILITIES, create: [...CAPABILITIES.create, "compute"] };
+export const CAPABILITIES_CREATE_COMPUTE = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
+};
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
 
@@ -1875,6 +1927,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
       ? GRANTS
       : undefined;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
+    return url.searchParams.get("group_by") === "person"
+      ? USAGE
+      : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals }] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections") return { items: [] };
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain")
     return explained(request.postDataJSON());

@@ -100,7 +100,7 @@ export function alertPages(change: object = {}, at = 2): Overrides {
     json: { id: `ver_${number}`, number, author: ASHA, saved_at: "2026-11-20T09:00:00Z", document: text(number) },
   });
   return {
-    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "alerts"] } },
+    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "alerts"] } },
     [`GET ${WS}/alerts`]: { json: { items: ALERTS } },
     [`GET ${WS}/alerts/${LATE}`]: { json: held(change) },
     [`GET ${WS}/alerts/${LATE}/evaluations`]: { json: { items: EVALUATIONS } },

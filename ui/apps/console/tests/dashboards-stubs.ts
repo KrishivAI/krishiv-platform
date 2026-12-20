@@ -130,7 +130,7 @@ export const panelState = (id: string, more: object): Overrides => ({
 export function salesPage(change: object = {}): Overrides {
   const document = { ...DOCUMENT, ...change };
   const out: Overrides = {
-    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "dashboards"] } },
+    [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "dashboards"] } },
     [`GET ${WS}/dashboards`]: { json: DASHBOARDS },
     [`GET ${WS}/dashboards/${SALES}`]: {
       json: {

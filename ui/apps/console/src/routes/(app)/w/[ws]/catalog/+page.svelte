@@ -2,7 +2,8 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Catalog explorer, `/w/{ws}/catalog`: the catalogs the person may USE (hidden means absent:
      hidden means absent), each a link to its page, and "Go to" by dotted name through the lookup (alias rules are
-     the server's), so a known table is one name away. Recently deleted is linked from here. -->
+     the server's), so a known table is one name away. Recently deleted and
+     Branches are linked from here. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -27,6 +28,12 @@
   // Connections join the page when the caller may use any; a server without them yet answers 404 and the page is whole.
   const connections = createInfiniteQuery(() => ({ ...connectionsQuery(ws), retry: false }));
   const linked = $derived(connections.data?.pages.flatMap((p) => p.items) ?? []);
+  // A server without the connections routes answers 404: then there is no list, and nothing to say.
+  const connectionsFailed = $derived(
+    connections.isError &&
+      !connections.isFetchNextPageError &&
+      !(connections.error instanceof ApiError && connections.error.status === 404),
+  );
   const pathOf = (parts: string[]) => parts.map(encodeURIComponent).join("/");
 
   let name = $state("");
@@ -53,7 +60,12 @@
 <div class="k-page">
   <div class="k-page-head">
     <h1>{m.explorerTitle()}</h1>
-    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/__deleted", { ws })}>{m.deletedTitle()}</a>
+    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__branches" })}>
+      {m.tabBranches()}
+    </a>
+    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" })}>
+      {m.deletedTitle()}
+    </a>
   </div>
   <p>{m.explorerIntro({ ws })}</p>
 
@@ -117,6 +129,9 @@
       {/each}
     </ul>
     <More list={connections} label={m.folderMore()} />
+  {:else if connectionsFailed}
+    <h2>{x.connections()}</h2>
+    <ErrorState error={connections.error} onRetry={() => connections.refetch()} />
   {/if}
 </div>
 

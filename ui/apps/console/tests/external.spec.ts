@@ -61,7 +61,9 @@ const refusal = (status: number, code: string) => ({
   status,
   json: { error: { code, message: code, support_id: `stub-${status}` } },
 });
-const CREATOR = { [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, create: ["connection"] } } };
+const CREATOR = {
+  [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } } },
+};
 const ONE = {
   [`GET ${W}/connections`]: { json: { items: [CONNECTION] } },
   [`GET ${W}/connections/con_crm`]: { json: CONNECTION },
@@ -271,7 +273,10 @@ test.describe("register an external Postgres and browse it", () => {
   });
 
   test("a database nobody can see says so", async ({ page }) => {
-    await open(page, "/w/acme/catalog/__database/gone", { [`GET ${W}/lookup`]: { json: { items: [] } } });
+    // The lookup answers 404 when no visible catalog has the name, never an empty list.
+    const notFound = { error: { code: "not_found", message: "Not found.", support_id: "s" } };
+    await open(page, "/w/acme/catalog/__database/gone", { [`GET ${W}/lookup`]: { status: 404, json: notFound } });
+    await expect(page.getByRole("button", { name: /Try again|Retry/ })).toHaveCount(0);
     await expect(page.getByText(DB_NOTHING)).toBeVisible();
   });
 });

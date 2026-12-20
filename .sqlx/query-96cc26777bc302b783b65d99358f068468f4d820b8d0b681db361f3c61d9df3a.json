@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(max(position), 0) AS \"newest!\" FROM outbox",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "newest!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "96cc26777bc302b783b65d99358f068468f4d820b8d0b681db361f3c61d9df3a"
+}

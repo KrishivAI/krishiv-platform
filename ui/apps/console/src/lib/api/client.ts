@@ -100,6 +100,8 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // External databases (draft shapes until served): each makes one thing.
   "POST /api/v1/w/{ws}/connections",
   "POST /api/v1/w/{ws}/catalogs",
+  // Branches (draft shapes until served): a create makes one branch.
+  "POST /api/v1/w/{ws}/branches",
   // A job, and Run now.
   "POST /api/v1/w/{ws}/jobs",
   "POST /api/v1/w/{ws}/jobs/{job}:run",
@@ -126,7 +128,9 @@ const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
   async onRequest({ request: built, schemaPath }) {
     const request = await withWorkspaceId(built, ids);
     request.headers.set("X-Krishiv-Csrf", "1");
-    if (MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`)) {
+    // A key the caller gives is kept: a retry of a write whose answer was lost sends the key of its first try.
+    const keyed = MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`);
+    if (keyed && !request.headers.has("Idempotency-Key")) {
       request.headers.set("Idempotency-Key", crypto.randomUUID());
     }
     return request;

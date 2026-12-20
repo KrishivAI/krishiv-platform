@@ -100,17 +100,20 @@ const TIMESTAMP = new RegExp(
 const INT_RANGE = { bigint: 2n ** 63n, int: 2n ** 31n } as const;
 
 function realDate(y: number, m: number, d: number): boolean {
-  const t = new Date(Date.UTC(y, m - 1, d));
+  // setUTCFullYear, not Date.UTC: Date.UTC reads years 0-99 as 1900-1999.
+  const t = new Date(0);
+  t.setUTCFullYear(y, m - 1, d);
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
 }
 
 function parsesAsDate(value: string, pattern: DatePattern): boolean {
   const sep = pattern === "yyyy-MM-dd" ? "-" : "/";
   const bits = value.split(sep);
-  if (bits.length !== 3 || !bits.every((b) => /^(\d{1,2}|\d{4})$/.test(b))) return false;
+  // The year has four digits, the month and the day one or two: Spark refuses a longer one ("2026-0001-05").
+  const year = pattern === "yyyy-MM-dd" ? 0 : 2;
+  if (bits.length !== 3 || !bits.every((b, i) => (i === year ? /^\d{4}$/ : /^\d{1,2}$/).test(b))) return false;
   const [a, b, c] = bits.map(Number) as [number, number, number];
-  if (pattern === "yyyy-MM-dd") return bits[0]?.length === 4 && realDate(a, b, c);
-  if (bits[2]?.length !== 4) return false;
+  if (pattern === "yyyy-MM-dd") return realDate(a, b, c);
   return pattern === "dd/MM/yyyy" ? realDate(c, b, a) : realDate(c, a, b);
 }
 
@@ -187,7 +190,7 @@ export function suggestType(values: readonly (string | null)[], engineType: stri
   if (enough("double")) {
     const decimal = decimalFor(present);
     if (decimal !== undefined && enough(decimal)) return decimal;
-    return present.some((v) => significantDigits(v) > DOUBLE_DIGITS) ? engineType : "double";
+    return present.filter((v) => fits(v, "double", dates)).every(keptByDouble) ? "double" : engineType;
   }
   for (const type of ["boolean", "date", "timestamp"]) if (enough(type)) return type;
   return engineType;
@@ -195,6 +198,16 @@ export function suggestType(values: readonly (string | null)[], engineType: stri
 
 /** The decimal digits every double keeps. */
 const DOUBLE_DIGITS = 15;
+
+/**
+ * Whether a double holds the number as written, near enough: at most 15 significant digits, and neither past its
+ * range (`1e400` becomes Infinity) nor below it (`1e-400` becomes 0).
+ */
+function keptByDouble(value: string): boolean {
+  const digits = significantDigits(value);
+  const n = Number(value.trim());
+  return digits <= DOUBLE_DIGITS && Number.isFinite(n) && (n !== 0 || digits === 0);
+}
 
 /** The digits of a number that carry its value: no sign, point, exponent or zeros at either end. */
 function significantDigits(value: string): number {
@@ -247,11 +260,24 @@ const SQL_PATTERN: Record<Exclude<DatePattern, "yyyy-MM-dd">, string> = {
   "MM/dd/yyyy": "M/d/yyyy",
 };
 
+const INTEGRAL = new Set(["bigint", "int"]);
+const FRACTIONAL = /^(?:double|float|decimal\b)/;
+
 function columnExpr(c: ColumnPlan, dates: DatePattern): string {
   const name = quotePart(c.name);
   const type = writtenType(c);
   if (type === c.read) return name;
   const lenient = c.choice === "empty";
+  if (INTEGRAL.has(type) && FRACTIONAL.test(c.read)) {
+    // A cast cuts 1.5 to 1, where the check above calls it a value the type cannot hold: the statement does as
+    // the check says, a NULL for "empty" and an error for "stop".
+    const whole = `${name} % 1 = 0`;
+    const cast = `${lenient ? "try_cast" : "CAST"}(${name} AS ${type})`;
+    const other = lenient
+      ? ""
+      : ` WHEN ${name} IS NOT NULL THEN raise_error(${sqlString(`${c.name}: not a whole number`)})`;
+    return `CASE WHEN ${whole} THEN ${cast}${other} END AS ${name}`;
+  }
   if (type === "date" && dates !== "yyyy-MM-dd") {
     return `${lenient ? "try_to_date" : "to_date"}(${name}, ${sqlString(SQL_PATTERN[dates])}) AS ${name}`;
   }

@@ -4,7 +4,8 @@
 
 It takes the backend's command line, reads the TLS key from the mounted identity directory (so a member that cannot
 read it fails), listens on the Spark Connect port, and answers every connection to the admin port with its host
-name, which the backend sets to the member id. SIGTERM ends it, unless `--conf test.ignoreTerm=true` is given
+name, which the backend sets to the member id. With `--conf test.replaceGroups=true` it replaces its resource-group
+file as the engine does, then takes the write permission off the directory. SIGTERM ends it, unless `--conf test.ignoreTerm=true` is given
 (so the backend's SIGKILL path runs); SIGHUP (trust rotation) rereads the key and writes it to /tmp/sighup, so a
 test sees that the signal passed the container's init and that the file was the new one.
 """
@@ -22,6 +23,13 @@ connect = int(args[args.index("--connect-port") + 1])
 key = next(a.split("=", 1)[1] for a in args if a.startswith("krishiv.server.tls.keyFile="))
 with open(key, encoding="utf-8") as f:
     f.read()
+
+if "test.replaceGroups=true" in args:
+    groups = next(a.split("=", 1)[1] for a in args if a.startswith("krishiv.workload.resourceGroups.file="))
+    with open(groups + ".new", "w", encoding="utf-8") as f:
+        f.write('{"replaced": true}')
+    os.replace(groups + ".new", groups)
+    os.chmod(os.path.dirname(groups), 0o500)
 
 
 def reread(*_: object) -> None:

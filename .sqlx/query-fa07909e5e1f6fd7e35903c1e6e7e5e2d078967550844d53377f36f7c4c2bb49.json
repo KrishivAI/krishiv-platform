@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (extract(epoch FROM started_at) * 1000000)::bigint AS \"started_at!\" FROM sandbox_intervals\n               WHERE org_id = $1 AND workspace_id = $2 AND sandbox_id = $3 AND ended_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "started_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fa07909e5e1f6fd7e35903c1e6e7e5e2d078967550844d53377f36f7c4c2bb49"
+}

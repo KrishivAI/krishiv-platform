@@ -48,7 +48,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <pre class="k-code qy-sql" tabindex="0" role="region" aria-label={m.queryTitle()}>{text.sql}</pre>
       {#if changed}
-        <p class="k-callout k-callout--warn">{m.queryChanged({ query: title })}</p>
+        <p class="k-callout k-callout--warn al-note"><span>{m.queryChanged({ query: title })}</span></p>
         <h3>{m.queryDiff()}</h3>
         <SqlDiff before={text.sql} after={readQuery(query.data.document).sql} label={m.queryDiff()} />
       {/if}
