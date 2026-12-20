@@ -93,5 +93,17 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(self.kernel, [])
 
 
+class BusyReportTest(unittest.TestCase):
+    def test_the_busy_state_is_reported_on_change_only(self):
+        seen = []
+        bridge = Bridge(1, lambda m: None, {"id": "s", "endpoint": "e"}, report_busy=seen.append)
+        bridge.attach("page", Fake(), role="page")
+        bridge.on_frame("page", request("r1"))
+        bridge.on_kernel(kernel_msg("execute_input", "r1"))
+        bridge.on_kernel(kernel_msg("stream", "r1", name="stdout", text="x"))
+        bridge.on_kernel(kernel_msg("execute_reply", "r1", status="ok"))
+        self.assertEqual(seen, [True, False])
+
+
 if __name__ == "__main__":
     unittest.main()
