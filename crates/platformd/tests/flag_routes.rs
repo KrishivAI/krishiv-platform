@@ -373,7 +373,7 @@ async fn only_a_flag_the_code_no_longer_declares_is_removed() -> TestResult {
 }
 
 #[tokio::test]
-async fn one_organization_sees_and_changes_nothing_of_anothers() -> TestResult {
+async fn one_organization_sees_and_changes_nothing_of_the_other() -> TestResult {
     let a = world().await?;
     let b = organization(Arc::clone(&a.db), "b").await?;
     let flag = "org/flags/console.editor";
