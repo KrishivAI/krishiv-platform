@@ -71,12 +71,16 @@
     try {
       const made = await createBranch(ws, createBody(wanted, life, table?.id));
       done = b.created({ name: made.name });
-      name = "";
+      if (name.trim() === wanted) name = "";
       await reread();
     } catch (error) {
       const why = branchRefusal(error);
-      if (why === "exists") nameError = b.exists();
-      else if (why === "reserved") nameError = b.nameReserved();
+      // A refusal of a name marks the field only while it still holds that name; one typed since is not judged.
+      const same = name.trim() === wanted;
+      if (why === "exists" && same) nameError = b.exists();
+      else if (why === "exists") refused = b.existsNamed({ name: wanted });
+      else if (why === "reserved" && same) nameError = b.nameReserved();
+      else if (why === "reserved") refused = b.reservedNamed({ name: wanted });
       else if (why === "too_many") refused = b.tooMany();
       else if (why === "forbidden") refused = table ? b.createForbiddenTable() : b.createForbidden();
       else failed = { error, title: b.createFailed() };

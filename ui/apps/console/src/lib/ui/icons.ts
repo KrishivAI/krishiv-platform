@@ -30,6 +30,12 @@ export const ICONS = {
   ],
   cd: [["path", { d: "M6 9l6 6 6-6" }]],
   cr: [["path", { d: "M9 6l6 6-6 6" }]],
+  dash: [
+    ["rect", { x: "3", y: "3", width: "8", height: "10", rx: "1.5" }],
+    ["rect", { x: "13", y: "3", width: "8", height: "6", rx: "1.5" }],
+    ["rect", { x: "13", y: "11", width: "8", height: "10", rx: "1.5" }],
+    ["rect", { x: "3", y: "15", width: "8", height: "6", rx: "1.5" }],
+  ],
   table: [
     ["rect", { x: "3", y: "4", width: "18", height: "16", rx: "2" }],
     ["path", { d: "M3 10h18M9 10v10M15 10v10" }],
@@ -49,6 +55,7 @@ export const ICONS = {
   ],
   code: [["path", { d: "M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" }]],
   folder: [["path", { d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }]],
+  bell: [["path", { d: "M6 16V9a6 6 0 0 1 12 0v7l2 2H4zM10 21h4" }]],
   jobs: [
     ["rect", { x: "3", y: "5", width: "18", height: "16", rx: "2" }],
     ["path", { d: "M3 10h18M8 3v4M16 3v4M12 13v3l2 1.2" }],

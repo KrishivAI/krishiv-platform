@@ -253,6 +253,8 @@
   }
   const rounds = $derived(plans.some((c) => c.type !== c.read && c.choice !== "text" && c.type.startsWith("decimal")));
   const typesFor = (c: ColumnPlan) => [...new Set([c.read, c.type, ...TYPES])];
+  // A failed or cancelled read can be run again with the same options.
+  const readEnded = $derived(readRun.data?.state === "failed" || readRun.data?.state === "cancelled");
   const reading = $derived(starting || (readId !== undefined && !isTerminal(readRun.data?.state)));
 
   // Step 3: the target.
@@ -274,14 +276,24 @@
   let writeId = $state<string>();
   let writeError = $state<unknown>();
   let writing = $state(false);
+  // The target the running statement writes: a later edit of the fields must not change where success leads.
+  let written = $state<readonly [string, string, string]>();
   const writeRun = createQuery(() => statementQuery(ws, writeId, () => false));
 
+  // The key of a write whose answer did not come: a retry of the same statement on the same compute sends it again,
+  // so a write the server took is not run twice. An answer, or another statement, starts a new key.
+  let writeKey: { of: string; key: string } | undefined;
   async function write() {
     if (!compute || writing || !named) return;
     writing = true;
     writeError = undefined;
+    const to = target;
+    const of = JSON.stringify([statement, compute.name]);
+    if (writeKey?.of !== of) writeKey = { of, key: crypto.randomUUID() };
     try {
-      writeId = (await runStatement(ws, statement, compute.name)).id;
+      writeId = (await runStatement(ws, statement, compute.name, writeKey.key)).id;
+      writeKey = undefined;
+      written = to;
     } catch (e) {
       writeError = e;
     } finally {
@@ -290,7 +302,7 @@
   }
   $effect(() => {
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf
-    if (writeRun.data?.state === "succeeded") void goto(addressOf(ws, ...target));
+    if (writeRun.data?.state === "succeeded" && written) void goto(addressOf(ws, ...written));
   });
   const busyWriting = $derived(writing || (writeId !== undefined && !isTerminal(writeRun.data?.state)));
   const SEP_LABEL: Record<string, () => string> = {
@@ -456,7 +468,7 @@
         {#if reading}
           <span role="status">{m.reading()}</span>
           <button class="k-btn k-btn--sm" type="button" onclick={cancelRead} disabled={!readId}>{m.cancel()}</button>
-        {:else if readId === undefined || stale}
+        {:else if readId === undefined || stale || readEnded}
           <button class="k-btn k-btn--primary" type="button" onclick={read}>
             {readId === undefined ? m.read() : m.readAgain()}
           </button>
@@ -598,6 +610,9 @@
     {#if !named}<p role="status">{m.nameNeeded()}</p>{/if}
     {#if writeError}
       <ErrorState error={writeError} onRetry={write} />
+    {:else if writeRun.isError}
+      <!-- The write was sent; only its status read failed, so the retry asks again and never resends it. -->
+      <ErrorState read error={writeRun.error} onRetry={() => writeRun.refetch()} />
     {:else if writeRun.data?.state === "failed"}
       <p class="n-err" role="alert">{writeRun.data.error?.message ?? m.failed()}</p>
     {:else if writeRun.data?.state === "cancelled"}

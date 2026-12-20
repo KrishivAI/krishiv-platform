@@ -105,6 +105,7 @@ krishiv-platform-kernel-relay = { path = "crates/krishiv-platform-kernel-relay" 
 krishiv-platform-mcp = { path = "crates/krishiv-platform-mcp" }
 krishiv-platform-mcp-vocabulary = { path = "crates/krishiv-platform-mcp-vocabulary" }
 krishiv-platform-dashboards = { path = "crates/krishiv-platform-dashboards" }
+krishiv-platform-notebooks = { path = "crates/krishiv-platform-notebooks" }
 krishiv-platform-projects = { path = "crates/krishiv-platform-projects" }
 krishiv-platform-records = { path = "crates/krishiv-platform-records" }
 krishiv-platform-sandbox-backend = { path = "crates/krishiv-platform-sandbox-backend" }

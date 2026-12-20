@@ -14,6 +14,8 @@
   "nameReserved": "[Thîš ñámé îš réšérvéd. Çhööšé áñöthér öñé. ···············]",
   "daysInvalid": "[Éñtér á whölé ñümbér fröm 1 tö 90. ············]",
   "exists": "[Å bráñçh wîth thîš ñámé éxîštš. Çhööšé áñöthér öñé. ···················]",
+  "existsNamed": "[Å bráñçh ñáméd {name} éxîštš. Çhööšé áñöthér ñámé. ··················]",
+  "reservedNamed": "[Thé ñámé {name} îš réšérvéd. Çhööšé áñöthér ñámé. ··················]",
   "tooMany": "[Thîš wörkšpáçé háš áš máñý bráñçhéš áš ît çáñ höld. Dîšçárd öñé fîršt. ··························]",
   "createForbidden": "[Yöü çáññöt çréáté á bráñçh öf thé whölé wörkšpáçé. Åšk áñ ádmîñ öf thîš wörkšpáçé för thé rîght tö çréáté bráñçhéš. ············································]",
   "createForbiddenTable": "[Yöü ñééd tö bé áblé tö réád thîš táblé tö bráñçh ît. ···················]",

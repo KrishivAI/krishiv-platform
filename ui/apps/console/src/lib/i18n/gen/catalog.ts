@@ -16,6 +16,8 @@ export const tabDetails = (): string => msg("catalog", "tabDetails", "Details");
 export const tabHistory = (): string => msg("catalog", "tabHistory", "History");
 export const tabBranches = (): string => msg("catalog", "tabBranches", "Branches");
 export const tabGrants = (): string => msg("catalog", "tabGrants", "Grants");
+export const grantsManageFailed = (): string => msg("catalog", "grantsManageFailed", "Whether you can change these grants is not known: the check failed. The grants are shown read-only.");
+export const grantsManageRetry = (): string => msg("catalog", "grantsManageRetry", "Check again");
 export const deletedTitle = (): string => msg("catalog", "deletedTitle", "Recently deleted");
 export const newTableTitle = (): string => msg("catalog", "newTableTitle", "Table from a file");
 export const deletedIntro = (values: { days: string | number }): string => msg("catalog", "deletedIntro", "Dropped catalogs, schemas, tables, views, functions and volumes stay here for {days} days. Undrop brings each back with its grants.", values);

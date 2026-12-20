@@ -9,6 +9,8 @@
   "tabHistory": "[Hîštörý ·]",
   "tabBranches": "[Bráñçhéš ··]",
   "tabGrants": "[Gráñtš ·]",
+  "grantsManageFailed": "[Whéthér ýöü çáñ çháñgé théšé gráñtš îš ñöt kñöwñ: thé çhéçk fáîléd. Thé gráñtš áré šhöwñ réád-öñlý. ······································]",
+  "grantsManageRetry": "[Çhéçk ágáîñ ···]",
   "deletedTitle": "[Réçéñtlý délétéd ·····]",
   "newTableTitle": "[Táblé fröm á fîlé ·····]",
   "deletedIntro": "[Dröppéd çátálögš, šçhémáš, tábléš, vîéwš, füñçtîöñš áñd völüméš štáý héré för {days} dáýš. Üñdröp brîñgš éáçh báçk wîth îtš gráñtš. ···················································]",
