@@ -1,0 +1,2 @@
+- Added: freshness and volume groundwork: each commit that moves a table's `main` branch records the numbers of the new snapshot's summary.
+- Upgrade: a migration adds the `table_commit_stats` table; no action is needed.
