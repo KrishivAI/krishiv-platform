@@ -10,7 +10,7 @@
 //! lease finds the same input and writes nothing.
 //!
 //! **An hour whose input did not change is not written.** `usage_hour_state.input` holds all that the last split read
-//! that can change ([`Facts`]); whatever the split reads in addition one day must be added there. The input is read
+//! that can change (`Facts`); whatever the split reads in addition one day must be added there. The input is read
 //! before the queries: a record that comes in between is in the rows already, and the next run splits once more.
 //!
 //! **When an hour is final:** [`SETTLE`] after its end when the member's events were read through it, else [`GIVE_UP`]

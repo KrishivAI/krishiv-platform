@@ -11,7 +11,7 @@
 //! recorded decision) sees everything; any other member only the queries they ran or acted in, and the idle and not
 //! attributed time of the computes their teams own. The answer's `scope` says which (`workspace` or `own`).
 //!
-//! **Cost** is worked out at read time from the operator's rates of today ([`cost`]).
+//! **Cost** is worked out at read time from the operator's rates of today (the private `cost` module).
 //!
 //! **Parameters:** `group_by` is a comma list of `person`, `agent`, `job`, `compute`, `day`, `team` and one `tag:<key>`
 //! (none: totals only); `from` and `to` are RFC 3339 times, `[from, to)`, by default the 30 days before now; the
