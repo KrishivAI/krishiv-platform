@@ -55,7 +55,7 @@ use super::create::{
 use super::read::{one, workspace};
 use super::wire::Privilege;
 use super::{ComputeApi, caller, during, internal, invalid, object_body};
-use crate::auto::{Auto, Knob};
+use crate::auto::{Auto, BOUNDS_FIELDS, Knob, Mode, VALUES_FIELDS};
 use crate::claims::ComputeKey;
 use crate::operations;
 use crate::registered_url::{normalise_connect_url, normalise_flight_sql_url};
@@ -120,6 +120,32 @@ impl Patch {
         ]
         .into_iter()
         .find_map(|(field, null)| null.then_some(field))
+    }
+}
+
+/// What a `PATCH` names of Auto's columns.
+#[derive(Debug, Clone, Copy)]
+struct Names {
+    /// `mode`: written; otherwise the stored word stays, also one a later release wrote.
+    mode: bool,
+    /// `auto: null`: every bound goes, a later release's too.
+    no_bounds: bool,
+    /// `idle_timeout`, `limits`, `auto`, `mode` or `pinned`: Auto's evidence starts again (`auto_since`), so no step
+    /// rests on signals of the setting before.
+    reset: bool,
+}
+
+impl Names {
+    const fn of(patch: &Patch) -> Self {
+        Self {
+            mode: patch.mode.is_some(),
+            no_bounds: matches!(patch.auto, Some(None)),
+            reset: patch.idle_timeout.is_some()
+                || patch.limits.is_some()
+                || patch.auto.is_some()
+                || patch.mode.is_some()
+                || patch.pinned.is_some(),
+        }
     }
 }
 
@@ -276,15 +302,16 @@ fn new_idle(
 /// person's from now on, also where `pinned` leaves it out.
 fn new_auto(api: &ComputeApi, current: &Current, patch: &Patch) -> Result<Auto, HttpError> {
     let mut auto = current.auto.clone();
+    let registered = current.backend == "registered";
     if let Some(Some(word)) = &patch.mode {
-        auto.set_mode(mode(word, current.backend == "registered")?);
+        auto.set_mode(mode(word, registered)?);
     }
     auto.bounds = match &patch.auto {
         None => auto.bounds,
-        Some(None) => bounds(&api.rules, &Value::Object(Map::new()))?,
+        Some(None) => bounds(&api.rules, &Value::Object(Map::new()), registered)?,
         Some(Some(changes)) => {
             let stored = serde_json::to_value(auto.bounds).map_err(internal)?;
-            bounds(&api.rules, &merged(stored, changes))?
+            bounds(&api.rules, &merged(stored, changes), registered)?
         }
     };
     if let Some(Some(words)) = &patch.pinned {
@@ -381,6 +408,7 @@ async fn write_patch_in(
         return Ok(());
     }
     let auto = new_auto(api, &current, &patch)?;
+    let patch_names = Names::of(&patch);
     let shown = current.shown();
     let before = Profile::parse(&current.profile).map_err(internal)?;
     let after = match patch.profile.flatten().as_deref() {
@@ -470,10 +498,20 @@ async fn write_patch_in(
             .flatten()
             .unwrap_or(current.trusts_install_root),
     };
+    // An older process keeps what a later release wrote: the mode is written only
+    // when the body names it, and the bounds and Auto's values replace only the keys this version knows, unless the body
+    // removes every bound (`auto: null`) or the mode becomes `fixed` (no values then).
+    let known_bounds: Vec<String> = BOUNDS_FIELDS.iter().map(|f| (*f).to_owned()).collect();
+    let known_values: Vec<String> = VALUES_FIELDS.iter().map(|f| (*f).to_owned()).collect();
+    let new_mode = patch_names.mode.then(|| written.auto.mode.as_str());
+    let to_fixed = patch_names.mode && written.auto.mode == Mode::Fixed;
     sqlx::query!(
         "UPDATE computes SET profile = $4, idle_timeout = $5, engine_setting = $6, limits = $7, url = $8, \
                 flight_sql_url = $9, trusts_install_root = $10, \
-                limits_confirmed = $12, mode = $13, auto_bounds = $14, pinned = $15, auto_values = $16, \
+                limits_confirmed = $12, mode = coalesce($13, mode), pinned = $15, \
+                auto_bounds = CASE WHEN $17 THEN $14 ELSE (auto_bounds - $18::text[]) || $14 END, \
+                auto_values = CASE WHEN $19 THEN '{}'::jsonb ELSE (auto_values - $20::text[]) || $16 END, \
+                auto_since = CASE WHEN $21 THEN now() ELSE auto_since END, \
                 health_ok = health_ok AND NOT $11, \
                 health_checked_at = CASE WHEN $11 THEN NULL ELSE health_checked_at END, \
                 health_reason = CASE WHEN $11 THEN NULL ELSE health_reason END, \
@@ -491,10 +529,15 @@ async fn write_patch_in(
         written.trusts_install_root,
         new_address,
         written.limits_confirmed,
-        written.auto.mode.as_str(),
+        new_mode,
         serde_json::to_value(written.auto.bounds).map_err(internal)?,
         &written.auto.pinned_words(),
         serde_json::to_value(&written.auto.values).map_err(internal)?,
+        patch_names.no_bounds,
+        &known_bounds,
+        to_fixed,
+        &known_values,
+        patch_names.reset,
     )
     .execute(&mut **tx)
     .await

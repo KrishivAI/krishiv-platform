@@ -12,10 +12,13 @@ publish = false
 [dependencies]
 jiff = { workspace = true }
 krishiv-platform-ext = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-util", "time"] }
+uuid = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+uuid = { workspace = true, features = ["v4"] }
 
 [lints]
 workspace = true
