@@ -20,7 +20,8 @@ export type Viz =
   | { type: "text"; markdown: string }
   | { type: "unknown" };
 export type Panel = { id: string; title: string; grid: Grid; source: Source; viz: Viz };
-export type VariableKind = { type: "text" } | { type: "list"; values: string[] } | { type: "query" };
+export type VariableKind =
+  { type: "text" } | { type: "list"; values: string[] } | { type: "query"; saved_query: string };
 export type Variable = { name: string; label: string; kind: VariableKind; default: string | null };
 export type Refresh = "off" | "one_minute" | "five_minutes" | "fifteen_minutes" | "one_hour";
 export type Dashboard = {
@@ -49,20 +50,20 @@ export const REFRESH_MS: Readonly<Record<Refresh, number | false>> = {
   one_hour: 60 * 60_000,
 };
 
-function readGrid(v: unknown): Grid {
+export function readGrid(v: unknown): Grid {
   const g = fields(v);
   const x = whole(g.x, 0, GRID_COLUMNS - 1);
   return { x, y: whole(g.y, 0, 999), w: whole(g.w, 1, GRID_COLUMNS - x), h: whole(g.h, 1, 1_000) };
 }
 
-function readSource(v: unknown): Source {
+export function readSource(v: unknown): Source {
   const s = fields(v);
   if (s.type === "saved_query") return { type: "saved_query", name: text(s.name) };
   if (s.type === "sql") return { type: "sql", sql: text(s.sql) };
   return { type: s.type === "none" ? "none" : "unknown" };
 }
 
-function readViz(v: unknown): Viz {
+export function readViz(v: unknown): Viz {
   const z = fields(v);
   if (z.type === "number") return { type: "number", value: text(z.value) };
   if (z.type === "line" || z.type === "bar") return { type: z.type, x: text(z.x), y: texts(z.y) };
@@ -77,9 +78,11 @@ function readVariable(v: unknown): Variable[] {
   const known: VariableKind | undefined =
     kind.type === "list"
       ? { type: "list", values: texts(kind.values) }
-      : kind.type === "text" || kind.type === "query"
-        ? { type: kind.type }
-        : undefined;
+      : kind.type === "query"
+        ? { type: "query", saved_query: text(kind.saved_query) }
+        : kind.type === "text"
+          ? { type: "text" }
+          : undefined;
   // A kind this console cannot offer keeps its default: the run names only the variables that were set.
   return name === "" || !known ? [] : [{ name, label: text(f.label) || name, kind: known, default: orNull(f.default) }];
 }

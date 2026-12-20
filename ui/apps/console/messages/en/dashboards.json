@@ -73,5 +73,7 @@
   "tableLabel": "{title}: rows",
   "pointText": "{at}: {values}",
   "seriesText": "{name} {value}",
-  "noValue": "No value"
+  "noValue": "No value",
+  "edit": "Edit",
+  "newDashboard": "New dashboard"
 }

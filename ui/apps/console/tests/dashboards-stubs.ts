@@ -45,7 +45,7 @@ export const DOCUMENT = {
   refresh: "off",
   variables: [
     { name: "region", label: "Region", kind: { type: "list", values: ["EU", "US"] }, default: null },
-    { name: "shop", label: "Shop", kind: { type: "query", query: "shops" }, default: null },
+    { name: "shop", label: "Shop", kind: { type: "query", saved_query: "shops" }, default: null },
   ],
   panels: [
     panel("orders", "Orders", [0, 0, 3, 2], { type: "number", value: "orders" }),
@@ -161,4 +161,22 @@ export function salesPage(change: object = {}): Overrides {
     };
   }
   return out;
+}
+
+const LATE = "sqry_01jf01ate00000000000000000";
+const QUERIES = [
+  summary(LATE, "Late orders by customer", ASHA, AT),
+  summary("sqry_01jf0sh0ps0000000000000000", "Shops", ASHA, AT),
+];
+
+/** The Sales dashboard in the editor: two saved queries to choose from, and a run that answers with `late`'s rows. */
+export function editPage(change: object = {}): Overrides {
+  return {
+    ...salesPage(change),
+    [`GET ${WS}/saved-queries`]: { json: { items: QUERIES } },
+    [`GET ${WS}/saved-queries/${LATE}`]: {
+      json: { ...QUERIES[0], document: { version: 1, title: "Late orders by customer", sql: "SELECT * FROM late" } },
+    },
+    [`POST ${WS}/statements`]: { json: statementOf("late", { state: "queued" }) },
+  };
 }

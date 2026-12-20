@@ -91,13 +91,19 @@
           {#if every}{every}.{/if}
         </p>
       </div>
-      {#if d.panels.some(hasRows)}
-        <div class="actions">
+      <div class="actions">
+        {#if d.panels.some(hasRows)}
           <button class="k-btn" disabled={run.isFetching} onclick={() => run.refetch()}>
             <Icon name="refresh" small />{m.refresh()}
           </button>
-        </div>
-      {/if}
+        {/if}
+        <!-- A phone reads dashboards; it has no room to place panels. -->
+        {#if !phone.current}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws, dashboard: id })}>
+            {m.edit()}
+          </a>
+        {/if}
+      </div>
     </div>
     <Filters {d} {choices} {choose} />
     {#if d.panels.length === 0}

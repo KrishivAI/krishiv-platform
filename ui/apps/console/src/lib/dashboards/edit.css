@@ -1,0 +1,220 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The dashboard editor: the grid with its handles, and the settings beside it (below it under 1280). */
+
+.de-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 24px;
+  align-items: start;
+}
+.de-board {
+  min-width: 0;
+}
+.de-side {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100dvh - var(--topbar-h) - 32px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.de-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.de-head h2 {
+  margin: 0;
+  font: var(--t-section);
+}
+.de-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px;
+}
+.de-body fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.de-body .k-seg {
+  flex-wrap: wrap;
+}
+.de-body .k-textarea {
+  width: 100%;
+  resize: vertical;
+}
+.de-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.de-checks {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.de-place {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.de-place label {
+  display: grid;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.de-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.de-filters h3,
+.de-filters > p {
+  margin: 0;
+}
+.de-filters h3 {
+  font: var(--t-section);
+}
+.de-filters > p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.de-body .de-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.de-filter legend {
+  padding: 0 4px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.de-problems {
+  margin: 0;
+  padding-left: 20px;
+}
+.de-link {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.db-grid--edit .db-panel {
+  position: relative;
+  container: tile / inline-size;
+}
+.db-grid--edit .db-panel-head h2 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The handle makes a number's head higher than on the page; what it loses is the link to its query. */
+.db-grid--edit .db-panel--number .db-foot {
+  display: none;
+}
+/* The settings take their width from the board: a small tile keeps what tells it apart, its title and its value. */
+@container tile (max-width: 280px) {
+  .db-grid--edit .db-foot {
+    display: none;
+  }
+  .db-grid--edit .db-panel-head {
+    padding: 8px 8px 0 12px;
+  }
+  .db-grid--edit .db-body {
+    padding: 4px 12px;
+  }
+  .db-grid--edit .db-value {
+    font-size: 24px;
+    line-height: 28px;
+  }
+  .db-grid--edit .db-change {
+    font-size: 13px;
+    line-height: 18px;
+  }
+}
+.db-handle {
+  cursor: grab;
+  touch-action: none;
+}
+.db-handle:active {
+  cursor: grabbing;
+}
+.db-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 24px;
+  height: 24px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.db-corner::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--border-strong);
+  border-bottom: 2px solid var(--border-strong);
+}
+.db-panel--chosen {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+
+/* Between a phone and a laptop the grid keeps its twelve columns, for what is placed here is what is saved; the
+   settings stand below it, and choosing a panel goes to them. */
+@media (max-width: 1279px) {
+  .de-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .de-side {
+    position: static;
+    max-height: none;
+  }
+  .de-head {
+    position: static;
+  }
+  .db-grid.db-grid--edit {
+    grid-auto-rows: 56px;
+    gap: 16px;
+  }
+  .db-grid--edit .db-panel {
+    grid-area: var(--y) / var(--x) / span var(--h) / span var(--w);
+    max-height: none;
+  }
+  .db-grid--edit .db-panel--line .db-plot,
+  .db-grid--edit .db-panel--bar .db-plot {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+  }
+  .db-grid--edit .db-body {
+    flex: 1 1 0;
+  }
+}
