@@ -2707,7 +2707,7 @@ export interface components {
              */
             snapshot_id?: string | null;
         };
-        /** @description `POST /volumes/{vol}/files:complete`. `Idempotency-Key` required. */
+        /** @description `POST /volumes/{vol}/files:complete`. `Idempotency-Key` optional. */
         CompleteRequest: {
             /** @description The upload's handle. */
             handle: components["schemas"]["FileWriteHandleId"];
@@ -3620,7 +3620,7 @@ export interface components {
             /** @description The principal's name. */
             person_name?: string | null;
         };
-        /** @description `POST /volumes/{vol}/files:abort`. `Idempotency-Key` required. */
+        /** @description `POST /volumes/{vol}/files:abort`. `Idempotency-Key` optional. */
         HandleRequest: {
             /** @description The upload's handle. */
             handle: components["schemas"]["FileWriteHandleId"];
@@ -5176,10 +5176,7 @@ export interface components {
         /** @description A part's URL: `PUT` the part's bytes there with exactly `headers`. */
         UploadPartUrl: {
             /** @description The headers to send, signed with the URL (`content-length`, `x-amz-checksum-sha256`). */
-            headers: [
-                string,
-                string
-            ][];
+            headers: string[][];
             /**
              * Format: int32
              * @description The part's number.
@@ -5191,7 +5188,7 @@ export interface components {
              */
             url: string;
         };
-        /** @description `POST /volumes/{vol}/files:upload`. `Idempotency-Key` required. */
+        /** @description `POST /volumes/{vol}/files:upload`. `Idempotency-Key` is optional and the start does not replay under it: a retry starts a second upload (the first is aborted by housekeeping after 24 hours), and the same key with another request is not refused. */
         UploadRequest: {
             /** @description The version token the upload replaces; absent for a new file. */
             if_version?: string;
@@ -13099,7 +13096,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
@@ -13154,7 +13153,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
@@ -13371,7 +13372,9 @@ export interface operations {
                     "X-Request-Id"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

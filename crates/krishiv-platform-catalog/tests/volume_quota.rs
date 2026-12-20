@@ -289,10 +289,14 @@ async fn two_commits_at_once_do_not_pass_the_limit_together() -> TestResult {
         v.cut("b", None, false).await?,
     );
     let (a, b) = tokio::join!(v.commit(&a, 3), v.commit(&b, 3));
-    assert_eq!(
-        [&a, &b].iter().filter(|r| r.is_ok()).count(),
-        1,
-        "{a:?} {b:?}"
+    // Either may win; the other is refused for the quota, not for a database error.
+    let refused = match (&a, &b) {
+        (Ok(_), Err(e)) | (Err(e), Ok(_)) => e,
+        _ => return Err(format!("exactly one commit passes: {a:?} {b:?}").into()),
+    };
+    assert!(
+        matches!(refused, HandleError::OverQuota(e) if *e == over(5, 2, 3)),
+        "{refused:?}"
     );
     assert_eq!(v.bytes().await?.0, 3);
     Ok(())

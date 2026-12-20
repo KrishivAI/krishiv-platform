@@ -966,7 +966,7 @@
       },
       "CompleteRequest": {
         "additionalProperties": false,
-        "description": "`POST /volumes/{vol}/files:complete`. `Idempotency-Key` required.",
+        "description": "`POST /volumes/{vol}/files:complete`. `Idempotency-Key` optional.",
         "properties": {
           "handle": {
             "$ref": "#/components/schemas/FileWriteHandleId",
@@ -3129,7 +3129,7 @@
       },
       "HandleRequest": {
         "additionalProperties": false,
-        "description": "`POST /volumes/{vol}/files:abort`. `Idempotency-Key` required.",
+        "description": "`POST /volumes/{vol}/files:abort`. `Idempotency-Key` optional.",
         "properties": {
           "handle": {
             "$ref": "#/components/schemas/FileWriteHandleId",
@@ -7435,15 +7435,11 @@
           "headers": {
             "description": "The headers to send, signed with the URL (`content-length`, `x-amz-checksum-sha256`).",
             "items": {
-              "items": false,
-              "prefixItems": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "string"
-                }
-              ],
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
               "type": "array"
             },
             "type": "array"
@@ -7468,7 +7464,7 @@
       },
       "UploadRequest": {
         "additionalProperties": false,
-        "description": "`POST /volumes/{vol}/files:upload`. `Idempotency-Key` required.",
+        "description": "`POST /volumes/{vol}/files:upload`. `Idempotency-Key` is optional and the start does not replay under it: a retry starts a second upload (the first is aborted by housekeeping after 24 hours), and the same key with another request is not refused.",
         "properties": {
           "if_version": {
             "description": "The version token the upload replaces; absent for a new file.",
@@ -22892,6 +22888,13 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The file was changed since `if_version`.",
             "headers": {
               "X-Request-Id": {
@@ -22981,6 +22984,13 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "This install's storage gives no URLs.",
             "headers": {
               "X-Request-Id": {
@@ -23445,6 +23455,13 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The upload had ended already, or became the file.",
             "headers": {
               "X-Request-Id": {
