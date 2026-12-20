@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The catalog tree: catalogs > schemas > objects > a table's columns, each level read
      the first time its parent opens and paged with "Show more". Enter or a double click hands the row's quoted name
-     to `onInsert` (the SQL editor inserts it at the cursor; the Catalog explorer, UI1-8, reuses the tree).
+     to `onInsert` (the SQL editor inserts it at the cursor; the Catalog explorer reuses the tree).
      Keyboard: the WAI-ARIA tree view (treenav.ts) with a roving tabindex over the visible rows. -->
 <script lang="ts">
   import { tick } from "svelte";
