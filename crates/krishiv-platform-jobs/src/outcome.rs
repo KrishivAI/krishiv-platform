@@ -1,0 +1,696 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The outcome of an attempt and its run-level half. The caller holds the run's lock (`lock_run`) and the attempt's, so two attempts that end at once are
+//! written one after the other and the second sees the first.
+//!
+//! **After the outcome,** in the same transaction:
+//! 1. the attempt's retry, when one is owed ([`after_attempt`]); a retry waits for its backoff and, in Dispatch, for
+//!    the close of the earlier attempt's engine session;
+//! 2. an attempt for every task of the pass whose `after` tasks are all final (`due`): `pending`, or at once
+//!    `upstream_failed` or `excluded`;
+//! 3. the run's end, when no attempt is left.
+//!
+//! **How a run ends.** `cancelled` when its cancel was asked; else `failed` when the last attempt of any task ended
+//! other than `succeeded` or `excluded`, also when a task with `run_if: any_failed` then ran; else `succeeded`. A run
+//! whose cancel was asked gets no new attempt, and its attempts that have not started end with it.
+//!
+//! A run whose job was deleted has no definition left: no task follows, and it ends `failed` unless it was cancelled.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use jiff::SignedDuration;
+use krishiv_platform_store::StoreError;
+use serde_json::{Value, json};
+use sqlx::Row as _;
+use uuid::Uuid;
+
+use crate::definition::JobDefinition;
+use crate::model::{AttemptState, RunIf, RunState, TaskKind};
+use crate::scheduler::{
+    Actor, AttemptKey, HeldTx, Holder, Next, RUN_READY, after_attempt, event, stored,
+};
+
+/// How an attempt ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    /// The task did its work.
+    Succeeded,
+    /// The task failed.
+    Failed(Failure),
+    /// The task's timeout passed.
+    TimedOut(Failure),
+    /// The run's cancel reached the task.
+    Cancelled,
+    /// The work is gone and no statement of it has a recorded outcome. The task ends `failed` instead
+    /// when it was lost [`crate::scheduler::MAX_LOST`] times before.
+    Lost(Failure),
+}
+
+/// Why an attempt did not succeed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// The error class.
+    pub class: String,
+    /// The message, redacted by the caller. It is stored on the attempt and is in no event.
+    pub message: String,
+}
+
+impl End {
+    const fn state(&self) -> AttemptState {
+        match self {
+            Self::Succeeded => AttemptState::Succeeded,
+            Self::Failed(_) => AttemptState::Failed,
+            Self::TimedOut(_) => AttemptState::TimedOut,
+            Self::Cancelled => AttemptState::Cancelled,
+            Self::Lost(_) => AttemptState::Lost,
+        }
+    }
+
+    const fn failure(&self) -> Option<&Failure> {
+        match self {
+            Self::Failed(f) | Self::TimedOut(f) | Self::Lost(f) => Some(f),
+            Self::Succeeded | Self::Cancelled => None,
+        }
+    }
+}
+
+/// A run under its lock.
+#[derive(Debug)]
+pub(crate) struct LockedRun {
+    id: Uuid,
+    state: Option<RunState>,
+    cancel: bool,
+    version: Uuid,
+    pass: u32,
+    /// The tasks of the current repair pass; `None` is every task.
+    set: Option<Vec<String>>,
+}
+
+impl LockedRun {
+    /// Whether no attempt of it may start any more: its cancel was asked, or it is over.
+    pub(crate) fn stopped(&self) -> bool {
+        self.cancel || self.state.is_some_and(RunState::is_final)
+    }
+}
+
+/// Locks the run, before any of its attempts; `None` when it is gone.
+pub(crate) async fn lock_run<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    id: Uuid,
+) -> Result<Option<LockedRun>, StoreError> {
+    let row = sqlx::query(
+        "SELECT state, cancel_requested_at IS NOT NULL AS cancel, job_version_id, repair_pass, repair_set \
+         FROM runs WHERE org_id = $2 AND workspace_id = $3 AND id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    Ok(Some(LockedRun {
+        id,
+        state: RunState::parse(&row.try_get::<String, _>("state")?),
+        cancel: row.try_get("cancel")?,
+        version: row.try_get("job_version_id")?,
+        pass: number(row.try_get("repair_pass")?)?,
+        set: row.try_get("repair_set")?,
+    }))
+}
+
+fn number(n: i32) -> Result<u32, StoreError> {
+    u32::try_from(n).map_err(|e| StoreError::from(sqlx::Error::Decode(e.into())))
+}
+
+/// The last attempt of a task, over all passes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Last {
+    pass: u32,
+    /// `None` for a state a newer release wrote: not final.
+    state: Option<AttemptState>,
+}
+
+impl Last {
+    fn is_final(self) -> bool {
+        self.state.is_some_and(AttemptState::is_final)
+    }
+}
+
+/// Writes the outcome `end` of the attempt `key` and what follows from it, and answers the retry it inserted. The caller
+/// checked its fence and holds the locks of the run and the attempt.
+pub(crate) async fn write<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    run: &LockedRun,
+    key: &AttemptKey,
+    kind: TaskKind,
+    end: &End,
+) -> Result<Option<AttemptKey>, StoreError> {
+    let definition = definition(tx, holder, run.version).await?;
+    let over = run.state.is_some_and(RunState::is_final);
+    let (failed, lost) = earlier(tx, holder, key).await?;
+    let next = match definition
+        .as_ref()
+        .and_then(|d| d.tasks.iter().find(|t| t.key == key.task_key))
+    {
+        Some(task) if !run.cancel && !over => after_attempt(
+            end.state(),
+            task.retries,
+            failed,
+            lost,
+            SignedDuration::from_secs(i64::from(task.retry_backoff_seconds)),
+        ),
+        _ => Next::TaskEnds,
+    };
+    // A task is `lost` only while another attempt follows; the last loss is its failure.
+    let state = match (end.state(), next) {
+        (AttemptState::Lost, Next::TaskEnds) => AttemptState::Failed,
+        (state, _) => state,
+    };
+    let failure = end.failure();
+    sqlx::query(
+        "UPDATE task_attempts SET state = $5, error_class = $6, error_message = $7, ended_at = now(), \
+                                  lease_expires_at = NULL \
+         WHERE org_id = $8 AND workspace_id = $9 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+           AND attempt = $4",
+    )
+    .bind(key.run_id)
+    .bind(&key.task_key)
+    .bind(stored(key.repair_pass))
+    .bind(stored(key.attempt))
+    .bind(state.as_str())
+    .bind(failure.map(|f| f.class.as_str()))
+    .bind(failure.map(|f| f.message.as_str()))
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .execute(&mut **tx)
+    .await?;
+    let mut detail = attempt_detail(key, state);
+    if let Some(failure) = failure {
+        detail["error_class"] = json!(failure.class);
+    }
+    event(tx, holder, actor, run.id, "task_attempt.state", detail).await?;
+    let mut inserted = None;
+    if let Next::Retry(wait) = next {
+        let retry = AttemptKey {
+            attempt: key.attempt + 1,
+            ..key.clone()
+        };
+        insert(tx, holder, run, &retry, kind, AttemptState::Pending, wait).await?;
+        inserted = Some(retry);
+    }
+    if !over {
+        run_level(tx, holder, actor, run, definition.as_ref()).await?;
+    }
+    // Also with no new attempt: the ended one gave its place in the workspace's cap back, and a run queued behind this
+    // one may start.
+    wake_dispatch(tx).await?;
+    Ok(inserted)
+}
+
+/// The run-level half: the attempts that became due, then the run's end when none is left.
+async fn run_level<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    run: &LockedRun,
+    definition: Option<&JobDefinition>,
+) -> Result<(), StoreError> {
+    let mut last = last_attempts(tx, holder, run.id).await?;
+    if run.cancel {
+        cancel_unstarted(tx, holder, actor, run, &mut last).await?;
+    } else if let Some(definition) = definition {
+        for (task, state) in due(definition, run.set.as_deref(), run.pass, &mut last) {
+            let key = AttemptKey {
+                run_id: run.id,
+                task_key: definition.tasks[task].key.clone(),
+                repair_pass: run.pass,
+                attempt: 1,
+            };
+            let kind = definition.tasks[task].kind;
+            insert(tx, holder, run, &key, kind, state, SignedDuration::ZERO).await?;
+            if state.is_final() {
+                let detail = attempt_detail(&key, state);
+                event(tx, holder, actor, run.id, "task_attempt.state", detail).await?;
+            }
+        }
+    }
+    let left = last.values().any(|l| !l.is_final());
+    if run.cancel && run.state == Some(RunState::Running) {
+        set_run(tx, holder, actor, run.id, RunState::Cancelling, None).await?;
+    }
+    if left {
+        return Ok(());
+    }
+    let well = |l: &Last| {
+        matches!(
+            l.state,
+            Some(AttemptState::Succeeded | AttemptState::Excluded)
+        )
+    };
+    let (state, reason) = if run.cancel {
+        (RunState::Cancelled, None)
+    } else if definition.is_none() {
+        (RunState::Failed, Some("job_deleted"))
+    } else if last.values().all(well) {
+        (RunState::Succeeded, None)
+    } else {
+        (RunState::Failed, None)
+    };
+    set_run(tx, holder, actor, run.id, state, reason).await
+}
+
+/// Cancels the run `id`: what has not started ends now, and the run with it when nothing of it runs; else it is
+/// `cancelling` until the holders of its running attempts, which read the mark when they renew, have stopped them.
+/// A run that is over, or cancelled before, is left as it is. It starts with the run's lock.
+pub(crate) async fn cancel<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    id: Uuid,
+) -> Result<(), StoreError> {
+    let Some(mut run) = lock_run(tx, holder, id).await? else {
+        return Ok(());
+    };
+    if run.state.is_some_and(RunState::is_final) {
+        return Ok(());
+    }
+    if !run.cancel {
+        sqlx::query("UPDATE runs SET cancel_requested_at = now() WHERE org_id = $2 AND workspace_id = $3 AND id = $1")
+            .bind(id)
+            .bind(holder.org_id)
+            .bind(holder.workspace_id)
+            .execute(&mut **tx)
+            .await?;
+        run.cancel = true;
+    }
+    run_level(tx, holder, actor, &run, None).await?;
+    wake_dispatch(tx).await
+}
+
+/// Wakes Dispatch at the commit.
+async fn wake_dispatch<T: HeldTx>(tx: &mut T) -> Result<(), StoreError> {
+    sqlx::query("SELECT pg_notify($1, '')")
+        .bind(RUN_READY)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// Ends what has not started of the run `id`, whose job was deleted, and the run with it when nothing of it runs:
+/// `failed` when it had started, else `cancelled`, with reason `job_deleted`. It starts with the run's lock.
+pub(crate) async fn end_deleted<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    id: Uuid,
+) -> Result<(), StoreError> {
+    let Some(run) = lock_run(tx, holder, id).await? else {
+        return Ok(());
+    };
+    let mut last = last_attempts(tx, holder, id).await?;
+    cancel_unstarted(tx, holder, actor, &run, &mut last).await?;
+    let over = run.state.is_some_and(RunState::is_final);
+    if over || last.values().any(|l| !l.is_final()) {
+        return Ok(());
+    }
+    let state = if run.state == Some(RunState::Running) {
+        RunState::Failed
+    } else {
+        RunState::Cancelled
+    };
+    set_run(tx, holder, actor, id, state, Some("job_deleted")).await
+}
+
+/// The tasks of the pass that get their first attempt now, by index in `definition`, with its state; `last` gets them
+/// too. A task is due when it has no attempt in this pass and every task it follows is final: one of the pass by its
+/// attempt in this pass, another by its last attempt. An attempt that is final at once may make further tasks due.
+fn due(
+    definition: &JobDefinition,
+    set: Option<&[String]>,
+    pass: u32,
+    last: &mut HashMap<String, Last>,
+) -> Vec<(usize, AttemptState)> {
+    let set: Option<HashSet<&str>> = set.map(|s| s.iter().map(String::as_str).collect());
+    let in_pass = |key: &str| set.as_ref().is_none_or(|s| s.contains(key));
+    let mut open: BTreeSet<usize> = (0..definition.tasks.len())
+        .filter(|i| {
+            let key = definition.tasks[*i].key.as_str();
+            in_pass(key) && last.get(key).is_none_or(|l| l.pass < pass)
+        })
+        .collect();
+    let mut out = Vec::new();
+    loop {
+        let found = open.iter().find_map(|i| {
+            let task = &definition.tasks[*i];
+            let ups: Option<Vec<AttemptState>> = task
+                .after
+                .iter()
+                .map(|up| {
+                    last.get(up)
+                        .filter(|l| l.is_final() && (l.pass == pass || !in_pass(up)))
+                        .and_then(|l| l.state)
+                })
+                .collect();
+            ups.map(|ups| (*i, first_state(task.run_if, &ups)))
+        });
+        let Some((i, state)) = found else { return out };
+        open.remove(&i);
+        last.insert(
+            definition.tasks[i].key.clone(),
+            Last {
+                pass,
+                state: Some(state),
+            },
+        );
+        out.push((i, state));
+    }
+}
+
+/// The state of a task's first attempt once the tasks it follows ended as `ups`.
+fn first_state(run_if: RunIf, ups: &[AttemptState]) -> AttemptState {
+    let failed = ups
+        .iter()
+        .any(|s| !matches!(s, AttemptState::Succeeded | AttemptState::Excluded));
+    let excluded = ups.contains(&AttemptState::Excluded);
+    match run_if {
+        RunIf::AllDone => AttemptState::Pending,
+        RunIf::AnyFailed if failed => AttemptState::Pending,
+        RunIf::AnyFailed => AttemptState::Excluded,
+        RunIf::AllSucceeded if failed => AttemptState::UpstreamFailed,
+        RunIf::AllSucceeded if excluded => AttemptState::Excluded,
+        RunIf::AllSucceeded => AttemptState::Pending,
+    }
+}
+
+/// The definition of a job version; `None` when the job was deleted.
+async fn definition<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    version: Uuid,
+) -> Result<Option<JobDefinition>, StoreError> {
+    let stored: Option<Value> = sqlx::query_scalar(
+        "SELECT definition FROM job_versions WHERE org_id = $2 AND workspace_id = $3 AND id = $1",
+    )
+    .bind(version)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    stored
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| StoreError::from(sqlx::Error::Decode(e.into())))
+}
+
+/// The task's earlier attempts: those that used a retry (in this pass) and those `lost` (in the run).
+async fn earlier<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    key: &AttemptKey,
+) -> Result<(u32, u32), StoreError> {
+    let row = sqlx::query(
+        "SELECT count(*) FILTER (WHERE repair_pass = $3 AND state IN ('failed', 'timed_out'))::int AS failed, \
+                count(*) FILTER (WHERE state = 'lost')::int AS lost \
+         FROM task_attempts WHERE org_id = $5 AND workspace_id = $6 AND run_id = $1 AND task_key = $2 \
+           AND (repair_pass, attempt) < ($3, $4)",
+    )
+    .bind(key.run_id)
+    .bind(&key.task_key)
+    .bind(stored(key.repair_pass))
+    .bind(stored(key.attempt))
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok((
+        number(row.try_get("failed")?)?,
+        number(row.try_get("lost")?)?,
+    ))
+}
+
+async fn last_attempts<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    run: Uuid,
+) -> Result<HashMap<String, Last>, StoreError> {
+    let rows = sqlx::query(
+        "SELECT DISTINCT ON (task_key) task_key, repair_pass, state FROM task_attempts \
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 \
+         ORDER BY task_key, repair_pass DESC, attempt DESC",
+    )
+    .bind(run)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut last = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let state: String = row.try_get("state")?;
+        last.insert(
+            row.try_get("task_key")?,
+            Last {
+                pass: number(row.try_get("repair_pass")?)?,
+                state: AttemptState::parse(&state),
+            },
+        );
+    }
+    Ok(last)
+}
+
+/// Ends the attempts of a run to be cancelled that no copy holds.
+async fn cancel_unstarted<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    run: &LockedRun,
+    last: &mut HashMap<String, Last>,
+) -> Result<(), StoreError> {
+    let rows = sqlx::query(
+        "UPDATE task_attempts SET state = 'cancelled', wait_reason = NULL, ended_at = now() \
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 AND state = 'pending' \
+         RETURNING task_key, repair_pass, attempt",
+    )
+    .bind(run.id)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in rows {
+        let key = AttemptKey {
+            run_id: run.id,
+            task_key: row.try_get("task_key")?,
+            repair_pass: number(row.try_get("repair_pass")?)?,
+            attempt: number(row.try_get("attempt")?)?,
+        };
+        let detail = attempt_detail(&key, AttemptState::Cancelled);
+        event(tx, holder, actor, run.id, "task_attempt.state", detail).await?;
+        last.insert(
+            key.task_key,
+            Last {
+                pass: key.repair_pass,
+                state: Some(AttemptState::Cancelled),
+            },
+        );
+    }
+    Ok(())
+}
+
+/// Inserts an attempt; a `pending` one is ready after `wait`, less up to a tenth so that tasks that failed together
+/// do not all come back together.
+async fn insert<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    run: &LockedRun,
+    key: &AttemptKey,
+    kind: TaskKind,
+    state: AttemptState,
+    wait: SignedDuration,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind, \
+                                    job_version_id, not_before, ended_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, \
+                 now() + make_interval(secs => $10 * (1 - random() / 10)), CASE WHEN $11 THEN now() END)",
+    )
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .bind(run.id)
+    .bind(&key.task_key)
+    .bind(stored(key.repair_pass))
+    .bind(stored(key.attempt))
+    .bind(state.as_str())
+    .bind(kind.as_str())
+    .bind(run.version)
+    .bind(wait.as_secs_f64())
+    .bind(state.is_final())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn set_run<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    run: Uuid,
+    state: RunState,
+    reason: Option<&'static str>,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE runs SET state = $2, wait_reason = NULL, wait_holder = NULL, \
+                         ended_at = CASE WHEN $3 THEN now() END \
+         WHERE org_id = $4 AND workspace_id = $5 AND id = $1",
+    )
+    .bind(run)
+    .bind(state.as_str())
+    .bind(state.is_final())
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .execute(&mut **tx)
+    .await?;
+    let mut detail = json!({ "state": state.as_str() });
+    if let Some(reason) = reason {
+        detail["reason"] = json!(reason);
+    }
+    event(tx, holder, actor, run, "run.state", detail).await
+}
+
+fn attempt_detail(key: &AttemptKey, state: AttemptState) -> Value {
+    json!({
+        "state": state.as_str(),
+        "task_key": key.task_key,
+        "repair_pass": key.repair_pass,
+        "attempt": key.attempt,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Tasks<'a> = &'a [(&'a str, &'a [&'a str], &'a str)];
+
+    fn job(tasks: Tasks<'_>) -> Result<JobDefinition, serde_json::Error> {
+        let tasks: Vec<Value> = tasks
+            .iter()
+            .map(|(key, after, run_if)| {
+                json!({ "key": key, "kind": "sql", "statements": ["SELECT 1"], "after": after, "run_if": run_if })
+            })
+            .collect();
+        serde_json::from_value(json!({ "tasks": tasks }))
+    }
+
+    /// The new attempts as `key state`, given the last attempts as `(key, pass, state)`.
+    fn new(
+        job: &JobDefinition,
+        set: Option<&[&str]>,
+        pass: u32,
+        last: &[(&str, u32, AttemptState)],
+    ) -> Vec<String> {
+        let set: Option<Vec<String>> = set.map(|s| s.iter().map(|k| (*k).to_owned()).collect());
+        let mut last = last
+            .iter()
+            .map(|(key, pass, state)| {
+                let last = Last {
+                    pass: *pass,
+                    state: Some(*state),
+                };
+                ((*key).to_owned(), last)
+            })
+            .collect();
+        due(job, set.as_deref(), pass, &mut last)
+            .into_iter()
+            .map(|(i, state)| format!("{} {}", job.tasks[i].key, state.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_task_waits_for_every_task_it_follows() -> Result<(), serde_json::Error> {
+        use AttemptState::{Pending, Running, Succeeded};
+        let job = job(&[
+            ("a", &[], "all_succeeded"),
+            ("b", &[], "all_succeeded"),
+            ("c", &["a", "b"], "all_succeeded"),
+        ])?;
+        assert!(new(&job, None, 0, &[("a", 0, Succeeded), ("b", 0, Running)]).is_empty());
+        // `b` has a retry that has not run.
+        assert!(new(&job, None, 0, &[("a", 0, Succeeded), ("b", 0, Pending)]).is_empty());
+        assert_eq!(
+            new(&job, None, 0, &[("a", 0, Succeeded), ("b", 0, Succeeded)]),
+            ["c pending"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_failure_goes_down_the_graph_until_a_task_that_runs_on_it() -> Result<(), serde_json::Error>
+    {
+        // Listed children first: the order of the list does not matter.
+        let job = job(&[
+            ("last", &["clean"], "all_succeeded"),
+            ("clean", &["b"], "all_done"),
+            ("alert", &["b"], "any_failed"),
+            ("b", &["a"], "all_succeeded"),
+            ("a", &[], "all_succeeded"),
+        ])?;
+        assert_eq!(
+            new(&job, None, 0, &[("a", 0, AttemptState::Failed)]),
+            ["b upstream_failed", "clean pending", "alert pending"]
+        );
+        assert_eq!(
+            new(
+                &job,
+                None,
+                0,
+                &[
+                    ("a", 0, AttemptState::Succeeded),
+                    ("b", 0, AttemptState::Succeeded)
+                ]
+            ),
+            ["clean pending", "alert excluded"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_excluded_task_excludes_those_that_need_it() {
+        use AttemptState::{Excluded, Failed, Pending, Succeeded, UpstreamFailed};
+        let all = RunIf::AllSucceeded;
+        assert_eq!(first_state(all, &[Succeeded, Excluded]), Excluded);
+        assert_eq!(first_state(all, &[Failed, Excluded]), UpstreamFailed);
+        assert_eq!(first_state(RunIf::AllDone, &[Excluded]), Pending);
+        assert_eq!(first_state(RunIf::AnyFailed, &[UpstreamFailed]), Pending);
+    }
+
+    #[test]
+    fn a_repair_pass_reads_its_own_attempts_and_earlier_ones_only_outside_its_set()
+    -> Result<(), serde_json::Error> {
+        use AttemptState::{Failed, Pending, Succeeded, UpstreamFailed};
+        let job = job(&[
+            ("a", &[], "all_succeeded"),
+            ("b", &["a"], "all_succeeded"),
+            ("c", &["b"], "all_succeeded"),
+            ("d", &["c", "a"], "all_succeeded"),
+        ])?;
+        let set: Option<&[&str]> = Some(&["b", "c", "d"]);
+        let first = [
+            ("a", 0, Succeeded),
+            ("b", 0, Failed),
+            ("c", 0, UpstreamFailed),
+            ("d", 0, UpstreamFailed),
+        ];
+        assert_eq!(new(&job, set, 1, &first), ["b pending"]);
+        let mut second = first;
+        second[1] = ("b", 1, Pending);
+        assert!(
+            new(&job, set, 1, &second).is_empty(),
+            "`d` does not read `c` of pass 0"
+        );
+        second[1] = ("b", 1, Succeeded);
+        assert_eq!(new(&job, set, 1, &second), ["c pending"]);
+        Ok(())
+    }
+}

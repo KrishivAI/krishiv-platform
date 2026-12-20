@@ -13,6 +13,7 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -58,6 +59,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -320,7 +322,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     let cmp = ComputeId::from_uuid(etl).to_string();
     let hidden = run_records(&db, ws).await?;
     assert_eq!(hidden.len(), 1, "{hidden:?}");
-    let (who, _, object, privilege, outcome, reason, compute, chain) = &hidden[0];
+    let (who, _, object, privilege, outcome, reason, recorded_compute, chain) = &hidden[0];
     assert_eq!(
         (
             who.as_str(),
@@ -337,7 +339,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
             "permission_denied",
         )
     );
-    assert_eq!((compute, chain), (&cmp, &serde_json::Value::Null));
+    assert_eq!((recorded_compute, chain), (&cmp, &serde_json::Value::Null));
     // A compute that is not there leaves none.
     let (status, absent) = post(public, &path, &member_bearer, &body("nothing")).await?;
     assert_eq!(status, 404, "{absent}");
@@ -616,6 +618,25 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         "a RUN grant runs: {status} {answer}"
     );
 
+    let _ = stop.send(());
+    tokio::time::timeout(Duration::from_secs(30), task).await???;
+
+    // `etl` and `mine` wait for a start slot; a server set to one waiting start per workspace refuses a third.
+    compute(&db, org, ws, "third", person).await?;
+    let mut tight = config(&db)?;
+    tight.admission.queue_max_per_workspace = 1;
+    let (stop, stopped) = oneshot::channel::<()>();
+    let started = start(&tight).await?;
+    let public = started.public_addr()?;
+    let task = tokio::spawn(started.run(async move {
+        let _ = stopped.await;
+    }));
+    let (status, answer) = post(public, &path, &bearer, &body("third")).await?;
+    assert_eq!(status, 429, "{answer}");
+    assert!(
+        answer.contains("KRISHIV_COMPUTE_START_QUEUE_FULL"),
+        "{answer}"
+    );
     let _ = stop.send(());
     tokio::time::timeout(Duration::from_secs(30), task).await???;
     Ok(())

@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,14 @@ pub struct AgentConfig {
     /// The sandbox's cgroup (v2), where the agent can see one: it tells a kill for memory from another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cgroup: Option<PathBuf>,
+    /// The agent's standard input is the writing end of a pipe, and the agent sends one [`crate::EndRecord`] there when
+    /// the command ends or the deadline passes.
+    #[serde(default)]
+    pub end_on_stdin: bool,
+    /// The file the same record goes to instead, for a launcher that reads it once the agent is gone. It appears whole
+    /// or not at all. Its folder exists, and the user code must not be able to open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_file: Option<PathBuf>,
 }
 
 /// Where an agent listens.
@@ -64,6 +73,33 @@ pub enum Endpoint {
         path: PathBuf,
         /// The users that may connect, by the uid the kernel reports.
         peers: Vec<u32>,
+    },
+    /// A TCP port with TLS 1.3, where both sides show a certificate.
+    ///
+    /// The manager derived the agent's key itself, and it sends nothing to a listener that shows
+    /// another one. The agent lets a caller in by the one URI name in the certificate it shows.
+    Tls {
+        /// The address and port. An address of all zeros goes with `toward` only.
+        address: SocketAddr,
+        /// For a launcher that cannot know the sandbox's address beforehand: a neighbour on the sandbox's network. The
+        /// agent takes the address it would reach that neighbour from, so that it never listens on every address.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toward: Option<IpAddr>,
+        /// The agent's own certificate, as PEM.
+        certificate: String,
+        /// Its private key, as PEM (PKCS#8).
+        key: Sensitive,
+        /// The certificates of the authorities that issue the callers' certificates, as PEM: more
+        /// than one while a new one takes over from an old one.
+        client_ca: String,
+        /// The URI name of the callers that may use the control channel.
+        control: String,
+        /// The URI name of the callers that may use the data channel. Nobody may without one.
+        data: Option<String>,
+        /// Whether a caller may connect from the agent's own address or a loopback one. User code in a sandbox can do
+        /// only that, so a backend leaves it out; a test on one machine needs it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        local_callers: bool,
     },
 }
 
@@ -132,6 +168,15 @@ pub enum ConfigError {
     /// A variable's name or value cannot be in an environment, or an argument holds a NUL.
     #[error("{0} holds a character it may not")]
     Character(&'static str),
+    /// Two values that have to differ are the same.
+    #[error("{0} and {1} are the same")]
+    Same(&'static str, &'static str),
+    /// Two fields that exclude each other are both there.
+    #[error("{0} and {1} exclude each other")]
+    Both(&'static str, &'static str),
+    /// The agent would listen on every address, or has two ways to choose one.
+    #[error("endpoint.address and endpoint.toward do not name one address together")]
+    Address,
 }
 
 impl AgentConfig {
@@ -152,11 +197,54 @@ impl AgentConfig {
         if self.bootstrap.expose().is_empty() {
             return Err(ConfigError::Empty("bootstrap"));
         }
-        let Endpoint::Unix { path, peers } = &self.endpoint;
-        if peers.is_empty() {
-            return Err(ConfigError::Empty("endpoint.peers"));
+        match &self.endpoint {
+            Endpoint::Unix { path, peers } => {
+                if peers.is_empty() {
+                    return Err(ConfigError::Empty("endpoint.peers"));
+                }
+                absolute("endpoint.path", [path])?;
+            }
+            Endpoint::Tls {
+                address,
+                toward,
+                certificate,
+                key,
+                client_ca,
+                control,
+                data,
+                local_callers: _,
+            } => {
+                // A port the kernel chooses would be one that nobody knows.
+                if address.port() == 0 {
+                    return Err(ConfigError::Empty("endpoint.address"));
+                }
+                let open = address.ip().to_canonical().is_unspecified();
+                // The neighbour has to be one address, of the family the agent is to listen in.
+                let fits = toward.is_none_or(|t| {
+                    !t.is_unspecified() && !t.is_multicast() && t.is_ipv4() == address.is_ipv4()
+                });
+                if open != toward.is_some() || !fits {
+                    return Err(ConfigError::Address);
+                }
+                for (name, value) in [
+                    ("endpoint.certificate", certificate.as_str()),
+                    ("endpoint.key", key.expose()),
+                    ("endpoint.client_ca", client_ca),
+                    ("endpoint.control", control),
+                ] {
+                    if value.is_empty() {
+                        return Err(ConfigError::Empty(name));
+                    }
+                }
+                if data.as_deref() == Some("") {
+                    return Err(ConfigError::Empty("endpoint.data"));
+                }
+                // One name for both would give one role both channels.
+                if data.as_ref() == Some(control) {
+                    return Err(ConfigError::Same("endpoint.control", "endpoint.data"));
+                }
+            }
         }
-        absolute("endpoint.path", [path])?;
         absolute("identity_dir", [&self.identity_dir])?;
         absolute("home", [&self.home])?;
         absolute("values_file", &self.values_file)?;
@@ -164,6 +252,10 @@ impl AgentConfig {
         absolute("limits.write", &self.limits.write)?;
         absolute("helper", [&self.helper])?;
         absolute("cgroup", &self.cgroup)?;
+        absolute("end_file", &self.end_file)?;
+        if self.end_on_stdin && self.end_file.is_some() {
+            return Err(ConfigError::Both("end_on_stdin", "end_file"));
+        }
         if self.user.is_some_and(|u| u.uid == 0 || u.gid == 0) {
             return Err(ConfigError::Root);
         }
@@ -224,6 +316,7 @@ impl fmt::Debug for AgentConfig {
             .field("env", &self.env.keys().collect::<Vec<_>>())
             .field("deadline_ms", &self.deadline_ms)
             .field("limits", &self.limits)
+            .field("end_on_stdin", &self.end_on_stdin)
             .finish_non_exhaustive()
     }
 }
@@ -273,16 +366,108 @@ mod tests {
             },
             helper: "/krishiv/krishiv-sandbox-files".into(),
             cgroup: None,
+            end_on_stdin: false,
+            end_file: None,
+        }
+    }
+
+    fn over_tls() -> Endpoint {
+        Endpoint::Tls {
+            address: "10.0.0.2:7443".parse().unwrap(),
+            toward: None,
+            certificate: "certificate".into(),
+            key: Sensitive::new("secret-key"),
+            client_ca: "authority".into(),
+            control: "spiffe://i/platformd/a".into(),
+            data: Some("spiffe://i/platformd/b".into()),
+            local_callers: false,
         }
     }
 
     #[test]
     fn it_reads_back_and_prints_no_content() {
-        let c = config();
-        assert_eq!(c.check(), Ok(()));
-        let json = serde_json::to_string(&c).unwrap();
-        assert_eq!(serde_json::from_str::<AgentConfig>(&json).unwrap(), c);
-        assert!(!format!("{c:?}").contains("secret"), "{c:?}");
+        for endpoint in [config().endpoint, over_tls()] {
+            let c = AgentConfig {
+                endpoint,
+                ..config()
+            };
+            assert_eq!(c.check(), Ok(()));
+            let json = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<AgentConfig>(&json).unwrap(), c);
+            assert!(!format!("{c:?}").contains("secret"), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn a_tls_endpoint_needs_every_part() {
+        for part in ["certificate", "key", "client_ca", "control", "data"] {
+            let mut v = serde_json::to_value(over_tls()).unwrap();
+            v["tls"][part] = "".into();
+            let mut c = config();
+            c.endpoint = serde_json::from_value(v).unwrap();
+            let name = format!("endpoint.{part}");
+            assert!(
+                matches!(c.check(), Err(ConfigError::Empty(empty)) if empty == name),
+                "{part}"
+            );
+        }
+        let mut v = serde_json::to_value(over_tls()).unwrap();
+        v["tls"]["address"] = "10.0.0.2:0".into();
+        let mut c = config();
+        c.endpoint = serde_json::from_value(v).unwrap();
+        assert_eq!(c.check(), Err(ConfigError::Empty("endpoint.address")));
+    }
+
+    #[test]
+    fn it_listens_on_one_address_only() {
+        let check = |address: &str, toward: Option<&str>| {
+            let mut v = serde_json::to_value(over_tls()).unwrap();
+            v["tls"]["address"] = address.into();
+            if let Some(toward) = toward {
+                v["tls"]["toward"] = toward.into();
+            }
+            let mut c = config();
+            c.endpoint = serde_json::from_value(v).unwrap();
+            c.check()
+        };
+        assert_eq!(check("10.0.0.2:7443", None), Ok(()));
+        assert_eq!(check("0.0.0.0:7443", Some("10.0.0.1")), Ok(()));
+        assert_eq!(check("[::]:7443", Some("fd00::1")), Ok(()));
+        for (address, toward) in [
+            ("0.0.0.0:7443", None),
+            ("[::]:7443", None),
+            ("[::ffff:0.0.0.0]:7443", None),
+            ("10.0.0.2:7443", Some("10.0.0.1")),
+            ("0.0.0.0:7443", Some("0.0.0.0")),
+            ("0.0.0.0:7443", Some("224.0.0.1")),
+            ("0.0.0.0:7443", Some("fd00::1")),
+        ] {
+            assert_eq!(
+                check(address, toward),
+                Err(ConfigError::Address),
+                "{address} {toward:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_role_does_not_get_both_channels() {
+        let mut v = serde_json::to_value(over_tls()).unwrap();
+        v["tls"]["data"] = v["tls"]["control"].clone();
+        let mut c = config();
+        c.endpoint = serde_json::from_value(v).unwrap();
+        assert_eq!(
+            c.check(),
+            Err(ConfigError::Same("endpoint.control", "endpoint.data"))
+        );
+    }
+
+    #[test]
+    fn local_callers_are_out_unless_the_configuration_says_so() {
+        let v = serde_json::to_value(over_tls()).unwrap();
+        assert_eq!(v["tls"].get("local_callers"), None);
+        let back: Endpoint = serde_json::from_value(v).unwrap();
+        assert_eq!(back, over_tls());
     }
 
     #[test]
@@ -322,6 +507,17 @@ mod tests {
                 is_work: false
             })),
             ConfigError::Empty("command.argv")
+        );
+        assert_eq!(
+            check(|c| c.end_file = Some("end".into())),
+            ConfigError::Relative("end_file")
+        );
+        assert_eq!(
+            check(|c| {
+                c.end_on_stdin = true;
+                c.end_file = Some("/run/end".into());
+            }),
+            ConfigError::Both("end_on_stdin", "end_file")
         );
         assert_eq!(
             check(|c| drop(c.env.insert("A=B".into(), String::new()))),
