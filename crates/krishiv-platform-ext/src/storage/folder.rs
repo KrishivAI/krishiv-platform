@@ -1000,7 +1000,7 @@ impl StorageBackend for FolderBackend {
         blocking(key.as_str(), move || delete_blocking(&root, &k)).await
     }
 
-    /// Removes the file only while it still holds `etag`: see [`delete_match_blocking`]; a replacement stays.
+    /// Removes the file only while it still holds `etag`: see `delete_match_blocking`; a replacement stays.
     async fn delete_match(&self, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
         exact(key)?;
         let root = self.root.clone();

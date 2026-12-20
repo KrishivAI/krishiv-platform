@@ -1170,6 +1170,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/alert-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The alert rules of the workspace, by id. */
+        get: operations["list_alert_rules"];
+        put?: never;
+        /** Adds an alert rule; a workspace holds at most 100. */
+        post: operations["create_alert_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/alert-rules/{rule}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One alert rule. */
+        get: operations["get_alert_rule"];
+        put?: never;
+        post?: never;
+        /** Removes an alert rule and its events. */
+        delete: operations["delete_alert_rule"];
+        options?: never;
+        head?: never;
+        /** Changes an alert rule: its name, parameters, hold or destinations, or disables and enables it. */
+        patch: operations["update_alert_rule"];
+        trace?: never;
+    };
     "/api/v1/w/{ws}/audit": {
         parameters: {
             query?: never;
@@ -2290,6 +2327,61 @@ export interface components {
             invitation: components["schemas"]["OneUseCode"];
             /** @description The `pending` person. */
             person: components["schemas"]["Person"];
+        };
+        /** @description An alert rule as the API answers it. */
+        AlertRule: {
+            /** @description Who created it: `usr_...` or `sp_...`. */
+            created_by: string;
+            /** @description Where events are sent (empty until notification channels exist). */
+            destinations: Record<string, never>[];
+            /** @description Whether the rule is evaluated. */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description How long a window's condition holds before an event opens.
+             */
+            for_seconds: number;
+            /** @description `alr_...`. */
+            id: string;
+            /**
+             * @description What it watches: `query_long`, `query_failures`, `queue_wait`, `compute_stopped`, `access_refused`,
+             *     `run_failed` or `run_long`.
+             */
+            kind: string;
+            /**
+             * Format: date-time
+             * @description When it last fired.
+             */
+            last_fired_at?: string | null;
+            /** @description Its name. */
+            name: string;
+            /** @description The kind's parameters. */
+            params: Record<string, never>;
+            /** @description The parameters left out of `params` because the caller may not see them (`compute`). */
+            params_hidden?: string[];
+            /** @description `firing`, `ok` or `disabled`. */
+            state: string;
+            /**
+             * Format: int64
+             * @description The version, also the `ETag`.
+             */
+            version: number;
+        };
+        /** @description The body of a change; a field left out is kept. The kind cannot change. */
+        AlertRuleChange: {
+            /** @description New destinations. */
+            destinations?: Record<string, never>[] | null;
+            /** @description `false` stops evaluating and closes the rule's open events; `true` starts again from now. */
+            enabled?: boolean | null;
+            /**
+             * Format: int64
+             * @description A new hold.
+             */
+            for_seconds?: number | null;
+            /** @description A new name. */
+            name?: string | null;
+            /** @description All of the kind's parameters, replacing the old ones. */
+            params?: Record<string, never> | null;
         };
         /** @description An audit action. */
         AuditActionInfo: {
@@ -3797,6 +3889,24 @@ export interface components {
         Named: {
             /** @description 1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name. */
             name: string;
+        };
+        /** @description The body of a create. */
+        NewAlertRule: {
+            /** @description Must be empty until notification channels exist. */
+            destinations?: Record<string, never>[];
+            /** @description Whether the rule is evaluated; `true` when left out. */
+            enabled?: boolean;
+            /**
+             * Format: int64
+             * @description 0 to 86400 for `query_failures` and `queue_wait`, 0 for the others.
+             */
+            for_seconds?: number;
+            /** @description What it watches. */
+            kind: string;
+            /** @description 1 to 200 characters. */
+            name: string;
+            /** @description The kind's parameters. */
+            params?: Record<string, never>;
         };
         /** @description The body of a rule. */
         NewFlagRule: {
@@ -9011,6 +9121,219 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Explanation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_alert_rules: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rules. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["AlertRule"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_alert_rule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAlertRule"];
+            };
+        };
+        responses: {
+            /** @description The rule. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRule"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_alert_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                rule: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rule. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRule"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_alert_rule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                rule: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rule is removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_alert_rule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                rule: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertRuleChange"];
+            };
+        };
+        responses: {
+            /** @description The rule. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRule"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
