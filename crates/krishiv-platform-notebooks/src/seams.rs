@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! What this module asks of the catalog, the computes and the signer. `platformd` implements the traits, so this crate
+//! depends on no other module.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use jiff::Timestamp;
+use krishiv_platform_api::Caller;
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_types::ApiError;
+use uuid::Uuid;
+
+use crate::shapes::TicketRight;
+
+/// The answer of a seam.
+pub type SeamFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
+
+/// A file the caller may read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileFacts {
+    /// The file.
+    pub id: Uuid,
+    /// Its path, `/Volumes/<catalog>/<schema>/<volume>/<path>`.
+    pub path: String,
+    /// Whether the caller may also write it.
+    pub may_write: bool,
+}
+
+/// The catalog's files.
+pub trait Files: Send + Sync + 'static {
+    /// Those of `files` that exist and the caller may read, in any order. An id that is missing from the answer is
+    /// unknown, deleted or hidden: the caller is never told which.
+    fn files<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+        files: &'a [Uuid],
+    ) -> SeamFuture<'a, Vec<FileFacts>>;
+
+    /// Voids the file's open write handles that were cut for a generation before `generation`.
+    fn void_saves<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        file: Uuid,
+        generation: i64,
+    ) -> SeamFuture<'a, ()>;
+
+    /// Whether the write handle is still open: neither saved, voided nor expired at `now`.
+    fn save_open<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        handle: Uuid,
+        now: Timestamp,
+    ) -> SeamFuture<'a, bool>;
+}
+
+/// Which compute is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComputePick<'a> {
+    /// The one with this name.
+    Name(&'a str),
+    /// The one with this id.
+    Id(Uuid),
+    /// The workspace's default.
+    Default,
+}
+
+/// A compute the caller may use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputeFacts {
+    /// Its id.
+    pub id: Uuid,
+    /// Its name.
+    pub name: String,
+}
+
+/// The workspace's computes.
+pub trait Computes: Send + Sync + 'static {
+    /// The compute, if it exists and the caller may use it. It may open its own transaction, so it is called with
+    /// none open.
+    fn compute<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        pick: ComputePick<'a>,
+    ) -> SeamFuture<'a, Option<ComputeFacts>>;
+}
+
+/// What a ticket says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TicketClaims {
+    /// The organization.
+    pub org: Uuid,
+    /// The workspace.
+    pub workspace: Uuid,
+    /// The notebook's file.
+    pub file: Uuid,
+    /// Whose ticket it is.
+    pub person: Uuid,
+    /// What it allows.
+    pub right: TicketRight,
+    /// The kernel it is for.
+    pub kernel: Option<Uuid>,
+    /// The editing row's generation, on an `edit` ticket.
+    pub generation: Option<i64>,
+    /// Whether the caller came with a token and not with the page's cookie.
+    pub token: bool,
+    /// When it was made, in whole seconds since 1970.
+    pub issued_at: i64,
+    /// When it ends, in whole seconds since 1970.
+    pub expires_at: i64,
+}
+
+/// Signs tickets.
+pub trait TicketMint: Send + Sync + 'static {
+    /// The signed ticket.
+    ///
+    /// # Errors
+    /// `503 unavailable` while the installation has no signing key yet.
+    fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError>;
+}
