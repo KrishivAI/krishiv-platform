@@ -32,6 +32,7 @@ pub mod sandboxes;
 pub mod serve;
 pub mod statement_read;
 pub mod statement_start;
+pub mod task_session;
 pub mod usage;
 
 pub use krishiv_platform_http::{KeptBudget, TraceContext};

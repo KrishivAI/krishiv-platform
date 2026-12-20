@@ -456,9 +456,22 @@ pub enum QueryKind {
         /// The value when it is absent.
         default: u32,
     },
+    /// `true` or `false`, `false` when absent unless the description says otherwise.
+    Boolean,
 }
 
 impl QueryParam {
+    /// An optional `true` or `false`.
+    #[must_use]
+    pub const fn boolean(name: &'static str, description: &'static str) -> Self {
+        Self {
+            name,
+            description,
+            required: false,
+            kind: QueryKind::Boolean,
+        }
+    }
+
     /// A parameter a request may leave out, any string.
     #[must_use]
     pub const fn optional(name: &'static str, description: &'static str) -> Self {
