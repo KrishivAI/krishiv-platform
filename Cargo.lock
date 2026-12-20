@@ -2656,6 +2656,7 @@ dependencies = [
  "hmac",
  "jiff 0.2.46",
  "krishiv-platform-api",
+ "krishiv-platform-http",
  "krishiv-platform-outbound",
  "krishiv-platform-store",
  "krishiv-platform-testkit",

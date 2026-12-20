@@ -271,7 +271,11 @@ async fn start(
 ) -> Result<Server, Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let now = SystemTime::now();
-    let server = authority.issue_member_server(MEMBER, now)?;
+    let server = authority.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     let MemberTrust {
         program_ca_pem,
         settings: trust,

@@ -44,7 +44,7 @@ use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
 use krishiv_platform_ext::storage::Prefix;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_identity::authority::{
-    Authority, Issued, ProgramCertificate, ROLE_STATEMENTS,
+    Authority, Issued, ListenerNames, ProgramCertificate, ROLE_STATEMENTS,
 };
 use krishiv_platform_store::{Store, StoreError};
 use serde_json::Value;
@@ -122,6 +122,8 @@ pub struct PlatformSpecs {
     /// With [`PlatformSpecs::with_catalogs`]: the store the workspace's name and catalogs are read from, and the
     /// wiring. `None`: a member declares no catalog.
     catalogs: Option<(Store, CatalogWiring)>,
+    /// The program-internal listener's DNS names: no member is issued a leaf named like one (KB1-d3 §2).
+    listener_names: ListenerNames,
 }
 
 impl std::fmt::Debug for PlatformSpecs {
@@ -161,7 +163,15 @@ impl PlatformSpecs {
             credentials,
             issued: Mutex::new(HashMap::new()),
             catalogs: None,
+            listener_names: ListenerNames::default(),
         }
+    }
+
+    /// Members named like one of `names` (the program-internal listener's DNS names) are refused a certificate.
+    #[must_use]
+    pub fn with_listener_names(mut self, names: ListenerNames) -> Self {
+        self.listener_names = names;
+        self
     }
 
     /// Members declare their workspace's catalogs ([`catalog_settings`]): read from `store` when each member's spec
@@ -250,7 +260,7 @@ impl PlatformSpecs {
             return Ok(current.clone());
         }
         let fresh = authority
-            .issue_member_server(&server_name(member), now)
+            .issue_member_server(&server_name(member), &self.listener_names, now)
             .map_err(unavailable)?;
         // A certificate past its end belongs to a member that is gone (a running one is renewed 14 days before):
         // its key is dropped here, so the map holds the members of the last 30 days at most.

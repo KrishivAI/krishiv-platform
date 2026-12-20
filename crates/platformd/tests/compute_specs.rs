@@ -343,9 +343,11 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
     );
     // A server certificate with this member's name, issued by another authority: the name alone is not the
     // identity, the install root is.
-    let forged = elsewhere
-        .authority()
-        .issue_member_server(&local::server_name(MemberId(id)), SystemTime::now())?;
+    let forged = elsewhere.authority().issue_member_server(
+        &local::server_name(MemberId(id)),
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        SystemTime::now(),
+    )?;
     let (_forger, forged_admin) = fake::serve_tls(
         &forged.chain_pem,
         &forged.key_pem,

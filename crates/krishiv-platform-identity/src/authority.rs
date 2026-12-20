@@ -34,6 +34,7 @@
 //! (`renameat2(RENAME_NOREPLACE)`), then the directory is synced. When the install's root key exists the file is wrapped under it with label
 //! `krishiv.installauthority.v1`, a version step (read N, write N+1).
 
+use krishiv_platform_http::internal::Program;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{
@@ -65,7 +66,13 @@ use x509_cert::spki::{SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef};
 use x509_cert::time::{Time, Validity};
 use x509_cert::{Certificate, TbsCertificate};
 
+mod programs;
 mod renew;
+
+pub use programs::{
+    LISTENER_NAMES_INVALID, ListenerNames, ListenerNamesError, MEMBER_NAME_REFUSED,
+    PROGRAM_NOT_ISSUABLE, PROGRAMS_SERVER_ROLE, ProgramLeaf,
+};
 pub use renew::{ISSUER_RENEW_LEFT, LOCK_FILE, LOCK_WAIT, RENEW_ACTION};
 
 /// The file holding the authority, under the directory the caller names.
@@ -173,6 +180,22 @@ pub enum AuthorityError {
     /// A name, a key or a certificate could not be built.
     #[error("{BUILD}: {0}")]
     Build(String),
+    /// A member's name equals or ends with a name of the program-internal listener.
+    #[error(
+        "{MEMBER_NAME_REFUSED}: member `{member}` is named like the program listener's `{listener}`"
+    )]
+    ListenerName {
+        /// The member's name.
+        member: String,
+        /// The listener's name it collides with.
+        listener: String,
+    },
+    /// The bootstrap never issues this program a leaf (`platformd`'s principal is trusted by every member).
+    #[error("{PROGRAM_NOT_ISSUABLE}: `{program}` is not issued a certificate for a key it holds")]
+    NotIssuable {
+        /// The program.
+        program: Program,
+    },
 }
 
 impl AuthorityError {
@@ -266,8 +289,13 @@ enum Kind {
     Issuing(ObjectIdentifier),
     /// A client leaf with one URI SAN.
     Client(String),
-    /// A server leaf with one DNS name.
-    Server(String),
+    /// A server leaf with its DNS names (at least one) and, for `platformd`'s own listener only, one URI SAN.
+    Server {
+        /// The DNS names.
+        dns: Vec<String>,
+        /// The URI SAN, if any.
+        uri: Option<String>,
+    },
 }
 
 struct Profile {
@@ -301,14 +329,14 @@ impl BuilderProfile for Profile {
                 Some(1),
                 KeyUsages::KeyCertSign | KeyUsages::CRLSign,
                 None,
-                None,
+                Vec::new(),
             ),
             Kind::Issuing(eku) => (
                 true,
                 Some(0),
                 KeyUsages::KeyCertSign | KeyUsages::CRLSign,
                 Some(*eku),
-                None,
+                Vec::new(),
             ),
             Kind::Client(uri) => {
                 let uri = Ia5String::new(uri)?;
@@ -317,17 +345,23 @@ impl BuilderProfile for Profile {
                     None,
                     KeyUsages::DigitalSignature.into(),
                     Some(ID_KP_CLIENT_AUTH),
-                    Some(GeneralName::UniformResourceIdentifier(uri)),
+                    vec![GeneralName::UniformResourceIdentifier(uri)],
                 )
             }
-            Kind::Server(dns) => {
-                let dns = Ia5String::new(dns)?;
+            Kind::Server { dns, uri } => {
+                let mut san = uri
+                    .iter()
+                    .map(|uri| Ia5String::new(uri).map(GeneralName::UniformResourceIdentifier))
+                    .collect::<Result<Vec<_>, _>>()?;
+                for name in dns {
+                    san.push(GeneralName::DnsName(Ia5String::new(name)?));
+                }
                 (
                     false,
                     None,
                     KeyUsages::DigitalSignature.into(),
                     Some(ID_KP_SERVER_AUTH),
-                    Some(GeneralName::DnsName(dns)),
+                    san,
                 )
             }
         };
@@ -342,8 +376,8 @@ impl BuilderProfile for Profile {
         if let Some(eku) = eku {
             out.push(ExtendedKeyUsage(vec![eku]).to_extension(subject, &out)?);
         }
-        if let Some(san) = san {
-            out.push(SubjectAltName(vec![san]).to_extension(subject, &out)?);
+        if !san.is_empty() {
+            out.push(SubjectAltName(san).to_extension(subject, &out)?);
         }
         out.push(ski.to_extension(subject, &out)?);
         out.push(
@@ -668,10 +702,10 @@ impl Authority {
         &self.program.pem
     }
 
-    /// The SPIFFE id of `platformd`'s certificate for `role`.
+    /// The SPIFFE id of `program`'s certificate for `role`: `spiffe://<install>/<program>/<role>`.
     #[must_use]
-    pub fn program_uri(&self, role: &str) -> String {
-        format!("spiffe://{}/platformd/{role}", self.install)
+    pub fn program_uri(&self, program: Program, role: &str) -> String {
+        format!("spiffe://{}/{program}/{role}", self.install)
     }
 
     /// A program certificate for `role`, valid from `now` for [`PROGRAM_LIFE`], with a key made for it.
@@ -693,28 +727,36 @@ impl Authority {
         self.leaf(
             &self.program,
             subject,
-            Kind::Client(self.program_uri(role)),
+            Kind::Client(self.program_uri(Program::Platformd, role)),
             now,
             life,
         )
     }
 
     /// The server certificate of member `member` (its compute name, the only DNS name in it), under the
-    /// server-certificate key, valid from `now` for [`MEMBER_SERVER_LIFE`].
+    /// server-certificate key, valid from `now` for [`MEMBER_SERVER_LIFE`]. A member named like one of
+    /// `listeners` (the program-internal listener's DNS names), equal or ending with `.<name>`, is refused: no
+    /// member leaf ever carries the listener's name.
     ///
     /// # Errors
-    /// [`AuthorityError::Build`] when `member` is not a plain name or the certificate cannot be built.
+    /// [`AuthorityError::ListenerName`] for such a name; [`AuthorityError::Build`] when `member` is not a plain
+    /// name or the certificate cannot be built.
     pub fn issue_member_server(
         &self,
         member: &str,
+        listeners: &ListenerNames,
         now: SystemTime,
     ) -> Result<Issued, AuthorityError> {
         let member = rdn_value(member)?;
+        listeners.refuse_member(member)?;
         let subject = name(&format!("CN={member},O={}", self.install))?;
         self.leaf(
             &self.server,
             subject,
-            Kind::Server(member.to_owned()),
+            Kind::Server {
+                dns: vec![member.to_owned()],
+                uri: None,
+            },
             now,
             MEMBER_SERVER_LIFE,
         )
@@ -728,29 +770,44 @@ impl Authority {
         now: SystemTime,
         life: Duration,
     ) -> Result<Issued, AuthorityError> {
+        let key = new_key()?;
+        let (chain_pem, not_after) =
+            self.leaf_for_key(issuer, subject, kind, &spki(&key)?, now, life)?;
+        Ok(Issued {
+            chain_pem,
+            key_pem: key_pem(&key)?,
+            not_after,
+        })
+    }
+
+    /// A leaf for `key` (the caller holds its private half), its chain PEM and `notAfter`.
+    fn leaf_for_key(
+        &self,
+        issuer: &Issuer,
+        subject: Name,
+        kind: Kind,
+        key: &SubjectPublicKeyInfoOwned,
+        now: SystemTime,
+        life: Duration,
+    ) -> Result<(String, SystemTime), AuthorityError> {
         unexpired(&issuer.cert, issuer.what, now)?;
         // A leaf never outlives its issuer.
         let left = not_after(&issuer.cert)
             .duration_since(now)
             .unwrap_or(Duration::ZERO);
         let life = life.min(left);
-        let key = new_key()?;
         let (cert, pem) = sign(
             Profile {
                 subject,
                 issuer: issuer.cert.tbs_certificate().subject().clone(),
                 kind,
             },
-            &spki(&key)?,
+            key,
             &issuer.key,
             now,
             life,
         )?;
-        Ok(Issued {
-            chain_pem: format!("{pem}{}", issuer.pem),
-            key_pem: key_pem(&key)?,
-            not_after: not_after(&cert),
-        })
+        Ok((format!("{pem}{}", issuer.pem), not_after(&cert)))
     }
 
     /// The trust a member's engine is given for `platformd`'s `role` certificate (CS13 (2)): client certificates
@@ -761,7 +818,7 @@ impl Authority {
     /// # Errors
     /// [`AuthorityError::Build`] when `role` is not a plain name.
     pub fn member_trust(&self, role: &str) -> Result<MemberTrust, AuthorityError> {
-        let uri = self.program_uri(rdn_value(role)?);
+        let uri = self.program_uri(Program::Platformd, rdn_value(role)?);
         let settings = [
             ("krishiv.auth.clientCertificates", "required".to_owned()),
             ("krishiv.auth.clientCa", format!("file:{CLIENT_CA_PATH}")),
@@ -1288,7 +1345,7 @@ mod tests {
             .is_ok())
     }
 
-    fn leaf(issued: &Issued) -> Result<Certificate, x509_cert::der::Error> {
+    pub(super) fn leaf(issued: &Issued) -> Result<Certificate, x509_cert::der::Error> {
         let pem = issued
             .chain_pem
             .split_inclusive("-----END CERTIFICATE-----\n")
@@ -1297,7 +1354,10 @@ mod tests {
         Certificate::from_pem(pem)
     }
 
-    fn ext(cert: &Certificate, oid: x509_cert::der::asn1::ObjectIdentifier) -> Option<&[u8]> {
+    pub(super) fn ext(
+        cert: &Certificate,
+        oid: x509_cert::der::asn1::ObjectIdentifier,
+    ) -> Option<&[u8]> {
         cert.tbs_certificate()
             .extensions()?
             .iter()
@@ -1314,7 +1374,11 @@ mod tests {
         assert!(member_takes(authority.program_ca_pem(), &program, now)?);
 
         // A member's own server leaf (readable by code on the member) chains to the server key: refused.
-        let member = authority.issue_member_server("sales-etl", now)?;
+        let member = authority.issue_member_server(
+            "sales-etl",
+            &crate::authority::ListenerNames::default(),
+            now,
+        )?;
         assert!(!member_takes(authority.program_ca_pem(), &member, now)?);
         // Expired: issued two days ago for a day.
         let old =
@@ -1338,7 +1402,11 @@ mod tests {
     fn a_member_server_certificate_verifies_for_its_name_only() -> Res {
         let now = SystemTime::now();
         let authority = Authority::create(INSTALL, now)?;
-        let member = authority.issue_member_server("sales-etl", now)?;
+        let member = authority.issue_member_server(
+            "sales-etl",
+            &crate::authority::ListenerNames::default(),
+            now,
+        )?;
         assert!(platformd_takes(
             authority.root_pem(),
             &member,
@@ -1623,7 +1691,11 @@ mod tests {
         assert!(end <= made_at + ISSUER_LIFE);
         // A member certificate issued in the issuer's last week ends with the issuer.
         let late = end - Duration::from_secs(7 * 24 * 3600);
-        let leaf = made.issue_member_server("member-a", late)?;
+        let leaf = made.issue_member_server(
+            "member-a",
+            &crate::authority::ListenerNames::default(),
+            late,
+        )?;
         assert!(leaf.not_after <= end);
         assert!(leaf.not_after < late + MEMBER_SERVER_LIFE);
         // Past the issuer: no leaf, and the file no longer loads.

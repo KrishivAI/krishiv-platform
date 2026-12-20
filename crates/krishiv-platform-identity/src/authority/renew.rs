@@ -297,7 +297,8 @@ mod tests {
         // A member started before the renewal keeps its anchor and its server leaf.
         let anchor = old.member_trust("statements")?.program_ca_pem;
         let near = start + ISSUER_LIFE - 10 * DAY;
-        let member_leaf = old.issue_member_server("m0", near)?;
+        let member_leaf =
+            old.issue_member_server("m0", &crate::authority::ListenerNames::default(), near)?;
         let before_leaf = old.issue_program("statements", near)?;
 
         assert!(!old.renewal_due(start));
@@ -337,7 +338,11 @@ mod tests {
             near
         )?);
         assert!(platformd_takes(old.root_pem(), &member_leaf, "m0", near)?);
-        let new_member = renewed.issue_member_server("m0", after_old_end)?;
+        let new_member = renewed.issue_member_server(
+            "m0",
+            &crate::authority::ListenerNames::default(),
+            after_old_end,
+        )?;
         assert!(platformd_takes(
             old.root_pem(),
             &new_member,

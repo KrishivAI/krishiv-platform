@@ -92,7 +92,9 @@ fn reason(e: &ServeError) -> &'static str {
             AuthorityError::OtherRoot { .. } => "mismatch",
             AuthorityError::Expired { .. } => "expired",
             AuthorityError::NotYetValid { .. } => "not_yet_valid",
-            AuthorityError::Build(_) => "build",
+            AuthorityError::Build(_)
+            | AuthorityError::ListenerName { .. }
+            | AuthorityError::NotIssuable { .. } => "build",
         },
         ServeError::AuthorityMismatch { .. } => "mismatch",
         ServeError::AuthorityClock { .. } => "clock",
