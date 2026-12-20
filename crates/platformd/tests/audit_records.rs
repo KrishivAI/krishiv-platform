@@ -255,10 +255,11 @@ impl World {
         Ok((status, serde_json::from_str(body).unwrap_or(Value::Null)))
     }
 
-    /// The path of `entry` in the first workspace, `last` for its other parameter.
+    /// The path of `entry` in the first workspace, `last` for its other parameter; `a/b` for a path with two others.
     fn path(&self, entry: &RouteEntry, last: &str) -> String {
         let mut out = String::new();
         let mut rest = entry.path;
+        let mut others = last.split('/');
         while let Some((before, after)) = rest.split_once('{') {
             let (name, tail) = after.split_once('}').unwrap_or((after, ""));
             out.push_str(before);
@@ -266,7 +267,7 @@ impl World {
             if name == "ws" && (before.ends_with("/w/") || last.is_empty()) {
                 out.push_str(&WorkspaceId::from_uuid(self.ws).to_string());
             } else {
-                out.push_str(last);
+                out.push_str(others.next().unwrap_or(last));
             }
             rest = tail;
         }
@@ -294,7 +295,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 76;
+const OPERATIONS: usize = 78;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -326,7 +327,7 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
 /// What one call in a run of [`Run`] sends.
 #[derive(Default)]
 struct Call<'a> {
-    /// The value of the path's last parameter.
+    /// The value of the path's last parameter, or of its last two as `a/b`.
     last: &'a str,
     body: Value,
     /// More header lines.
@@ -447,16 +448,20 @@ const WITHOUT_ALLOWED: [&str; 7] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 10] = [
+const WITHOUT_FAILED: [&str; 16] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
+    // `404` for a service principal that is not there; else only an error of ours.
+    "deactivate_service_principal",
     // `404` for a session or a token that is not the caller's; else only an error of ours.
     "delete_my_session",
     "delete_my_token",
+    // `404` for a token that is not the service principal's; else only an error of ours.
+    "delete_service_token",
     // As `approve_device_request`.
     "deny_device_request",
     // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
@@ -464,8 +469,16 @@ const WITHOUT_FAILED: [&str; 10] = [
     // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
     // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
     "purge_object",
+    // As `deactivate_service_principal`.
+    "reactivate_service_principal",
+    // `404` for one who is not a member; else only an error of ours.
+    "remove_member",
+    // `404` for a principal that is no member; else only an error of ours.
+    "remove_team_member",
     // Fails only of an error of ours.
     "revoke_my_sessions",
+    // `404` for a person who is not there; else only an error of ours.
+    "revoke_person_sessions",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
 ];
@@ -483,30 +496,6 @@ const CATALOG: [&str; 8] = [
     "patch_catalog",
     "patch_schema",
     "rename_object",
-];
-
-/// The operations on people, teams and service principals, which have no call here yet. The identity crate's route
-/// tests hold the records of their allowed calls. A failed call of one leaves no record yet: when it does, its calls
-/// come here and this list goes.
-const DIRECTORY: [&str; 18] = [
-    "add_person",
-    "add_team_member",
-    "create_service_principal",
-    "create_service_token",
-    "create_team",
-    "deactivate_person",
-    "deactivate_service_principal",
-    "delete_service_principal",
-    "delete_service_token",
-    "delete_team",
-    "reactivate_person",
-    "reactivate_service_principal",
-    "reinvite_person",
-    "remove_team_member",
-    "revoke_person_sessions",
-    "update_person",
-    "update_service_principal",
-    "update_team",
 ];
 
 /// Catalog rows of the first workspace for the catalog's calls, made in SQL and dropped through the trash. Each pair
@@ -771,6 +760,84 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     )
     .await?;
 
+    // The people, the teams and the service principals.
+    let ben = json!({"name": "Ben", "email": "ben@example.com"});
+    let added = run.made("add_person", with("", ben.clone())).await?;
+    let person = text(&added["person"], "id")?;
+    run.fails("add_person", with("", ben.clone())).await?;
+    run.made("update_person", with(&person, json!({"name": "Ben Ito"})))
+        .await?;
+    run.fails("update_person", stale(&person, json!({"name": "Ben"})))
+        .await?;
+    run.made("reinvite_person", to(&person)).await?;
+    run.made("revoke_person_sessions", to(&person)).await?;
+    // The caller is active already, and the last admin.
+    let caller = PersonId::from_uuid(run.w.person).to_string();
+    run.fails("reinvite_person", to(&caller)).await?;
+    run.fails("deactivate_person", with(&caller, json!({})))
+        .await?;
+    run.made("deactivate_person", with(&person, json!({})))
+        .await?;
+    run.made("reactivate_person", to(&person)).await?;
+    run.made("deactivate_person", with(&person, json!({})))
+        .await?;
+    // Another person has the address now.
+    run.made("add_person", with("", ben)).await?;
+    run.fails("reactivate_person", to(&person)).await?;
+
+    let made = run
+        .made("create_service_principal", with("", json!({"name": "ci"})))
+        .await?;
+    let robot = text(&made, "id")?;
+    run.fails("create_service_principal", with("", json!({"name": ""})))
+        .await?;
+    run.made(
+        "update_service_principal",
+        with(&robot, json!({"name": "deploys"})),
+    )
+    .await?;
+    run.fails(
+        "update_service_principal",
+        stale(&robot, json!({"name": "ci"})),
+    )
+    .await?;
+    let made = run
+        .made(
+            "create_service_token",
+            with(&robot, json!({"name": "ci", "scope": "read"})),
+        )
+        .await?;
+    let late = json!({"name": "late", "scope": "read", "expires_at": "2001-01-01T00:00:00Z"});
+    run.fails("create_service_token", with(&robot, late))
+        .await?;
+    let of_robot = format!("{robot}/{}", text(&made["token"], "id")?);
+    run.made("delete_service_token", to(&of_robot)).await?;
+
+    let made = run
+        .made("create_team", with("", json!({"name": "Data"})))
+        .await?;
+    let team = text(&made, "id")?;
+    run.fails("create_team", with("", json!({"name": "data"})))
+        .await?;
+    run.made("update_team", with(&team, json!({"name": "Data-people"})))
+        .await?;
+    run.fails("update_team", stale(&team, json!({"name": "Data"})))
+        .await?;
+    let member = json!({"principal": robot});
+    run.made("add_team_member", with(&team, member.clone()))
+        .await?;
+    run.fails("add_team_member", with(&team, member)).await?;
+    run.made("remove_team_member", to(&format!("{team}/{robot}")))
+        .await?;
+    run.fails("delete_team", stale(&team, Value::Null)).await?;
+    run.made("delete_team", to(&team)).await?;
+
+    run.made("deactivate_service_principal", to(&robot)).await?;
+    run.made("reactivate_service_principal", to(&robot)).await?;
+    run.fails("delete_service_principal", stale(&robot, Value::Null))
+        .await?;
+    run.made("delete_service_principal", to(&robot)).await?;
+
     // Computes, what runs on them and the operations they start.
     let etl = json!({"name": "etl", "size": "XS"});
     let keyed = || Call {
@@ -887,6 +954,11 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
             json!({"object": object, "grantee": grantee, "verbs": [verb]}),
         )
     };
+    // A member for a moment: the grants below need no membership, and the refused role needs its absence.
+    let member = || with("", json!({"principal": person}));
+    run.made("add_member", member()).await?;
+    run.fails("add_member", member()).await?;
+    run.made("remove_member", to(&person)).await?;
     let here = format!("workspace/{home}");
     run.made("add_grants", grant(&here, &person, "USE")).await?;
     run.fails("add_grants", grant(&here, &nobody, "USE"))
@@ -1001,7 +1073,7 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     let without = |called: &BTreeSet<&'static str>| -> Vec<&str> {
         operations()
             .into_keys()
-            .filter(|o| !called.contains(o) && !DIRECTORY.contains(o) && !CATALOG.contains(o))
+            .filter(|o| !called.contains(o) && !CATALOG.contains(o))
             .collect()
     };
     assert_eq!(without(&run.allowed), WITHOUT_ALLOWED);

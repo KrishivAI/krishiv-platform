@@ -3,6 +3,7 @@
 // The reads every signed-in page shares: `me` in the frame's layout, the workspaces for the switcher, and
 // `me/capabilities` once per workspace. Query options, so a `load` can prefetch the same entry a component reads.
 import { api, body, workspaceIds } from "./api/client";
+import type { components } from "./api/schema.gen";
 import { keys } from "./query";
 
 export const meQuery = () => ({
@@ -20,9 +21,33 @@ export const workspacesQuery = () => ({
   },
 });
 
+/** The report of `me/capabilities` as the frame and the pages read it. */
+export interface Capabilities {
+  /** The menu entries the caller may open, by id. */
+  menu: string[];
+  /** The kinds the caller may create; `query` for whoever may open the SQL page. */
+  create: string[];
+  /** The kinds this release can create and the caller may not. A kind in neither list is not in this release. */
+  refused: string[];
+  /** The computes whose queries of everyone the caller may read. Absent: none. */
+  monitor?: string[];
+}
+
+/** A query is no object of the workspace, so the report names no verb for it: the SQL page is where one is written. */
+export const capabilitiesOf = ({ verbs, pages, monitor }: components["schemas"]["Capabilities"]): Capabilities => ({
+  menu: pages,
+  create: [
+    ...(pages.includes("sql") ? ["query"] : []),
+    ...Object.keys(verbs).filter((kind) => verbs[kind]?.includes("CREATE")),
+  ],
+  refused: Object.keys(verbs).filter((kind) => !verbs[kind]?.includes("CREATE")),
+  ...(monitor && { monitor }),
+});
+
 export const capabilitiesQuery = (ws: string) => ({
   queryKey: keys.capabilities(ws),
-  queryFn: async () => body(await api.GET("/api/v1/w/{ws}/me/capabilities", { params: { path: { ws } } })),
+  queryFn: async () =>
+    capabilitiesOf(body(await api.GET("/api/v1/w/{ws}/me/capabilities", { params: { path: { ws } } }))),
   staleTime: Infinity, // once per workspace; a sign-out or a workspace change drops it
 });
 

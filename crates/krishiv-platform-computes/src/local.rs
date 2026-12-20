@@ -127,6 +127,10 @@ const MOVE_POLL: Duration = Duration::from_millis(5);
 /// How long `stop` and `delete` wait for the process to end after `SIGKILL` before they answer
 /// [`BackendError::Unavailable`] (a process in uninterruptible sleep).
 const KILL_WAIT: Duration = Duration::from_secs(5);
+/// How long after a never-ready member's end its output is waited for in its log ring (the writer drains the pipe and
+/// writes the end mark), and how often the mark is looked for meanwhile.
+const DRAIN_WAIT: Duration = Duration::from_secs(1);
+const DRAIN_POLL: Duration = Duration::from_millis(20);
 
 /// How old a half object (a member directory with no readable `member.json`) must be before
 /// [`LocalBackend::new`] removes it.
@@ -1239,13 +1243,31 @@ impl<P: ReadyProbe> LocalBackend<P> {
     }
 
     /// The last lines member `m` wrote to stderr, when it ended and was never ready ([`Observed::last_output`]).
-    /// `None` with a log writer (the ring holds its output).
+    /// With a log writer, the last lines of its log ring (stdout and stderr together): its writer drains the pipe
+    /// after the member's end, so within [`DRAIN_WAIT`] of that end the read waits for the ring's end mark first, at
+    /// most that long (the first observation of the end is the one the failure keeps).
     async fn start_output(&self, m: MemberId, s: &StateFile) -> Option<String> {
-        if s.ready_at.is_some() || self.config.log_writer.is_some() {
+        if s.ready_at.is_some() {
             return None;
         }
-        let path = self.dir(m).join("logs").join("stderr.log");
-        tokio::task::spawn_blocking(move || last_output::read(&path))
+        if self.config.log_writer.is_none() {
+            let path = self.dir(m).join("logs").join("stderr.log");
+            return tokio::task::spawn_blocking(move || last_output::read(&path))
+                .await
+                .ok()
+                .flatten();
+        }
+        let ring = self.dir(m).join(writer::RING_DIR);
+        let just_ended = s
+            .finished_at
+            .is_none_or(|at| Timestamp::now().duration_since(at).unsigned_abs() < DRAIN_WAIT);
+        if just_ended {
+            let deadline = std::time::Instant::now() + DRAIN_WAIT;
+            while std::time::Instant::now() < deadline && !ring_closed(&ring).await {
+                tokio::time::sleep(DRAIN_POLL).await;
+            }
+        }
+        tokio::task::spawn_blocking(move || last_output::read_ring(&ring))
             .await
             .ok()
             .flatten()
@@ -1922,6 +1944,22 @@ impl<P: ReadyProbe> ComputeBackend for LocalBackend<P> {
         write_replace(&path, token.expose().as_bytes(), mode)
             .map_err(|e| unavailable(TOKEN_FILE, &e))
     }
+}
+
+/// Whether the log ring in `ring` has its writer's end mark (`local/writer.rs`): all the member's output is in it.
+async fn ring_closed(ring: &Path) -> bool {
+    let ring = ring.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        matches!(
+            krishiv_platform_logring::reader::live_end(
+                &ring,
+                krishiv_platform_logring::RingKind::Log
+            ),
+            Ok(Some(_))
+        )
+    })
+    .await
+    .unwrap_or(false)
 }
 
 #[cfg(test)]

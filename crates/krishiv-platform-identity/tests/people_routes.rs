@@ -332,20 +332,35 @@ impl World {
         })
     }
 
-    /// `(object_id, object_name)` of the organization's audit records with `action`, oldest first.
+    /// `(object_id, object_name)` of the organization's audit records of changes made with `action`,
+    /// oldest first.
     async fn records(
         &self,
         action: &str,
     ) -> Result<Vec<(Option<String>, Option<String>)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows = sqlx::query_as(
-            "SELECT object_id, object_name FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT object_id, object_name FROM org_audit_records \
+             WHERE action = $1 AND outcome = 'allowed' ORDER BY at, id",
         )
         .bind(action)
         .fetch_all(&mut *tx)
         .await?;
         tx.rollback().await?;
         Ok(rows)
+    }
+
+    /// How many records with `action` say that the change failed.
+    async fn failed(&self, action: &str) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let n = sqlx::query_scalar(
+            "SELECT count(*) FROM org_audit_records WHERE action = $1 AND outcome = 'failed'",
+        )
+        .bind(action)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(n)
     }
 }
 
@@ -610,6 +625,7 @@ async fn one_address_is_one_live_persons() -> TestResult {
         );
     }
     assert_eq!(w.records("person.add").await?.len(), 2);
+    assert_eq!(w.failed("person.add").await?, 6);
     Ok(())
 }
 
@@ -662,6 +678,7 @@ async fn a_reinvite_voids_the_earlier_code_and_takes_only_a_pending_person() -> 
         assert_eq!(missing.status, StatusCode::NOT_FOUND, "{unknown}");
     }
     assert_eq!(w.records("person.reinvite").await?.len(), 1);
+    assert_eq!(w.failed("person.reinvite").await?, 1);
     Ok(())
 }
 
@@ -787,6 +804,7 @@ async fn a_rename_needs_the_version_and_a_no_op_writes_nothing() -> TestResult {
         w.records("person.update").await?,
         vec![(Some(id), Some("Bo Li".to_owned()))]
     );
+    assert_eq!(w.failed("person.update").await?, 2);
     Ok(())
 }
 
@@ -1027,7 +1045,12 @@ async fn a_reset_refuses_the_caller_a_person_not_active_and_oidc_only() -> TestR
     let oidc = w.call(&write, "POST", &reset(bo), None, None).await?;
     assert_eq!(oidc.status, StatusCode::CONFLICT, "{}", oidc.body);
     assert_eq!(class(&oidc.body), Some(RESET_OIDC_ONLY));
+    // Nobody by that id: the same answer as without the setting, and no record.
+    let nobody = PersonId::from_uuid(Uuid::new_v4()).to_string();
+    let missing = w.call(&write, "POST", &reset(nobody), None, None).await?;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{}", missing.body);
     assert!(w.records("person.reset_credentials").await?.is_empty());
+    assert_eq!(w.failed("person.reset_credentials").await?, 3);
     Ok(())
 }
 
@@ -1245,6 +1268,7 @@ async fn a_deactivate_refuses_the_caller_and_the_last_admin() -> TestResult {
     let done = w.call(&write, "POST", &path, None, Some(json!({}))).await?;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     assert_eq!(w.records("person.deactivate").await?.len(), 1);
+    assert_eq!(w.failed("person.deactivate").await?, 2);
     Ok(())
 }
 
@@ -1416,6 +1440,7 @@ async fn a_reassign_checks_the_new_owner_and_moves_every_owned_object() -> TestR
     assert_eq!(catalog_owner(&w, sales, first).await?, (bo, 1));
     assert_eq!(w.count(None, STATE, bo).await?, 0);
     assert!(w.records("person.deactivate").await?.is_empty());
+    assert_eq!(w.failed("person.deactivate").await?, 7);
 
     w.exec(
         Some(ops),
@@ -1442,10 +1467,11 @@ async fn a_reassign_checks_the_new_owner_and_moves_every_owned_object() -> TestR
     assert_eq!(after.body["items"], json!([]), "{}", after.body);
 
     let mut tx = w.db.store.organization(w.org).await?;
-    let (details,): (Value,) =
-        sqlx::query_as("SELECT details FROM org_audit_records WHERE action = 'person.deactivate'")
-            .fetch_one(&mut *tx)
-            .await?;
+    let (details,): (Value,) = sqlx::query_as(
+        "SELECT details FROM org_audit_records WHERE action = 'person.deactivate' AND outcome = 'allowed'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     tx.rollback().await?;
     assert_eq!(details["reassigned_to"], json!(cy_id), "{details}");
     assert_eq!(details["moved_count"], json!("2"), "{details}");
