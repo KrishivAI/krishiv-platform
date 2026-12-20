@@ -98,6 +98,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("drop_object", [404, 404, 404, 412]),
     ("drop_schema", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
+    ("get_audit_record", [404, 404, 404, 404]),
     ("get_catalog", [404, 200, 404, 200]),
     ("get_agent", [404, 404, 404, 200]),
     ("get_client_consent", [400, 400, 400, 400]),
@@ -112,6 +113,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_object", [404, 404, 404, 200]),
     ("get_oidc_provider", [403, 403, 403, 200]),
     ("get_operation", [200, 200, 404, 200]),
+    ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_org_operation", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
     ("get_person", [403, 403, 403, 200]),
@@ -120,10 +122,12 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_service_principal", [403, 403, 403, 200]),
     ("get_statement", [404, 404, 404, 200]),
     ("get_statement_result", [404, 404, 404, 409]),
+    ("get_system_health", [403, 403, 403, 200]),
     ("get_team", [403, 403, 403, 200]),
     ("get_usage", [200, 200, 404, 200]),
     ("get_webhook", [403, 403, 404, 404]),
     ("get_workspace", [200, 200, 404, 200]),
+    ("get_workspace_health", [200, 200, 404, 200]),
     ("get_workspace_setting", [200, 200, 404, 200]),
     ("get_workspace_flags", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
@@ -184,6 +188,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("revoke_my_sessions", [204, 204, 204, 204]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
     ("run_statement", [404, 200, 404, 200]),
+    ("search_audit", [200, 200, 404, 200]),
+    ("search_org_audit", [403, 403, 403, 200]),
     ("set_org_role_binding", [403, 403, 403, 200]),
     ("set_role_binding", [403, 403, 404, 200]),
     ("set_workspace_setting", [403, 403, 404, 412]),
@@ -520,6 +526,10 @@ impl World {
 
         let ws = WorkspaceId::from_uuid(self.ws).to_string();
         self.name("ws", &ws);
+        self.name(
+            "record",
+            "aud_20261212_00000000-0000-0000-0000-000000000000",
+        );
         self.name("key", "run_code");
         self.name("flag", "old.flag");
         self.name("scope", "workspace");
@@ -707,7 +717,9 @@ impl World {
                 "name": "second", "owner": {"kind": "person", "id": person}, "purpose": "Walk",
             }),
             "update_agent" => json!({"purpose": "Changed"}),
-            "transfer_agent" => json!({"owner": {"kind": "person", "id": PersonId::from_uuid(self.admin).to_string()}}),
+            "transfer_agent" => {
+                json!({"owner": {"kind": "person", "id": PersonId::from_uuid(self.admin).to_string()}})
+            }
             "create_agent_credential" | "suspend_agent" => json!({}),
             "admit_agent" => json!({"agent": self.named["agent"]}),
             "update_flag" => json!({"description": "changed"}),

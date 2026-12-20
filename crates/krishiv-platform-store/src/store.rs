@@ -57,6 +57,17 @@ impl std::fmt::Debug for StoreConfig {
     }
 }
 
+/// A pool's figures at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolFigures {
+    /// Its open connections, idle or in use.
+    pub size: u32,
+    /// Its idle connections.
+    pub idle: u32,
+    /// The most connections it opens.
+    pub max: u32,
+}
+
 /// The store: the four pools. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -407,6 +418,16 @@ impl Store {
         .fetch_optional(&self.cross_org)
         .await?;
         Ok(row.map(|(f,)| f))
+    }
+
+    /// The app pool's figures now (the pool requests use), for the system health's database part.
+    #[must_use]
+    pub fn app_pool_figures(&self) -> PoolFigures {
+        PoolFigures {
+            size: self.app.size(),
+            idle: u32::try_from(self.app.num_idle()).unwrap_or(u32::MAX),
+            max: self.app.options().get_max_connections(),
+        }
     }
 
     /// A transaction of an organization's root: it sees the organization's tables and no workspace table.
