@@ -1,0 +1,2 @@
+- Added: `GET /tables/{id}/stats` returns a table's commit statistics trend, newest first; `PUT` and `DELETE /tables/{id}/stats/mute` mute and unmute its quality alerts (needs `MANAGE`, recorded in the audit log).
+- Upgrade: a migration adds the `table_quality_state` table; no action is needed.
