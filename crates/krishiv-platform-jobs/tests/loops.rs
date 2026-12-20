@@ -110,6 +110,8 @@ impl TaskRunner for Fake {
 struct Copy {
     runner: Arc<Fake>,
     reports: Arc<Mutex<Vec<String>>>,
+    /// How many Dispatch passes have finished.
+    dispatches: Arc<AtomicUsize>,
     stop: oneshot::Sender<()>,
     serving: JoinHandle<()>,
 }
@@ -140,7 +142,12 @@ impl Copy {
         });
         let reports: Arc<Mutex<Vec<String>>> = Arc::default();
         let seen = Arc::clone(&reports);
+        let dispatches = Arc::new(AtomicUsize::new(0));
+        let passes = Arc::clone(&dispatches);
         let observe: Observe = Arc::new(move |report| {
+            if matches!(report, Report::Dispatch(_)) {
+                passes.fetch_add(1, Ordering::SeqCst);
+            }
             let bad = match report {
                 Report::Trigger(Ok(pass)) => !pass.failed.is_empty(),
                 Report::Dispatch(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
@@ -164,6 +171,7 @@ impl Copy {
                 sweeper: Duration::from_millis(50),
             },
             ..Loops::new(
+                copy,
                 db.store.clone(),
                 Arc::new(OneCompute),
                 vec![Arc::clone(&runner) as Arc<dyn TaskRunner>],
@@ -178,6 +186,7 @@ impl Copy {
         Self {
             runner,
             reports,
+            dispatches,
             stop,
             serving,
         }
@@ -266,8 +275,15 @@ async fn a_copy_holds_no_more_than_its_slots_and_a_stop_gives_them_back() -> Tes
     let (db, w) = run(json!([sql("a"), sql("b")])).await?;
     let copy = Copy::start(&db, COPY, Does::Hang, 1, 0);
     becomes(&db, w, ATTEMPTS, &["a 1 running", "b 1 pending"]).await?;
-    // Several more passes: none of them claims the second.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Several more dispatch passes, counted as they finish: none of them claims the second.
+    let seen = copy.dispatches.load(Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while copy.dispatches.load(Ordering::SeqCst) < seen + 5 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .map_err(|_| "the passes did not finish in 30 s")?;
     assert_eq!(copy.runner.started(), ["a 1"]);
     assert_eq!(copy.stop().await?, NONE);
     assert_eq!(texts(&db, w, LAPSED).await?, ["running 1 t", "pending 0"]);

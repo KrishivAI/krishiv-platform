@@ -57,8 +57,14 @@ impl MemberSessions {
     }
 }
 
-/// Ends every open session that runs as, or for, one of `agents`. Each ended one is counted as it ends, and one that
-/// cannot be ended does not keep the others; the last such failure is the answer.
+/// The longest one `KillSession` is waited for, so that one stalled kill leaves the member's other sessions their turn.
+const KILL_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Ends every open session that runs as, or for, one of `agents`, page by page, each page's matches before the next
+/// page is asked for, so that kills start however long the whole list is. Each ended one is counted as it ends. One
+/// that cannot be ended, or does not answer within [`KILL_TIMEOUT`], does not keep the others; the last such failure is
+/// the answer. A page's matches are taken from a different start each time, so a session that stalls its kill is not
+/// always the one that comes first.
 ///
 /// # Errors
 /// The sessions could not be listed, or one could not be ended.
@@ -68,21 +74,37 @@ pub async fn end_sessions(
     metrics: &Metrics,
 ) -> Result<(), String> {
     let mut failed = None;
-    for session in client.open_sessions().await.map_err(|e| e.to_string())? {
-        if !agents.contains(&session.principal) && !agents.contains(&session.delegated_by) {
-            continue;
-        }
-        match client
-            .kill_session(&session.session_id, &Uuid::new_v4().to_string())
+    let mut page_token = String::new();
+    loop {
+        let (page, next) = client
+            .open_sessions_page(&page_token)
             .await
-        {
-            Ok(true) => metrics.agent_sessions_ended(1),
-            // It ended by itself.
-            Ok(false) => {}
-            Err(error) => failed = Some(error.to_string()),
+            .map_err(|e| e.to_string())?;
+        let mut matching: Vec<_> = page
+            .into_iter()
+            .filter(|s| agents.contains(&s.principal) || agents.contains(&s.delegated_by))
+            .collect();
+        if !matching.is_empty() {
+            let start = usize::try_from(Uuid::new_v4().as_u128() % matching.len() as u128)
+                .unwrap_or_default();
+            matching.rotate_left(start);
         }
+        for session in matching {
+            let request = Uuid::new_v4().to_string();
+            let kill = client.kill_session(&session.session_id, &request);
+            match tokio::time::timeout(KILL_TIMEOUT, kill).await {
+                Ok(Ok(true)) => metrics.agent_sessions_ended(1),
+                // It ended by itself.
+                Ok(Ok(false)) => {}
+                Ok(Err(error)) => failed = Some(error.to_string()),
+                Err(_) => failed = Some(format!("no answer to the end of {}", session.session_id)),
+            }
+        }
+        if next.is_empty() {
+            return failed.map_or(Ok(()), Err);
+        }
+        page_token = next;
     }
-    failed.map_or(Ok(()), Err)
 }
 
 impl EndSessions for MemberSessions {

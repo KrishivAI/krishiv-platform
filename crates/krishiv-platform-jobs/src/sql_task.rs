@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::pin::pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use krishiv_platform_api::task_session::{EngineAnswer, TaskSession, TaskSessions, TaskStatement};
 use krishiv_platform_store::{Store, StoreError};
@@ -204,6 +204,7 @@ impl TaskRunner for SqlRunner {
             let Some(compute_id) = work.compute_id else {
                 return false;
             };
+            let began = Instant::now();
             let run_as = self.executor().run_as(holder, work.attempt.run_id).await;
             let Ok(Some(run_as)) = run_as else {
                 return false;
@@ -219,8 +220,9 @@ impl TaskRunner for SqlRunner {
             };
             // Only the query started last can still run: the statements go one after the other.
             if let Some(query) = work.query_ids.last() {
-                // Half, so that a cancel with no answer still leaves `close` its turn.
-                let _ = timeout(budget / 2, self.sessions.cancel(&session, query)).await;
+                // Half of what is left after the lookup, so that a cancel with no answer still leaves `close` its turn.
+                let left = budget.saturating_sub(began.elapsed()) / 2;
+                let _ = timeout(left, self.sessions.cancel(&session, query)).await;
             }
             self.sessions.close(&session).await
         })
@@ -252,12 +254,12 @@ impl Attempt<'_> {
     async fn try_statements(&mut self) -> Result<std::convert::Infallible, Stop> {
         let executor = self.task.executor;
         let claim = self.claim;
-        // Read before `running_for` is, so the time the next calls take counts against the timeout; in the call, so a
-        // retried one does not count its wait twice.
+        // Taken when the read returns, on the clock `deadline` is on, and in the call, so a retried one does not count
+        // its wait twice; `running_for` is the read's own, so the read's duration is not taken off `left` as well.
         let (started, asked) = self
             .stored(|| async {
-                let asked = now();
-                Ok((executor.started(claim).await?, asked))
+                let started = executor.started(claim).await?;
+                Ok((started, now()))
             })
             .await?;
         // Known before the fence is asked: an earlier holder may have left both in the engine, and a cancel stops them.

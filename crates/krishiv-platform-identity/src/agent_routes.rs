@@ -780,7 +780,7 @@ async fn suspend(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        let standing = standing(tx, &context.signed, id).await?;
+        let standing = standing_to_change(tx, &context.signed, id).await?;
         let (agent, wrote) = done(
             agent::suspend_on_request(
                 tx,
@@ -843,17 +843,9 @@ async fn resume(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        let standing = standing(tx, &context.signed, id).await?;
-        let (agent, wrote) = done(
-            agent::resume(
-                tx,
-                context.signed.org_id,
-                id,
-                context.signed.principal_id,
-                standing,
-            )
-            .await,
-        )?;
+        // The standing is read inside, under the agent's lock.
+        let (agent, wrote, standing) =
+            done(agent::resume(tx, context.signed.org_id, id, context.signed.principal_id).await)?;
         if wrote {
             context
                 .record(

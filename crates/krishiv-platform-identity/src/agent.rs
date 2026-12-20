@@ -847,8 +847,9 @@ async fn owner_answers(
     Ok(answers.unwrap_or(false))
 }
 
-/// Ends the agent's suspension, as `standing`. The second value is whether a row was written: an active agent stays as
-/// it is. The tokens it had before stay ended.
+/// Ends the agent's suspension, as the standing `by` has once the agent's row is locked (a transfer that commits first
+/// has taken the old owner's away). The second value is whether a row was written: an active agent stays as it is; the
+/// third, that standing. The tokens it had before stay ended.
 ///
 /// # Errors
 /// The database.
@@ -857,15 +858,17 @@ pub async fn resume(
     org_id: Uuid,
     id: ServicePrincipalId,
     by: Uuid,
-    standing: Standing,
-) -> Outcome<(Agent, bool)> {
+) -> Outcome<(Agent, bool, Standing)> {
     // The owner's row before the agent's, as a deactivation takes them; read again below, under both locks.
     owner_answers(tx, org_id, id).await?;
     let Some(current) = locked(tx, org_id, id).await? else {
         return Ok(Err(Refused::NotFound));
     };
+    let Some(standing) = standing(tx, org_id, by, id).await? else {
+        return Ok(Err(Refused::NotFound));
+    };
     if current.state == AgentState::Active {
-        return Ok(Ok((current, false)));
+        return Ok(Ok((current, false, standing)));
     }
     let held = current.suspended_as.unwrap_or(Standing::OrgAdmin);
     if let Err(refused) = may_resume(held, standing, owner_answers(tx, org_id, id).await?) {
@@ -888,7 +891,7 @@ pub async fn resume(
     .execute(&mut **tx)
     .await?;
     principal_state::announce(tx, org_id, id.as_uuid(), by, Change::Reactivated).await?;
-    Ok(Ok((changed(tx, org_id, id).await?, true)))
+    Ok(Ok((changed(tx, org_id, id).await?, true, standing)))
 }
 
 /// Deletes the ids of the agent's tokens in `workspace`, the transaction's, so the platform takes none of them.

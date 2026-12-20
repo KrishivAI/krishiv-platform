@@ -202,9 +202,11 @@ impl Running {
 }
 
 impl Loops {
-    /// The loops with the default bounds and periods.
+    /// The loops with the default bounds and periods, for the copy `copy`: the one id the runners are given too
+    /// ([`crate::sql_task::SqlRunner::copy`]), so that the Reaper's claims and the runners' writes are one copy's.
     #[must_use]
     pub fn new(
+        copy: Uuid,
         store: Store,
         placement: Arc<dyn ComputePlacement>,
         runners: Vec<Arc<dyn TaskRunner>>,
@@ -213,7 +215,7 @@ impl Loops {
     ) -> Self {
         Self {
             store,
-            copy: Uuid::new_v4(),
+            copy,
             placement,
             runners,
             slots: EXECUTOR_SLOTS,
@@ -290,6 +292,8 @@ impl Loops {
         reaping.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut running = Running::default();
         loop {
+            // Stop and the ended tasks come first, then dispatch and the wakes, the Reaper last: after a slow Reaper
+            // pass its next tick is ready at once, and listed first it would keep dispatch from ever being polled.
             let reap = tokio::select! {
                 biased;
                 () = &mut stop => break,
@@ -297,9 +301,9 @@ impl Loops {
                     running.ended(ended, &self.observe);
                     continue;
                 }
-                _ = reaping.tick() => true,
                 _ = dispatching.tick() => false,
                 () = wakes.notified() => false,
+                _ = reaping.tick() => true,
             };
             let free = self.slots.saturating_sub(running.tasks.len());
             if reap {

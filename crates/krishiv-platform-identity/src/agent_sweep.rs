@@ -25,7 +25,9 @@ use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 /// session opened in a token's last second is ended too.
 pub const GRACE: SignedDuration = SignedDuration::from_mins(5);
 
-/// How often the sessions of suspended agents are looked for: a session is ended within 30 seconds.
+/// How often the sessions of suspended agents are looked for. A session is ended within 30 seconds when every member
+/// answers: members that do not can use up a sweep's [`SWEEP_TIMEOUT`], and the ones it did not reach are asked in a
+/// later sweep, whose order differs.
 const SESSIONS_PERIOD: SignedDuration = SignedDuration::from_secs(15);
 
 /// How often the rows of agents that are gone are looked for.

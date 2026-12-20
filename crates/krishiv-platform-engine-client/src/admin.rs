@@ -187,26 +187,41 @@ impl AdminClient {
         let mut open = Vec::new();
         let mut page_token = String::new();
         loop {
-            let page: ListSessionsResponse = self
-                .unary(
-                    "ListSessions",
-                    ListSessionsRequest {
-                        page_size: SESSIONS_PAGE,
-                        page_token: page_token.clone(),
-                    },
-                )
-                .await?;
-            open.extend(page.sessions.into_iter().filter(|s| s.state == OPEN));
-            if page.next_page_token.is_empty() {
+            let (sessions, next) = self.open_sessions_page(&page_token).await?;
+            open.extend(sessions);
+            if next.is_empty() {
                 return Ok(open);
             }
-            if page.next_page_token == page_token {
-                return Err(CallError::NoAnswer(Cause::new(
-                    "ListSessions repeated its page token",
-                )));
-            }
-            page_token = page.next_page_token;
+            page_token = next;
         }
+    }
+
+    /// `ListSessions`, one page: its open sessions and the token of the next page, empty after the last. `page_token`
+    /// is empty for the first page.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer. A next token equal to `page_token` is [`CallError::NoAnswer`],
+    /// because the rest of the list cannot be read.
+    pub async fn open_sessions_page(
+        &self,
+        page_token: &str,
+    ) -> Result<(Vec<AdminSession>, String), CallError> {
+        let page: ListSessionsResponse = self
+            .unary(
+                "ListSessions",
+                ListSessionsRequest {
+                    page_size: SESSIONS_PAGE,
+                    page_token: page_token.to_owned(),
+                },
+            )
+            .await?;
+        if !page.next_page_token.is_empty() && page.next_page_token == page_token {
+            return Err(CallError::NoAnswer(Cause::new(
+                "ListSessions repeated its page token",
+            )));
+        }
+        let open = page.sessions.into_iter().filter(|s| s.state == OPEN);
+        Ok((open.collect(), page.next_page_token))
     }
 
     /// `KillSession`: ends the session and cancels its queries. Whether it was there to end; `request_id` names the
