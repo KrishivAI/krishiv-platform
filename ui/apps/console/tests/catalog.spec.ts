@@ -355,6 +355,9 @@ test.describe("Recently deleted filters", () => {
     const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
     const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
     await open(page, "/w/acme/catalog/__deleted");
+    // The first load's own read (not served by the stub) is answered before the route below: a slow start would
+    // send it there.
+    await expect(page.getByRole("heading", { name: "Coming in a later release" })).toBeVisible();
     await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
       const next = new URL(route.request().url()).searchParams.get("page_token") === "p2";
       return route.fulfill({
@@ -374,6 +377,9 @@ test.describe("Recently deleted filters", () => {
     const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
     const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
     await open(page, "/w/acme/catalog/__deleted");
+    // The first load's own read (not served by the stub) is answered before the route below: a slow start would
+    // send it there.
+    await expect(page.getByRole("heading", { name: "Coming in a later release" })).toBeVisible();
     const tokens: (string | null)[] = [];
     await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
       const token = new URL(route.request().url()).searchParams.get("page_token");
