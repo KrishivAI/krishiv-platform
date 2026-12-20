@@ -93,6 +93,14 @@ pub const RETENTION_TABLES: &[RetentionTable] = &[
         partition_column: "ended_at",
         exported: true,
     },
+    // A diagnosis has no export: Postgres keeps it for the whole period (OP-1 piece 6).
+    RetentionTable {
+        name: "query_diagnoses",
+        class: "history",
+        holder: Holder::Workspace,
+        partition_column: "ended_at",
+        exported: false,
+    },
     RetentionTable {
         name: "org_audit_records",
         class: "audit",
@@ -284,13 +292,15 @@ impl RetentionDeletes {
         };
         let Some((key, periods)) = next_holder(conn, key, at).await? else {
             // The run is over: this step writes nothing but the loop's `finish`, so it is applied now; the gauge
-            // takes this run's held rows, every known table included.
+            // takes this run's held rows, every exported table included.
             let mut s = self.state();
             self.apply(&mut s, pending);
             let held = std::mem::take(&mut s.held);
             self.counters.with(|c| {
+                // A table without an export holds nothing, so it has no series.
                 c.held_unexported = RETENTION_TABLES
                     .iter()
+                    .filter(|t| t.exported)
                     .map(|t| (t.name, held.get(t.name).copied().unwrap_or(0)))
                     .collect();
             });
@@ -574,6 +584,29 @@ async fn delete_batch(
             key.org,
             key.workspace,
             cut.capped,
+            cut.uncapped,
+            batch,
+        )
+        .fetch_one(&mut *tx)
+        .await?,
+        // No export, so no cursor: the period alone.
+        "query_diagnoses" => sqlx::query_scalar!(
+            r#"WITH cut AS (
+                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,
+                          NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = $1 AND h.lifted_at IS NULL) AS free
+               ), bound AS (
+                   SELECT d.ended_at FROM query_diagnoses d, cut
+                   WHERE cut.free AND d.org_id = $1 AND d.workspace_id = $2 AND d.ended_at < cut.uncapped
+                   ORDER BY d.ended_at OFFSET $4::bigint - 1 LIMIT 1
+               ), gone AS (
+                   DELETE FROM query_diagnoses d USING cut
+                   WHERE cut.free AND d.org_id = $1 AND d.workspace_id = $2 AND d.ended_at < cut.uncapped
+                     AND d.ended_at <= coalesce((SELECT b.ended_at FROM bound b), 'infinity')
+                   RETURNING 1
+               )
+               SELECT count(*) AS "deleted!" FROM gone"#,
+            key.org,
+            key.workspace,
             cut.uncapped,
             batch,
         )

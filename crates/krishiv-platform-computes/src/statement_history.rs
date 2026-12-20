@@ -132,7 +132,8 @@ const HOUSEKEEPING_SELECT: &str = select_ended!("NULL::text AS error_class");
 /// Writes the platform end of each statement [`Ends`] names that is final and named a member, in the caller's
 /// transaction (the one that made the rows final), under its holder (`org_id`, `workspace_id`). A statement whose
 /// query key is already in `query_live` (the engine's events, or this write before) is left as it is, so a repeat
-/// writes nothing. Answers the history rows written.
+/// writes nothing. A failed or cancelled end also gets its `query_diagnoses_due` row in the same statement (OP-1
+/// piece 6). Answers the history rows written.
 ///
 /// # Errors
 /// The database (a day partition that does not exist refuses the insert, and with it the caller's end).
@@ -185,7 +186,9 @@ pub(crate) async fn record_ends(
             .max(0)
             .saturating_mul(1000);
         let tags = json!({ "source": source(&e.origin) });
-        let done = sqlx::query(
+        // The diagnosis queue's part takes the key from the live part and the state from the bind value: the
+        // cross-organization role may not read the history row's `state`. Due 2 minutes after the end, or now.
+        let written_now: i64 = sqlx::query_scalar(
             "WITH live AS ( \
                  INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, \
                      principal_id, principal_name, principal_kind, submitted_at, started_at, ended_at, ended_by, seq) \
@@ -193,14 +196,24 @@ pub(crate) async fn record_ends(
                      to_timestamp($10::bigint / 1000000.0), to_timestamp($11::bigint / 1000000.0), \
                      to_timestamp($12::bigint / 1000000.0), 'platform', 0) \
                  ON CONFLICT DO NOTHING \
-                 RETURNING org_id, workspace_id, compute_id, session_id, query_id) \
-             INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
-                 compute_name, member_id, principal_id, principal_name, principal_kind, state, error_class, \
-                 submitted_at, started_at, wall_ns, tags, ended_by) \
-             SELECT org_id, workspace_id, compute_id, session_id, query_id, to_timestamp($12::bigint / 1000000.0), \
-                 $13, $6, $7, $8, $9, $14, $15, to_timestamp($10::bigint / 1000000.0), \
-                 to_timestamp($11::bigint / 1000000.0), $16, $17, 'platform' \
-             FROM live",
+                 RETURNING org_id, workspace_id, compute_id, session_id, query_id), \
+             history AS ( \
+                 INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+                     compute_name, member_id, principal_id, principal_name, principal_kind, state, error_class, \
+                     submitted_at, started_at, wall_ns, tags, ended_by) \
+                 SELECT org_id, workspace_id, compute_id, session_id, query_id, \
+                     to_timestamp($12::bigint / 1000000.0), $13, $6, $7, $8, $9, $14, $15, \
+                     to_timestamp($10::bigint / 1000000.0), to_timestamp($11::bigint / 1000000.0), $16, $17, 'platform' \
+                 FROM live \
+                 RETURNING 1), \
+             due AS ( \
+                 INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+                     due_at) \
+                 SELECT org_id, workspace_id, compute_id, session_id, query_id, \
+                     to_timestamp($12::bigint / 1000000.0), \
+                     greatest(to_timestamp($12::bigint / 1000000.0) + interval '2 minutes', now()) \
+                 FROM live WHERE $14::text IN ('failed', 'cancelled')) \
+             SELECT count(*) FROM history",
         )
         .bind(org_id)
         .bind(workspace_id)
@@ -219,9 +232,9 @@ pub(crate) async fn record_ends(
         .bind(e.error_class)
         .bind(wall_ns)
         .bind(tags)
-        .execute(&mut *conn)
+        .fetch_one(&mut *conn)
         .await?;
-        written += done.rows_affected();
+        written += u64::try_from(written_now).unwrap_or(0);
     }
     Ok(written)
 }
