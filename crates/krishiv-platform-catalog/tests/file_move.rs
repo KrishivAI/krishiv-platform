@@ -171,9 +171,20 @@ impl Vol {
     }
 }
 
+/// The object's text, or `None` only when no object is there; any other failure fails the test.
 fn read(f: &Folder, path: &str) -> Option<String> {
-    let bytes = std::fs::read(f.root.join("w/v/1").join(path)).ok()?;
-    String::from_utf8(bytes).ok()
+    let bytes = match std::fs::read(f.root.join("w/v/1").join(path)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            let failed = Err::<(), _>(&e);
+            assert!(failed.is_ok(), "{path}: {e}");
+            return None;
+        }
+    };
+    let text = String::from_utf8(bytes);
+    assert!(text.is_ok(), "{path}: not UTF-8");
+    text.ok()
 }
 
 fn put(f: &Folder, path: &str, bytes: &str) -> TestResult {
@@ -528,6 +539,23 @@ async fn a_folder_moves_whole_or_not_at_all() -> TestResult {
     Ok(())
 }
 
+/// A path that fits, but whose object key (the volume's location in front) is over the limit, is refused before the move.
+#[tokio::test]
+async fn a_destination_whose_key_is_too_long_is_refused() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let a = v.settled(&f, "a", b"one").await?;
+    let token = Some(a.version_token);
+    let over = "k".repeat(507);
+    assert_eq!(
+        class(v.go(&f, "a", &over, token).await),
+        Some("KRISHIV_FILE_PATH_INVALID")
+    );
+    assert!(v.live("a").await?.is_some());
+    let fits = "k".repeat(506);
+    assert_eq!(v.go(&f, "a", &fits, token).await?.files, 1);
+    Ok(())
+}
+
 /// `a/b/` to `a/`: a file's new path is the one another file of the folder leaves in the same move.
 #[tokio::test]
 async fn a_folder_moves_up_over_its_own_files() -> TestResult {
@@ -576,7 +604,10 @@ async fn an_upload_begun_at_the_new_path_gives_way() -> TestResult {
     let h = v.begin(&f, "b", b"late").await?;
     let a = v.settled(&f, "a", b"one").await?;
     v.go(&f, "a", "b", Some(a.version_token)).await?;
-    assert!(v.commit(&f, &h).await.is_err());
+    assert!(matches!(
+        v.commit(&f, &h).await,
+        Err(CommitError::Handle(HandleError::Absent))
+    ));
     assert_eq!(v.live("b").await?.map(|b| b.file_id), Some(a.file_id));
     Ok(())
 }

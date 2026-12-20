@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use krishiv_platform_ext::storage::StorageBackend;
+use krishiv_platform_ext::storage::{Prefix, StorageBackend};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use sqlx::{PgConnection, Row};
 use tokio::task::JoinSet;
@@ -302,6 +302,8 @@ async fn read(
             Some(rest) if folder => FilePath::new(&format!("{}/{rest}", to.as_str()))?,
             _ => to.clone(),
         };
+        // The key the copy worker will write: a path that fits but whose key does not would never finish.
+        Prefix::key(&key_at(location, &to)).map_err(|e| VolumePathError::Invalid(e.to_string()))?;
         items.push(Item {
             id: row.try_get("id")?,
             token: row.try_get("version_token")?,
