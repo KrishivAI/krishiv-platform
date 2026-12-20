@@ -127,10 +127,12 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
         .await?;
         let plan = plan.join("\n");
         let index = format!("{table}_by_object");
-        assert!(
-            plan.contains(&index) && plan.contains("object_id >= "),
-            "{plan}"
-        );
+        // A scan that also reads the table writes the same bound as `(object_id)::text >= `.
+        let bound = plan.lines().any(|line| {
+            line.contains("Index Cond:")
+                && (line.contains("object_id >= ") || line.contains("(object_id)::text >= "))
+        });
+        assert!(plan.contains(&index) && bound, "{plan}");
     }
     tx.rollback().await?;
     Ok(())

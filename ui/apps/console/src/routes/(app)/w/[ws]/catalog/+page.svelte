@@ -2,7 +2,8 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Catalog explorer, `/w/{ws}/catalog`: the catalogs the person may USE (hidden means absent:
      hidden means absent), each a link to its page, and "Go to" by dotted name through the lookup (alias rules are
-     the server's), so a known table is one name away. Recently deleted is linked from here. -->
+     the server's), so a known table is one name away. Recently deleted and
+     Branches are linked from here. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -53,7 +54,12 @@
 <div class="k-page">
   <div class="k-page-head">
     <h1>{m.explorerTitle()}</h1>
-    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/__deleted", { ws })}>{m.deletedTitle()}</a>
+    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__branches" })}>
+      {m.tabBranches()}
+    </a>
+    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" })}>
+      {m.deletedTitle()}
+    </a>
   </div>
   <p>{m.explorerIntro({ ws })}</p>
 

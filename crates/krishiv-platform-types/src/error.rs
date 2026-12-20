@@ -124,6 +124,8 @@ struct Parts {
     hint: Option<String>,
     details: Option<ErrorDetails>,
     chain: Option<serde_json::Value>,
+    /// `Retry-After`, in seconds: a header of the answer, not a part of its body.
+    retry_after: Option<u32>,
     /// What went wrong inside, for the log line the support id finds: never written to the answer.
     cause: Option<Cause>,
     /// Set on a `404` that hides an object which is there: never written to the answer.
@@ -175,6 +177,7 @@ impl ApiError {
             hint: None,
             details: None,
             chain: None,
+            retry_after: None,
             cause: None,
             hidden: Mark::default(),
         }))
@@ -304,6 +307,19 @@ impl ApiError {
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.0.hint = Some(hint.into());
         self
+    }
+
+    /// Sets `Retry-After`, in seconds.
+    #[must_use]
+    pub fn with_retry_after(mut self, seconds: u32) -> Self {
+        self.0.retry_after = Some(seconds);
+        self
+    }
+
+    /// `Retry-After` in seconds, if [`ApiError::with_retry_after`] set it.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<u32> {
+        self.0.retry_after
     }
 
     /// The HTTP status to answer with.

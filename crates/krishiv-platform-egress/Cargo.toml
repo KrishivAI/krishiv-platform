@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+[package]
+name = "krishiv-platform-egress"
+description = "The egress proxy of sandboxes: a listed host over HTTP or CONNECT, the cell's own endpoints by fixed ports, and the krishiv-egress-proxy program (sandboxes.md 5.2, layer 3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "krishiv-egress-proxy"
+path = "src/main.rs"
+
+[dependencies]
+bytes = { workspace = true }
+getrandom = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+krishiv-platform-outbound = { workspace = true }
+krishiv-platform-telemetry = { workspace = true }
+krishiv-platform-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "rt",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

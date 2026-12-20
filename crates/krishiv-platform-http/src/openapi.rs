@@ -351,6 +351,7 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         let schema = match param.kind {
             QueryKind::Text { values: [] } => json!({"type": "string"}),
             QueryKind::Text { values } => json!({"type": "string", "enum": values}),
+            QueryKind::Boolean => json!({"type": "boolean"}),
             QueryKind::Integer {
                 minimum,
                 maximum,

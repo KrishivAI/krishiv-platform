@@ -778,7 +778,7 @@
     "/api/v1/w/{ws}/me/capabilities": {
       "get": {
         "operationId": "wsCapabilities",
-        "summary": "The caller's rights in one workspace: menu entries, what they may create, installed slots. Not yet in api.md.",
+        "summary": "What the caller may do in one workspace: the kinds they may create, the open pages and the closed ones with a reason.",
         "parameters": [
           {
             "name": "ws",
@@ -12864,6 +12864,204 @@
         }
       }
     },
+    "/api/v1/w/{ws}/branches": {
+      "get": {
+        "operationId": "list_branches",
+        "summary": "Live and discarding branches; a table branch only when the caller sees its table. `table`: the branches that hold that table. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "table",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_branch",
+        "summary": "Creates a branch, metadata only: CREATE BRANCH on the workspace, or SELECT on the one table. 409 KRISHIV_BRANCH_EXISTS or KRISHIV_TOO_MANY_BRANCHES. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBranch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/branches/{branch}": {
+      "get": {
+        "operationId": "get_branch",
+        "summary": "One branch, by id or by the name of a live one. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discard_branch",
+        "summary": "Discards a branch: refused for reads and writes at once, its files removed later. Its creator or a workspace admin. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{ws}/secrets": {
       "get": {
         "operationId": "list_secrets",
@@ -13108,166 +13306,86 @@
   },
   "components": {
     "schemas": {
-      "SecretKind": {
-        "description": "What a secret is for: `generic` (any value a job, a connection or the gateway uses) or `git_credential` (sent only to its host).",
-        "enum": ["generic", "git_credential"],
-        "type": "string",
-        "x-krishiv-open": true
-      },
-      "SecretItem": {
-        "description": "A secret as the routes show it; never its value.",
+      "Branch": {
         "type": "object",
-        "required": [
-          "id",
-          "schema_id",
-          "name",
-          "full_name",
-          "kind",
-          "host",
-          "owner",
-          "comment",
-          "current_version",
-          "rotated_at",
-          "created_at",
-          "updated_at",
-          "version"
-        ],
+        "description": "A copy-on-write view of the workspace's managed Iceberg tables, or of one table.",
+        "required": ["id", "name", "scope", "state", "created_by", "created_at", "expires_at", "warehouse"],
         "properties": {
           "id": {
-            "description": "The secret's id (`sec_`), an object's.",
-            "type": "string"
-          },
-          "schema_id": {
-            "description": "The schema it is in.",
             "type": "string"
           },
           "name": {
-            "description": "Its name in the schema.",
             "type": "string"
           },
-          "full_name": {
-            "description": "Its dotted name.",
-            "type": "string"
+          "scope": {
+            "type": "string",
+            "enum": ["workspace", "table"]
           },
-          "kind": {
-            "$ref": "#/components/schemas/SecretKind"
-          },
-          "host": {
-            "description": "A `git_credential`'s host, else null.",
-            "type": ["string", "null"]
-          },
-          "owner": {
-            "description": "The owner's principal id.",
-            "type": "string"
-          },
-          "comment": {
-            "description": "The comment, when it has one.",
-            "type": ["string", "null"]
-          },
-          "current_version": {
-            "description": "The version of the value the resolve reads; older ones are deleted at the rotate.",
-            "type": "integer",
-            "format": "int64"
-          },
-          "rotated_at": {
-            "description": "When the value was last replaced; null before the first `:rotate`.",
+          "table_id": {
             "type": ["string", "null"],
-            "format": "date-time"
+            "description": "The one table, for scope `table`."
+          },
+          "table_name": {
+            "type": ["string", "null"],
+            "description": "That table's full name. Proposed, not yet served."
+          },
+          "state": {
+            "type": "string",
+            "enum": ["live", "discarding"]
+          },
+          "created_by": {
+            "type": "string"
           },
           "created_at": {
-            "description": "When it was created.",
             "type": "string",
             "format": "date-time"
           },
-          "updated_at": {
-            "description": "When it last changed.",
+          "expires_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When it is discarded by itself; at most 90 days after the create."
           },
-          "version": {
-            "description": "The version `If-Match` takes.",
-            "type": "integer",
-            "format": "int64"
+          "warehouse": {
+            "type": "string",
+            "description": "The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`."
           }
         }
       },
-      "SecretList": {
-        "description": "A page of secrets.",
+      "BranchList": {
         "type": "object",
+        "description": "A page of branches.",
         "required": ["items"],
         "properties": {
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/SecretItem"
+              "$ref": "#/components/schemas/Branch"
             }
           },
           "next_page_token": {
-            "description": "Opaque; absent on the last page.",
-            "type": "string"
-          }
-        }
-      },
-      "SecretCreate": {
-        "description": "A new secret.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["schema_id", "name", "value"],
-        "properties": {
-          "schema_id": {
-            "description": "The schema to make it in.",
-            "type": "string"
-          },
-          "name": {
-            "description": "Its name: one bare part.",
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/SecretKind"
-          },
-          "host": {
-            "description": "Required for a `git_credential`, refused for a `generic` one.",
-            "type": "string"
-          },
-          "value": {
-            "description": "The value, 1 byte to 64 KiB. Never answered.",
-            "type": "string",
-            "writeOnly": true
-          },
-          "comment": {
-            "description": "A comment.",
-            "type": "string"
-          }
-        }
-      },
-      "SecretRotate": {
-        "description": "A new value, and with it the kind or host when they change.",
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["value"],
-        "properties": {
-          "value": {
-            "description": "The new value, 1 byte to 64 KiB. Never answered.",
-            "type": "string",
-            "writeOnly": true
-          },
-          "kind": {
-            "$ref": "#/components/schemas/SecretKind"
-          },
-          "host": {
-            "description": "Left out: the current one while the kind stays `git_credential`.",
-            "type": "string"
-          }
-        }
-      },
-      "SecretPatch": {
-        "description": "A change to a secret's comment.",
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "comment": {
-            "description": "The new comment; null removes it.",
             "type": ["string", "null"]
+          }
+        }
+      },
+      "CreateBranch": {
+        "type": "object",
+        "description": "A new branch; 14 days when `expires_at` is absent.",
+        "required": ["name", "scope"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["workspace", "table"]
+          },
+          "table": {
+            "type": "string",
+            "description": "The table's id or full name, for scope `table`."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -15137,40 +15255,48 @@
       },
       "Capabilities": {
         "type": "object",
-        "required": ["menu", "create"],
+        "required": ["verbs", "pages", "closed"],
         "properties": {
-          "menu": {
+          "verbs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "By object kind, what the caller may do with the kind in the workspace: `CREATE`. A kind with nothing allowed is left out."
+          },
+          "pages": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Menu entries the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings)."
+            "description": "Pages the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings)."
           },
-          "create": {
+          "closed": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "object",
+              "required": ["page", "reason"],
+              "properties": {
+                "page": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "role, edition, phase or setting; a later server may send others."
+                }
+              }
             },
-            "description": "Kinds the caller may create."
-          },
-          "slots": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "edition": {
-            "type": "string"
-          },
-          "organization_admin": {
-            "type": "boolean"
+            "description": "The other pages, each with the reason it is closed."
           },
           "monitor": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Computes on which the caller holds Monitor (C19): the Queries page offers \"everyone\" only when this is not empty. Absent: none."
+            "description": "Computes on which the caller holds Monitor (C19): the Queries page offers \"everyone\" only when this is not empty. Absent: none. The server does not send it yet."
           }
         }
       },
@@ -15256,6 +15382,11 @@
       "ChainLink": {
         "description": "One link of a decision's chain: the grant, where it sits and how the principal holds it.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends by itself, if it has an end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "held_by": {
             "description": "How it is held: `direct`, `team`, `role`, `owner`; or `missing`.",
             "type": "string"
@@ -15422,6 +15553,11 @@
       "Grant": {
         "description": "One row of an object's grants.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends by itself; absent for one without an end. An inherited row shows its parent's end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "grantee": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The grantee."
@@ -15446,6 +15582,11 @@
         "additionalProperties": false,
         "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
         "properties": {
+          "expires_at": {
+            "description": "For `POST`: when the grant ends, a time in the future. Absent leaves an existing row's end as it is (a new\nrow has none), `null` removes it. Not for `MANAGE`.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
           "grantee": {
             "description": "The grantee's id.",
             "type": "string"
@@ -19295,6 +19436,169 @@
             "description": "The rows its queries wrote.",
             "format": "int64",
             "type": ["integer", "null"]
+          }
+        }
+      },
+      "SecretKind": {
+        "description": "What a secret is for: `generic` (any value a job, a connection or the gateway uses) or `git_credential` (sent only to its host).",
+        "enum": ["generic", "git_credential"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "SecretItem": {
+        "description": "A secret as the routes show it; never its value.",
+        "type": "object",
+        "required": [
+          "id",
+          "schema_id",
+          "name",
+          "full_name",
+          "kind",
+          "host",
+          "owner",
+          "comment",
+          "current_version",
+          "rotated_at",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "description": "The secret's id (`sec_`), an object's.",
+            "type": "string"
+          },
+          "schema_id": {
+            "description": "The schema it is in.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name in the schema.",
+            "type": "string"
+          },
+          "full_name": {
+            "description": "Its dotted name.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretKind"
+          },
+          "host": {
+            "description": "A `git_credential`'s host, else null.",
+            "type": ["string", "null"]
+          },
+          "owner": {
+            "description": "The owner's principal id.",
+            "type": "string"
+          },
+          "comment": {
+            "description": "The comment, when it has one.",
+            "type": ["string", "null"]
+          },
+          "current_version": {
+            "description": "The version of the value the resolve reads; older ones are deleted at the rotate.",
+            "type": "integer",
+            "format": "int64"
+          },
+          "rotated_at": {
+            "description": "When the value was last replaced; null before the first `:rotate`.",
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "created_at": {
+            "description": "When it was created.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "description": "The version `If-Match` takes.",
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SecretList": {
+        "description": "A page of secrets.",
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretItem"
+            }
+          },
+          "next_page_token": {
+            "description": "Opaque; absent on the last page.",
+            "type": "string"
+          }
+        }
+      },
+      "SecretCreate": {
+        "description": "A new secret.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schema_id", "name", "value"],
+        "properties": {
+          "schema_id": {
+            "description": "The schema to make it in.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name: one bare part.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretKind"
+          },
+          "host": {
+            "description": "Required for a `git_credential`, refused for a `generic` one.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value, 1 byte to 64 KiB. Never answered.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "comment": {
+            "description": "A comment.",
+            "type": "string"
+          }
+        }
+      },
+      "SecretRotate": {
+        "description": "A new value, and with it the kind or host when they change.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value"],
+        "properties": {
+          "value": {
+            "description": "The new value, 1 byte to 64 KiB. Never answered.",
+            "type": "string",
+            "writeOnly": true
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretKind"
+          },
+          "host": {
+            "description": "Left out: the current one while the kind stays `git_credential`.",
+            "type": "string"
+          }
+        }
+      },
+      "SecretPatch": {
+        "description": "A change to a secret's comment.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "comment": {
+            "description": "The new comment; null removes it.",
+            "type": ["string", "null"]
           }
         }
       }

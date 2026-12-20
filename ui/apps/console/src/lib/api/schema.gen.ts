@@ -337,7 +337,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The caller's rights in one workspace: menu entries, what they may create, installed slots. Not yet in api.md. */
+    /** What the caller may do in one workspace: the kinds they may create, the open pages and the closed ones with a reason. */
     get: operations["wsCapabilities"];
     put?: never;
     post?: never;
@@ -2665,6 +2665,42 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/branches": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Live and discarding branches; a table branch only when the caller sees its table. `table`: the branches that hold that table. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    get: operations["list_branches"];
+    put?: never;
+    /** Creates a branch, metadata only: CREATE BRANCH on the workspace, or SELECT on the one table. 409 KRISHIV_BRANCH_EXISTS or KRISHIV_TOO_MANY_BRANCHES. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    post: operations["create_branch"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/branches/{branch}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One branch, by id or by the name of a live one. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    get: operations["get_branch"];
+    put?: never;
+    post?: never;
+    /** Discards a branch: refused for reads and writes at once, its files removed later. Its creator or a workspace admin. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    delete: operations["discard_branch"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/secrets": {
     parameters: {
       query?: never;
@@ -2721,86 +2757,43 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
-    /**
-     * @description What a secret is for: `generic` (any value a job, a connection or the gateway uses) or `git_credential` (sent only to its host).
-     * @enum {string}
-     */
-    SecretKind: "generic" | "git_credential";
-    /** @description A secret as the routes show it; never its value. */
-    SecretItem: {
-      /** @description The secret's id (`sec_`), an object's. */
+    /** @description A copy-on-write view of the workspace's managed Iceberg tables, or of one table. */
+    Branch: {
       id: string;
-      /** @description The schema it is in. */
-      schema_id: string;
-      /** @description Its name in the schema. */
       name: string;
-      /** @description Its dotted name. */
-      full_name: string;
-      kind: components["schemas"]["SecretKind"];
-      /** @description A `git_credential`'s host, else null. */
-      host: string | null;
-      /** @description The owner's principal id. */
-      owner: string;
-      /** @description The comment, when it has one. */
-      comment: string | null;
-      /**
-       * Format: int64
-       * @description The version of the value the resolve reads; older ones are deleted at the rotate.
-       */
-      current_version: number;
-      /**
-       * Format: date-time
-       * @description When the value was last replaced; null before the first `:rotate`.
-       */
-      rotated_at: string | null;
-      /**
-       * Format: date-time
-       * @description When it was created.
-       */
+      /** @enum {string} */
+      scope: "workspace" | "table";
+      /** @description The one table, for scope `table`. */
+      table_id?: string | null;
+      /** @description That table's full name. Proposed, not yet served. */
+      table_name?: string | null;
+      /** @enum {string} */
+      state: "live" | "discarding";
+      created_by: string;
+      /** Format: date-time */
       created_at: string;
       /**
        * Format: date-time
-       * @description When it last changed.
+       * @description When it is discarded by itself; at most 90 days after the create.
        */
-      updated_at: string;
-      /**
-       * Format: int64
-       * @description The version `If-Match` takes.
-       */
-      version: number;
+      expires_at: string;
+      /** @description The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`. */
+      warehouse: string;
     };
-    /** @description A page of secrets. */
-    SecretList: {
-      items: components["schemas"]["SecretItem"][];
-      /** @description Opaque; absent on the last page. */
-      next_page_token?: string;
+    /** @description A page of branches. */
+    BranchList: {
+      items: components["schemas"]["Branch"][];
+      next_page_token?: string | null;
     };
-    /** @description A new secret. */
-    SecretCreate: {
-      /** @description The schema to make it in. */
-      schema_id: string;
-      /** @description Its name: one bare part. */
+    /** @description A new branch; 14 days when `expires_at` is absent. */
+    CreateBranch: {
       name: string;
-      kind?: components["schemas"]["SecretKind"];
-      /** @description Required for a `git_credential`, refused for a `generic` one. */
-      host?: string;
-      /** @description The value, 1 byte to 64 KiB. Never answered. */
-      value: string;
-      /** @description A comment. */
-      comment?: string;
-    };
-    /** @description A new value, and with it the kind or host when they change. */
-    SecretRotate: {
-      /** @description The new value, 1 byte to 64 KiB. Never answered. */
-      value: string;
-      kind?: components["schemas"]["SecretKind"];
-      /** @description Left out: the current one while the kind stays `git_credential`. */
-      host?: string;
-    };
-    /** @description A change to a secret's comment. */
-    SecretPatch: {
-      /** @description The new comment; null removes it. */
-      comment?: string | null;
+      /** @enum {string} */
+      scope: "workspace" | "table";
+      /** @description The table's id or full name, for scope `table`. */
+      table?: string;
+      /** Format: date-time */
+      expires_at?: string;
     };
     /** @description POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json. */
     PurgeAnswer: {
@@ -3632,14 +3625,19 @@ export interface components {
       next_page_token?: string;
     };
     Capabilities: {
-      /** @description Menu entries the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings). */
-      menu: string[];
-      /** @description Kinds the caller may create. */
-      create: string[];
-      slots?: string[];
-      edition?: string;
-      organization_admin?: boolean;
-      /** @description Computes on which the caller holds Monitor (C19): the Queries page offers "everyone" only when this is not empty. Absent: none. */
+      /** @description By object kind, what the caller may do with the kind in the workspace: `CREATE`. A kind with nothing allowed is left out. */
+      verbs: {
+        [key: string]: string[];
+      };
+      /** @description Pages the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings). */
+      pages: string[];
+      /** @description The other pages, each with the reason it is closed. */
+      closed: {
+        page: string;
+        /** @description role, edition, phase or setting; a later server may send others. */
+        reason: string;
+      }[];
+      /** @description Computes on which the caller holds Monitor (C19): the Queries page offers "everyone" only when this is not empty. Absent: none. The server does not send it yet. */
       monitor?: string[];
     };
     ErrorBody: {
@@ -3674,6 +3672,11 @@ export interface components {
     };
     /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
     ChainLink: {
+      /**
+       * Format: date-time
+       * @description When the grant ends by itself, if it has an end.
+       */
+      expires_at?: string;
       /** @description How it is held: `direct`, `team`, `role`, `owner`; or `missing`. */
       held_by: string;
       /** @description The object the grant or the missing `USE` sits on, `<kind>/<id>`. */
@@ -3765,6 +3768,11 @@ export interface components {
     };
     /** @description One row of an object's grants. */
     Grant: {
+      /**
+       * Format: date-time
+       * @description When the grant ends by itself; absent for one without an end. An inherited row shows its parent's end.
+       */
+      expires_at?: string;
       /** @description The grantee. */
       grantee: components["schemas"]["PrincipalRef"];
       /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
@@ -3779,6 +3787,12 @@ export interface components {
      *     not are no change; a call that changes nothing writes nothing.
      */
     GrantChange: {
+      /**
+       * Format: date-time
+       * @description For `POST`: when the grant ends, a time in the future. Absent leaves an existing row's end as it is (a new
+       *     row has none), `null` removes it. Not for `MANAGE`.
+       */
+      expires_at?: string | null;
       /** @description The grantee's id. */
       grantee: string;
       /** @description For `CREATE`, the object kind it creates. */
@@ -5637,6 +5651,87 @@ export interface components {
        * @description The rows its queries wrote.
        */
       rows_written?: number | null;
+    };
+    /**
+     * @description What a secret is for: `generic` (any value a job, a connection or the gateway uses) or `git_credential` (sent only to its host).
+     * @enum {string}
+     */
+    SecretKind: "generic" | "git_credential";
+    /** @description A secret as the routes show it; never its value. */
+    SecretItem: {
+      /** @description The secret's id (`sec_`), an object's. */
+      id: string;
+      /** @description The schema it is in. */
+      schema_id: string;
+      /** @description Its name in the schema. */
+      name: string;
+      /** @description Its dotted name. */
+      full_name: string;
+      kind: components["schemas"]["SecretKind"];
+      /** @description A `git_credential`'s host, else null. */
+      host: string | null;
+      /** @description The owner's principal id. */
+      owner: string;
+      /** @description The comment, when it has one. */
+      comment: string | null;
+      /**
+       * Format: int64
+       * @description The version of the value the resolve reads; older ones are deleted at the rotate.
+       */
+      current_version: number;
+      /**
+       * Format: date-time
+       * @description When the value was last replaced; null before the first `:rotate`.
+       */
+      rotated_at: string | null;
+      /**
+       * Format: date-time
+       * @description When it was created.
+       */
+      created_at: string;
+      /**
+       * Format: date-time
+       * @description When it last changed.
+       */
+      updated_at: string;
+      /**
+       * Format: int64
+       * @description The version `If-Match` takes.
+       */
+      version: number;
+    };
+    /** @description A page of secrets. */
+    SecretList: {
+      items: components["schemas"]["SecretItem"][];
+      /** @description Opaque; absent on the last page. */
+      next_page_token?: string;
+    };
+    /** @description A new secret. */
+    SecretCreate: {
+      /** @description The schema to make it in. */
+      schema_id: string;
+      /** @description Its name: one bare part. */
+      name: string;
+      kind?: components["schemas"]["SecretKind"];
+      /** @description Required for a `git_credential`, refused for a `generic` one. */
+      host?: string;
+      /** @description The value, 1 byte to 64 KiB. Never answered. */
+      value: string;
+      /** @description A comment. */
+      comment?: string;
+    };
+    /** @description A new value, and with it the kind or host when they change. */
+    SecretRotate: {
+      /** @description The new value, 1 byte to 64 KiB. Never answered. */
+      value: string;
+      kind?: components["schemas"]["SecretKind"];
+      /** @description Left out: the current one while the kind stays `git_credential`. */
+      host?: string;
+    };
+    /** @description A change to a secret's comment. */
+    SecretPatch: {
+      /** @description The new comment; null removes it. */
+      comment?: string | null;
     };
   };
   responses: never;
@@ -12991,6 +13086,140 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ForeignTableDetail"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_branches: {
+    parameters: {
+      query?: {
+        table?: string;
+        page_size?: string;
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BranchList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateBranch"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Branch"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        branch: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Branch"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  discard_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        branch: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
         };
       };
       /** @description The error object (TA4.6). */

@@ -97,7 +97,7 @@ static OLD: RouteEntry = RouteEntry::new(
     MANAGE,
     Audit::ReadNotRecorded,
 )
-.deprecated("0.1.0", Some("2027-06-01"));
+.deprecated("0.1.0", "2026-12-18", Some("2027-06-01"));
 static NEW: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/me/new-thing",

@@ -14,6 +14,7 @@ base64 = { workspace = true }
 getrandom = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-types = { workspace = true }
+tracing = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
