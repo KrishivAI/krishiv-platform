@@ -52,6 +52,7 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// sign-in.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("alert", "alert"),
+    ("branch", "branch"),
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),

@@ -333,6 +333,8 @@ ids! {
     KernelId => "krn", "kernel";
     /// A plan of a project for a target, which a deployment applies. The prefix is ours.
     ProjectPlanId => "pln", "project plan";
+    /// A zero-copy branch (the catalog's `branches`; the prefix is ours, C2).
+    BranchId => "br", "branch";
 }
 
 #[cfg(test)]
