@@ -11,7 +11,6 @@
   import ObjectView from "#lib/catalog/ObjectView.svelte";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
-  import { title as newTableTitle } from "#lib/i18n/gen/newtable.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -36,7 +35,7 @@
 
 <svelte:head>
   <title
-    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? newTableTitle() : segments.at(-1)} · {ws} · {f.productName()}</title
+    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? m.newTableTitle() : segments.at(-1)} · {ws} · {f.productName()}</title
   >
 </svelte:head>
 {#if branches}
