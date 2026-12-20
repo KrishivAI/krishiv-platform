@@ -114,7 +114,7 @@ pub struct UploadPart {
     pub sha256: String,
 }
 
-/// `POST /volumes/{vol}/files:upload`. `Idempotency-Key` required.
+/// `POST /volumes/{vol}/files:upload`. `Idempotency-Key` is optional and the start does not replay under it: a retry starts a second upload (the first is aborted by housekeeping after 24 hours), and the same key with another request is not refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UploadRequest {
@@ -158,6 +158,22 @@ impl UploadRequest {
     }
 }
 
+/// The schema of `headers`: a list of `[name, value]` pairs, each exactly two strings.
+fn header_pairs() -> utoipa::openapi::schema::Array {
+    use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, Type};
+    let text = ObjectBuilder::new().schema_type(Type::String);
+    let pair = ArrayBuilder::new()
+        .items(text)
+        .min_items(Some(2))
+        .max_items(Some(2));
+    ArrayBuilder::new()
+        .items(pair)
+        .description(Some(
+            "The headers to send, signed with the URL (`content-length`, `x-amz-checksum-sha256`).",
+        ))
+        .build()
+}
+
 /// A part's URL: `PUT` the part's bytes there with exactly `headers`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct UploadPartUrl {
@@ -167,6 +183,7 @@ pub struct UploadPartUrl {
     /// so the console's `connect-src` names that host.
     pub url: String,
     /// The headers to send, signed with the URL (`content-length`, `x-amz-checksum-sha256`).
+    #[schema(schema_with = header_pairs)]
     pub headers: Vec<(String, String)>,
 }
 
@@ -196,7 +213,7 @@ pub struct CompletedPart {
     pub etag: String,
 }
 
-/// `POST /volumes/{vol}/files:complete`. `Idempotency-Key` required.
+/// `POST /volumes/{vol}/files:complete`. `Idempotency-Key` optional.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompleteRequest {
@@ -206,7 +223,7 @@ pub struct CompleteRequest {
     pub parts: Vec<CompletedPart>,
 }
 
-/// `POST /volumes/{vol}/files:abort`. `Idempotency-Key` required.
+/// `POST /volumes/{vol}/files:abort`. `Idempotency-Key` optional.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandleRequest {

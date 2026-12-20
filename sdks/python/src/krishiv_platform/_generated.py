@@ -258,7 +258,7 @@ class CommitItem(TypedDict):
 
 
 class CompleteRequest(TypedDict):
-    """`POST /volumes/{vol}/files:complete`. `Idempotency-Key` required."""
+    """`POST /volumes/{vol}/files:complete`. `Idempotency-Key` optional."""
 
     handle: Required["FileWriteHandleId"]
     parts: Required[list["CompletedPart"]]
@@ -779,7 +779,7 @@ class Group(Figures):
 
 
 class HandleRequest(TypedDict):
-    """`POST /volumes/{vol}/files:abort`. `Idempotency-Key` required."""
+    """`POST /volumes/{vol}/files:abort`. `Idempotency-Key` optional."""
 
     handle: Required["FileWriteHandleId"]
 
@@ -1668,7 +1668,7 @@ class UploadPartUrl(TypedDict):
 
 
 class UploadRequest(TypedDict):
-    """`POST /volumes/{vol}/files:upload`. `Idempotency-Key` required."""
+    """`POST /volumes/{vol}/files:upload`. `Idempotency-Key` is optional and the start does not replay under it: a retry starts a second upload (the first is aborted by housekeeping after 24 hours), and the same key with another request is not refused."""
 
     if_version: NotRequired[str]
     parts: Required[list["UploadPart"]]
