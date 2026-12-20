@@ -35,8 +35,9 @@ use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::{AskError, Outside};
 use crate::statements::{
-    self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NOT_RUN, NewStatement, NotRun, OUTCOME_UNKNOWN,
-    OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting, Unsubmitted, Waiting,
+    self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NOT_RUN, NewStatement, NotRun,
+    OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting,
+    Unsubmitted, Waiting,
 };
 
 /// What a page call may take past the statement's time: the engine answers with the rows it has at that time, and
