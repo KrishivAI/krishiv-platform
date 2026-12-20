@@ -512,12 +512,12 @@ const WITHOUT_FAILED: [&str; 14] = [
     "deny_device_request",
     // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
     "explain_access",
-    // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
-    // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
-    "purge_object",
     // A read that fails answered nothing and leaves no record.
     "get_audit_record",
     "get_org_audit_record",
+    // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
+    // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
+    "purge_object",
     // Fails only of an error of ours.
     "revoke_my_sessions",
     // As `get_audit_record`.
