@@ -592,6 +592,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/agents/{agent}:resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lets a suspended agent sign in again. What an organization admin suspended, only an admin resumes; an agent whose owner is deactivated, or is a team with no active member, is transferred first. An active agent is answered as it is, with no record. */
+        post: operations["resume_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/agents/{agent}:suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stops an agent, for its owner and the organization's admins: it can no longer sign in, and its tokens end. The body is optional. An agent already suspended is answered as it is, unless an admin takes over its owner's suspension. */
+        post: operations["suspend_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/agents/{agent}:transfer": {
         parameters: {
             query?: never;
@@ -2270,6 +2304,8 @@ export interface components {
             state: components["schemas"]["AgentState"];
             /** @description Of a suspended agent: whose suspension it is. An organization admin's is ended by an organization admin only. */
             suspended_as?: components["schemas"]["Standing"];
+            /** @description Of a suspended agent: why, when a reason was given. */
+            suspension_reason?: string;
             /**
              * Format: date-time
              * @description Of a suspended agent: when the last token it holds ends. Until then a compute may still take it.
@@ -4740,6 +4776,11 @@ export interface components {
         StatementsUnavailable: ("no_member" | "engine_has_no_statements" | "engine_lacks_compute_audience" | "job_compute" | "registered") | string;
         /** @description The request's support id: its W3C trace id, also in the `X-Request-Id` header. */
         SupportId: string;
+        /** @description `POST /org/agents/{agent}:suspend`. */
+        SuspendAgent: {
+            /** @description Why; on the agent's page and in the audit record. One line of at most 500 characters. */
+            reason?: string;
+        };
         /** @description Moves a session to another compute. */
         SwitchNotebookCompute: {
             /** @description The name of a compute the caller may use. */
@@ -6707,6 +6748,92 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resume_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    suspend_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuspendAgent"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
