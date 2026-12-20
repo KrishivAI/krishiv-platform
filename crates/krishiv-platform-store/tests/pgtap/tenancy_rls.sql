@@ -574,6 +574,21 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ({org}, {ws}) '
          'ON CONFLICT (org_id, workspace_id) DO UPDATE SET began_at = now()',
          'began_at = now()', false, NULL, false, NULL),
+        -- An alert rule, its state and an event (OP-1 piece 5): not positioned.
+        ('alert_rules', 'org_id', 'workspace',
+         'INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) VALUES ({org}, {ws}, '
+         '''alr_'' || lpad(floor(random() * 1e15)::bigint::text, 26, ''0''), ''r'', ''query_long'', '
+         '''{"seconds": 600}'', ''p-1'')',
+         'version = 2', false, NULL, false, NULL),
+        ('alert_rule_state', 'org_id', 'workspace',
+         'INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) VALUES ({org}, {ws}, '
+         '''alr_00000000000000000000000001'') ON CONFLICT (org_id, workspace_id, rule_id) DO UPDATE SET armed_at = now()',
+         'last_evaluated_at = now()', false, NULL, false, NULL),
+        ('alert_events', 'org_id', 'workspace',
+         'INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, '
+         'subject_id, figures) VALUES ({org}, {ws}, ''alr_00000000000000000000000001'', ''r'', ''queue_wait'', '
+         'now(), ''workspace'', gen_random_uuid()::text, ''{}'')',
+         'notified_at = now()', false, NULL, false, NULL),
         ('audit_records', 'org_id', 'workspace',
          'INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) '
          'VALUES ({org}, {ws}, now(), gen_random_uuid(), ''platform'', ''job.create'', ''allowed'')',
@@ -1037,6 +1052,18 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO query_diagnoses_first_pass (org_id, workspace_id)
     SELECT tap_tests.id(o), tap_tests.id(w) FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long',
+           '{"seconds": 600}', 'p-1'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_rule_state (org_id, workspace_id, rule_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, subject_id,
+                              figures)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long', now(), 'query',
+           'cmp-1/ses-1/q-1', '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome)
     SELECT tap_tests.id(o), tap_tests.id(w), now(), gen_random_uuid(), 'platform', 'job.create', 'allowed'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
