@@ -340,6 +340,13 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
+        ('flags', 'org_id', 'organization',
+         'INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, ''k.'' || replace(gen_random_uuid()::text, ''-'', ''''), gen_random_uuid())',
+         'state = ''archived''', false, NULL, false, NULL),
+        ('flag_rules', 'org_id', 'organization',
+         -- The parent goes in the session's own organization, so another's rule reaches `flag_rules`' own policy.
+         'WITH f AS (INSERT INTO flags (org_id, key, owner_id) VALUES (coalesce(nullif(current_setting(''krishiv.org_id'', true), '''')::uuid, {org}), ''k.'' || replace(gen_random_uuid()::text, ''-'', ''''), gen_random_uuid()) RETURNING key) INSERT INTO flag_rules (org_id, flag_key, value) SELECT {org}, key, ''true'' FROM f',
+         'version = 2', false, NULL, false, NULL),
         ('oauth_clients', 'org_id', 'organization',
          'INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb''])',
          'name = ''renamed''', false, NULL, false, NULL),
@@ -794,6 +801,10 @@ BEGIN
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('d' || o, 'UTF8')), sha256(convert_to('u' || o, 'UTF8')),
            'krishiv', now() + interval '10 minutes'
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO flags (org_id, key, owner_id)
+    SELECT tap_tests.id(o), 'console.x', gen_random_uuid() FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO flag_rules (org_id, flag_key, value)
+    SELECT tap_tests.id(o), 'console.x', 'true' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO oauth_clients (org_id, id, name, redirect_uris)
     SELECT tap_tests.id(o), tap_tests.id('p' || o), 'client', ARRAY['http://127.0.0.1/cb']
     FROM unnest(ARRAY['a', 'b']) AS o;

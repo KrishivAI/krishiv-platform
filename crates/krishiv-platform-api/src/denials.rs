@@ -55,6 +55,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("compute", "compute"),
     ("credential", "credential"),
     ("dashboard", "dashboard"),
+    ("flag", "flag"),
     ("id", "object"),
     ("kernel", "kernel"),
     ("key", "workspace_setting"),
@@ -64,6 +65,8 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("provider", "oidc_provider"),
     ("saved_query", "saved_query"),
     ("sch", "schema"),
+    ("scope", "flag_scope"),
+    ("scope_id", "flag_scope"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
@@ -338,6 +341,12 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "credential" => id::<CredentialId>(text),
         "dashboard" => id::<DashboardId>(text),
+        // A key as the table takes it; a flag's scope is not named.
+        "flag" => ((3..=64).contains(&text.len())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.".contains(&b)))
+        .then(|| text.to_owned()),
         "kernel" => id::<KernelId>(text),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),

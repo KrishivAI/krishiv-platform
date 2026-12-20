@@ -149,6 +149,7 @@ use uuid::Uuid;
 
 use crate::compute_loop::{self, Computes};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
+use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::mcp_statements;
@@ -654,6 +655,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
+    entries.extend(flag_routes::entries());
     entries
 }
 
@@ -1043,6 +1045,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     .body_limit(ICEBERG_BODY_LIMIT);
     // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
     let router = webhook_routes::mount(router)?;
+    let router = flag_routes::mount(router)?;
     let webhooks = webhook_routes::Webhooks::new(
         store.clone(),
         Rules {
