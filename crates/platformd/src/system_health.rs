@@ -5,7 +5,7 @@
 //! limits); each part here judges what it read.
 //!
 //! - [`DatabasePart`]: the app pool's figures, then one connection within [`ACQUIRE_LIMIT`]: `SELECT 1` and the
-//!   compatibility row against this binary's [`RELEASE`]. `_sqlx_migrations` is not read (no serving role may).
+//!   compatibility row against this binary's [`RELEASE`](crate::serve::RELEASE). `_sqlx_migrations` is not read (no serving role may).
 //! - [`StoragePart`]: the storage root is still the folder `serve` started with (device and inode, kept by
 //!   [`KeptRoot::at_start`]), owned by this user with mode `0700`, and a probe file can be made, synced and removed
 //!   under `<root>/.health/`. It never makes the root ([`crate::managed::StorageRoot::prepare`] would make an empty
@@ -529,7 +529,7 @@ fn judge_space(space: Space) -> (HealthState, Option<PartReason>) {
 }
 
 /// The disk part's report from the file systems read (`None` when none is set). **Each file system is judged
-/// alone** ([`judge_space`]) and the worst is reported, with its own figures and its setting in the `fix` line
+/// alone** (`judge_space`) and the worst is reported, with its own figures and its setting in the `fix` line
 /// (between two in the same state, the one with less free space). A pair of figures from two disks would describe
 /// no real disk.
 #[must_use]
@@ -704,8 +704,9 @@ mod tests {
     fn a_replaced_root_a_link_and_a_wrong_mode_fail() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let root = root_in(dir.path())?;
-        // Same name, another folder (a lost mount, or a moved folder).
-        std::fs::remove_dir(root.folder())?;
+        // Same name, another folder (a lost mount, or a moved folder). The old folder is moved, not removed: a
+        // file system may give a removed folder's inode to the next one made.
+        std::fs::rename(root.folder(), dir.path().join("moved"))?;
         std::fs::create_dir(root.folder())?;
         std::fs::set_permissions(root.folder(), std::fs::Permissions::from_mode(0o700))?;
         assert_eq!(check_storage(&root), Some(StorageFault::Replaced));
