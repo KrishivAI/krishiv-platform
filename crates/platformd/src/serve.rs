@@ -107,6 +107,7 @@ use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
@@ -120,6 +121,7 @@ use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -1285,9 +1287,17 @@ impl Started {
         // first attempt. The catalog and storage steps join when their modules are composed here.
         let runner =
             WorkspaceCreate::new(self.store.clone(), Vec::new(), Arc::new(log_step_failure));
+        // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
+        let diagnoses = Diagnoses::new(
+            self.store.clone(),
+            memory_of_size(SizeList::open_default()),
+            Arc::clone(&counters),
+            Arc::new(log_diagnoses_failure),
+        );
         for work in store_work()
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
+            .chain([Arc::new(diagnoses) as _])
             .chain(krishiv_platform_api::housekeeping::api_work())
             .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
                 self.store.clone(),
@@ -1618,6 +1628,42 @@ pub(crate) fn log(event: &str, detail: &str) {
     let line = serde_json::json!({ "event": event, "detail": detail });
     // A log that cannot be written stops nothing.
     let _ = writeln!(io::stderr().lock(), "{line}");
+}
+
+/// A member's memory by its size name: the size's memory times its machines; `None` for a name the list no longer
+/// has or a product past `i64`.
+fn memory_of_size(sizes: SizeList) -> MemoryOfSize {
+    Arc::new(move |name: &str| {
+        let size = sizes.get(name).ok()?;
+        let bytes = size.memory_bytes.checked_mul(u64::from(size.machines))?;
+        i64::try_from(bytes).ok()
+    })
+}
+
+/// The diagnoses task's failures: a rule that panicked (by name), a query or a workspace whose transaction the
+/// database refused (its error through [`log_error`], which keeps the database's words out).
+fn log_diagnoses_failure(failure: &DiagnosesFailure<'_>) {
+    match failure {
+        DiagnosesFailure::RuleFailed { rule } => log("diagnosis_rule_failed", rule),
+        DiagnosesFailure::Query {
+            org_id,
+            workspace_id,
+            error,
+        } => log_error(
+            "diagnosis_query_failed",
+            Some(&format!("org {org_id} workspace {workspace_id}")),
+            *error,
+        ),
+        DiagnosesFailure::Workspace {
+            org_id,
+            workspace_id,
+            error,
+        } => log_error(
+            "diagnosis_workspace_failed",
+            Some(&format!("org {org_id} workspace {workspace_id}")),
+            *error,
+        ),
+    }
 }
 
 fn log_step_failure(failure: &StepFailure) {
