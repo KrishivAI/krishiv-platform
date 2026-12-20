@@ -17,6 +17,9 @@
 //! `loadTable` does. It is read after the transaction ends, for [`METADATA_WITHIN`] at most. When it cannot be read the
 //! answer leaves them out and the server logs why: what the catalog's own rows say is still true.
 //!
+//! **A `PATCH` that was allowed and then fails** (a stale `If-Match`, a lock that waited too long) takes the change back
+//! and leaves one `failed` record ([`Attempt`]).
+//!
 //! Not here yet: the audited read of another person's personal schema (AU-T4b), as for `loadTable`.
 
 use std::collections::BTreeMap;
@@ -26,7 +29,8 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::{Path, RawQuery};
 use axum::response::{IntoResponse, Response};
-use krishiv_platform_api::audited::{Changed, Recorder};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::idempotency::IdempotentRequest;
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError, RouteEntry, page,
@@ -46,8 +50,8 @@ use super::refusal::Refusal;
 use super::trash_gate::{Need, Step, TrashGate, TrashRights};
 use super::trash_routes::{LOCK_WAIT, failure, id_of, internal};
 use super::wire::{
-    CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch, SchemaItem,
-    SecurableKind, dotted,
+    CatalogCreate, CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch,
+    RenameRequest, SchemaCreate, SchemaItem, SecurableKind, dotted,
 };
 use super::{columns, routes};
 use crate::Name;
@@ -58,6 +62,9 @@ use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::routes::log_cause;
 use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
+use crate::trash::Trash;
+
+mod writes;
 
 /// The rows one round of a list reads.
 const ROUND_ROWS: usize = 1_000;
@@ -75,6 +82,7 @@ pub struct BrowseRoutes {
     gate: Arc<dyn TrashGate>,
     files: Arc<dyn Commits>,
     clock: Arc<dyn Clock>,
+    trash: Trash,
 }
 
 /// A `commit_log` row: its number, snapshot and time, and the principal or the work that committed.
@@ -298,7 +306,7 @@ fn json(text: &str) -> Result<Value, ApiError> {
 }
 
 /// The level of a securable.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Level {
     Catalog,
     Schema,
@@ -359,7 +367,8 @@ pub(super) enum Stop {
         action: &'static str,
         privilege: &'static str,
         party: (String, PrincipalKind),
-        kind: SecurableKind,
+        /// The refused object's kind word ([`Refusal::kind`]).
+        kind: &'static str,
     },
 }
 
@@ -377,7 +386,7 @@ impl Stop {
             action,
             privilege,
             party: (id.to_owned(), principal),
-            kind,
+            kind: kind.word(),
         }
     }
 }
@@ -417,7 +426,14 @@ impl BrowseRoutes {
             gate,
             files,
             clock: Arc::new(SystemClock),
+            trash: Trash::default(),
         }
+    }
+
+    /// The same routes, dropping by `trash`'s rules and hooks.
+    #[must_use]
+    pub fn with_trash(self, trash: Trash) -> Self {
+        Self { trash, ..self }
     }
 
     /// The same routes on `clock`.
@@ -519,15 +535,22 @@ impl BrowseRoutes {
         row: Row,
         rights: &dyn TrashRights,
     ) -> Result<ObjectItem, Stop> {
+        let table = table_of(&mut tx, &row, rights).await?;
+        tx.commit().await?;
+        self.shown(caller, row, rights, table).await
+    }
+
+    /// The item of `row` as `rights` show it, with the columns of `table`: the one [`table_of`] gave.
+    async fn shown(
+        &self,
+        caller: &Caller,
+        row: Row,
+        rights: &dyn TrashRights,
+        table: Option<TableRow>,
+    ) -> Result<ObjectItem, Stop> {
         let function = row.kind()? == SecurableKind::Function;
         let reads = row.may(rights, if function { Need::Run } else { Need::Read })?;
         let body = function && row.may(rights, Need::Manage)?;
-        let table = if reads && !function {
-            table_by_id(&mut tx, row.id).await?
-        } else {
-            None
-        };
-        tx.commit().await?;
         let secured = row
             .secured
             .as_deref()
@@ -727,13 +750,7 @@ impl BrowseRoutes {
             .rights(&mut tx, caller, workspace)
             .await?
             .ok_or_else(ApiError::not_found)?;
-        // A hidden object is absent also while another request holds its lock.
-        seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
-        // Locked, so the row read next is the one that is changed.
-        sqlx::query("SELECT 1 FROM objects WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        // A hidden object is absent also while another request holds its lock: the lock comes after this read.
         let mut row = seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
         let kind = row.kind()?;
         // Nobody changes what lies in the `system` catalog, so no grant is missing and no owner can help.
@@ -753,24 +770,54 @@ impl BrowseRoutes {
                 "You may not change this object.",
             ));
         }
-        let current = u64::try_from(row.version)
-            .map_err(|_| internal(Cause::new("a row's version is negative")))?;
-        if_match.check(current)?;
-        if let Some(comment) = comment {
-            let (version, updated_at): (i64, i64) = sqlx::query_as(
-                "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
-                 RETURNING version, (extract(epoch FROM updated_at) * 1000000)::bigint",
-            )
-            .bind(id)
-            .bind(&comment)
-            .fetch_one(&mut *tx)
-            .await?;
-            row.comment = comment;
-            row.version = version;
-            row.updated_at = updated_at;
-            altered(&mut tx, caller, workspace, &row, kind, recorder).await?;
+        // Allowed: from here a failure takes the change back and leaves a `failed` record.
+        let (id_text, name) = (row.id.to_string(), row.full_name());
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: kind.word(),
+                id: Some(&id_text),
+                name: Some(&name),
+            },
+            changes: &[],
+            details: &[],
+            compute_id: None,
+        };
+        let mut attempt = Attempt::begin(tx).await?;
+        let made = async {
+            let tx = attempt.tx();
+            // Locked inside the attempt, so a lock that times out leaves a `failed` record, and the row read next
+            // is the one that is changed.
+            sqlx::query("SELECT 1 FROM objects WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .execute(&mut **tx)
+                .await?;
+            row = seen(tx, rights.as_ref(), Level::Object, id).await?;
+            let current = u64::try_from(row.version)
+                .map_err(|_| internal(Cause::new("a row's version is negative")))?;
+            if_match.check(current)?;
+            if let Some(comment) = comment {
+                let (version, updated_at): (i64, i64) = sqlx::query_as(
+                    "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
+                     RETURNING version, (extract(epoch FROM updated_at) * 1000000)::bigint",
+                )
+                .bind(id)
+                .bind(&comment)
+                .fetch_one(&mut **tx)
+                .await?;
+                row.comment = comment;
+                row.version = version;
+                row.updated_at = updated_at;
+                altered(tx, caller, workspace, &row, kind, recorder).await?;
+            }
+            table_of(tx, &row, rights.as_ref()).await
         }
-        self.item(tx, caller, row, rights.as_ref()).await
+        .await
+        .map_err(unrecorded);
+        let table = attempt
+            .end(recorder, &routes::OBJECT_PATCH, &on, made)
+            .await?;
+        self.shown(caller, row, rights.as_ref(), table).await
     }
 
     /// The answer of a request on `id`, its refusal recorded.
@@ -798,7 +845,7 @@ impl BrowseRoutes {
                     action,
                     privilege,
                     party: &party,
-                    kind: kind.word(),
+                    kind: kind,
                     id: &id.to_string(),
                     recorder,
                 }
@@ -812,6 +859,18 @@ impl BrowseRoutes {
             }
         }
     }
+}
+
+/// The table row of `row`, read in `tx`, when `rights` let the caller read it and it is no function.
+async fn table_of(
+    tx: &mut TenantTx,
+    row: &Row,
+    rights: &dyn TrashRights,
+) -> Result<Option<TableRow>, Stop> {
+    if row.kind()? == SecurableKind::Function || !row.may(rights, Need::Read)? {
+        return Ok(None);
+    }
+    Ok(table_by_id(tx, row.id).await?)
 }
 
 /// The record and the event of a changed comment; neither holds its text.
@@ -862,6 +921,20 @@ async fn altered(
     )
     .await?;
     Ok(())
+}
+
+/// The live securable `id` whatever the caller's rights: the answer of a write that just made or moved it, which
+/// the caller may no longer see by the new path (a move out of the schema its right came from).
+async fn live(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Row, Stop> {
+    let row: Option<Row> = sqlx::query_as(match level {
+        Level::Catalog => catalogs!("AND c.id = $1"),
+        Level::Schema => schemas!("AND s.id = $1"),
+        Level::Object => objects!("AND o.id = $1"),
+    })
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    row.ok_or_else(|| internal(Cause::new("a row just written is not live")).into())
 }
 
 /// The live securable `id` the caller sees, else `404`.
@@ -1179,10 +1252,20 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::OBJECT_PATCH,
         &routes::LOOKUP,
         &routes::TABLE_COMMITS,
+        &routes::CATALOG_CREATE,
+        &routes::CATALOG_PATCH,
+        &routes::CATALOG_DELETE,
+        &routes::SCHEMA_CREATE,
+        &routes::SCHEMA_PATCH,
+        &routes::SCHEMA_DELETE,
+        &routes::OBJECT_DELETE,
+        &routes::OBJECT_RENAME,
     ]
 }
 
-/// Mounts the reads of live securables, the lookup, a table's commits and `PATCH` of an object on `router`.
+/// Mounts the reads of live securables, the lookup, a table's commits and the writes of live securables on
+/// `router`. The router needs the access check and, for the requests' keys, the idempotency
+/// middleware.
 ///
 /// # Errors
 /// [`MountError`] as [`ApiRouter::mount`].
@@ -1194,7 +1277,8 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let router = mount_lists(router, browse)?;
-    mount_items(router, browse)
+    let router = mount_items(router, browse)?;
+    mount_writes(router, browse)
 }
 
 type Who = Option<Extension<Caller>>;
@@ -1337,6 +1421,193 @@ where
                 answer.map(axum::Json).map_err(unrecorded)
             },
         )
+}
+
+/// `DELETE`'s query.
+#[derive(Debug, Deserialize)]
+struct DropQuery {
+    #[serde(default)]
+    cascade: Option<bool>,
+}
+
+fn mount_writes<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let mut router = router;
+    for (entry, level) in [
+        (&routes::CATALOG_DELETE, Level::Catalog),
+        (&routes::SCHEMA_DELETE, Level::Schema),
+        (&routes::OBJECT_DELETE, Level::Object),
+    ] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  ApiQuery(q): ApiQuery<DropQuery>,
+                  if_match: IfMatch,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = browse.drop(&write, level, q.cascade, &if_match).await;
+                    browse
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?;
+    }
+    for (entry, level) in [
+        (&routes::CATALOG_PATCH, Level::Catalog),
+        (&routes::SCHEMA_PATCH, Level::Schema),
+    ] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  if_match: IfMatch,
+                  ApiJson(body): ApiJson<ObjectPatch>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: None,
+                    };
+                    let row = browse.comment(&write, level, body, &if_match).await;
+                    let row = browse
+                        .answered(row, &caller, workspace, id, &recorder)
+                        .await?;
+                    let version = row.version;
+                    Ok(match level {
+                        Level::Catalog => tagged(version, row.catalog().map_err(HttpError)?),
+                        Level::Schema | Level::Object => {
+                            tagged(version, row.schema().map_err(HttpError)?)
+                        }
+                    })
+                })
+                .await
+            },
+        )?;
+    }
+    let (catalog, create, rename) = (browse.clone(), browse.clone(), browse.clone());
+    router
+        .mount(
+            &routes::CATALOG_CREATE,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path(ws): Path<String>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<CatalogCreate>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id: workspace,
+                        entry: &routes::CATALOG_CREATE,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = catalog.create_catalog(&write, body).await;
+                    // A refusal names the workspace it was refused in.
+                    catalog
+                        .answered(done, &caller, workspace, workspace, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?
+        .mount(
+            &routes::SCHEMA_CREATE,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<SchemaCreate>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry: &routes::SCHEMA_CREATE,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = create.create_schema(&write, body).await;
+                    create
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?
+        .mount(
+            &routes::OBJECT_RENAME,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  if_match: IfMatch,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<RenameRequest>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry: &routes::OBJECT_RENAME,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = rename.rename(&write, body, &if_match).await;
+                    rename
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )
+}
+
+/// Runs a write's body as a task of its own, so a client that goes away does not cut it short.
+async fn apart<F>(body: F) -> Result<Response, HttpError>
+where
+    F: std::future::Future<Output = Result<Response, HttpError>> + Send + 'static,
+{
+    tokio::spawn(body).await.map_err(|e| {
+        HttpError(internal(Cause::new(if e.is_panic() {
+            "a catalog write panicked"
+        } else {
+            "a catalog write was cancelled"
+        })))
+    })?
 }
 
 #[cfg(test)]

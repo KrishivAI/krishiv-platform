@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM webhook_deliveries WHERE at < to_timestamp($1::bigint / 1000000.0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "39664c123062420434cbb03807dbbadc2aa4b5975c88833b73b7ee1b3c36abbf"
+}

@@ -8,14 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use sqlx::{Connection, Executor, PgConnection, Row};
 
 use super::{
-    APP, CROSS_ORG_QUAL, HELPER, ORG_COND, OWNER_POLICIES, POSITION_SELECT, RELAY_COLUMNS, WS_COND,
-    XORG, XORG_COLUMN_GRANTS, XORG_GRANTS, XORG_SELECT,
+    APP, CROSS_ORG_QUAL, HELPER, ORG_COND, OWNER_POLICIES, POSITION_SELECT, RELAY_COLUMNS,
+    RESTRICTIVE_POLICIES, WS_COND, XORG, XORG_COLUMN_GRANTS, XORG_SELECT, xorg_grants,
 };
 
 /// The helper is compared with itself on every table, so what it writes is pinned here: a helper changed back to
 /// `FOR ALL`, `USING (true)` or a write grant, in a migration that also remakes every table with it, would
 /// otherwise pass on all of them at once. Also: exactly one `tenancy_apply`, with the five-argument signature;
-/// and every [`XORG_GRANTS`], [`XORG_COLUMN_GRANTS`], [`XORG_SELECT`], [`OWNER_POLICIES`] and [`POSITION_SELECT`]
+/// and every [`XORG_GRANTS`](super::XORG_GRANTS), [`XORG_COLUMN_GRANTS`], [`XORG_SELECT`], [`OWNER_POLICIES`] and [`POSITION_SELECT`]
 /// entry names a tenant table that exists.
 pub(super) async fn helper_pinned(
     conn: &mut PgConnection,
@@ -80,12 +80,12 @@ pub(super) async fn helper_pinned(
             "tenancy_apply: the functions {helpers:?}, not exactly {HELPER}"
         ));
     }
-    let listed: BTreeSet<&str> = XORG_GRANTS
-        .iter()
+    let listed: BTreeSet<&str> = xorg_grants()
         .map(|g| g.table)
         .chain(XORG_COLUMN_GRANTS.iter().map(|g| g.table))
         .chain(XORG_SELECT.iter().map(|(t, _)| *t))
         .chain(OWNER_POLICIES.iter().map(|(t, _)| *t))
+        .chain(RESTRICTIVE_POLICIES.iter().map(|(t, _)| *t))
         .chain(POSITION_SELECT.iter().map(|(t, _)| *t))
         .collect();
     for table in listed {
@@ -99,8 +99,8 @@ pub(super) async fn helper_pinned(
         .await?;
         if !present {
             found.push(format!(
-                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT, OWNER_POLICIES or POSITION_SELECT \
-                 and not a tenant table"
+                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT, OWNER_POLICIES, RESTRICTIVE_POLICIES \
+                 or POSITION_SELECT and not a tenant table"
             ));
         }
     }

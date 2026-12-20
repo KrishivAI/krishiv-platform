@@ -441,6 +441,53 @@ pub struct BranchItem {
     pub warehouse: String,
 }
 
+/// `POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogCreate {
+    /// Its name, by the rules of a catalog's name.
+    pub name: String,
+    /// Its comment, 4,000 characters at most.
+    #[serde(default)]
+    pub comment: Option<String>,
+}
+
+/// `POST /catalogs/{cat}/schemas` body: a new schema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SchemaCreate {
+    /// Its name, by the rules of a schema's name.
+    pub name: String,
+    /// Its comment, 4,000 characters at most.
+    #[serde(default)]
+    pub comment: Option<String>,
+}
+
+/// `DELETE /{catalogs|schemas|objects}/{id}` answer: what was dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DropAnswer {
+    /// The securable's id.
+    pub id: String,
+    /// Its kind.
+    pub kind: SecurableKind,
+    /// Its full name at the drop.
+    pub full_name: String,
+    /// It is in the trash until its period ends (`:undrop` brings it back); `false` when it is gone for good: an
+    /// external table, a foreign catalog or a kind the trash does not keep.
+    pub in_trash: bool,
+}
+
+/// `POST /objects/{id}:rename` body: the object's new name, in its schema or another of the same catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenameRequest {
+    /// The new last name part.
+    pub name: String,
+    /// The schema to move it to, of the same catalog; left out, it stays in its schema.
+    #[serde(default)]
+    pub schema_id: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ObjectPatch, dotted};

@@ -31,13 +31,16 @@
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use axum::extract::connect_info::ConnectInfo;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::Extensions;
+use axum::http::header::USER_AGENT;
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
@@ -45,9 +48,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use krishiv_platform_api::{
-    Caller, CallerToken, ErrorLine, ErrorLog, REQUEST_ID, TokenCap, database_cause, new_support_id,
-    store_cause,
+    Caller, CallerClient, CallerToken, ErrorLine, ErrorLog, REQUEST_ID, TokenCap, database_cause,
+    new_support_id, store_cause,
 };
+use krishiv_platform_store::records::audit::Client;
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
@@ -59,7 +63,7 @@ use crate::branches::{self, Branch, BranchScope, BranchState, BranchTable};
 use crate::iceberg::address::{
     PageToken, Prefix, Warehouse, namespace_from_levels, namespace_from_path, page_size,
 };
-use crate::iceberg::cap::Cap;
+use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::route::{
     CHECK_WITHIN, CommitLimits, Commits, WRITE_WITHIN, update_table,
 };
@@ -384,6 +388,7 @@ pub(crate) struct Caught {
     caller: Option<Caller>,
     cap: Option<TokenCap>,
     token: Option<CallerToken>,
+    sent: Sent,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Caught {
@@ -394,6 +399,22 @@ impl<S: Send + Sync> FromRequestParts<S> for Caught {
             caller: parts.extensions.get::<Caller>().copied(),
             cap: parts.extensions.get::<TokenCap>().cloned(),
             token: parts.extensions.get::<CallerToken>().copied(),
+            sent: Sent {
+                client: parts.extensions.get::<CallerClient>().map(|c| match c {
+                    CallerClient::Console => Client::Console,
+                    CallerClient::Cli => Client::Cli,
+                    CallerClient::Api => Client::Api,
+                }),
+                address: parts
+                    .extensions
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|c| c.0.ip()),
+                user_agent: parts
+                    .headers
+                    .get(USER_AGENT)
+                    .and_then(|v| v.to_str().ok())
+                    .map(Arc::from),
+            },
         })
     }
 }
@@ -402,7 +423,10 @@ type Params = Query<BTreeMap<String, String>>;
 /// The caller, with its token's [`Cap`] (none for a caller with its holder's grants).
 pub(crate) fn caller(caught: Caught) -> Result<(Caller, Cap), IcebergError> {
     let caller = caught.caller.ok_or(IcebergError::NotAuthorized)?;
-    Ok((caller, Cap::new(caught.cap).with_token(caught.token)))
+    let cap = Cap::new(caught.cap)
+        .with_token(caught.token)
+        .with_sent(caught.sent);
+    Ok((caller, cap))
 }
 
 /// The caller's view of the workspace, under its token's cap: a workspace outside the token's limit is one the
@@ -527,6 +551,11 @@ impl Scope {
         self.cap.token()
     }
 
+    /// How the call was sent, for its records.
+    pub(crate) fn sent(&self) -> Sent {
+        self.cap.sent().clone()
+    }
+
     /// The catalog's namespace of the name, when the caller sees it.
     pub(crate) async fn schema(&mut self, namespace: &str) -> Result<SchemaRow, IcebergError> {
         let catalog = &self.catalog;
@@ -622,6 +651,7 @@ impl Scope {
         trace::By {
             writer: self.writer,
             token: self.token(),
+            sent: self.cap.sent().clone(),
             support_id,
         }
     }

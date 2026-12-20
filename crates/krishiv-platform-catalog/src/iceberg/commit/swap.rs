@@ -28,6 +28,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::branches::store::pins;
+use crate::iceberg::cap::Sent;
 use crate::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal, admit};
 use crate::iceberg::commit::hooks::{HookRefusal, RemovedSnapshots};
 use crate::iceberg::commit::requirements::CommitFailed;
@@ -157,6 +158,8 @@ pub struct Commit {
     /// The branch the commit is made through, or whose ref it removes: whoever starts work on a change of `main`
     /// skips it. `None` for a commit on the table itself.
     pub branch_id: Option<Uuid>,
+    /// The request's client, address and user agent, for the audit record; the default for the platform's own work.
+    pub sent: Sent,
     /// The compute member that sent it.
     pub compute_member: Option<String>,
     /// The request's support id.
@@ -520,7 +523,7 @@ async fn audit(
     trace::done_by(
         tx,
         commit.workspace_id,
-        (&commit.by, &commit.support_id),
+        (&commit.by, &commit.sent, &commit.support_id),
         act,
         &subject,
         version,

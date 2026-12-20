@@ -14,6 +14,7 @@ use krishiv_platform_catalog::branches::store::{
 use krishiv_platform_catalog::branches::{
     Branch, BranchBase, BranchName, BranchScope, BranchState, MAX_LIVE_PER_WORKSPACE, ends_at,
 };
+use krishiv_platform_catalog::iceberg::cap::Sent;
 use krishiv_platform_catalog::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal};
 use krishiv_platform_catalog::iceberg::commit::hooks::{HookRefusal, RemovedSnapshots};
 use krishiv_platform_catalog::iceberg::commit::metadata::TableMetadata;
@@ -177,6 +178,7 @@ impl Ws {
                 principal: self.ws,
                 token: None,
             },
+            sent: Sent::default(),
             branch_id: None,
             compute_member: None,
             support_id: "sup".to_owned(),

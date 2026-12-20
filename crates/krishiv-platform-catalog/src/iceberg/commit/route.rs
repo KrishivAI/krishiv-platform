@@ -37,7 +37,7 @@ use crate::api::wire::dotted;
 use crate::branches::through::Through;
 use crate::branches::{self, BranchTable};
 use crate::iceberg::address::namespace_from_path;
-use crate::iceberg::cap::Cap;
+use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::admission::admit;
 use crate::iceberg::commit::check::{Files, MAX_COMMIT_READ, MAX_FILE, ReadError, check};
 use crate::iceberg::commit::create;
@@ -171,6 +171,8 @@ pub(crate) struct Step1 {
     table: TableRow,
     full_name: String,
     by: Committer,
+    /// The request's client, address and user agent, for the audit record.
+    sent: Sent,
     /// The branch the commit is made through, or whose ref it removes; `None` for a commit on the table itself.
     branch_id: Option<Uuid>,
     /// What that branch holds of the table, for a commit made through it.
@@ -382,6 +384,7 @@ pub(crate) async fn run(
         org_id: step.org_id,
         workspace_id: step.workspace_id,
         by: step.by,
+        sent: step.sent,
         branch_id: step.branch_id,
         compute_member: None,
         support_id: support_id.to_owned(),
@@ -518,7 +521,7 @@ pub(crate) async fn prepare(
     if scope.catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
-    let by = Committer::caller(caller, scope.token());
+    let by = (Committer::caller(caller, scope.token()), scope.sent());
     let full_name = table_name(&scope.catalog, schema, &table.name);
     let place = (scope.writer.org_id, scope.writer.workspace_id);
     admitted(state, &mut scope.tx, place, by, (table, full_name), stage).await
@@ -538,7 +541,7 @@ pub(crate) async fn prepare_work(
         return Ok(None);
     };
     let full_name = dotted(&[catalog, schema, table.name.clone()]);
-    let by = Committer::Work(name);
+    let by = (Committer::Work(name), Sent::default());
     let mut step = admitted(state, tx, place, by, (table, full_name), None).await?;
     step.branch_id = Some(branch_id);
     // Whatever owns the table, the platform's maintenance commits to it (hooks (c), (d) and (f)).
@@ -611,7 +614,7 @@ async fn admitted(
     state: &IcebergState,
     tx: &mut TenantTx,
     (org_id, workspace_id): (Uuid, Uuid),
-    by: Committer,
+    (by, sent): (Committer, Sent),
     (table, full_name): (TableRow, String),
     stage: Option<StagedTable>,
 ) -> Result<Step1, IcebergError> {
@@ -633,6 +636,7 @@ async fn admitted(
     Ok(Step1 {
         full_name,
         by,
+        sent,
         branch_id: None,
         held: None,
         table,
