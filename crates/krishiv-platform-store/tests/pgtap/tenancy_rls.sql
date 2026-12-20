@@ -140,6 +140,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), 1, ''x'', gen_random_uuid())', 'support_id = ''renamed''',
          false, NULL, false, NULL),
+        ('table_commit_stats', 'org_id', 'workspace',
+         'INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), 1, 1, 2)', 'operation = ''renamed''',
+         false, NULL, false, NULL),
         ('refused_commits', 'org_id', 'workspace',
          'INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''dismissed'')', 'reason = ''renamed''',
@@ -336,6 +340,18 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
+        ('oauth_clients', 'org_id', 'organization',
+         'INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb''])',
+         'name = ''renamed''', false, NULL, false, NULL),
+        ('oauth_consents', 'org_id', 'organization',
+         'WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb'']) RETURNING id) '
+         'INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, code_hash, expires_at) SELECT {org}, gen_random_uuid(), id, ''00000000-0000-4000-8000-0000000000a1'', ''00000000-0000-4000-8000-0000000000c1'', ''http://127.0.0.1/cb'', repeat(''x'', 43), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), now() + interval ''1 minute'' FROM c',
+         'redirect_uri = ''renamed''', false, NULL, false, NULL),
+        ('oauth_refresh_tokens', 'org_id', 'organization',
+         'WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb'']) RETURNING id), '
+         's AS (INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, code_hash, expires_at) SELECT {org}, gen_random_uuid(), id, ''00000000-0000-4000-8000-0000000000a1'', ''00000000-0000-4000-8000-0000000000c1'', ''http://127.0.0.1/cb'', repeat(''x'', 43), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), now() + interval ''1 minute'' FROM c RETURNING id) '
+         'INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), id FROM s',
+         'used_at = now()', false, NULL, false, NULL),
         ('saved_queries', 'org_id', 'workspace',
          'INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid())',
@@ -461,6 +477,25 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'address, hold, applied) VALUES ({org}, {ws}, ''job'', gen_random_uuid(), '
          '''00000000-0000-4000-8000-0000000010a1'', ''job/x'', ''declared'', ''{}'')',
          'applied = ''{}''', false, NULL, false, NULL),
+        ('notebook_sessions', 'org_id', 'workspace',
+         'INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', '
+         'gen_random_uuid(), gen_random_uuid())',
+         'last_used_at = now()', false, NULL, false, NULL),
+        ('notebook_kernels', 'org_id', 'workspace',
+         'INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000000c1'', ''python'', 1)',
+         'outputs_lost = true', false, NULL, false, NULL),
+        ('notebook_presence', 'org_id', 'workspace',
+         'INSERT INTO notebook_presence (org_id, workspace_id, file_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid())',
+         'generation = 1', false, NULL, false, NULL),
+        ('notebook_snapshots', 'org_id', 'workspace',
+         'INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''o'', gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000000c1'')',
+         'object = ''renamed''', false, NULL, false, NULL),
         ('outbox', 'org_id', 'organization',
          'INSERT INTO outbox (org_id, id, type, subject_type, subject_id, seq, actor, data, schema) '
          'VALUES ({org}, gen_random_uuid(), ''x.made'', ''x'', gen_random_uuid(), 1, ''{}'', ''{}'', 1)',
@@ -609,6 +644,8 @@ BEGIN
     INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 1, 's3://x/m', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version)
+    SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 's3://x/r', 'dismissed'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -737,6 +774,18 @@ BEGIN
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at)
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('d' || o, 'UTF8')), sha256(convert_to('u' || o, 'UTF8')),
            'krishiv', now() + interval '10 minutes'
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO oauth_clients (org_id, id, name, redirect_uris)
+    SELECT tap_tests.id(o), tap_tests.id('p' || o), 'client', ARRAY['http://127.0.0.1/cb']
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, code_hash,
+                                expires_at)
+    SELECT tap_tests.id(o), tap_tests.id('p' || o), tap_tests.id('p' || o), tap_tests.id('w' || o),
+           tap_tests.id('p' || o), 'http://127.0.0.1/cb', repeat('x', 43), sha256(convert_to('c' || o, 'UTF8')),
+           now() + interval '1 minute'
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id)
+    SELECT tap_tests.id(o), sha256(convert_to('r' || o, 'UTF8')), tap_tests.id('p' || o)
     FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by)
     SELECT tap_tests.id(o), gen_random_uuid(), 'team', 'x', 'MANAGE', '', tap_tests.id('p' || o), tap_tests.id('p' || o)
@@ -877,6 +926,19 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, applied)
     SELECT tap_tests.id(o), tap_tests.id(w), 'job', gen_random_uuid(), tap_tests.id('pt_' || w), 'job/load', 'declared', '{}'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), gen_random_uuid(), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), tap_tests.id('p' || o),
+           'python', 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_presence (org_id, workspace_id, file_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'o', gen_random_uuid(), tap_tests.id('p' || o)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id(w), 'x.made', 'x', gen_random_uuid(), 1, '{}', '{}', 1
