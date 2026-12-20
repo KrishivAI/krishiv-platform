@@ -724,8 +724,13 @@ impl Rows<'_> {
 }
 
 #[tokio::test]
-#[expect(clippy::too_many_lines, reason = "one run over every served operation")]
 async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
+    // The run is one future of more than the test thread's stack in a debug build: it lives on the heap.
+    Box::pin(every_operation_run()).await
+}
+
+#[expect(clippy::too_many_lines, reason = "one run over every served operation")]
+async fn every_operation_run() -> TestResult {
     let mut w = World::new().await?;
     let cookie = w.session().await?;
     let current = w.token(TokenScope::Write).await?;
