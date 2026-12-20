@@ -94,6 +94,12 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         why: "the ingest loop's rows and its replace of a row",
     },
     XorgGrant {
+        table: "query_diagnoses_due",
+        privilege: "INSERT",
+        why: "the statement housekeeping's platform end queues a failed or cancelled query's diagnosis in its \
+              record_ends statement (OP-1 piece 6)",
+    },
+    XorgGrant {
         table: "ingest_positions",
         privilege: "INSERT",
         why: "the ingest loop's first position of a member's stream (AU-T2)",

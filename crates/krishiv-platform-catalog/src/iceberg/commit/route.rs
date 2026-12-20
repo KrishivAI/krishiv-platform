@@ -45,6 +45,7 @@ use crate::iceberg::commit::hooks::{self, HookInput, RemovedSnapshots, TableFact
 use crate::iceberg::commit::location::TableLocation;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::requirements::{Requirement, check_all};
+use crate::iceberg::commit::stats;
 use crate::iceberg::commit::swap::{
     self, Commit, Committer, Recheck, Refused, TableSwap, TxFuture,
 };
@@ -402,6 +403,7 @@ pub(crate) async fn run(
             last: false,
             tracking_epoch: passed.tracking_epoch,
             removed: RemovedSnapshots::new(&old, &new),
+            stats: stats::of(&old, &new),
         }],
     };
     let task = tokio::spawn(write_and_swap(

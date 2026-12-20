@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -154,6 +155,23 @@ pub static INSTALL_AUTHORITY_NOT_AFTER: MetricDef = MetricDef {
            epoch. Renewal starts 30 days before; past it no compute member starts.",
 };
 
+/// Snapshot summaries' counts that did not read as a number.
+pub static SNAPSHOT_COUNTS_UNREADABLE: MetricDef = MetricDef {
+    name: "krishiv_platform_snapshot_counts_unreadable_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Counts of a committed snapshot's summary that were there and did not read as a number of 0 or more. The \
+           commit is not refused; the table's statistics leave the number out.",
+};
+
+/// The process's count of them: the commit path holds no [`Metrics`].
+static UNREADABLE_COUNTS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a snapshot summary's count that does not read.
+pub fn snapshot_count_unreadable() {
+    UNREADABLE_COUNTS.fetch_add(1, Ordering::Relaxed);
+}
+
 /// The limit on computes that start at once.
 pub static START_SLOTS: MetricDef = MetricDef {
     name: "krishiv_platform_admission_start_slots",
@@ -252,6 +270,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUEST_DURATION,
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
+    &SNAPSHOT_COUNTS_UNREADABLE,
     &START_SLOTS,
     &STARTS_QUEUED,
     &START_WAIT,
@@ -497,6 +516,13 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {end}", def.name);
         }
+        let unreadable = UNREADABLE_COUNTS.load(Ordering::Relaxed);
+        if unreadable > 0 {
+            let def = &SNAPSHOT_COUNTS_UNREADABLE;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {unreadable}", def.name);
+        }
+
         let starts = self.starts().clone();
         if !starts.waits.is_empty() {
             let series = starts
