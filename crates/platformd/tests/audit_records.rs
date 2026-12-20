@@ -735,9 +735,26 @@ impl Rows<'_> {
     }
 }
 
-#[tokio::test]
+/// The run below is one future over every served operation; in a debug build it outgrows the
+/// default test-thread stack, so it runs on a thread with room for it.
+#[test]
+fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
+    let worker = std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?
+                .block_on(every_operation_leaves_the_records())
+                .map_err(|e| e.to_string())
+        })?;
+    worker.join().map_err(|_| "the run panicked")??;
+    Ok(())
+}
+
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]
-async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
+async fn every_operation_leaves_the_records() -> TestResult {
     let mut w = World::new().await?;
     let cookie = w.session().await?;
     let current = w.token(TokenScope::Write).await?;
