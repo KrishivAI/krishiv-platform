@@ -1,0 +1,20 @@
+{
+  "stateRunning": "[Rüññîñg ·]",
+  "stateStarting": "[Štártîñg ··]",
+  "stateQueued": "[Qüéüéd ·]",
+  "stateUpgrading": "[Üpgrádîñg ··]",
+  "stateStopping": "[Štöppîñg ··]",
+  "stateFailedRestarting": "[Fáîléd, réštártîñg ······]",
+  "stateFailed": "[Fáîléd ·]",
+  "stateStopped": "[Štöppéd ·]",
+  "credits": {
+    "one": "[{count} çrédît ····]",
+    "other": "[{count} çrédîtš ····]"
+  },
+  "pickerLabel": "[{name} {meta}. Çháñgé çömpüté ··········]",
+  "pickerHeading": "[Çömpütéš ýöü máý üšé ······]",
+  "pickerPrice": "[{price} áñ höür ····]",
+  "pickerManage": "[Máñágé çömpütéš ····]",
+  "pickerMeta": "[{size}, {state} ····]",
+  "stateUnreachable": "[Üñréáçháblé ···]"
+}

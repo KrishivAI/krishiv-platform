@@ -12,10 +12,15 @@
 //!
 //! OP-1 piece 6 so far: [`diagnosis`], the rules that answer why a failed or cancelled query ended, and
 //! [`diagnoses`], the housekeeping task that applies them to the queued ends and stores the answers.
+//!
+//! OP-1 piece 4 so far: [`figures`], the figures of a window's ended queries, and [`health`], the `queries` part of
+//! the workspace's health over them.
 
 pub mod collect;
 pub mod diagnoses;
 pub mod diagnosis;
+pub mod figures;
+pub mod health;
 pub mod history;
 pub mod ingest;
 pub mod queries;

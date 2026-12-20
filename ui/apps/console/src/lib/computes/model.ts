@@ -5,6 +5,9 @@
 // state and right is unit-tested without a page.
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/compute.ts";
+import type { Tone } from "./state.ts";
+
+export { price, stateView, type Tone } from "./state.ts";
 
 export type Compute = components["schemas"]["Compute"];
 export type ComputeState = components["schemas"]["ComputeState"];
@@ -23,32 +26,6 @@ export const STATES: readonly ComputeState[] = [
   "stopped",
   "unreachable",
 ];
-
-export type Tone = "ok" | "info" | "warn" | "err" | "plain";
-
-/** The word and badge tone of a page state; a busy state's badge is `live` (it moves). */
-export function stateView(state: ComputeState): { word: string; tone: Tone; busy: boolean } {
-  switch (state) {
-    case "running":
-      return { word: m.stateRunning(), tone: "ok", busy: false };
-    case "starting":
-      return { word: m.stateStarting(), tone: "info", busy: true };
-    case "queued":
-      return { word: m.stateQueued(), tone: "info", busy: true };
-    case "upgrading":
-      return { word: m.stateUpgrading(), tone: "info", busy: true };
-    case "stopping":
-      return { word: m.stateStopping(), tone: "plain", busy: true };
-    case "failed_restarting":
-      return { word: m.stateFailedRestarting(), tone: "warn", busy: true };
-    case "failed":
-      return { word: m.stateFailed(), tone: "err", busy: false };
-    case "unreachable": // a registered compute only (CS3): its health check has no answer within 90 s
-      return { word: m.stateUnreachable(), tone: "err", busy: false };
-    default: // "stopped"
-      return { word: m.stateStopped(), tone: "plain", busy: false };
-  }
-}
 
 export type HealthReason = NonNullable<Compute["health_reason"]>;
 
@@ -152,12 +129,6 @@ export function sizeLine(name: string, sizes: readonly ComputeSize[] | undefined
   const s = sizes?.find((z) => z.name === name);
   if (!s) return name;
   return m.sizeLine({ size: s.name, cpu: s.cpu, memory: bytes(s.memory_bytes, locale) });
-}
-
-/** `2 credits`, cloud only: null when the size has no price (open edition). */
-export function price(size: ComputeSize | undefined): string | null {
-  const c = size?.credits_per_hour;
-  return c == null ? null : m.credits({ count: c });
 }
 
 /** A duration in minutes as people read it: `15 min`, `1 hour`, `2 hours`, `90 min`. */

@@ -532,6 +532,13 @@ class Explanation(TypedDict):
     state: NotRequired[str]
 
 
+class FailureCount(TypedDict):
+    """An error class and how many failed queries had it."""
+
+    count: Required[int]
+    error_class: Required[str]
+
+
 class FieldProblem(TypedDict):
     """One problem with one request field, for `invalid_request`."""
 
@@ -659,6 +666,14 @@ class Group(Figures):
     person: NotRequired[Union[str, None]]
     person_kind: NotRequired[Union[str, None]]
     person_name: NotRequired[Union[str, None]]
+
+
+class HealthBody(TypedDict):
+    """The answer of `GET /api/v1/w/{ws}/health`."""
+
+    checked_at: Required[str]
+    parts: Required[list["PartReport"]]
+    state: Required["HealthState"]
 
 
 class HomeBody(TypedDict):
@@ -1112,6 +1127,19 @@ class Parameter(TypedDict):
     type: Required["ParameterType"]
 
 
+class PartReport(TypedDict):
+    """One part of the page."""
+
+    counts: NotRequired[dict[str, int]]
+    fix: NotRequired[Union[str, None]]
+    part: Required[str]
+    queue_wait_p95_ms: NotRequired[Union[int, None]]
+    reason: NotRequired[Union["PartReason", None]]
+    state: Required["HealthState"]
+    top_failures: NotRequired[list["FailureCount"]]
+    window: NotRequired[Union[str, None]]
+
+
 class PasskeyChallenge(TypedDict):
     """A WebAuthn ceremony's first half: the options for the browser's authenticator call."""
 
@@ -1523,6 +1551,15 @@ class SwitchNotebookCompute(TypedDict):
     compute: Required[str]
 
 
+class SystemHealthBody(TypedDict):
+    """The answer of `GET /api/v1/org/system/health`."""
+
+    checked_at: Required[str]
+    parts: Required[list["PartReport"]]
+    state: Required["HealthState"]
+    version: Required["VersionFacts"]
+
+
 class Team(TypedDict):
     """A team."""
 
@@ -1638,6 +1675,15 @@ class VariableKindText(TypedDict):
     """Free text."""
 
     type: Required[Literal["text"]]
+
+
+class VersionFacts(TypedDict):
+    """The install's version: facts, no state (the open edition has no update check)."""
+
+    oldest_release: NotRequired[Union[str, None]]
+    platform: Required[str]
+    release: Required[str]
+    schema_release: NotRequired[Union[str, None]]
 
 
 class VersionInfo(TypedDict):
@@ -1767,6 +1813,8 @@ GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inher
 
 HandoverState: TypeAlias = Union[Literal["handing_over"], str]
 
+HealthState: TypeAlias = Union[Literal["ok", "attention", "failing", "unavailable"], str]
+
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
 KernelStage: TypeAlias = Union[Literal["queued", "sandbox", "environment", "kernel", "session"], str]
@@ -1794,6 +1842,8 @@ PageToken: TypeAlias = str
 PanelSource: TypeAlias = Union["PanelSourceSavedQuery", "PanelSourceSql", "PanelSourceNone"]
 
 ParameterType: TypeAlias = Literal["string", "long", "double", "boolean", "date", "timestamp"]
+
+PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low"], str]
 
 PersonId: TypeAlias = str
 
@@ -1922,6 +1972,7 @@ __all__ = [
     "ErrorEnvelope",
     "ExplainRequest",
     "Explanation",
+    "FailureCount",
     "FieldProblem",
     "Figures",
     "FirstStep",
@@ -1942,6 +1993,8 @@ __all__ = [
     "GridPos",
     "Group",
     "HandoverState",
+    "HealthBody",
+    "HealthState",
     "HomeBody",
     "HomeCompute",
     "Invitation",
@@ -2006,6 +2059,8 @@ __all__ = [
     "PanelSourceSql",
     "Parameter",
     "ParameterType",
+    "PartReason",
+    "PartReport",
     "PasskeyChallenge",
     "PasskeyResponse",
     "PasswordSignIn",
@@ -2067,6 +2122,7 @@ __all__ = [
     "StatementsUnavailable",
     "SupportId",
     "SwitchNotebookCompute",
+    "SystemHealthBody",
     "Team",
     "TeamId",
     "TeamRef",
@@ -2090,6 +2146,7 @@ __all__ = [
     "VariableKindList",
     "VariableKindQuery",
     "VariableKindText",
+    "VersionFacts",
     "VersionInfo",
     "Viz",
     "VizBar",
@@ -2190,12 +2247,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_sign_in_methods": ("GET", "/api/v1/auth/methods"),
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
+    "get_system_health": ("GET", "/api/v1/org/system/health"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
     "get_workspace_flags": ("GET", "/api/v1/w/{ws}/flags"),
+    "get_workspace_health": ("GET", "/api/v1/w/{ws}/health"),
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),

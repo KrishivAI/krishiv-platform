@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The catalog tree's calls, one level at a time: catalogs, a catalog's schemas, a schema's objects, and one object
-// for a table's columns. Every list is already filtered to what the caller may USE or READ (X8: hidden means
-// absent), so the tree shows each answer as it is. Shared by the SQL editor's side tree and the Catalog explorer
-// (UI1-8).
+// for a table's columns. Every list is already filtered to what the caller may USE or READ (hidden means
+// absent), so the tree shows each answer as it is. Shared by the SQL editor's side tree and the Catalog explorer.
 import { api, body } from "#lib/api/client.ts";
-import { keys } from "#lib/query.ts";
+import { catalogKeys as keys } from "#lib/catalog/keys.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 
-export type CatalogSummary = components["schemas"]["CatalogSummary"];
-export type SchemaSummary = components["schemas"]["SchemaSummary"];
-export type CatalogObject = components["schemas"]["CatalogObject"];
+export type CatalogSummary = components["schemas"]["CatalogItem"];
+export type SchemaSummary = components["schemas"]["SchemaItem"];
+export type CatalogObject = components["schemas"]["ObjectItem"];
 export type CatalogColumn = components["schemas"]["CatalogColumn"];
 
 /** One level reads at most this many rows a page; the tree offers "Show more" after it (TA4.3 cursor). */

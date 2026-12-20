@@ -6,7 +6,7 @@ import type { QueryClient } from "@tanstack/svelte-query";
 import { getContext, setContext } from "svelte";
 import { EventStream, type StreamState } from "./events";
 import { workspaceIds } from "./client";
-import { refreshedBy } from "#lib/query.ts";
+import { refreshedBy } from "#lib/frame-query.ts";
 
 export class Live {
   state = $state<StreamState>("closed");
