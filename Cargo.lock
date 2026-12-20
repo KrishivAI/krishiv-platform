@@ -2633,14 +2633,17 @@ dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-telemetry",
  "krishiv-platform-types",
+ "p256",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "utoipa",
  "uuid",
+ "x509-cert",
 ]
 
 [[package]]

@@ -122,7 +122,7 @@ pub struct PlatformSpecs {
     /// With [`PlatformSpecs::with_catalogs`]: the store the workspace's name and catalogs are read from, and the
     /// wiring. `None`: a member declares no catalog.
     catalogs: Option<(Store, CatalogWiring)>,
-    /// The program-internal listener's DNS names: no member is issued a leaf named like one (KB1-d3 §2).
+    /// The program-internal listener's DNS names: no member is issued a leaf named like one.
     listener_names: ListenerNames,
 }
 
