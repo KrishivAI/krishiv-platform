@@ -2,8 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! PR policy checks: the PR size report, the path filter, the changelog fragment, our own workflow rules and the CLA
 //! verdict. Pure (strings in, verdicts out) so each rule is tested without a checkout; `main.rs` does the I/O.
-//! The size report and the path filter follow krishiv-engine's `xtask/src/ci.rs`. The size is reported, never a limit
-//! (owner 2026-12-20): every review requirement stays, a large PR is only reviewed in more than one sitting.
+//! The size report and the path filter follow krishiv-engine's `xtask/src/ci.rs`. The size is reported, never a limit:
+//! every review requirement stays, a large PR is only reviewed in more than one sitting.
 
 use std::collections::BTreeSet;
 
