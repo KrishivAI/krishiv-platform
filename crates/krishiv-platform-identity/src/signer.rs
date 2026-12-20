@@ -99,6 +99,8 @@ pub struct McpClaims {
 #[must_use]
 pub fn mcp_audience(workspace: WorkspaceId) -> String {
     format!("krishiv:ws:{workspace}:mcp")
+}
+
 /// What a notebook ticket says. The times are Unix seconds; [`Signer::notebook_ticket`] adds `iss`, `aud` and `jti`.
 #[derive(Debug, Clone, Serialize)]
 pub struct NotebookTicket<'a> {
