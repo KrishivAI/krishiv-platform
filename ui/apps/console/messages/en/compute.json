@@ -1,12 +1,4 @@
 {
-  "stateRunning": "Running",
-  "stateStarting": "Starting",
-  "stateQueued": "Queued",
-  "stateUpgrading": "Upgrading",
-  "stateStopping": "Stopping",
-  "stateFailedRestarting": "Failed, restarting",
-  "stateFailed": "Failed",
-  "stateStopped": "Stopped",
   "refusalPlan": "Your plan does not allow this compute to start.",
   "refusalSpendingCap": "The organization reached its spending cap.",
   "refusalQuota": "The install's compute budget is used up.",
@@ -14,10 +6,6 @@
   "refusalCertificateUnavailable": "Its certificate is not available yet.",
   "refusalStoppedByUser": "Someone stopped it. It starts again only with Start.",
   "sizeLine": "{size}, {cpu} vCPU, {memory}",
-  "credits": {
-    "one": "{count} credit",
-    "other": "{count} credits"
-  },
   "idleAfter": "after {duration}",
   "idleIn": "in {duration}",
   "idleNever": "Never",
@@ -34,12 +22,6 @@
     "one": "{count} minute",
     "other": "{count} minutes"
   },
-  "pickerLabel": "{name} {meta}. Change compute",
-  "pickerHeading": "Computes you may use",
-  "pickerPrice": "{price} an hour",
-  "pickerManage": "Manage computes",
-  "pickerMeta": "{size}, {state}",
-  "stateUnreachable": "Unreachable",
   "healthNotChecked": "not checked yet",
   "healthDns": "its name does not resolve",
   "healthConnectionRefused": "connection refused",

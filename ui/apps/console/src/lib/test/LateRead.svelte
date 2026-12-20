@@ -3,7 +3,7 @@
 <!-- A page as many are: it looks at the state of its second read only when the first one has answered. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { makeQueryClient } from "#lib/query.ts";
+  import { makeQueryClient } from "#lib/frame-query.ts";
 
   let { first, second }: { first: () => Promise<string>; second: () => Promise<string> } = $props();
   const client = makeQueryClient();

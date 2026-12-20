@@ -152,6 +152,7 @@ use uuid::Uuid;
 
 use crate::compute_loop::{self, Computes};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
+use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::mcp_statements;
@@ -660,6 +661,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(query_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
+    entries.extend(flag_routes::entries());
     entries
 }
 
@@ -1067,6 +1069,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     .body_limit(ICEBERG_BODY_LIMIT);
     // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
     let router = webhook_routes::mount(router)?;
+    let router = flag_routes::mount(router)?;
     let webhooks = webhook_routes::Webhooks::new(
         store.clone(),
         Rules {
@@ -1087,14 +1090,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         None => Console::compiled(CONSOLE_FILES)?,
     };
     // The page sends a file's parts to the store itself, at the address their URLs are signed for.
-    let store_address = config
+    let store_origin = config
         .object_store
         .as_ref()
-        .and_then(|store| store.public_address(&config.console_url));
-    let console = match store_address {
-        Some(address) => console.connecting_to(address)?,
-        None => console,
-    };
+        .and_then(|store| store.public_address(&config.console_url))
+        .and_then(browser_origin);
+    let console = console.connect_to(store_origin.as_slice())?;
     log("console", &format!("{console:?}"));
     let public_router = console.serve(public_router);
     // Outermost, so the console's answers see the same caller address as the API's.
@@ -1618,6 +1619,22 @@ pub fn check_plain_listener(
         "{PUBLIC_BIND_NEEDS_TLS}: {name}: `{addr}` is not a loopback address (127.0.0.0/8, ::1), and this listener \
          speaks plain HTTP: no TLS certificate and key are configured"
     )))
+}
+
+/// The object store's address for the console's `connect-src`, or `None` with a log line when the policy header cannot
+/// name its host: the store works for the server, so `serve` starts, and only uploads from the browser do not.
+fn browser_origin(endpoint: &str) -> Option<&str> {
+    let known = Console::can_connect_to(endpoint);
+    if !known {
+        log(
+            "console",
+            &format!(
+                "{}: the browser cannot upload to `{endpoint}`: a host there is letters, digits, `-` and `.` only",
+                crate::object_store::URL
+            ),
+        );
+    }
+    known.then_some(endpoint)
 }
 
 /// One JSON line on standard error (the frame's error lines go there too, until observability's logger). `detail` is

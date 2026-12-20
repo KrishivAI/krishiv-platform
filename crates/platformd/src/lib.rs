@@ -13,6 +13,7 @@ pub mod compute_loop;
 pub mod compute_specs;
 mod computes_mount;
 pub mod config;
+pub mod flag_routes;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
@@ -59,6 +60,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.extend(webhook_routes::entries());
+    entries.extend(flag_routes::entries());
     entries
 }
 
