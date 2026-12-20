@@ -13,6 +13,7 @@
 mod audit;
 pub mod clock;
 mod error;
+pub mod flags;
 mod id;
 pub mod log;
 mod money;

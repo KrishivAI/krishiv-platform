@@ -1554,6 +1554,9 @@ struct Table {
     token: Option<CallerToken>,
 }
 
+/// `(seq, snapshot, moved, operation, total records)`.
+type StatsRow = (i64, i64, Option<String>, Option<String>, Option<i64>);
+
 impl Table {
     async fn new() -> Result<Self, Box<dyn Error>> {
         let w = Ws::new().await?;
@@ -1647,6 +1650,16 @@ impl Table {
             .fetch_one(&mut *tx)
             .await?;
         Ok((pointer, refused, commits))
+    }
+
+    /// Each `table_commit_stats` row, oldest first.
+    async fn stats(&self) -> Result<Vec<StatsRow>, Box<dyn Error>> {
+        let mut tx = self.w.db.store.workspace(self.w.org, self.w.ws).await?;
+        Ok(sqlx::query_as(
+            "SELECT seq, snapshot_id, moved, operation, total_records FROM table_commit_stats ORDER BY seq",
+        )
+        .fetch_all(&mut *tx)
+        .await?)
     }
 
     /// Nothing of a refused commit is left, short of `refused` rows.
@@ -1818,6 +1831,58 @@ async fn a_commit_writes_its_metadata_and_swaps_the_pointer() -> TestResult {
     assert_eq!(
         body["metadata"]["metadata-log"].as_array().map(Vec::len),
         Some(2)
+    );
+    Ok(())
+}
+
+/// A row of statistics is written when the head of `main` moves, and for no other commit.
+#[tokio::test]
+async fn a_move_of_main_writes_the_numbers_of_the_new_head() -> TestResult {
+    let t = Table::new().await?;
+    let snapshot = |id: i64, parent: Option<i64>, total: &str| {
+        json!({"snapshot-id": id, "parent-snapshot-id": parent, "sequence-number": id, "timestamp-ms": 1000,
+               "manifest-list": format!("{}/metadata/snap-{id}.avro", t.location), "schema-id": 0,
+               "summary": {"operation": "append", "added-records": "1", "total-records": total}})
+    };
+    {
+        let mut files = t.memory.files.lock().map_err(|e| e.to_string())?;
+        let stored = files.get_mut(&t.base).ok_or("no base")?;
+        let mut metadata: Value = serde_json::from_slice(stored)?;
+        metadata["last-sequence-number"] = json!(2);
+        metadata["snapshots"] = json!([snapshot(1, None, "1"), snapshot(2, Some(1), "2")]);
+        metadata["current-snapshot-id"] = json!(2);
+        metadata["refs"] = json!({"main": {"snapshot-id": 2, "type": "branch"}});
+        *stored = serde_json::to_vec(&metadata)?;
+    }
+    let point = |name: &str, id: i64| {
+        json!({"requirements": [], "updates": [{"action": "set-snapshot-ref", "ref-name": name, "type": "branch",
+                                                "snapshot-id": id}]})
+    };
+    for body in [
+        set_property(),
+        point("side", 1),
+        point("main", 1),
+        point("main", 2),
+    ] {
+        let gate = Fixed {
+            verbs: all_verbs(),
+            ..Fixed::default()
+        };
+        let (status, answer, _) = t.commit(gate, body).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let row = |seq, id, moved: &str, total| {
+        (
+            seq,
+            id,
+            Some(moved.to_owned()),
+            Some("append".to_owned()),
+            Some(total),
+        )
+    };
+    assert_eq!(
+        t.stats().await?,
+        [row(3, 1, "rollback", 1), row(4, 2, "forward", 2)]
     );
     Ok(())
 }
@@ -2348,6 +2413,13 @@ async fn a_staged_create_goes_live_with_its_first_commit() -> TestResult {
         {"action": "set-properties", "updates": {"k": "v"}}]});
     let (status, body) = c.send(Method::POST, "/s", Some(commit.clone())).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // A first commit with no snapshot says nothing of data.
+    let mut tx = c.w.db.store.workspace(c.w.org, c.w.ws).await?;
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM table_commit_stats")
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(rows, 0);
+    drop(tx);
     let file = body["metadata-location"].as_str().ok_or("no file")?;
     assert!(file.contains("/metadata/00000000000000000001-"), "{file}");
     assert_eq!(body["metadata"]["schemas"], meta["schemas"]);

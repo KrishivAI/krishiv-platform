@@ -14,6 +14,7 @@ pub mod manifest;
 pub mod metadata;
 pub mod requirements;
 pub mod route;
+pub mod stats;
 pub mod swap;
 pub mod updates;
 

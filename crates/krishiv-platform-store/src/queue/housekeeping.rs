@@ -79,6 +79,7 @@ pub fn store_work() -> Vec<Arc<dyn Work>> {
                 .holding(Arc::new(crate::webhooks::EndpointHold)),
         ),
         Arc::new(crate::webhooks::DeliveriesRemoval),
+        Arc::new(crate::table_stats::StatsRetention::default()),
     ]
 }
 

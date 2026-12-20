@@ -155,6 +155,7 @@ pub static INSTALL_AUTHORITY_NOT_AFTER: MetricDef = MetricDef {
            epoch. Renewal starts 30 days before; past it no compute member starts.",
 };
 
+<<<<<<< HEAD
 /// Engine sessions ended because their agent is suspended.
 pub static AGENT_SESSIONS_ENDED: MetricDef = MetricDef {
     name: "krishiv_platform_agents_sessions_ended_after_suspend_total",
@@ -164,6 +165,25 @@ pub static AGENT_SESSIONS_ENDED: MetricDef = MetricDef {
            Sessions opened with a token from before the suspension; such tokens last 15 minutes at most.",
 };
 
+=======
+/// Snapshot summaries' counts that did not read as a number.
+pub static SNAPSHOT_COUNTS_UNREADABLE: MetricDef = MetricDef {
+    name: "krishiv_platform_snapshot_counts_unreadable_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Counts of a committed snapshot's summary that were there and did not read as a number of 0 or more. The \
+           commit is not refused; the table's statistics leave the number out.",
+};
+
+/// The process's count of them: the commit path holds no [`Metrics`].
+static UNREADABLE_COUNTS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a snapshot summary's count that does not read.
+pub fn snapshot_count_unreadable() {
+    UNREADABLE_COUNTS.fetch_add(1, Ordering::Relaxed);
+}
+
+>>>>>>> public/p2/t6-agent-handlers
 /// The limit on computes that start at once.
 pub static START_SLOTS: MetricDef = MetricDef {
     name: "krishiv_platform_admission_start_slots",
@@ -262,7 +282,11 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUEST_DURATION,
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
+<<<<<<< HEAD
     &AGENT_SESSIONS_ENDED,
+=======
+    &SNAPSHOT_COUNTS_UNREADABLE,
+>>>>>>> public/p2/t6-agent-handlers
     &START_SLOTS,
     &STARTS_QUEUED,
     &START_WAIT,
@@ -515,12 +539,22 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {end}", def.name);
         }
+<<<<<<< HEAD
         let ended = self.agent_sessions_ended.load(Ordering::Relaxed);
         if ended > 0 {
             let def = &AGENT_SESSIONS_ENDED;
             header(&mut out, def);
             let _ = writeln!(out, "{} {ended}", def.name);
         }
+=======
+        let unreadable = UNREADABLE_COUNTS.load(Ordering::Relaxed);
+        if unreadable > 0 {
+            let def = &SNAPSHOT_COUNTS_UNREADABLE;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {unreadable}", def.name);
+        }
+
+>>>>>>> public/p2/t6-agent-handlers
         let starts = self.starts().clone();
         if !starts.waits.is_empty() {
             let series = starts
