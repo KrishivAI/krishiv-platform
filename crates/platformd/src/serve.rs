@@ -887,6 +887,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         .map_or(local::KIND, Computes::backend);
     let rules = computes_mount::install_rules(backend, config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
+    // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
+    // policy's start timeout as the cold-start allowance.
+    let auto_work = krishiv_platform_computes::auto_loop::auto_work(
+        &store,
+        rules.idle,
+        krishiv_platform_computes::reconcile::Policy::default().start_timeout,
+        Some(Arc::clone(&metrics)),
+    );
     let mut computes = ComputeApi::new(
         store.clone(),
         Arc::new(RoleComputes::new(store.clone())),
@@ -1164,6 +1172,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         }
         _ => None,
     };
+    // Auto's loop and the branches' housekeeping.
+    let mut extra_work = auto_work;
+    extra_work.extend(branch_work);
     Ok(Started {
         store,
         ops,
@@ -1173,7 +1184,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         ops_router,
         public_router,
         ready,
-        extra_work: branch_work,
+        extra_work,
         authority,
         engine,
         computes: config.computes.clone(),
