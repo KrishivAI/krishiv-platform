@@ -9,7 +9,7 @@ paging).
 | Generated file | From | Command |
 |---|---|---|
 | `python/src/krishiv_platform/_generated.py` | `openapi.json` | `cargo xtask sdks` (checked by the `generated` gate) |
-| `typescript/src/schema.gen.ts` | `openapi.json` | `pnpm gen` in `typescript/` (openapi-typescript, as the console) |
+| `typescript/src/schema.gen.ts` | `openapi.json` | `pnpm gen` in `typescript/` (openapi-typescript, as the console; checked by the same gate) |
 
-Not yet here: a CI job that checks the TypeScript file and runs both clients' tests, waiting on long work in the
-TypeScript client, device sign-in, and publishing.
+Not yet here: a CI job that runs the Python client's tests, waiting on long work in the TypeScript
+client, device sign-in, and publishing.

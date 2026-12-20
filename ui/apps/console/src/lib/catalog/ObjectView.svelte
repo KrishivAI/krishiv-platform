@@ -1,15 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- An object's page under the lookup: read by id, its comment changed on
-     the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Columns, Details and History.
+     the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Columns, Details, History and Branches (tables; a chunk each).
      Sample (SampleView) runs on the person's compute; Grants (GrantsView, its own chunk) lists and changes the object's
      grants. The tab is kept in the address (`?tab=`). -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as s from "#lib/i18n/gen/states.ts";
@@ -18,8 +17,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import More from "#lib/states/More.svelte";
-  import { commitsQuery, detailRows, HAS_COLUMNS, nameParts, SAMPLED, setComment, type CommitItem } from "./objects.ts";
+  import { branchable, detailRows, HAS_COLUMNS, nameParts, SAMPLED, setComment } from "./objects.ts";
   import SampleView from "./SampleView.svelte";
   import { objectQuery } from "./queries.ts";
 
@@ -30,8 +28,8 @@
   const o = $derived(object.data);
   const isTable = $derived(o?.kind === "table");
 
-  type Tab = "files" | "columns" | "sample" | "details" | "history" | "grants";
-  const ALL: readonly Tab[] = ["files", "columns", "sample", "details", "history", "grants"];
+  type Tab = "files" | "columns" | "sample" | "details" | "history" | "branches" | "grants";
+  const ALL: readonly Tab[] = ["files", "columns", "sample", "details", "history", "branches", "grants"];
   const TABS = $derived(
     ALL.filter((t) =>
       t === "files"
@@ -40,7 +38,9 @@
           ? HAS_COLUMNS.includes(o?.kind ?? "")
           : t === "sample"
             ? SAMPLED.includes(o?.kind ?? "")
-            : t !== "history" || isTable,
+            : t === "branches"
+              ? isTable && branchable(o?.details)
+              : t !== "history" || isTable,
     ),
   );
   const fromUrl = page.url.searchParams.get("tab") as Tab | null;
@@ -52,6 +52,7 @@
     sample: m.tabSample,
     details: m.tabDetails,
     history: m.tabHistory,
+    branches: m.tabBranches,
     grants: m.tabGrants,
   };
   function choose(t: Tab) {
@@ -120,28 +121,6 @@
   }
 
   const details = $derived(detailRows(o?.details ?? {}, (n) => dataBytes(n, locale())));
-
-  const commits = createInfiniteQuery(() => ({ ...commitsQuery(ws, id), enabled: isTable && tab === "history" }));
-  const commitItems = $derived(commits.data?.pages.flatMap((p) => p.items) ?? []);
-
-  let restoreOpen = $state(false);
-  let restoring = $state<CommitItem | undefined>();
-  let copied = $state(false);
-  function askRestore(c: CommitItem) {
-    restoring = c;
-    copied = false;
-    restoreOpen = true;
-  }
-  async function copyRestore() {
-    if (!restoring?.restore_statement) return;
-    try {
-      await navigator.clipboard.writeText(restoring.restore_statement);
-      restoreOpen = false;
-      copied = true;
-    } catch {
-      // No clipboard (permission or an insecure page): the dialog stays open with the statement to select.
-    }
-  }
 </script>
 
 {#if object.isPending}
@@ -236,30 +215,17 @@
         </dl>
       {/if}
     {:else if tab === "history"}
-      {#if copied}<p role="status">{m.restoreCopied()}</p>{/if}
-      {#if commits.isPending}
+      {#await import("./HistoryView.svelte")}
         <Loading />
-      {:else if commits.isError && !commits.isFetchNextPageError}
-        <ErrorState read error={commits.error} onRetry={() => commits.refetch()} />
-      {:else if commitItems.length === 0 && !commits.hasNextPage}
-        <Empty title={m.historyNone()} body="" icon="db" />
-      {:else}
-        <ol class="o-history" aria-label={m.tabHistory()}>
-          {#each commitItems as c (c.id)}
-            <li>
-              <span>{dateText(c.committed_at)}</span>
-              <span>{m.historyLine({ operation: c.operation ?? "commit", who: c.committed_by })}</span>
-              <span>
-                {c.snapshot_id == null ? m.historyNoSnapshot() : m.historySnapshot({ id: c.snapshot_id })}
-              </span>
-              {#if c.restore_statement}
-                <button class="k-btn k-btn--sm" type="button" onclick={() => askRestore(c)}>{m.restore()}</button>
-              {/if}
-            </li>
-          {/each}
-        </ol>
-        <More list={commits} label={m.historyMore()} />
-      {/if}
+      {:then { default: HistoryView }}
+        <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
+      {/await}
+    {:else if tab === "branches"}
+      {#await import("./BranchesView.svelte")}
+        <Loading />
+      {:then { default: BranchesView }}
+        <BranchesView {ws} table={{ id: o.id, name: o.full_name }} />
+      {/await}
     {:else if tab === "sample"}
       <SampleView {ws} parts={nameParts(o.full_name)} />
     {:else}
@@ -270,16 +236,6 @@
       {/await}
     {/if}
   </div>
-
-  <Confirm
-    bind:open={restoreOpen}
-    title={m.restoreTitle({ name: o.full_name, id: restoring?.snapshot_id ?? "" })}
-    action={m.restoreCopy()}
-    onconfirm={copyRestore}
-  >
-    <p>{m.restoreBody()}</p>
-    <pre class="o-statement"><code>{restoring?.restore_statement ?? ""}</code></pre>
-  </Confirm>
 {/if}
 
 <style>
@@ -301,14 +257,16 @@
     display: flex;
     gap: var(--space-2);
   }
-  /* Five tabs fit one row of a 360 px phone with less padding. Longer words (another language) still wrap rather than
-     scroll out of sight. */
+  /* Six tabs fit one row of a 360 px phone with smaller words and less padding. Longer words (another language) still
+     wrap rather than scroll out of sight. */
   @media (max-width: 767px) {
     .o-tabs {
       flex-wrap: wrap;
+      gap: 0;
     }
     .o-tabs .k-tab {
-      padding: 0 6px;
+      padding: 0 4px;
+      font-size: 12px;
     }
   }
   .o-panel {
@@ -324,22 +282,6 @@
   }
   .o-details dd {
     margin: 0;
-    overflow-wrap: anywhere;
-  }
-  .o-history {
-    display: grid;
-    gap: var(--space-2);
-    padding: 0;
-    list-style: none;
-  }
-  .o-history li {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3);
-    align-items: center;
-  }
-  .o-statement {
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 </style>

@@ -6,6 +6,7 @@ import type { components } from "#lib/api/schema.gen.ts";
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/access.ts";
 import { keys } from "#lib/query.ts";
+import { endText } from "./ends.ts";
 
 export type Member = components["schemas"]["Member"];
 export type RoleBinding = components["schemas"]["RoleBinding"];
@@ -134,8 +135,14 @@ export function warningText(w: ObjectGrants["warnings"][number]): string {
   return m.warnOther({ name, code: w.code });
 }
 
-/** One link of an explanation's chain; `held_by` is an open value. */
-export function chainText({ verb, object, held_by, through }: ChainLink): string {
+/** One link of an explanation's chain, with its end when it has one. */
+export function chainText(link: ChainLink): string {
+  const text = heldText(link);
+  return link.expires_at ? m.chainEnds({ link: text, when: endText(link.expires_at) }) : text;
+}
+
+/** How a link is held; `held_by` is an open value. */
+function heldText({ verb, object, held_by, through }: ChainLink): string {
   if (held_by === "direct") return m.chainDirect({ verb, object });
   if (held_by === "team") return m.chainTeam({ verb, object, through: through ?? "" });
   if (held_by === "role") return m.chainRole({ verb, object, through: through ?? "" });

@@ -14,6 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use krishiv_platform_api::serve::bind_unix;
 use krishiv_platform_catalog::names;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::StatementRequest;
 use krishiv_platform_mcp::errors::READ_ONLY_UNAVAILABLE;
@@ -516,6 +517,7 @@ async fn serve_refuses_a_program_socket_it_cannot_bind() -> TestResult {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     };
@@ -552,6 +554,7 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     };
@@ -596,6 +599,13 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
 
     // The socket's answers are counted in the one registry the ops listener's `/metrics` serves.
     let metrics = get_metrics(ops).await?;
+    // Beside them, the queue of starts as the database has it.
+    for line in [
+        "\nkrishiv_platform_admission_start_slots 4\n",
+        "\nkrishiv_platform_admission_starts_queued 0\n",
+    ] {
+        assert!(metrics.contains(line), "{line} in {metrics}");
+    }
     for (code, count) in [
         ("not_found", 1),
         ("invalid_request", 1),

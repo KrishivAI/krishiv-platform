@@ -337,7 +337,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The caller's rights in one workspace: menu entries, what they may create, installed slots. Not yet in api.md. */
+    /** What the caller may do in one workspace: the kinds they may create, the open pages and the closed ones with a reason. */
     get: operations["wsCapabilities"];
     put?: never;
     post?: never;
@@ -2664,6 +2664,42 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/branches": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Live and discarding branches; a table branch only when the caller sees its table. `table`: the branches that hold that table. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    get: operations["list_branches"];
+    put?: never;
+    /** Creates a branch, metadata only: CREATE BRANCH on the workspace, or SELECT on the one table. 409 KRISHIV_BRANCH_EXISTS or KRISHIV_TOO_MANY_BRANCHES. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    post: operations["create_branch"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/branches/{branch}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One branch, by id or by the name of a live one. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    get: operations["get_branch"];
+    put?: never;
+    post?: never;
+    /** Discards a branch: refused for reads and writes at once, its files removed later. Its creator or a workspace admin. Draft shapes of zero-copy branches. Not yet in openapi.json. */
+    delete: operations["discard_branch"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/cost-tags": {
     parameters: {
       query?: never;
@@ -2740,264 +2776,44 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
-    /**
-     * @description What an alert is about.
-     * @enum {string}
-     */
-    AlertKind: "threshold" | "forecast" | "anomaly" | "incomplete";
-    /** @description An alert that a month has used up: it does not come again in that month, also when the spending falls. */
-    BudgetAlert: {
-      /**
-       * Format: date-time
-       * @description When it came up.
-       */
-      at: string;
-      /** @description The day of an anomaly. */
-      day?: string | null;
-      /** @description What it is about. */
-      kind: components["schemas"]["AlertKind"];
-      /** @description The month, `2026-12`. */
-      month: string;
-      /** @description Whether it had an event of its own; false for a threshold passed together with a higher one. */
-      sent: boolean;
-      /**
-       * Format: int32
-       * @description The percentage of a threshold.
-       */
-      threshold?: number | null;
-    };
-    /** @description A budget. */
-    BudgetBody: {
-      /**
-       * Format: int64
-       * @description The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.
-       */
-      amount: number;
-      /** @description Whether it alerts on an unusual day. */
-      anomaly: boolean;
-      /**
-       * Format: date-time
-       * @description When it was created.
-       */
-      created_at: string;
-      /** @description Where its alerts go. */
-      destination_ids: string[];
-      /** @description Whether it alerts on its forecast. */
-      forecast: boolean;
-      /** @description Its id (`bud_...`). */
+    /** @description A copy-on-write view of the workspace's managed Iceberg tables, or of one table. */
+    Branch: {
       id: string;
-      /** @description Its name. */
       name: string;
-      /** @description What it counts. */
-      scope: components["schemas"]["BudgetScope"];
-      /** @description The name of the team or compute; null for another scope and when it is deleted. */
-      scope_name?: string | null;
-      /** @description Whether what it counts is still there. */
-      scope_state: components["schemas"]["ScopeState"];
-      /** @description The percentages that alert, in order. */
-      thresholds: number[];
-      /** @description The unit of its amount. */
-      unit: components["schemas"]["BudgetUnit"];
+      /** @enum {string} */
+      scope: "workspace" | "table";
+      /** @description The one table, for scope `table`. */
+      table_id?: string | null;
+      /** @description That table's full name. Proposed, not yet served. */
+      table_name?: string | null;
+      /** @enum {string} */
+      state: "live" | "discarding";
+      created_by: string;
+      /** Format: date-time */
+      created_at: string;
       /**
-       * Format: int64
-       * @description Raised by every change; the `ETag`.
+       * Format: date-time
+       * @description When it is discarded by itself; at most 90 days after the create.
        */
-      version: number;
+      expires_at: string;
+      /** @description The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`. */
+      warehouse: string;
     };
-    /** @description A budget to create. */
-    BudgetCreate: {
-      /**
-       * Format: int64
-       * @description The amount for a calendar month in UTC.
-       */
-      amount: number;
-      /** @description Whether it alerts on a day that used more than twice what its weekday usually does; `true` when absent. */
-      anomaly?: boolean;
-      /** @description Where its alerts go. Must be empty: there are no notification destinations yet. */
-      destination_ids?: string[];
-      /** @description Whether it alerts when the month is on its way past the amount; `true` when absent. */
-      forecast?: boolean;
-      /** @description Its name, 1 to 128 characters, once in the workspace. */
-      name: string;
-      /** @description What it counts. Cannot be changed later. */
-      scope: components["schemas"]["BudgetScopeCreate"];
-      /** @description The percentages of the amount that alert, each once; 50, 80 and 100 when absent. */
-      thresholds?: number[];
-      /**
-       * @description The unit of its amount. Cannot be changed later. `cost` needs a rate on every size.
-       * @enum {string}
-       */
-      unit: "core_hours" | "cost";
-    };
-    /** @description A page of budgets. */
-    BudgetList: {
-      /** @description The budgets the caller may read, by name. */
-      items: components["schemas"]["BudgetBody"][];
-      /** @description The next page's token; null on the last page. */
+    /** @description A page of branches. */
+    BranchList: {
+      items: components["schemas"]["Branch"][];
       next_page_token?: string | null;
     };
-    /** @description A change of a budget: the fields to set. An absent field stays as it is. */
-    BudgetPatch: {
-      /**
-       * Format: int64
-       * @description The amount for a month.
-       */
-      amount?: number;
-      /** @description Whether it alerts on an unusual day. */
-      anomaly?: boolean;
-      /** @description Where its alerts go. Must be empty: there are no notification destinations yet. */
-      destination_ids?: string[];
-      /** @description Whether it alerts on its forecast. */
-      forecast?: boolean;
-      /** @description Its name. */
-      name?: string;
-      /** @description All percentages that alert. */
-      thresholds?: number[];
-    };
-    /** @description What a budget counts. */
-    BudgetScope:
-      | {
-          /** @enum {string} */
-          kind: "workspace";
-        }
-      | {
-          /** @description The team's id. */
-          id: string;
-          /** @enum {string} */
-          kind: "team";
-        }
-      | {
-          /** @description The compute's id. */
-          id: string;
-          /** @enum {string} */
-          kind: "compute";
-        }
-      | {
-          /** @description The job's id. */
-          id: string;
-          /** @enum {string} */
-          kind: "job";
-        }
-      | {
-          /** @description A declared key, or `query_tag`. */
-          key: string;
-          /** @enum {string} */
-          kind: "tag";
-          /** @description The value. */
-          value: string;
-        };
-    /**
-     * @description What a new budget counts: the kind and the fields of that kind, no others. A request has one closed object where an
-     *     answer has [`BudgetScope`], whose kinds may grow.
-     */
-    BudgetScopeCreate: {
-      /** @description The id of the team, compute or job; for these kinds only. */
-      id?: string;
-      /** @description A declared cost tag key, or `query_tag`; for `tag` only. */
-      key?: string;
-      /** @description The kind. */
-      kind: components["schemas"]["BudgetScopeKind"];
-      /** @description The tag's value; for `tag` only. */
-      value?: string;
-    };
-    /**
-     * @description What kind of thing a new budget counts.
-     * @enum {string}
-     */
-    BudgetScopeKind: "workspace" | "team" | "compute" | "job" | "tag";
-    /**
-     * @description Whether a budget can be worked out.
-     * @enum {string}
-     */
-    BudgetState: "ok" | "incomplete";
-    /** @description Where a budget stands in the present month. */
-    BudgetStatus: {
-      /** @description The alerts of this month and the one before, the newest first. */
-      alerts: components["schemas"]["BudgetAlert"][];
-      /** @description The budget's id. */
-      budget_id: string;
-      /** @description The sizes that ran and have no core count. */
-      cores_missing_sizes: string[];
-      /** @description The sizes that ran and have no rate. */
-      cost_missing_sizes: string[];
-      /**
-       * Format: int64
-       * @description The spending at the month's end at the pace of the last days; null before day 4 and with too few days.
-       */
-      forecast?: number | null;
-      /** @description The day on which the amount is reached at that pace; null when it is not in this month or is reached already. */
-      forecast_date?: string | null;
-      /** @description The month, `2026-12`. */
-      month: string;
-      /**
-       * Format: int64
-       * @description Used so far, in the budget's unit, rounded down; null when it cannot be worked out.
-       */
-      spent?: number | null;
-      /**
-       * Format: int64
-       * @description The part of `spent` that no longer changes.
-       */
-      spent_final?: number | null;
-      /** @description Whether it can be worked out. */
-      state: components["schemas"]["BudgetState"];
-    };
-    /**
-     * @description The unit of a budget's amounts.
-     * @enum {string}
-     */
-    BudgetUnit: "core_hours" | "cost";
-    /** @description One declared cost tag key. */
-    CostTagKey: {
-      /** @description What the key is for, at most 200 characters; may be empty. */
-      description?: string;
-      /** @description The key: a lower case letter, then lower case letters, digits and `_`, at most 32 characters. */
-      key: string;
-    };
-    /** @description The whole list of declared keys, as a `PUT` sends it. */
-    CostTagKeys: {
-      /** @description The keys, at most 10, each once. Keys that are not in it are no longer declared. */
-      keys: components["schemas"]["CostTagKey"][];
-    };
-    /** @description The organization's cost tag keys. */
-    CostTags: {
-      /** @description The keys that always count, declared or not. They cannot be in `keys`. */
-      built_in: string[];
-      /** @description The declared keys, in the order they were sent. */
-      keys: components["schemas"]["CostTagKey"][];
-      /**
-       * Format: int64
-       * @description Raised by every change; the `ETag`. `0` while nothing was ever declared.
-       */
-      version: number;
-    };
-    /**
-     * @description How idle time is known.
-     * @enum {string}
-     */
-    IdleBasis: "inferred";
-    /** @description Which work has its job on its time. */
-    JobAttribution: {
-      /** @description The kinds of task whose queries carry their job. The time of every other kind counts under no job. */
-      task_kinds: string[];
-    };
-    /**
-     * @description What a group's keys stand for.
-     * @enum {string}
-     */
-    Kind: "value" | "none" | "other" | "idle" | "not_attributed";
-    /** @description A compute whose running time nobody measures. */
-    NotMetered: {
-      /** @description The compute (`cmp_...`). */
-      id: string;
-      /** @description Its name. */
+    /** @description A new branch; 14 days when `expires_at` is absent. */
+    CreateBranch: {
       name: string;
+      /** @enum {string} */
+      scope: "workspace" | "table";
+      /** @description The table's id or full name, for scope `table`. */
+      table?: string;
+      /** Format: date-time */
+      expires_at?: string;
     };
-    /**
-     * @description Whether what the budget counts is still there.
-     * @enum {string}
-     */
-    ScopeState: "active" | "deleted" | "not_declared";
     /** @description POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json. */
     PurgeAnswer: {
       id: string;
@@ -3879,14 +3695,19 @@ export interface components {
       next_page_token?: string;
     };
     Capabilities: {
-      /** @description Menu entries the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings). */
-      menu: string[];
-      /** @description Kinds the caller may create. */
-      create: string[];
-      slots?: string[];
-      edition?: string;
-      organization_admin?: boolean;
-      /** @description Computes on which the caller holds Monitor (C19): the Queries page offers "everyone" only when this is not empty. Absent: none. */
+      /** @description By object kind, what the caller may do with the kind in the workspace: `CREATE`. A kind with nothing allowed is left out. */
+      verbs: {
+        [key: string]: string[];
+      };
+      /** @description Pages the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings). */
+      pages: string[];
+      /** @description The other pages, each with the reason it is closed. */
+      closed: {
+        page: string;
+        /** @description role, edition, phase or setting; a later server may send others. */
+        reason: string;
+      }[];
+      /** @description Computes on which the caller holds Monitor (C19): the Queries page offers "everyone" only when this is not empty. Absent: none. The server does not send it yet. */
       monitor?: string[];
     };
     ErrorBody: {
@@ -3921,6 +3742,11 @@ export interface components {
     };
     /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
     ChainLink: {
+      /**
+       * Format: date-time
+       * @description When the grant ends by itself, if it has an end.
+       */
+      expires_at?: string;
       /** @description How it is held: `direct`, `team`, `role`, `owner`; or `missing`. */
       held_by: string;
       /** @description The object the grant or the missing `USE` sits on, `<kind>/<id>`. */
@@ -4012,6 +3838,11 @@ export interface components {
     };
     /** @description One row of an object's grants. */
     Grant: {
+      /**
+       * Format: date-time
+       * @description When the grant ends by itself; absent for one without an end. An inherited row shows its parent's end.
+       */
+      expires_at?: string;
       /** @description The grantee. */
       grantee: components["schemas"]["PrincipalRef"];
       /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
@@ -4026,6 +3857,12 @@ export interface components {
      *     not are no change; a call that changes nothing writes nothing.
      */
     GrantChange: {
+      /**
+       * Format: date-time
+       * @description For `POST`: when the grant ends, a time in the future. Absent leaves an existing row's end as it is (a new
+       *     row has none), `null` removes it. Not for `MANAGE`.
+       */
+      expires_at?: string | null;
       /** @description The grantee's id. */
       grantee: string;
       /** @description For `CREATE`, the object kind it creates. */
@@ -5885,6 +5722,264 @@ export interface components {
        */
       rows_written?: number | null;
     };
+    /**
+     * @description What an alert is about.
+     * @enum {string}
+     */
+    AlertKind: "threshold" | "forecast" | "anomaly" | "incomplete";
+    /** @description An alert that a month has used up: it does not come again in that month, also when the spending falls. */
+    BudgetAlert: {
+      /**
+       * Format: date-time
+       * @description When it came up.
+       */
+      at: string;
+      /** @description The day of an anomaly. */
+      day?: string | null;
+      /** @description What it is about. */
+      kind: components["schemas"]["AlertKind"];
+      /** @description The month, `2026-12`. */
+      month: string;
+      /** @description Whether it had an event of its own; false for a threshold passed together with a higher one. */
+      sent: boolean;
+      /**
+       * Format: int32
+       * @description The percentage of a threshold.
+       */
+      threshold?: number | null;
+    };
+    /** @description A budget. */
+    BudgetBody: {
+      /**
+       * Format: int64
+       * @description The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.
+       */
+      amount: number;
+      /** @description Whether it alerts on an unusual day. */
+      anomaly: boolean;
+      /**
+       * Format: date-time
+       * @description When it was created.
+       */
+      created_at: string;
+      /** @description Where its alerts go. */
+      destination_ids: string[];
+      /** @description Whether it alerts on its forecast. */
+      forecast: boolean;
+      /** @description Its id (`bud_...`). */
+      id: string;
+      /** @description Its name. */
+      name: string;
+      /** @description What it counts. */
+      scope: components["schemas"]["BudgetScope"];
+      /** @description The name of the team or compute; null for another scope and when it is deleted. */
+      scope_name?: string | null;
+      /** @description Whether what it counts is still there. */
+      scope_state: components["schemas"]["ScopeState"];
+      /** @description The percentages that alert, in order. */
+      thresholds: number[];
+      /** @description The unit of its amount. */
+      unit: components["schemas"]["BudgetUnit"];
+      /**
+       * Format: int64
+       * @description Raised by every change; the `ETag`.
+       */
+      version: number;
+    };
+    /** @description A budget to create. */
+    BudgetCreate: {
+      /**
+       * Format: int64
+       * @description The amount for a calendar month in UTC.
+       */
+      amount: number;
+      /** @description Whether it alerts on a day that used more than twice what its weekday usually does; `true` when absent. */
+      anomaly?: boolean;
+      /** @description Where its alerts go. Must be empty: there are no notification destinations yet. */
+      destination_ids?: string[];
+      /** @description Whether it alerts when the month is on its way past the amount; `true` when absent. */
+      forecast?: boolean;
+      /** @description Its name, 1 to 128 characters, once in the workspace. */
+      name: string;
+      /** @description What it counts. Cannot be changed later. */
+      scope: components["schemas"]["BudgetScopeCreate"];
+      /** @description The percentages of the amount that alert, each once; 50, 80 and 100 when absent. */
+      thresholds?: number[];
+      /**
+       * @description The unit of its amount. Cannot be changed later. `cost` needs a rate on every size.
+       * @enum {string}
+       */
+      unit: "core_hours" | "cost";
+    };
+    /** @description A page of budgets. */
+    BudgetList: {
+      /** @description The budgets the caller may read, by name. */
+      items: components["schemas"]["BudgetBody"][];
+      /** @description The next page's token; null on the last page. */
+      next_page_token?: string | null;
+    };
+    /** @description A change of a budget: the fields to set. An absent field stays as it is. */
+    BudgetPatch: {
+      /**
+       * Format: int64
+       * @description The amount for a month.
+       */
+      amount?: number;
+      /** @description Whether it alerts on an unusual day. */
+      anomaly?: boolean;
+      /** @description Where its alerts go. Must be empty: there are no notification destinations yet. */
+      destination_ids?: string[];
+      /** @description Whether it alerts on its forecast. */
+      forecast?: boolean;
+      /** @description Its name. */
+      name?: string;
+      /** @description All percentages that alert. */
+      thresholds?: number[];
+    };
+    /** @description What a budget counts. */
+    BudgetScope:
+      | {
+          /** @enum {string} */
+          kind: "workspace";
+        }
+      | {
+          /** @description The team's id. */
+          id: string;
+          /** @enum {string} */
+          kind: "team";
+        }
+      | {
+          /** @description The compute's id. */
+          id: string;
+          /** @enum {string} */
+          kind: "compute";
+        }
+      | {
+          /** @description The job's id. */
+          id: string;
+          /** @enum {string} */
+          kind: "job";
+        }
+      | {
+          /** @description A declared key, or `query_tag`. */
+          key: string;
+          /** @enum {string} */
+          kind: "tag";
+          /** @description The value. */
+          value: string;
+        };
+    /**
+     * @description What a new budget counts: the kind and the fields of that kind, no others. A request has one closed object where an
+     *     answer has [`BudgetScope`], whose kinds may grow.
+     */
+    BudgetScopeCreate: {
+      /** @description The id of the team, compute or job; for these kinds only. */
+      id?: string;
+      /** @description A declared cost tag key, or `query_tag`; for `tag` only. */
+      key?: string;
+      /** @description The kind. */
+      kind: components["schemas"]["BudgetScopeKind"];
+      /** @description The tag's value; for `tag` only. */
+      value?: string;
+    };
+    /**
+     * @description What kind of thing a new budget counts.
+     * @enum {string}
+     */
+    BudgetScopeKind: "workspace" | "team" | "compute" | "job" | "tag";
+    /**
+     * @description Whether a budget can be worked out.
+     * @enum {string}
+     */
+    BudgetState: "ok" | "incomplete";
+    /** @description Where a budget stands in the present month. */
+    BudgetStatus: {
+      /** @description The alerts of this month and the one before, the newest first. */
+      alerts: components["schemas"]["BudgetAlert"][];
+      /** @description The budget's id. */
+      budget_id: string;
+      /** @description The sizes that ran and have no core count. */
+      cores_missing_sizes: string[];
+      /** @description The sizes that ran and have no rate. */
+      cost_missing_sizes: string[];
+      /**
+       * Format: int64
+       * @description The spending at the month's end at the pace of the last days; null before day 4 and with too few days.
+       */
+      forecast?: number | null;
+      /** @description The day on which the amount is reached at that pace; null when it is not in this month or is reached already. */
+      forecast_date?: string | null;
+      /** @description The month, `2026-12`. */
+      month: string;
+      /**
+       * Format: int64
+       * @description Used so far, in the budget's unit, rounded down; null when it cannot be worked out.
+       */
+      spent?: number | null;
+      /**
+       * Format: int64
+       * @description The part of `spent` that no longer changes.
+       */
+      spent_final?: number | null;
+      /** @description Whether it can be worked out. */
+      state: components["schemas"]["BudgetState"];
+    };
+    /**
+     * @description The unit of a budget's amounts.
+     * @enum {string}
+     */
+    BudgetUnit: "core_hours" | "cost";
+    /** @description One declared cost tag key. */
+    CostTagKey: {
+      /** @description What the key is for, at most 200 characters; may be empty. */
+      description?: string;
+      /** @description The key: a lower case letter, then lower case letters, digits and `_`, at most 32 characters. */
+      key: string;
+    };
+    /** @description The whole list of declared keys, as a `PUT` sends it. */
+    CostTagKeys: {
+      /** @description The keys, at most 10, each once. Keys that are not in it are no longer declared. */
+      keys: components["schemas"]["CostTagKey"][];
+    };
+    /** @description The organization's cost tag keys. */
+    CostTags: {
+      /** @description The keys that always count, declared or not. They cannot be in `keys`. */
+      built_in: string[];
+      /** @description The declared keys, in the order they were sent. */
+      keys: components["schemas"]["CostTagKey"][];
+      /**
+       * Format: int64
+       * @description Raised by every change; the `ETag`. `0` while nothing was ever declared.
+       */
+      version: number;
+    };
+    /**
+     * @description How idle time is known.
+     * @enum {string}
+     */
+    IdleBasis: "inferred";
+    /** @description Which work has its job on its time. */
+    JobAttribution: {
+      /** @description The kinds of task whose queries carry their job. The time of every other kind counts under no job. */
+      task_kinds: string[];
+    };
+    /**
+     * @description What a group's keys stand for.
+     * @enum {string}
+     */
+    Kind: "value" | "none" | "other" | "idle" | "not_attributed";
+    /** @description A compute whose running time nobody measures. */
+    NotMetered: {
+      /** @description The compute (`cmp_...`). */
+      id: string;
+      /** @description Its name. */
+      name: string;
+    };
+    /**
+     * @description Whether what the budget counts is still there.
+     * @enum {string}
+     */
+    ScopeState: "active" | "deleted" | "not_declared";
   };
   responses: never;
   parameters: never;
@@ -13209,6 +13304,140 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ForeignTableDetail"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_branches: {
+    parameters: {
+      query?: {
+        table?: string;
+        page_size?: string;
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BranchList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateBranch"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Branch"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        branch: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Branch"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  discard_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        branch: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
         };
       };
       /** @description The error object (TA4.6). */

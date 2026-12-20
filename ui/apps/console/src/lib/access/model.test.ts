@@ -115,4 +115,10 @@ describe("an explanation's chain", () => {
       "READ on schema/main.ops (x)",
     ]);
   });
+
+  it("says until when a link with an end holds", () => {
+    const link = { object: "schema/main.ops", verb: "READ", held_by: "team", through: "analytics" };
+    const text = chainText({ ...link, expires_at: "2026-12-31T17:00:00Z" });
+    expect(text).toMatch(/^READ on schema\/main\.ops, through team analytics, until .*2026/);
+  });
 });

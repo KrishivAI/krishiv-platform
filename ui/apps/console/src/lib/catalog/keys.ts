@@ -21,6 +21,9 @@ export const catalogKeys = {
   connectionCapabilities: (ws: string, con: string) => ["w", ws, "connection", "one", con, "capabilities"] as const,
   connectionSessions: (ws: string, con: string) => ["w", ws, "connection", "one", con, "sessions"] as const,
   foreign: (ws: string, cat: string, ...parts: string[]) => ["w", ws, "catalog", "foreign", cat, ...parts] as const,
+  // `branch` is the subject type of `branch.created` and `branch.discarded`. A table's list is under the same root.
+  branchAll: (ws: string) => ["w", ws, "branch"] as const,
+  branches: (ws: string, table?: string) => ["w", ws, "branch", "list", table ?? ""] as const,
   commits: (ws: string, id: string) => ["w", ws, "table", "commits", id] as const,
   dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
   /** Every folder of a volume, for an upload that ends while another folder is open. */

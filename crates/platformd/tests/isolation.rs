@@ -20,6 +20,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_access::cache::Cache;
+use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
@@ -140,6 +141,19 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),
+    ("/api/v1/w/{ws}/me/capabilities", Class::Workspace),
+    (
+        "/api/v1/w/{ws}/webhooks",
+        Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/webhooks/{webhook}",
+        Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/webhooks/{webhook}/deliveries",
+        Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
     ("/api/v1/auth/setup/{code}", Class::PreAuth),
     ("/api/v1/auth/oidc/{provider}/callback", Class::PreAuth),
     ("/api/v1/auth/methods", Class::PreAuth),
@@ -583,6 +597,9 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
+    // No pages: who sees the workspace is asked before any page is.
+    let capabilities = Capabilities::new(Arc::new(RoleCheck::new(db.store.clone())), &[], &[]);
+    let router = mount_capabilities(router, &capabilities)?;
     let usage = Usage::new(
         db.store.clone(),
         Arc::new(SystemClock),
@@ -711,6 +728,10 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
     }
 }
 
+/// The [`Class::Workspace`] routes whose answer names no object at all, so it cannot show one of the caller's own: the
+/// capabilities are kinds, pages and verbs.
+const NAMES_NO_OBJECT: &[&str] = &["/api/v1/w/{ws}/me/capabilities"];
+
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
 fn assert_own_only(answer: &Value, me: &Side, other: &Side, what: &str) {
     assert!(leaks(answer, other).is_empty(), "{what}: {answer}");
@@ -815,7 +836,12 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                     "GET {} own: {own}",
                     uri(&me.ws_id())
                 );
-                assert_own_only(&own, me, other, &format!("GET {} own", uri(&me.ws_id())));
+                let what = format!("GET {} own", uri(&me.ws_id()));
+                if NAMES_NO_OBJECT.contains(&entry.path) {
+                    assert!(leaks(&own, other).is_empty(), "{what}: {own}");
+                } else {
+                    assert_own_only(&own, me, other, &what);
+                }
                 let (status, theirs) = w.send(me, "GET", &uri(&other.ws_id()), None).await?;
                 assert_eq!(
                     status,
@@ -844,7 +870,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 7, "the workspace GETs served");
+    assert_eq!(tested, 8, "the workspace GETs served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
