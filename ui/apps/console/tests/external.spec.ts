@@ -61,7 +61,9 @@ const refusal = (status: number, code: string) => ({
   status,
   json: { error: { code, message: code, support_id: `stub-${status}` } },
 });
-const CREATOR = { [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } } } };
+const CREATOR = {
+  [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } } },
+};
 const ONE = {
   [`GET ${W}/connections`]: { json: { items: [CONNECTION] } },
   [`GET ${W}/connections/con_crm`]: { json: CONNECTION },
