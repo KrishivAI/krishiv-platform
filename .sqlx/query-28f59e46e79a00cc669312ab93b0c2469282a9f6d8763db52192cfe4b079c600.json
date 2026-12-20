@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM compute_auto_decisions WHERE (org_id, workspace_id, id) IN ( SELECT org_id, workspace_id, id FROM compute_auto_decisions WHERE org_id = $1 AND workspace_id = $2 AND decided_at < to_timestamp($3::bigint / 1000000.0) LIMIT $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "28f59e46e79a00cc669312ab93b0c2469282a9f6d8763db52192cfe4b079c600"
+}

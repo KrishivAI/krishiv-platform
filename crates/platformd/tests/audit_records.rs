@@ -336,7 +336,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 91;
+const OPERATIONS: usize = 94;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -722,8 +722,13 @@ impl Rows<'_> {
 }
 
 #[tokio::test]
-#[expect(clippy::too_many_lines, reason = "one run over every served operation")]
 async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
+    // On the heap: the run's future is larger than a test thread's stack.
+    Box::pin(every_operation_run()).await
+}
+
+#[expect(clippy::too_many_lines, reason = "one run over every served operation")]
+async fn every_operation_run() -> TestResult {
     let mut w = World::new().await?;
     let cookie = w.session().await?;
     let current = w.token(TokenScope::Write).await?;
@@ -1161,6 +1166,23 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.fails("delete_webhook", stale(&webhook, Value::Null))
         .await?;
     run.made("delete_webhook", to(&webhook)).await?;
+
+    // An alert rule.
+    let rule = json!({"name": "Slow", "kind": "query_long", "params": {"seconds": 60}});
+    let made = run.made("create_alert_rule", with("", rule)).await?;
+    let rule = text(&made, "id")?;
+    run.fails(
+        "create_alert_rule",
+        with("", json!({"name": "", "kind": "query_long"})),
+    )
+    .await?;
+    run.made("update_alert_rule", with(&rule, json!({"enabled": false})))
+        .await?;
+    run.fails("update_alert_rule", stale(&rule, json!({"enabled": true})))
+        .await?;
+    run.fails("delete_alert_rule", stale(&rule, Value::Null))
+        .await?;
+    run.made("delete_alert_rule", to(&rule)).await?;
 
     // A flag an earlier release declared.
     let mut tx = run.w.db.store.organization(run.w.org).await?;

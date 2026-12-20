@@ -145,6 +145,18 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
             (XORG, "SELECT (expires_at)"),
         ],
     },
+    // The secrets' store's start check of install-level roots (the secrets' store note, section 3): `platformd`
+    // reads it at start; the root's first configuration writes a row, the old root's removal deletes it.
+    InstallWide {
+        table: "root_key_checks",
+        row_security: false,
+        grants: &[
+            (APP, "SELECT"),
+            (XORG, "SELECT"),
+            (XORG, "INSERT"),
+            (XORG, "DELETE"),
+        ],
+    },
     InstallWide {
         table: "signing_keys",
         row_security: false,
@@ -344,6 +356,29 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("org_audit_records", "at"),
 ];
 
+/// A tenant table on which the application role has less than the helper's `SELECT, INSERT, UPDATE, DELETE`: the
+/// table privileges it lost, and the columns it may still update.
+#[derive(Debug, Clone, Copy)]
+pub struct AppNarrowed {
+    /// The tenant table.
+    pub table: &'static str,
+    /// The table privileges revoked from the application role.
+    pub revoked: &'static [&'static str],
+    /// The columns it keeps `UPDATE` on.
+    pub updates: &'static [&'static str],
+    /// Why.
+    pub why: &'static str,
+}
+
+/// The application role's narrowed tenant tables, exactly.
+pub const APP_NARROWED: &[AppNarrowed] = &[AppNarrowed {
+    table: "org_keys",
+    revoked: &["UPDATE", "DELETE"],
+    updates: &["seals", "wraps"],
+    why: "a key's bytes, state and root change only in the rotation housekeeping, and a key goes only with its \
+          organization (the secrets' store note, sections 5, 7.2)",
+}];
+
 /// [`XORG_GRANTS`] and the lists kept in files of their own.
 fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
     XORG_GRANTS.iter().chain(webhooks::GRANTS)
@@ -506,6 +541,20 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
 /// secret or its hash: no secret column, SH1-1; a table whose loop needs only some columns); every other table's
 /// is `{table}`.
 pub const XORG_SELECT: &[(&str, &[&str])] = &[
+    // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
+    // retire step (the secrets' store note, sections 3, 5, 7.2).
+    (
+        "secret_versions",
+        &[
+            "org_id",
+            "workspace_id",
+            "secret_id",
+            "version",
+            "org_key_version",
+            "dk_nonce",
+            "dk",
+        ],
+    ),
     // With its row key's identifiers: the ingest loop's replace deletes a row by its key (audit section 4).
     (
         "query_history",
@@ -553,6 +602,11 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "query_diagnoses_first_pass",
         &["org_id", "workspace_id", "done_at"],
     ),
+    // The alert evaluator's search for workspaces with enabled rules (OP-1 piece 5); the purge's `WHERE` on the
+    // other two.
+    ("alert_rules", &["org_id", "workspace_id", "enabled"]),
+    ("alert_rule_state", &["org_id", "workspace_id"]),
+    ("alert_events", &["org_id", "workspace_id"]),
     (
         "audit_records",
         &["org_id", "workspace_id", "at", "position"],
@@ -1518,6 +1572,17 @@ async fn policies_and_roles(
 /// of the cross-organization role's table `SELECT`, and its entries of [`XORG_GRANTS`] and [`XORG_COLUMN_GRANTS`].
 fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet<(String, String)> {
     let mut out = helper.clone();
+    for narrowed in APP_NARROWED.iter().filter(|n| n.table == table) {
+        for privilege in narrowed.revoked {
+            out.remove(&(APP.to_owned(), (*privilege).to_owned()));
+        }
+        out.extend(
+            narrowed
+                .updates
+                .iter()
+                .map(|c| (APP.to_owned(), format!("UPDATE ({c})"))),
+        );
+    }
     if let Some((_, columns)) = XORG_SELECT.iter().find(|(t, _)| *t == table) {
         out.remove(&(XORG.to_owned(), "SELECT".to_owned()));
         out.extend(

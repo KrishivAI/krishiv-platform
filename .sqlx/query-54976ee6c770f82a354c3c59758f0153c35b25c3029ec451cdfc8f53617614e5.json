@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, (extract(epoch FROM decided_at) * 1000000)::bigint AS \"at_us!\", knob, from_value, to_value, reason, signals FROM compute_auto_decisions WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND ($4::bigint IS NULL OR (decided_at, id) < (to_timestamp($4::bigint / 1000000.0), $5::uuid)) ORDER BY decided_at DESC, id DESC LIMIT $6",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_auto_decisions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "at_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "knob",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_auto_decisions",
+            "name": "knob"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "from_value",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "compute_auto_decisions",
+            "name": "from_value"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "to_value",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "compute_auto_decisions",
+            "name": "to_value"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_auto_decisions",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "signals",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "compute_auto_decisions",
+            "name": "signals"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "54976ee6c770f82a354c3c59758f0153c35b25c3029ec451cdfc8f53617614e5"
+}
