@@ -250,10 +250,12 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(IDENTITY_ORG_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_ORG_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_ORG_ROWS)).await?;
+        (&mut *tx).execute(ids(SECRETS_ORG_ROWS)).await?;
         tx.commit().await?;
         let mut tx = db.store.workspace(org, ws).await?;
         (&mut *tx).execute(ids(IDENTITY_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(SECRETS_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
@@ -326,6 +328,24 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+
+/// The secrets' store's organization table: the organization's active key, version 1 (opaque wrapped bytes).
+const SECRETS_ORG_ROWS: &str = "\
+    INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped) \
+    VALUES ({org}, 1, 'active', 'file:rk_test', decode(repeat('00', 28), 'hex'))";
+
+/// One row of every workspace table of the secrets' store: a `secret` object in the catalog's schema, its kind row
+/// and one version under the organization key of [`SECRETS_ORG_ROWS`]. Runs after [`CATALOG_WORKSPACE_ROWS`].
+const SECRETS_WORKSPACE_ROWS: &str = "\
+    INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'secret', 'secret', 's', 's', {p}, {p} FROM schemas; \
+    INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+    SELECT org_id, workspace_id, id, 'generic', 1, {p} FROM objects WHERE kind = 'secret'; \
+    INSERT INTO secret_versions (org_id, workspace_id, secret_id, version, kind, org_key_version, dk_nonce, dk, \
+                                 value_nonce, ct, created_by) \
+    SELECT org_id, workspace_id, object_id, 1, 'generic', 1, decode(repeat('00', 12), 'hex'), \
+           decode(repeat('00', 48), 'hex'), decode(repeat('00', 12), 'hex'), decode(repeat('00', 17), 'hex'), {p} \
+    FROM secrets";
 
 /// One row of every workspace table of the sandbox manager.
 const SANDBOX_WORKSPACE_ROWS: &str = "\
@@ -423,6 +443,10 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, gen_random_uuid(), compute_id, 'default', id, 1, 'Starting', 'x', 'platform', now() FROM m; \
     INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started) \
     SELECT {org}, {ws}, gen_random_uuid(), id, '192.0.2.1', true FROM computes \
+    WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, \
+                                        to_value, reason) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, now(), 'idle_timeout', 600, 450, 'idle_unused' FROM computes \
     WHERE org_id = {org} AND workspace_id = {ws}; \
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
     SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
@@ -525,6 +549,9 @@ async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error
     Ok(found.into_iter().collect())
 }
 
+/// Tenant tables the application role may not delete from: an organization key goes only with its organization.
+const NO_DELETE: &[&str] = &["org_keys"];
+
 /// The tenant tables, kept by hand so a table that loses its row security is still tested (and fails): name,
 /// tenancy column, and an assignment of a constant to a writable column, which reads no column, so an `UPDATE`
 /// with it is under the table's `UPDATE` policy alone (a read of a column would add the `SELECT` policy). In the
@@ -537,6 +564,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("schemas", "org_id", "comment = 'renamed'"),
     ("objects", "org_id", "comment = 'renamed'"),
     ("tables", "org_id", "reconciling = true"),
+    ("secrets", "org_id", "rotated_at = now()"),
+    ("org_keys", "org_id", "wraps = 1"),
+    ("secret_versions", "org_id", "created_at = now()"),
     ("views", "org_id", "security = 'invoker'"),
     ("functions", "org_id", "security = 'invoker'"),
     ("volumes", "org_id", "versions = true"),
@@ -553,6 +583,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
     ("compute_wakes", "org_id", "at = now()"),
+    ("compute_auto_decisions", "org_id", "reason = 'install_max'"),
     ("compute_claims", "org_id", "due_at = now()"),
     ("workspace_agent_settings", "org_id", "set_at = now()"),
     ("jobs", "org_id", "paused = true"),
@@ -652,7 +683,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
 
 /// Whether the application role may delete no row of `table` (`position_apply`'s, or [`APP_KEEPS`]).
 fn keeps_its_rows(table: &str) -> bool {
-    POSITIONED.contains(&table) || APP_KEEPS.iter().any(|(t, _)| *t == table)
+    POSITIONED.contains(&table)
+        || NO_DELETE.contains(&table)
+        || APP_KEEPS.iter().any(|(t, _)| *t == table)
 }
 
 /// Sets the fixture's workspace of `org` in an organization transaction when `table` is a workspace table, as the
