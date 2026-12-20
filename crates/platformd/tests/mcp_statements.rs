@@ -15,6 +15,10 @@ use jiff::Timestamp;
 use krishiv_platform_api::serve::bind_unix;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::statement_api::{
+    CancelAnswer, ENGINE_NOT_READ_ONLY, EngineFailure, NoAnswer, PageLimits, PageRead, Progress,
+    ResultTypes, StatementEngine, Submission, Submitted, Target,
+};
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::StatementRequest;
 use krishiv_platform_mcp::errors::READ_ONLY_UNAVAILABLE;
@@ -25,12 +29,13 @@ use krishiv_platform_mcp::internal::{
 };
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::onboarding::{StepName, onboarding_state};
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
     ErrorCode, OrgId, PersonId, PlatformId, PrincipalKind, PrincipalRef, ServicePrincipalId,
-    WorkspaceId,
+    SupportId, WorkspaceId,
 };
 use platformd::mcp_statements::{StoreAudit, StoreComputes, StoreTokens};
 use platformd::serve::{ServeConfig, ServeError, start};
@@ -124,7 +129,123 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     })
 }
 
+/// An engine too old to open a read-only session: it refuses each statement before it runs.
+struct OldEngine;
+
+impl StatementEngine for OldEngine {
+    fn takes_writes<'a>(
+        &'a self,
+        _: &'a krishiv_platform_computes::statement_api::Target,
+    ) -> BoxFuture<'a, Result<bool, NoAnswer>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn submit<'a>(&'a self, _s: &'a Submission) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async {
+            Ok(Submitted::Refused(EngineFailure {
+                class: ENGINE_NOT_READ_ONLY.to_owned(),
+                sqlstate: None,
+                start: None,
+                stop: None,
+                message: "no read-only session".to_owned(),
+            }))
+        })
+    }
+
+    fn progress<'a>(
+        &'a self,
+        _target: &'a Target,
+        _wait: Duration,
+    ) -> BoxFuture<'a, Result<Progress, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("nothing runs here".into())) })
+    }
+
+    fn page<'a>(
+        &'a self,
+        _target: &'a Target,
+        _cursor: Option<&'a str>,
+        _types: Option<&'a ResultTypes>,
+        _limits: PageLimits,
+    ) -> BoxFuture<'a, Result<PageRead, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("nothing runs here".into())) })
+    }
+
+    fn release<'a>(&'a self, _target: &'a Target) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
+    fn cancel<'a>(&'a self, _target: &'a Target) -> BoxFuture<'a, Result<CancelAnswer, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("nothing runs here".into())) })
+    }
+}
+
 impl Fixture {
+    fn computes(&self) -> StoreComputes {
+        StoreComputes::new(self.db.store.clone(), Arc::new(OldEngine))
+    }
+
+    /// Runs `sql` in the workspace's scope with `binds`.
+    async fn exec(&self, sql: &'static str, binds: &[Uuid]) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let mut query = sqlx::query(sql);
+        for id in binds {
+            query = query.bind(*id);
+        }
+        query.execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Another person of the organization, in no workspace.
+    async fn other(&self) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', $2::text, $2::text, $2::text || '@x', $2::text || '@x')",
+        )
+        .bind(self.org)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// The fixture's person as a `viewer` of the workspace.
+    async fn viewer(&self) -> TestResult {
+        self.exec(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+            &[self.org, self.ws, self.person],
+        )
+        .await?;
+        self.exec(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'viewer', $3)",
+            &[self.org, self.ws, self.person],
+        )
+        .await
+    }
+
+    /// `c1` as the workspace's default compute for MCP.
+    async fn default_is_c1(&self) -> TestResult {
+        self.exec(
+            "INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) VALUES ($1, $2, $3)",
+            &[self.org, self.ws, self.compute],
+        )
+        .await
+    }
+
+    /// Gives `c1` to somebody else: the fixture's person loses the standing of its owner.
+    async fn give_c1_away(&self) -> TestResult {
+        let other = self.other().await?;
+        self.exec(
+            "UPDATE computes SET owner_principal = $3 WHERE org_id = $1 AND workspace_id = $2 AND id = $4",
+            &[self.org, self.ws, other, self.compute],
+        )
+        .await
+    }
+
     /// Another compute of the workspace, named `name`.
     async fn compute_named(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
         let id = Uuid::new_v4();
@@ -249,9 +370,10 @@ async fn a_token_is_live_only_as_its_row_names_it() -> TestResult {
 }
 
 #[tokio::test]
-async fn the_compute_resolves_by_name_or_id_and_runs_nothing() -> TestResult {
+async fn the_compute_resolves_by_name_or_id_and_an_old_engine_runs_nothing() -> TestResult {
     let f = fixture().await?;
-    let computes = StoreComputes(f.db.store.clone());
+    f.viewer().await?;
+    let computes = f.computes();
     let none = computes.resolve(&f.request(None)).await;
     assert_eq!(
         none.err()
@@ -283,12 +405,19 @@ async fn the_compute_resolves_by_name_or_id_and_runs_nothing() -> TestResult {
     }
 
     let compute = computes.resolve(&f.request(Some("c1"))).await?;
-    let principal = f.request(None).principal;
-    let refused = computes.may_run(&principal, &compute).await;
-    assert_eq!(
-        refused.err().map(|e| e.code()),
-        Some(ErrorCode::PermissionDenied)
-    );
+    computes.may_run(&f.request(Some("c1")), &compute).await?;
+    f.exec(
+        "INSERT INTO compute_claims (org_id, workspace_id, compute_id) VALUES ($1, $2, $3)",
+        &[f.org, f.ws, f.compute],
+    )
+    .await?;
+    f.exec(
+        "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+                                      accepts_new, address) \
+         VALUES ($1, $2, $4, $3, 'small', 'running', 'start', true, '127.0.0.1:15003')",
+        &[f.org, f.ws, f.compute, Uuid::now_v7()],
+    )
+    .await?;
     let caps = StatementCaps::of(&f.request(None))?;
     let ran = computes
         .run(&f.request(Some("c1")), &compute, caps)
@@ -302,6 +431,136 @@ async fn the_compute_resolves_by_name_or_id_and_runs_nothing() -> TestResult {
         "names the compute: {}",
         ran.message()
     );
+    Ok(())
+}
+
+/// With no compute in the address the workspace's default is used, under the same decision; its name is not told to
+/// a person who may not see it.
+#[tokio::test]
+async fn the_workspace_default_is_used_and_hidden_without_access() -> TestResult {
+    let f = fixture().await?;
+    f.default_is_c1().await?;
+    f.give_c1_away().await?;
+    let computes = f.computes();
+    let request = f.request(None);
+    let compute = computes.resolve(&request).await?;
+    assert_eq!(compute.id, f.compute.to_string());
+
+    let hidden = computes
+        .may_run(&request, &compute)
+        .await
+        .err()
+        .ok_or("a stranger may run")?;
+    assert_eq!(hidden.code(), ErrorCode::NotFound);
+    assert!(hidden.message().contains("default MCP compute"));
+    assert!(
+        !hidden.message().contains("C1") && !hidden.message().contains(&compute.id),
+        "{}",
+        hidden.message()
+    );
+    // Named in the address: the plain answer, as for a compute that is not there.
+    let named = computes
+        .may_run(&f.request(Some("c1")), &compute)
+        .await
+        .err()
+        .ok_or("a stranger may run")?;
+    assert_eq!(named.code(), ErrorCode::NotFound);
+    assert!(!named.message().contains("default"), "{}", named.message());
+
+    f.viewer().await?;
+    computes.may_run(&request, &compute).await?;
+
+    // A deleted default is no default.
+    f.exec(
+        "UPDATE computes SET deleted_at = now(), desired_state = 'stopped', start_refusal = 'deleted'
+          WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        &[f.org, f.ws, f.compute],
+    )
+    .await?;
+    let gone = computes.resolve(&request).await.err().ok_or("resolved")?;
+    assert_eq!(gone.class(), Some(NO_COMPUTE));
+    Ok(())
+}
+
+/// A refusal of `RUN` carries the decision's chain and writes no record of its own: the statement's one record,
+/// which the route writes, holds the chain.
+#[tokio::test]
+async fn a_missing_run_is_one_record_with_its_chain() -> TestResult {
+    let f = fixture().await?;
+    f.give_c1_away().await?;
+    // An organization admin sees the compute, but runs on it only with a role in the workspace or a grant.
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+    )
+    .bind(f.org)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let computes = f.computes();
+    let request = f.request(Some("c1"));
+    let compute = computes.resolve(&request).await?;
+    let denied = computes
+        .may_run(&request, &compute)
+        .await
+        .err()
+        .ok_or("it may run")?;
+    assert_eq!(denied.code(), ErrorCode::PermissionDenied);
+    let count = "SELECT count(*) FROM audit_records WHERE outcome = 'denied'";
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    let before: i64 = sqlx::query_scalar(count).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    assert_eq!(before, 0, "the decision writes no record");
+
+    let chain = denied
+        .into_envelope(SupportId::from_bytes([1; 16])?)
+        .error
+        .chain
+        .ok_or("a refusal of RUN has a chain")?;
+    StoreAudit::new(f.db.store.clone(), Arc::new(SystemClock))
+        .record(StatementRecord {
+            org_id: request.org_id.clone(),
+            workspace_id: request.workspace_id.clone(),
+            principal: request.principal.clone(),
+            client_id: request.client_id.clone(),
+            jti: request.jti.clone(),
+            compute_id: Some(compute.id.clone()),
+            query_id: None,
+            outcome: StatementOutcome::Refused,
+            reason_class: Some("permission_denied".to_owned()),
+            chain: Some(chain.clone()),
+        })
+        .await?;
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    let stored: Vec<(String, Option<serde_json::Value>)> =
+        sqlx::query_as("SELECT action, chain FROM audit_records WHERE outcome = 'denied'")
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    assert_eq!(stored, [("mcp_statement.run".to_owned(), Some(chain))]);
+    Ok(())
+}
+
+/// Until agents and service principals get their own rules, only a person runs, and nobody else learns a compute.
+#[tokio::test]
+async fn only_a_person_runs() -> TestResult {
+    let f = fixture().await?;
+    let mut request = f.request(Some("c1"));
+    request.principal = PrincipalRef {
+        kind: PrincipalKind::ServicePrincipal,
+        id: ServicePrincipalId::from_uuid(f.person).to_string(),
+        name: None,
+    };
+    let refused = f
+        .computes()
+        .resolve(&request)
+        .await
+        .err()
+        .ok_or("it resolved")?;
+    assert_eq!(refused.code(), ErrorCode::PermissionDenied);
+    assert!(refused.message().contains("person only"));
     Ok(())
 }
 
@@ -330,6 +589,7 @@ async fn each_outcome_is_one_record_and_only_success_is_finished() -> TestResult
                 query_id: None,
                 outcome,
                 reason_class: reason.map(str::to_owned),
+                chain: None,
             })
             .await?;
     }
@@ -399,6 +659,7 @@ async fn looped_refused_statements_write_ten_records_a_minute() -> TestResult {
         query_id: None,
         outcome: StatementOutcome::Refused,
         reason_class: Some("permission_denied".to_owned()),
+        chain: None,
     };
     for i in 0..12 {
         audit
@@ -453,6 +714,7 @@ async fn a_refusal_with_no_reason_records_permission_denied() -> TestResult {
             query_id: None,
             outcome: StatementOutcome::Refused,
             reason_class: None,
+            chain: None,
         })
         .await?;
     assert_eq!(
@@ -546,6 +808,8 @@ async fn serve_refuses_a_program_socket_it_cannot_bind() -> TestResult {
 #[tokio::test]
 async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult {
     let f = fixture().await?;
+    // No access to `c1`: the route is refused by the decision, and no engine is asked.
+    f.give_c1_away().await?;
     let dir = socket_dir()?;
     let socket = dir.join("programs.sock");
     let any: SocketAddr = "127.0.0.1:0".parse()?;
@@ -590,10 +854,11 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
     let (status, body) = post(&socket, &serde_json::to_string(&f.request(None))?).await?;
     assert_eq!(status, 400, "{body}");
     assert!(body.contains(NO_COMPUTE), "{body}");
-    // A live token on a compute: no access decision yet, so refused, one refused record with the compute.
+    // A live token on a compute: the person has no access to it, so it is not found, one refused record
+    // with the compute.
     let (status, body) = post(&socket, &serde_json::to_string(&f.request(Some("c1")))?).await?;
-    assert_eq!(status, 403, "{body}");
-    assert!(body.contains("permission_denied"), "{body}");
+    assert_eq!(status, 404, "{body}");
+    assert!(body.contains("not_found"), "{body}");
 
     let records = f.records().await?;
     assert_eq!(
@@ -603,7 +868,7 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
             (
                 "denied".to_owned(),
                 None,
-                Some("permission_denied".to_owned()),
+                Some("not_found".to_owned()),
                 Some(f.compute.to_string())
             ),
         ]
@@ -618,11 +883,7 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
     ] {
         assert!(metrics.contains(line), "{line} in {metrics}");
     }
-    for (code, count) in [
-        ("not_found", 1),
-        ("invalid_request", 1),
-        ("permission_denied", 1),
-    ] {
+    for (code, count) in [("not_found", 2), ("invalid_request", 1)] {
         let series = format!(
             "krishiv_platform_http_requests_total{{route=\"/internal/v1/mcp/statements\",method=\"POST\",code=\"{code}\"}} {count}\n"
         );
@@ -665,7 +926,7 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
     let mut answer = String::new();
     tokio::time::timeout(Duration::from_secs(30), held.read_to_string(&mut answer)).await??;
     assert!(
-        answer.starts_with("HTTP/1.1 403"),
+        answer.starts_with("HTTP/1.1 404"),
         "the held request is answered: {answer}"
     );
     tokio::time::timeout(Duration::from_secs(30), task).await???;
