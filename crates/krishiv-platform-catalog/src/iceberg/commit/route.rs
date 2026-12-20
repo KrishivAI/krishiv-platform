@@ -33,7 +33,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::iceberg::address::namespace_from_path;
-use crate::iceberg::cap::Cap;
+use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::admission::admit;
 use crate::iceberg::commit::check::{Files, MAX_COMMIT_READ, MAX_FILE, ReadError, check};
 use crate::iceberg::commit::create;
@@ -165,6 +165,7 @@ pub(crate) struct Step1 {
     table: TableRow,
     full_name: String,
     token: Option<CallerToken>,
+    sent: Sent,
     /// The stored metadata file; `None` for a staged table's first commit.
     base: Option<String>,
     /// The staged create this is the first commit of.
@@ -335,6 +336,7 @@ pub(crate) async fn run(
         workspace_id: step.workspace_id,
         principal: caller.principal_id,
         token: step.token,
+        sent: step.sent,
         actor: json!({"principal_id": caller.principal_id.to_string()}).to_string(),
         compute_member: None,
         support_id: support_id.to_owned(),
@@ -477,6 +479,7 @@ pub(crate) async fn prepare(
     Ok(Step1 {
         full_name: table_name(&scope.catalog, schema, &table.name),
         token: scope.token(),
+        sent: scope.sent(),
         table,
         base,
         stage,

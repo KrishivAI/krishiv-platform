@@ -9,7 +9,9 @@
 # docker/Dockerfile), so the platform and compute images move together layer 0 the Debian security updates the base
 # does not have yet (base-fixes.sh, from base-fixes.txt: pinned .debs, their files and dpkg status entries), right
 # over the base, so every later layer and the scanners see the fixed libraries; an empty list gives an empty layer
-# layer 1 /usr/local/bin/platformd (0755),
+# layer 1 /usr/local/bin/platformd (0755), /usr/libexec/krishiv/krishiv-logwriter (0755: the log writer of a local
+# compute's members, compose.yml's KRISHIV_COMPUTES_LOCAL_LOG_WRITER, which keeps each member's output in a bounded
+# ring),
 # /usr/share/doc/krishiv-platform/{LICENSE,LICENSE-APACHE,NOTICE, THIRD-PARTY-NOTICES.txt} (the last from the release
 # archive, the console's npm packages and fonts) and the sample bundle /usr/share/krishiv/samples
 # (deploy/samples/build.sh's output, checked by deploy/samples/check.sh, and only the files SHA256SUMS lists plus
@@ -27,7 +29,8 @@
 # Each architecture's image is pushed as `<repo>:<version>-<arch>` first; the index is `<repo>:<version>`. Layers are
 # byte-stable for one commit (sorted names, numeric owners, mtime SOURCE_DATE_EPOCH). Usage: CRANE=<crane>
 # SOURCE_DATE_EPOCH=<seconds> platformd-image.sh REPO VERSION REVISION BIN_DIR SAMPLES_DIR \ ENGINE_DIR ENGINE_VERSION
-# ENGINE_IMAGE BIN_DIR holds amd64/platformd and arm64/platformd, each with its archive's THIRD-PARTY-NOTICES.txt;
+# ENGINE_IMAGE BIN_DIR holds <arch>/platformd and <arch>/krishiv-logwriter for amd64 and arm64, each with its
+# archive's THIRD-PARTY-NOTICES.txt;
 # SAMPLES_DIR is a bundle build.sh made (the same files for both architectures); LICENSE, LICENSE-APACHE and NOTICE
 # come from the working folder (the repository root). ENGINE_DIR holds <arch>/krishiv and <arch>/doc/ (LICENSE, NOTICE,
 # THIRD-PARTY-NOTICES.txt); ENGINE_VERSION is that engine's release and ENGINE_IMAGE the image it came from, by digest.
@@ -67,12 +70,14 @@ layer() { # tar options: byte-stable for the same files
 
 manifests=() want=()
 for arch in amd64 arm64; do
-  bin="$bin_dir/$arch/platformd"
-  [ -f "$bin" ] || { echo "platformd-image.sh: no $bin" >&2; exit 1; }
+  for b in platformd krishiv-logwriter; do
+    [ -f "$bin_dir/$arch/$b" ] || { echo "platformd-image.sh: no $bin_dir/$arch/$b" >&2; exit 1; }
+  done
   notices="$bin_dir/$arch/THIRD-PARTY-NOTICES.txt"
   [ -f "$notices" ] || { echo "platformd-image.sh: no $notices" >&2; exit 1; }
   root="$work/$arch/root"
-  install -D -m 0755 "$bin" "$root/usr/local/bin/platformd"
+  install -D -m 0755 "$bin_dir/$arch/platformd" "$root/usr/local/bin/platformd"
+  install -D -m 0755 "$bin_dir/$arch/krishiv-logwriter" "$root/usr/libexec/krishiv/krishiv-logwriter"
   install -d -m 0755 "$root/usr/share/doc/krishiv-platform"
   install -m 0644 LICENSE LICENSE-APACHE NOTICE "$notices" "$root/usr/share/doc/krishiv-platform/"
   samples="$root/usr/share/krishiv/samples"

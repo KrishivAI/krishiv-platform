@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! The run routes: a manual run (`POST
 //! /jobs/{job}:run`), pause and resume (`:pause`, `:resume`: the job's triggers off and on), a run's cancel (`POST
-//! /runs/{run}:cancel`), and the run reads
+//! /runs/{run}:cancel`), its repair ([`crate::repair`]), and the run reads
 //! (`GET /runs`, `GET /runs/{run}`, `/runs/{run}/tasks`, `/runs/{run}/events`).
 //!
 //! A manual run is inserted `queued` with its root attempts, its first timeline row (`job_run_events`, `run.state`)
@@ -24,11 +24,11 @@ use axum::extract::{Path, RawQuery};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
-use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, HttpError, Method, MountError, RouteEntry,
-    store_error, time_text,
+    TextParam, store_error, time_text,
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::log::Cause;
@@ -49,6 +49,7 @@ use crate::jobs::{
 };
 use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
 use crate::outcome;
+use crate::repair::REPAIR_RUN;
 use crate::scheduler::{ACTIVE, Actor, Holder, event, insert_root_attempts};
 
 /// The class of a run that is missing or hidden.
@@ -135,6 +136,21 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .lists(&["queued_at, newest first", "id"])
+.query(&[QueryParam::optional("job", "Only this job's runs: `job_…`.")])
+.text_query(&[
+    TextParam {
+        name: "state",
+        description: "Only runs in this state.",
+        values: RunState::TEXTS,
+        format: None,
+    },
+    TextParam {
+        name: "trigger",
+        description: "Only runs this kind of trigger started.",
+        values: TriggerKind::TEXTS,
+        format: None,
+    },
+])
 .doc(Doc {
     operation_id: "list_runs",
     summary: "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
@@ -205,6 +221,7 @@ pub fn run_entries() -> Vec<&'static RouteEntry> {
         &PAUSE_JOB,
         &RESUME_JOB,
         &CANCEL_RUN,
+        &REPAIR_RUN,
         &LIST_RUNS,
         &GET_RUN,
         &LIST_RUN_TASKS,
@@ -235,7 +252,7 @@ struct PageQuery {
 const RUN_SELECT: &str = "\
     SELECT r.id, r.job_id, r.job_name, v.number, r.state, r.wait_reason, r.trigger_kind, \
            (extract(epoch FROM r.fire_time) * 1000000)::bigint AS fire_us, r.parameters::text AS parameters, \
-           r.actor_principal, p.kind AS actor_kind, r.repair_pass, \
+           r.actor_principal, p.kind AS actor_kind, p.name AS actor_name, r.repair_pass, \
            (extract(epoch FROM r.queued_at) * 1000000)::bigint AS queued_us, \
            (extract(epoch FROM r.started_at) * 1000000)::bigint AS started_us, \
            (extract(epoch FROM r.ended_at) * 1000000)::bigint AS ended_us \
@@ -260,6 +277,7 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
     let parameters: String = r.try_get("parameters").map_err(get)?;
     let actor: Option<Uuid> = r.try_get("actor_principal").map_err(get)?;
     let actor_kind: Option<String> = r.try_get("actor_kind").map_err(get)?;
+    let actor_name: Option<String> = r.try_get("actor_name").map_err(get)?;
     let repair: i32 = r.try_get("repair_pass").map_err(get)?;
     let queued: i64 = r.try_get("queued_us").map_err(get)?;
     let run = Run {
@@ -278,7 +296,7 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         fire_time: optional_time(r.try_get("fire_us").map_err(get)?)?,
         parameters: serde_json::from_str(&parameters)
             .map_err(|_| internal("a stored run's parameters do not parse"))?,
-        actor: actor.map(|a| principal(a, actor_kind.as_deref())),
+        actor: actor.map(|a| principal(a, actor_kind.as_deref(), actor_name)),
         repair_pass: u32::try_from(repair)
             .map_err(|_| internal("a stored number is out of range"))?,
         queued_at: time_text(queued)?,
@@ -306,7 +324,7 @@ pub(crate) fn actor(caller: &Caller) -> Actor {
     Actor::Principal(caller.principal_id)
 }
 
-fn run_not_found(run: &str) -> ApiError {
+pub(crate) fn run_not_found(run: &str) -> ApiError {
     ApiError::not_found()
         .with_class(KRISHIV_JOB_RUN_NOT_FOUND, None)
         .with_cause(Cause::new("run ").length_of(run))
@@ -497,7 +515,7 @@ impl Jobs {
         Ok(answer.into_response())
     }
 
-    async fn find_run(tx: &mut TenantTx, run: Uuid) -> Result<Option<Run>, ApiError> {
+    pub(crate) async fn find_run(tx: &mut TenantTx, run: Uuid) -> Result<Option<Run>, ApiError> {
         let text = format!("{RUN_SELECT} WHERE r.id = $1");
         let found = sqlx::query(sqlx::AssertSqlSafe(text))
             .bind(run)
@@ -574,22 +592,13 @@ impl Jobs {
             .parse::<RunId>()
             .map_err(|_| run_not_found(run))?
             .as_uuid();
-        let own: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM runs r JOIN jobs j ON j.id = r.job_id \
-                            WHERE r.id = $1 AND j.owner_principal = $2)",
-        )
-        .bind(id)
-        .bind(caller.principal_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(sql_error)?;
-        if !own && !self.holds(&caller, "run", ws).await? {
+        if !self.may_run(&mut tx, &caller, ws, id).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
                 "Cancelling this run needs RUN on its job.",
             ));
         }
-        outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), id)
+        let end = outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), id)
             .await
             .map_err(store_error)?;
         let run = Self::find_run(&mut tx, id)
@@ -600,6 +609,9 @@ impl Jobs {
             serde_json::to_value(&run).map_err(|_| internal("a run does not serialize"))?,
         );
         idempotency::commit(tx, reservation.as_ref(), &answer).await?;
+        if let Some(end) = end {
+            end.count(&self.metrics);
+        }
         Ok(answer.into_response())
     }
 
@@ -714,8 +726,31 @@ impl Jobs {
         })
     }
 
+    /// Whether `caller` has RUN on the job of the run `id`.
+    pub(crate) async fn may_run(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        ws: Uuid,
+        id: Uuid,
+    ) -> Result<bool, ApiError> {
+        let own: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM runs r \
+                            JOIN jobs j ON j.org_id = r.org_id AND j.workspace_id = r.workspace_id AND j.id = r.job_id \
+                            WHERE r.org_id = $3 AND r.workspace_id = $4 AND r.id = $1 AND j.owner_principal = $2)",
+        )
+        .bind(id)
+        .bind(caller.principal_id)
+        .bind(caller.org_id)
+        .bind(ws)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        Ok(own || self.holds(caller, "run", ws).await?)
+    }
+
     /// The run `{run}` names, if the caller may read it, in `tx`.
-    async fn readable_run(
+    pub(crate) async fn readable_run(
         &self,
         tx: &mut TenantTx,
         caller: &Caller,
@@ -930,7 +965,8 @@ pub fn mount_runs<S>(router: ApiRouter<S>, jobs: &Jobs) -> Result<ApiRouter<S>, 
 where
     S: Clone + Send + Sync + 'static,
 {
-    let (run, pause, resume, cancel, list, get, tasks, events) = (
+    let (run, pause, resume, cancel, repair, list, get, tasks, events) = (
+        jobs.clone(),
         jobs.clone(),
         jobs.clone(),
         jobs.clone(),
@@ -990,6 +1026,20 @@ where
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 cancel
                     .cancel_run(caller, ws, &run, reservation)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &REPAIR_RUN,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, run)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  body: Bytes| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                repair
+                    .repair_run(caller, ws, &run, &body, reservation)
                     .await
                     .map_err(HttpError)
             },

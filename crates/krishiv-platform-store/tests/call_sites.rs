@@ -36,6 +36,11 @@ const ALLOWED: &[(&str, &str)] = &[
     // lock suffix, an owner condition, a cursor); every value the caller gives is a bound `$n`, never statement text.
     ("crates/krishiv-platform-jobs/src/jobs.rs", "AssertSqlSafe"),
     ("crates/krishiv-platform-jobs/src/runs.rs", "AssertSqlSafe"),
+    // `repair.rs`: the states of an active run, a constant of the crate.
+    (
+        "crates/krishiv-platform-jobs/src/repair.rs",
+        "AssertSqlSafe",
+    ),
     // The jobs Trigger loop fires the due triggers of every organization: it reads
     // them with no holder set and writes each fire under its holder's settings. Its unchecked texts differ only by
     // the fixed list of active states.
@@ -65,6 +70,18 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     (
         "crates/krishiv-platform-jobs/src/scheduler.rs",
+        ".cross_organization()",
+    ),
+    // The jobs Sweeper finds the runs past their timeout and the session closes still owed of every organization with no
+    // holder set, and writes each under its holder's settings (the jobs specification, section 3).
+    (
+        "crates/krishiv-platform-jobs/src/sweeper.rs",
+        ".cross_organization()",
+    ),
+    // The jobs metric of waiting runs: one number per wait reason over every organization, no tenant's row or id
+    // (the jobs specification, section 14). It writes nothing.
+    (
+        "crates/krishiv-platform-jobs/src/metrics.rs",
         ".cross_organization()",
     ),
     // The sandbox manager's loop, admission and orphan sweep (NB1-2): they find the rows of every organization, set a
@@ -138,6 +155,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // writes nothing.
     (
         "crates/krishiv-platform-computes/src/router_stream.rs",
+        ".cross_organization()",
+    ),
+    // `platformd upgrade-check` lists, for the install's operator, the computes of every organization whose stored
+    // limits wait for confirmation (T8 K2.1): ids, the name and the limits, read with no holder set and rolled back.
+    (
+        "crates/krishiv-platform-computes/src/stored_limits.rs",
         ".cross_organization()",
     ),
 ];
@@ -501,6 +524,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-tenancy/src/runner.rs",
             "crates/krishiv-platform-identity/src/team.rs",
             "crates/krishiv-platform-identity/src/service_principal.rs",
+            "crates/krishiv-platform-identity/src/workspace_member.rs",
         ],
     ),
     // Raised by a changed grant and by a changed workspace role binding; `read::lock_permissions` takes the row
@@ -514,6 +538,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/role_routes.rs",
             "crates/krishiv-platform-access/src/read.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
+            "crates/krishiv-platform-identity/src/workspace_member.rs",
         ],
     ),
     // `org_grant_write`, the `/org/grants` routes' one writer.

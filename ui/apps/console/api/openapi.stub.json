@@ -778,7 +778,7 @@
     "/api/v1/w/{ws}/me/capabilities": {
       "get": {
         "operationId": "wsCapabilities",
-        "summary": "The caller's rights in one workspace: menu entries, what they may create, installed slots. Not yet in api.md.",
+        "summary": "What the caller may do in one workspace: the kinds they may create, the open pages and the closed ones with a reason.",
         "parameters": [
           {
             "name": "ws",
@@ -11640,40 +11640,48 @@
       },
       "Capabilities": {
         "type": "object",
-        "required": ["menu", "create"],
+        "required": ["verbs", "pages", "closed"],
         "properties": {
-          "menu": {
+          "verbs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "By object kind, what the caller may do with the kind in the workspace: `CREATE`. A kind with nothing allowed is left out."
+          },
+          "pages": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Menu entries the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings)."
+            "description": "Pages the caller may open, by id (home, catalog, sql, files, jobs, pipelines, computes, queries, access, audit, usage, settings)."
           },
-          "create": {
+          "closed": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "object",
+              "required": ["page", "reason"],
+              "properties": {
+                "page": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "role, edition, phase or setting; a later server may send others."
+                }
+              }
             },
-            "description": "Kinds the caller may create."
-          },
-          "slots": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "edition": {
-            "type": "string"
-          },
-          "organization_admin": {
-            "type": "boolean"
+            "description": "The other pages, each with the reason it is closed."
           },
           "monitor": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Computes on which the caller holds Monitor (C19): the Queries page offers \"everyone\" only when this is not empty. Absent: none."
+            "description": "Computes on which the caller holds Monitor (C19): the Queries page offers \"everyone\" only when this is not empty. Absent: none. The server does not send it yet."
           }
         }
       },

@@ -5,6 +5,7 @@
 
 use std::error::Error;
 
+use krishiv_platform_engine_client::admin::{GROUPS_READ_ONLY, PRECONDITION_FAILED};
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::proto::ExecutePlanResponse;
 use krishiv_platform_engine_client::{
@@ -384,6 +385,7 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
         revision: 4,
         member_id: "ignored below 5".into(),
         not_ready: true,
+        ..fake::Admin::default()
     };
     assert!(!admin.ready().await?);
     assert_eq!(
@@ -398,6 +400,7 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
         revision: 5,
         member_id: String::new(),
         not_ready: false,
+        ..fake::Admin::default()
     };
     assert!(admin.ready().await?);
     assert_eq!(admin.version().await?.member_id, Some(String::new()));
@@ -410,6 +413,48 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
     assert!(admin.busy().await?);
     assert!(client.interrupt(IDS).await?);
     assert!(!admin.busy().await?);
+    Ok(())
+}
+
+/// The group document is read and replaced; a refusal keeps its class, which the admin service sends in metadata.
+#[tokio::test]
+async fn resource_groups_are_replaced_under_the_etag_read() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    let class_of = |answer: Result<String, CallError>| match answer {
+        Err(CallError::Engine(e)) => Ok((e.code, e.class, e.sqlstate)),
+        other => Err(format!("expected the engine's refusal, got {other:?}")),
+    };
+
+    // No group file: an empty document, and a replace says it cannot be written.
+    let none = admin.resource_groups().await?;
+    assert_eq!((none.document.as_str(), none.file_etag.as_str()), ("", ""));
+    assert_eq!(
+        class_of(admin.replace_resource_groups("{}", &none.etag, "r-1").await)?,
+        (
+            Code::FailedPrecondition,
+            Some(GROUPS_READ_ONLY.to_owned()),
+            Some("55000".to_owned())
+        )
+    );
+
+    fake.lock().admin.groups = Some("{\"a\":1}".into());
+    let first = admin.resource_groups().await?;
+    assert_eq!(first.document, "{\"a\":1}");
+    assert_eq!(first.file_etag, first.etag);
+    let etag = admin
+        .replace_resource_groups("{\"a\":2}", &first.etag, "r-2")
+        .await?;
+    let second = admin.resource_groups().await?;
+    assert_eq!(second.document, "{\"a\":2}");
+    assert_eq!(second.etag, etag);
+
+    // The first etag is stale now, and nothing changes.
+    let stale = admin
+        .replace_resource_groups("{\"a\":3}", &first.etag, "r-3")
+        .await;
+    assert_eq!(class_of(stale)?.1.as_deref(), Some(PRECONDITION_FAILED));
+    assert_eq!(admin.resource_groups().await?, second);
     Ok(())
 }
 

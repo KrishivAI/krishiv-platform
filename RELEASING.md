@@ -137,7 +137,7 @@ Not yet isolated (finding 3 and the owner note):
 The compose form names three images, every one by digest (`cargo xtask install-bundle` refuses a tag):
 
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
-  release archives' `platformd` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
+  release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
   digest, no compiler, no Docker daemon; until distroless publishes a base with them, the Debian security updates in
   `deploy/images/base-fixes.txt` are laid over the base as pinned `.deb` files (`deploy/images/base-fixes.sh`); the sample bundle `deploy/samples/build.sh` makes in the pinned Rust
   container ships in it at `/usr/share/krishiv/samples`: `deploy/samples/check.sh` checks it and only its listed
