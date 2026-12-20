@@ -7,6 +7,7 @@
 
 mod act_as;
 pub mod agent_sessions;
+mod capability_lists;
 pub mod catalog_objects;
 pub mod compute_internal;
 pub mod compute_loop;

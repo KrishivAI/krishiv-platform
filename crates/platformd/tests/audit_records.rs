@@ -477,6 +477,8 @@ const WITHOUT_FAILED: [&str; 18] = [
     "reactivate_service_principal",
     // As `admit_agent`.
     "remove_agent",
+    // `404` for one who is not a member; else only an error of ours.
+    "remove_member",
     // `404` for a principal that is no member; else only an error of ours.
     "remove_team_member",
     // Fails only of an error of ours.
@@ -1011,6 +1013,11 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
             json!({"object": object, "grantee": grantee, "verbs": [verb]}),
         )
     };
+    // A member for a moment: the grants below need no membership, and the refused role needs its absence.
+    let member = || with("", json!({"principal": person}));
+    run.made("add_member", member()).await?;
+    run.fails("add_member", member()).await?;
+    run.made("remove_member", to(&person)).await?;
     let here = format!("workspace/{home}");
     run.made("add_grants", grant(&here, &person, "USE")).await?;
     run.fails("add_grants", grant(&here, &nobody, "USE"))
