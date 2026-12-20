@@ -3,6 +3,8 @@
 //! The backend on a real Docker Engine: the suite that every backend passes, and what only this one has.
 
 mod certificates;
+mod disk;
+mod egress;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -22,7 +24,9 @@ use krishiv_platform_sandbox_backend::{
     SandboxSize, SandboxSpec,
 };
 use krishiv_platform_sandbox_conformance::{self as suite, Caller, Harness, Stream};
-use krishiv_platform_sandbox_docker::{AgentIdentity, Callers, DockerConfig, DockerSandboxes};
+use krishiv_platform_sandbox_docker::{
+    AgentIdentity, Callers, DockerConfig, DockerSandboxes, PinnedImage,
+};
 use krishiv_platform_sandboxes::credential::ControlKey;
 use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::End;
@@ -41,6 +45,8 @@ type Result<T = (), E = Box<dyn Error>> = std::result::Result<T, E>;
 type Verifier = Arc<dyn ServerCertVerifier>;
 
 const IMAGE: &str = "krishiv-test-sandbox";
+/// Set by the `sandbox-docker` workflow: every sandbox here runs under gVisor, and the engine limits their disks.
+const GVISOR: &str = "KRISHIV_TEST_DOCKER_GVISOR";
 /// How long a sandbox may take to answer or to end.
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -88,6 +94,7 @@ async fn build() -> Result<String> {
     for (example, name) in [
         ("sandbox-docker-test-agent", "agent"),
         ("sandbox-docker-test-files", "files"),
+        ("sandbox-docker-test-proxy", "proxy"),
     ] {
         // Without debug information, as every change of the programs makes a new image.
         let to = folder.path().join(name);
@@ -185,6 +192,7 @@ impl ServerCertVerifier for AnyOf {
 struct Docker {
     config: DockerConfig,
     image: String,
+    gvisor: bool,
     control: Shown,
     data: Shown,
     key: Arc<ControlKey>,
@@ -222,7 +230,7 @@ impl Docker {
                 })
             }
         };
-        Ok(Some(Self {
+        let mut docker = Self {
             config: DockerConfig {
                 install: InstallId(fresh()),
                 agent: PathBuf::from("/opt/krishiv/agent"),
@@ -235,13 +243,27 @@ impl Docker {
                 keys: Arc::new(keys),
                 probe_image: None,
                 socket: socket(),
+                proxy: None,
+                wall_ports: Vec::new(),
             },
             image: image().await?,
+            gvisor: std::env::var_os(GVISOR).is_some(),
             control: authority.role(MANAGER),
             data: authority.role(RELAY),
             key,
             issued,
-        }))
+        };
+        if docker.gvisor {
+            docker.config.probe_image = Some(docker.probe_image());
+        }
+        Ok(Some(docker))
+    }
+
+    fn probe_image(&self) -> PinnedImage {
+        PinnedImage {
+            reference: IMAGE.to_owned(),
+            digest: self.image.clone(),
+        }
     }
 
     /// Opens a channel as `caller`, to an agent that `verifier` accepts.
@@ -357,8 +379,11 @@ impl Harness for Docker {
         }
     }
 
-    /// The processes of a container are processes of this machine too.
+    /// The processes of a container are processes of this machine too, but not under gVisor.
     async fn runs(&self, word: &str) -> io::Result<bool> {
+        if self.gvisor {
+            return runs_inside(word).await;
+        }
         for entry in fs::read_dir("/proc")? {
             let line = fs::read(entry?.path().join("cmdline")).unwrap_or_default();
             if line
@@ -370,6 +395,28 @@ impl Harness for Docker {
         }
         Ok(false)
     }
+}
+
+/// Looks for the word among the processes of every sandbox. One that ends meanwhile has none.
+async fn runs_inside(word: &str) -> io::Result<bool> {
+    let running = Command::new("docker")
+        .args(["ps", "-q", "--filter", "name=krishiv-sbx-"])
+        .output()
+        .await?;
+    for id in String::from_utf8_lossy(&running.stdout).split_whitespace() {
+        let lines = Command::new("docker")
+            .args(["exec", id, "sh", "-c", "cat /proc/[0-9]*/cmdline"])
+            .output()
+            .await?;
+        if lines
+            .stdout
+            .split(|byte| *byte == 0)
+            .any(|part| part == word.as_bytes())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Waits until the sandbox has ended.
@@ -429,10 +476,22 @@ async fn capabilities_say_what_is_enforced() -> Result {
     let Some(docker) = Docker::new().await? else {
         return Ok(());
     };
-    let caps = docker.open().await?.capabilities().await;
-    assert_eq!(caps.isolation, Isolation::Process);
-    assert!(caps.isolation_limit.is_some());
-    assert!(caps.limits_enforced);
+    let backend = docker.open().await?;
+    let caps = backend.capabilities().await;
+    let class = if docker.gvisor {
+        Isolation::Gvisor
+    } else {
+        Isolation::Process
+    };
+    assert_eq!(caps.isolation, class, "{:?}", caps.isolation_limit);
+    assert_eq!(caps.isolation_limit.is_none(), docker.gvisor);
+    // Without the image to check with, the backend does not know that the disk is limited, and says so.
+    assert_eq!(
+        caps.limits_enforced,
+        docker.gvisor,
+        "{:?}",
+        backend.disk_limit()
+    );
     assert!(!caps.separates_customer_code);
     Ok(())
 }

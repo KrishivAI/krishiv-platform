@@ -9,7 +9,7 @@ use krishiv_platform_sandbox_backend::{Isolation, label};
 use uuid::Uuid;
 
 use crate::DockerConfig;
-use crate::engine::{ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo};
+use crate::engine::{ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo, Purpose};
 
 /// The name under which gVisor is installed.
 const RUNSC: &str = "runsc";
@@ -21,7 +21,7 @@ const PROBE_LIMIT: Duration = Duration::from_secs(20);
 const PROBE_PAUSE: Duration = Duration::from_millis(100);
 
 /// The check needs little memory; gVisor's own processes count too.
-const PROBE_MEMORY: u64 = 256 << 20;
+pub(crate) const PROBE_MEMORY: u64 = 256 << 20;
 
 /// What the sandboxes run under.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +67,7 @@ pub(crate) async fn choose<E: Engine>(
         }
         Err(e) => return Runtime::process(format!("the check of gVisor (runsc) failed: {e}")),
     };
-    let name = format!("{}probe-{}", crate::start::PREFIX, Uuid::now_v7().simple());
+    let name = format!("{}{}", crate::PROBE_PREFIX, Uuid::now_v7().simple());
     let probe = ContainerSpec {
         name: name.clone(),
         image: resolved,
@@ -76,20 +76,21 @@ pub(crate) async fn choose<E: Engine>(
         runtime: Some(RUNSC.to_owned()),
         network: None,
         host_names: Vec::new(),
+        purpose: Purpose::Sandbox,
         memory_bytes: PROBE_MEMORY,
         cpu_millis: 1000,
         tmp_bytes: 1 << 20,
         mounts: Vec::new(),
     };
-    let seen = match tokio::time::timeout(PROBE_LIMIT, kernel(engine, &probe)).await {
+    let seen = match tokio::time::timeout(PROBE_LIMIT, said(engine, &probe, 1024)).await {
         Ok(seen) => seen,
         Err(_) => Err(EngineError::Unavailable(format!(
             "no answer in {} seconds",
             PROBE_LIMIT.as_secs()
         ))),
     };
-    // What cannot be removed now is removed by the sweep of a later start.
-    let _ = engine.remove_container(&name).await;
+    // What cannot be removed now, or not in time, is removed by the sweep of a later start.
+    let _ = tokio::time::timeout(PROBE_LIMIT, engine.remove_container(&name)).await;
     match seen {
         Ok(seen) if seen.is_empty() || info.kernel.is_empty() => Runtime::process(
             "the check of gVisor (runsc) did not show which kernel a sandbox has".to_owned(),
@@ -107,8 +108,12 @@ pub(crate) async fn choose<E: Engine>(
     }
 }
 
-/// The release of the kernel that a container sees.
-async fn kernel<E: Engine>(engine: &E, probe: &ContainerSpec) -> Result<String, EngineError> {
+/// What a container prints until it ends, which has to be well; the last `limit` bytes of it.
+pub(crate) async fn said<E: Engine>(
+    engine: &E,
+    probe: &ContainerSpec,
+    limit: usize,
+) -> Result<String, EngineError> {
     engine.create_container(probe).await?;
     engine.start(&probe.name).await?;
     loop {
@@ -117,7 +122,7 @@ async fn kernel<E: Engine>(engine: &E, probe: &ContainerSpec) -> Result<String, 
             .await?
             .ok_or_else(|| EngineError::NotFound("the container of the check".to_owned()))?;
         if found.status == ContainerStatus::Exited {
-            let output = engine.output(&probe.name, 1024).await?;
+            let output = engine.output(&probe.name, limit).await?;
             return match found.exit_code {
                 Some(0) => Ok(output.trim().to_owned()),
                 _ => Err(EngineError::Unavailable(output)),

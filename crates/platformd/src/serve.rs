@@ -101,6 +101,7 @@ use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
+use krishiv_platform_computes::local;
 use krishiv_platform_computes::start_queue;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
@@ -111,7 +112,8 @@ use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
-use krishiv_platform_outbound::Egress;
+use krishiv_platform_outbound::resolve::SystemResolver;
+use krishiv_platform_outbound::{Egress, Rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
@@ -140,7 +142,7 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::compute_loop::{self, LocalComputes};
+use crate::compute_loop::{self, Computes};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
@@ -148,6 +150,7 @@ use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::ProgramEngine;
 use crate::settings_file::Settings;
+use crate::webhook_routes;
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -376,8 +379,8 @@ pub struct ServeConfig {
     pub compute_internal: Option<SocketAddr>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
-    /// The `local` compute loop's settings ([`crate::compute_loop::LOCAL_ENGINE`]); `None`: no compute loop.
-    pub computes: Option<LocalComputes>,
+    /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
+    pub computes: Option<Computes>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
@@ -435,11 +438,13 @@ impl ServeConfig {
         let authority_dir = var(AUTHORITY_DIR)
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
-        let computes = LocalComputes::from_vars(&var)?;
-        if computes.is_some() && authority_dir.is_none() {
+        let computes = Computes::from_vars(&var)?;
+        if let Some(computes) = &computes
+            && authority_dir.is_none()
+        {
             return Err(ServeError::Config(format!(
                 "{} is set but {AUTHORITY_DIR} is not: members are given the install authority's trust",
-                crate::compute_loop::LOCAL_ENGINE
+                computes.selector()
             )));
         }
         let published = published_on_loopback(&var)?;
@@ -640,6 +645,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(audit_entries());
+    entries.extend(webhook_routes::entries());
     entries
 }
 
@@ -712,7 +718,7 @@ pub struct Started {
     authority: Option<Arc<InstallAuthority>>,
     engine: Arc<dyn StatementEngine>,
     /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`]).
-    computes: Option<LocalComputes>,
+    computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
     /// The compute loop's part of `[admission]`.
@@ -845,7 +851,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
     // which the housekeeping loop's runner ends (see `Started::run`).
     let operations = Operations::new(store.clone()).listen().await;
-    let rules = computes_mount::install_rules(config.admission)
+    // With no backend configured a compute is still made for `local`, and stays stopped.
+    let backend = config
+        .computes
+        .as_ref()
+        .map_or(local::KIND, Computes::backend);
+    let rules = computes_mount::install_rules(backend, config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
     let mut computes = ComputeApi::new(
         store.clone(),
@@ -1004,10 +1015,21 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .deadline(ICEBERG_DEADLINE)
     .body_limit(ICEBERG_BODY_LIMIT);
+    // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
+    let router = webhook_routes::mount(router)?;
+    let webhooks = webhook_routes::Webhooks::new(
+        store.clone(),
+        Rules {
+            egress: config.egress.clone(),
+            allow_http: false,
+        },
+        Arc::new(SystemResolver),
+        Arc::new(webhook_routes::NoSecrets),
+    );
     let public_router = mount_operations(router, &operations)?
         .protocol(iceberg)?
         .finish(
-            PublicState::new(store.clone(), auth, computes, Arc::clone(&engine)),
+            PublicState::new(store.clone(), auth, computes, Arc::clone(&engine), webhooks),
             frame,
         )?;
     let console = match &config.console_dir {
