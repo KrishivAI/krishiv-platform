@@ -63,6 +63,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_catalog", [403, 403, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
+    ("create_notebook_session", [400, 400, 404, 400]),
+    ("create_notebook_ticket", [400, 400, 404, 400]),
     ("create_oidc_provider", [403, 403, 403, 201]),
     ("create_schema", [404, 403, 404, 201]),
     ("create_service_principal", [403, 403, 403, 201]),
@@ -72,10 +74,12 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
     ("deactivate_service_principal", [403, 403, 403, 200]),
+    ("decide_client_consent", [400, 400, 400, 400]),
     ("delete_compute", [403, 403, 404, 412]),
     ("delete_my_current_token", [400, 400, 400, 400]),
     ("delete_my_session", [404, 404, 404, 204]),
     ("delete_my_token", [404, 404, 404, 204]),
+    ("delete_notebook_session", [404, 404, 404, 404]),
     ("delete_oidc_provider", [403, 403, 403, 412]),
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
@@ -89,11 +93,14 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("explain_access", [403, 403, 404, 200]),
     ("get_audit_record", [404, 404, 404, 404]),
     ("get_catalog", [404, 200, 404, 200]),
+    ("get_client_consent", [400, 400, 400, 400]),
     ("get_compute", [200, 200, 404, 200]),
     ("get_device_request", [404, 404, 404, 404]),
     ("get_home", [200, 200, 404, 200]),
     ("get_me", [200, 200, 200, 200]),
     ("get_my_capabilities", [200, 200, 404, 200]),
+    ("get_notebook_presence", [404, 404, 404, 404]),
+    ("get_notebook_session", [404, 404, 404, 404]),
     ("get_object", [404, 404, 404, 200]),
     ("get_oidc_provider", [403, 403, 403, 200]),
     ("get_operation", [200, 200, 404, 200]),
@@ -117,6 +124,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_computes", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),
     ("list_grants", [200, 200, 404, 200]),
+    ("list_kernels", [200, 200, 404, 200]),
     ("list_members", [403, 403, 404, 200]),
     ("list_my_sessions", [200, 200, 200, 200]),
     ("list_my_tokens", [200, 200, 200, 200]),
@@ -149,6 +157,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("reactivate_service_principal", [403, 403, 403, 200]),
     ("regenerate_my_recovery_codes", [409, 409, 409, 409]),
     ("reinvite_person", [403, 403, 403, 200]),
+    ("release_notebook_presence", [404, 404, 404, 404]),
     ("remove_grants", [403, 403, 404, 204]),
     ("remove_member", [403, 403, 404, 204]),
     ("remove_org_grants", [403, 403, 403, 204]),
@@ -167,6 +176,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("set_workspace_setting", [403, 403, 404, 412]),
     ("start_compute", [403, 202, 404, 202]),
     ("stop_compute", [403, 403, 404, 202]),
+    ("stop_kernel", [404, 404, 404, 404]),
+    ("switch_notebook_compute", [400, 400, 404, 400]),
     ("test_oidc_provider", [403, 403, 403, 200]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
@@ -497,6 +508,8 @@ impl World {
             "aud_20261212_00000000-0000-0000-0000-000000000000",
         );
         self.name("key", "run_code");
+        self.name("kernel", "kernel-1");
+        self.name("file", "analysis.ipynb");
         let dropped = self
             .plant(
                 "WITH label AS (INSERT INTO endpoint_labels (region, label) VALUES ('eu-1', 'dropped') RETURNING label) \

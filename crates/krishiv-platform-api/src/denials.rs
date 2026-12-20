@@ -35,9 +35,9 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    ApiError, AuditRecordId, ComputeId, CredentialId, ErrorCode, HiddenObject, OidcProviderId,
-    OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, SessionId, StatementId, TeamId,
-    TokenId, WorkspaceId,
+    ApiError, AuditRecordId, ComputeId, CredentialId, ErrorCode, HiddenObject, KernelId,
+    NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
+    ServicePrincipalId, SessionId, StatementId, TeamId, TokenId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -47,12 +47,14 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 
 /// The path parameters that name an object a record may name, and the object's kind. A parameter that is a secret
 /// (a code) is not here: the record then names the caller or the place, and `platformd`'s `audit_registry` test lists
-/// those parameters.
+/// those parameters. A route of a workspace means a notebook session by `session`, and a route of the caller their own
+/// sign-in.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),
     ("id", "object"),
+    ("kernel", "kernel"),
     ("key", "workspace_setting"),
     ("op", "operation"),
     ("person", "person"),
@@ -247,6 +249,10 @@ impl Denials {
                         .contains(&text.as_str())
                         .then(|| Named::new(kind, text.clone()))
                 }
+                "session" if entry.path.starts_with("/api/v1/w/") => text
+                    .parse::<NotebookSessionId>()
+                    .ok()
+                    .map(|id| Named::new(NotebookSessionId::KIND.name, id.to_string())),
                 _ => canonical(name, text).map(|id| Named::new(kind, id)),
             };
             if let Some(named) = named {
@@ -328,6 +334,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "credential" => id::<CredentialId>(text),
+        "kernel" => id::<KernelId>(text),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
         "principal" => id::<PersonId>(text)
