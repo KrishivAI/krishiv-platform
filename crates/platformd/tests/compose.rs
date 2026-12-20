@@ -8,7 +8,7 @@ use std::error::Error;
 use std::path::Path;
 
 use krishiv_platform_computes::backend::EngineArtifact;
-use platformd::compute_loop::{LOCAL_ENGINE_VERSION, LocalComputes};
+use platformd::compute_loop::{LOCAL_ENGINE_VERSION, LOCAL_LOG_WRITER, LocalComputes};
 use platformd::config::DATABASE_URL_FILE;
 use platformd::managed::STORAGE_ROOT;
 use platformd::serve::{AUTHORITY_DIR, LISTEN_COMPUTE_INTERNAL, check_compute_internal};
@@ -48,6 +48,15 @@ fn compose_sets_what_the_default_compute_needs() -> Result<(), Box<dyn Error>> {
     // `KRISHIV_UNKNOWN_CONFIG`. It turns true with the first engine release that has it.
     assert!(!computes.engine.member_id);
     assert!(computes.engine.catalogs);
+    // The log writer platformd-image.sh puts in the image, so a member's logs stay in a bounded ring.
+    assert_eq!(
+        vars.get(LOCAL_LOG_WRITER).map(String::as_str),
+        Some("/usr/libexec/krishiv/krishiv-logwriter")
+    );
+    assert_eq!(
+        computes.local.log_writer.as_deref(),
+        Some(Path::new("/usr/libexec/krishiv/krishiv-logwriter"))
+    );
     assert!(computes.local.host.is_loopback());
     // That loopback is the container's, so no address is offered to clients.
     assert_eq!(computes.local.advertised_host, None);
