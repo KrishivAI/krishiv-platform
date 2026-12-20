@@ -30,6 +30,9 @@ pub struct RecordsCounts {
     pub holder_failures: u64,
     /// The last such failure (`holder <org> / <workspace>: <error>`), for the process's log.
     pub last_holder_failure: Option<String>,
+    /// `krishiv_platform_diagnoses_total{cause}` (OP-1 piece 6): diagnoses stored for a query that had none, by
+    /// cause, counted once their transaction committed. The task that stores them is the records crate's.
+    pub diagnoses_stored: BTreeMap<&'static str, u64>,
 }
 
 /// The counts, shared by the records work and the process's metrics.
@@ -43,6 +46,18 @@ impl RecordsCounters {
     #[must_use]
     pub fn snapshot(&self) -> RecordsCounts {
         self.with(|c| c.clone())
+    }
+
+    /// Counts one stored diagnosis per cause in `causes` (each a word of the closed `cause` list).
+    pub fn add_diagnoses_stored(&self, causes: &[&'static str]) {
+        if causes.is_empty() {
+            return;
+        }
+        self.with(|c| {
+            for cause in causes {
+                add(&mut c.diagnoses_stored, cause, 1);
+            }
+        });
     }
 
     /// Runs `f` on the counts; a panic elsewhere while they were held leaves them as they were, never lost.

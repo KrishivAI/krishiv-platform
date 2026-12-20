@@ -111,6 +111,16 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
+/// What a change of a feature flag may say.
+const FLAG: &[AuditField] = &[
+    plain("description"),
+    plain("default"),
+    plain("state"),
+    plain("scope"),
+    plain("value"),
+    plain("expires_at"),
+];
+
 /// A field that is no secret.
 const fn plain(name: &'static str) -> AuditField {
     AuditField {
@@ -184,6 +194,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("catalog.purge", &["purge_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
     action("catalog.update", &["patch_catalog"]),
+    action("client.consent", &["decide_client_consent"]),
+    action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
@@ -209,14 +221,26 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "rename_my_credential",
         ],
     ),
+    changing("flag.delete", &["delete_flag"], FLAG),
+    changing("flag.update", &["update_flag"], FLAG),
+    changing("flag_rule.delete", &["delete_flag_rule"], FLAG),
+    changing("flag_rule.set", &["set_flag_rule"], FLAG),
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
+    action("kernel.stop", &["stop_kernel"]),
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
     action("mcp_statement.run", &["mcp_run_statement"]),
     action("me.update", &["update_me"]),
     action("network.connection.refused", &[]),
+    action("notebook_session.create", &["create_notebook_session"]),
+    action("notebook_session.delete", &["delete_notebook_session"]),
+    action("notebook_session.expire", &[]),
+    action(
+        "notebook_session.switch_compute",
+        &["switch_notebook_compute"],
+    ),
     action("object.create", &[]),
     action("object.drop", &["drop_object"]),
     action("object.purge", &["purge_object"]),
