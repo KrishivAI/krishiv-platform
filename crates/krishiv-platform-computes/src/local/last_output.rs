@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The end of a member's stderr file, for the reason of a failed start.
+//! The end of a member's output, for the reason of a failed start: its stderr file, or with a log writer the log
+//! ring it wrote to (`local/writer.rs`).
 
 use std::fs;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
+use krishiv_platform_logring::RingKind;
+use krishiv_platform_logring::reader::{self, Place};
 use rustix::fs::OFlags;
 
 /// How much of the file's end is read.
@@ -34,7 +37,35 @@ pub(super) fn read(path: &Path) -> Option<String> {
         .ok()?;
     let mut tail = Vec::new();
     file.take(TAIL_BYTES).read_to_end(&mut tail).ok()?;
-    let text = String::from_utf8_lossy(&tail);
+    last_lines(&tail)
+}
+
+/// Bytes asked of one ring read: whole lines up to this, so one of the longest log line always fits.
+const RING_READ: usize = 1 << 20;
+
+/// As [`read`], from the log ring in `dir`: the ring is read from its oldest line to its newest and only the last
+/// [`TAIL_BYTES`] are kept. A ring holds at most two segments, so this reads at most about 32 MiB, and only for a
+/// member that ended before it was ready. `None` when the ring has no lines or does not read.
+pub(super) fn read_ring(dir: &Path) -> Option<String> {
+    let keep = usize::try_from(TAIL_BYTES).ok()?;
+    let mut place = Place::default();
+    let mut tail: Vec<u8> = Vec::new();
+    loop {
+        let batch = reader::read(dir, RingKind::Log, &place, RING_READ).ok()?;
+        if batch.data.is_empty() {
+            break;
+        }
+        tail.extend_from_slice(&batch.data);
+        let cut = tail.len().saturating_sub(keep);
+        tail.drain(..cut);
+        place = batch.next;
+    }
+    last_lines(&tail)
+}
+
+/// The last [`LINES`] lines with text of `tail`, as [`read`] gives them.
+fn last_lines(tail: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(tail);
     let mut lines: Vec<String> = text
         .lines()
         .rev()
@@ -75,6 +106,30 @@ mod tests {
         std::os::unix::fs::symlink(&file, &link)?;
         assert_eq!(read(&link), None, "a link is not followed");
         assert_eq!(read(dir.path()), None, "a folder");
+        dir.close()
+    }
+
+    #[test]
+    fn the_last_lines_of_a_ring_across_its_segments() -> std::io::Result<()> {
+        use krishiv_platform_logring::writer::RingWriter;
+
+        let dir = tempfile::tempdir()?;
+        let ring = dir.path().join("logs");
+        krishiv_platform_logring::make_ring_dir(&ring)?;
+        assert_eq!(read_ring(&ring), None, "a ring with no segment");
+        let mut w = RingWriter::create(&ring, RingKind::Log)?;
+        assert_eq!(read_ring(&ring), None, "no lines yet");
+        // Past one segment, so the oldest lines were overwritten and the read crosses both.
+        let line = format!("{}\n", "x".repeat(4000));
+        for _ in 0..(5 << 10) {
+            w.push(line.as_bytes());
+        }
+        w.push(b"one\ntwo\n\nthree\x1b[0m\nkrishiv server: no such config\n");
+        w.finish()?;
+        assert_eq!(
+            read_ring(&ring).as_deref(),
+            Some("two; three [0m; krishiv server: no such config")
+        );
         dir.close()
     }
 }
