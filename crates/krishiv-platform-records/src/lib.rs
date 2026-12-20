@@ -6,6 +6,9 @@
 //! (ended ones), for the console's Queries pages, the CLI and agents. The tables and their writers are the
 //! store's (AU-T1, the collector AU-T2).
 //!
+//! [`audit`]: the search over `audit_records` and `org_audit_records` (the audit spec's rows "Search audit",
+//! "Organization audit" and "One record").
+//!
 //! AU-T2 so far: [`ingest`], a collector batch checked before its transaction, and [`collect`], the one-machine
 //! collector task that drives a member's collector.
 //! [`write`](mod@write) is the batch's transaction, [`serve`] the route's handler and the in-process post that call it.
@@ -16,6 +19,7 @@
 //! OP-1 piece 4 so far: [`figures`], the figures of a window's ended queries, and [`health`], the `queries` part of
 //! the workspace's health over them.
 
+pub mod audit;
 pub mod collect;
 pub mod diagnoses;
 pub mod diagnosis;
@@ -29,10 +33,12 @@ pub mod write;
 
 use krishiv_platform_api::RouteEntry;
 
-/// The module's route entries, which `platformd` adds to the frame's: the query history API's, then ingest's.
+/// The module's route entries, which `platformd` adds to the frame's: the query history API's, the audit search's, then
+/// ingest's.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = queries::query_entries();
+    entries.extend(audit::audit_entries());
     entries.extend(ingest::ingest_entries());
     entries
 }
