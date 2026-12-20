@@ -116,6 +116,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/signer_keys.rs",
         ".cross_organization()",
     ),
+    // `platformd serve`'s compute loop gives the install's admission row the settings file's bounds on start
+    // (`start_limits`); install-wide, it reads no tenant row.
+    (
+        "crates/platformd/src/compute_loop.rs",
+        ".cross_organization()",
+    ),
     // The day partitions' calls run as the housekeeping role, which may execute the three partition functions
     // only (AU-T8).
     (
