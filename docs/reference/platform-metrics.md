@@ -1,7 +1,8 @@
 # Platform metrics
 
 Written from the registry in `crates/krishiv-platform-telemetry`; do not edit by hand. `platformd` serves them
-in Prometheus text at `GET /metrics` on its ops listener; `krishiv-router` has no ops listener and serves none.
+in Prometheus text at `GET /metrics` on its ops listener, and `krishiv-dataplane` those of its own requests;
+`krishiv-router` has no ops listener and serves none.
 A request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses
 (`krishiv_platform_api::forwarded`: it answers before the frame).
 
@@ -12,3 +13,7 @@ A request whose client goes away before the answer is not counted, nor one the f
 | `krishiv_platform_install_authority_renewal_failures_total` | counter | result | Runs of the install authority's renewal that failed; `result` is why (`lock_timeout`, `io`, `unreadable`, `missing`, `mismatch`, `expired`, `not_yet_valid`, `clock`: this machine's clock is over an hour from the database's, `build`, `store`, `record`: renewed, only its record is not written, `internal`). Everything works until the issuing certificates end. |
 | `krishiv_platform_install_authority_issuers_not_after_seconds` | gauge |  | When the first of the install authority's certificates this process holds ends, in seconds since the epoch. Renewal starts 30 days before; past it no compute member starts. |
 | `krishiv_platform_agents_sessions_ended_after_suspend_total` | counter |  | Engine sessions the platform ended because the agent they ran as, or for, is suspended or removed. Sessions opened with a token from before the suspension; such tokens last 15 minutes at most. |
+| `krishiv_platform_admission_start_slots` | gauge |  | How many computes of the install may start at once now (the limit follows how long starts take). One number for the install, read from the database at the scrape: every `platformd` process shows the same, so do not add them up. Absent when the read failed. |
+| `krishiv_platform_admission_starts_queued` | gauge |  | Computes of the install whose start waits for a slot, those whose place is kept for a client that may come back among them. Read as `krishiv_platform_admission_start_slots` is. |
+| `krishiv_platform_admission_wait_seconds` | histogram | class | Seconds from the request of a compute's start to its slot, for the starts this process gave one; a start that got none is not in it. `class` is `restore` (a compute that was running), `interactive`, `job` or `warm`. |
+| `krishiv_platform_admission_refused_total` | counter | class, reason | Starts this process refused because the queue of starts was full. `class` as for the wait; `reason` is `over_share` (the workspace or the organization has its part of the queue) or `degraded` (the whole install is the cause). A start that was in the queue and lost its place to another one is not in it. |

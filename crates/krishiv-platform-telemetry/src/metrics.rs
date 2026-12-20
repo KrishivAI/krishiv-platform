@@ -29,20 +29,20 @@ pub const BUCKETS: &[f64] = &[
 pub enum MetricKind {
     /// A sum that only grows.
     Counter,
+    /// A value as it is at the scrape.
+    Gauge,
     /// A distribution over [`BUCKETS`].
     Histogram,
-    /// A value as it is now.
-    Gauge,
 }
 
 impl MetricKind {
-    /// `counter`, `histogram` or `gauge`.
+    /// `counter`, `gauge` or `histogram`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Counter => "counter",
-            Self::Histogram => "histogram",
             Self::Gauge => "gauge",
+            Self::Histogram => "histogram",
         }
     }
 }
@@ -64,6 +64,10 @@ pub enum Label {
     Backend,
     /// How something ended.
     Result,
+    /// The class of a compute's start in the queue of starts.
+    Class,
+    /// Why something was refused, a word of a closed list.
+    Reason,
 }
 
 impl Label {
@@ -78,6 +82,8 @@ impl Label {
             Self::Role => "role",
             Self::Backend => "backend",
             Self::Result => "result",
+            Self::Class => "class",
+            Self::Reason => "reason",
         }
     }
 }
@@ -147,6 +153,45 @@ pub static AGENT_SESSIONS_ENDED: MetricDef = MetricDef {
            Sessions opened with a token from before the suspension; such tokens last 15 minutes at most.",
 };
 
+/// The limit on computes that start at once.
+pub static START_SLOTS: MetricDef = MetricDef {
+    name: "krishiv_platform_admission_start_slots",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "How many computes of the install may start at once now (the limit follows how long starts take). One \
+           number for the install, read from the database at the scrape: every `platformd` process shows the same, \
+           so do not add them up. Absent when the read failed.",
+};
+
+/// The starts that wait.
+pub static STARTS_QUEUED: MetricDef = MetricDef {
+    name: "krishiv_platform_admission_starts_queued",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "Computes of the install whose start waits for a slot, those whose place is kept for a client that may \
+           come back among them. Read as `krishiv_platform_admission_start_slots` is.",
+};
+
+/// How long starts waited for their slot.
+pub static START_WAIT: MetricDef = MetricDef {
+    name: "krishiv_platform_admission_wait_seconds",
+    kind: MetricKind::Histogram,
+    labels: &[Label::Class],
+    help: "Seconds from the request of a compute's start to its slot, for the starts this process gave one; a start \
+           that got none is not in it. `class` is `restore` (a compute that was running), `interactive`, `job` or \
+           `warm`.",
+};
+
+/// The starts the queue did not take.
+pub static STARTS_REFUSED: MetricDef = MetricDef {
+    name: "krishiv_platform_admission_refused_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Class, Label::Reason],
+    help: "Starts this process refused because the queue of starts was full. `class` as for the wait; `reason` is \
+           `over_share` (the workspace or the organization has its part of the queue) or `degraded` (the whole \
+           install is the cause). A start that was in the queue and lost its place to another one is not in it.",
+};
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
@@ -154,6 +199,10 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
     &AGENT_SESSIONS_ENDED,
+    &START_SLOTS,
+    &STARTS_QUEUED,
+    &START_WAIT,
+    &STARTS_REFUSED,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -169,9 +218,37 @@ struct Distribution {
     sum: f64,
 }
 
+impl Distribution {
+    fn observe(&mut self, seconds: f64) {
+        if let Some(bucket) = BUCKETS.iter().position(|bound| seconds <= *bound) {
+            self.buckets[bucket] += 1;
+        }
+        self.count += 1;
+        self.sum += seconds;
+    }
+}
+
 /// The series of the request metrics: the counter is the histogram's count, so the two never disagree.
 /// By route first, so a request of a known route allocates nothing.
 type Requests = BTreeMap<String, BTreeMap<MethodCode, Distribution>>;
+
+/// The install's queue of compute starts at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartQueue {
+    /// [`START_SLOTS`].
+    pub slots: u64,
+    /// [`STARTS_QUEUED`].
+    pub queued: u64,
+}
+
+/// What the process counted of the queue of compute starts.
+#[derive(Debug, Clone, Default)]
+struct Starts {
+    /// By class.
+    waits: BTreeMap<&'static str, Distribution>,
+    /// By class and reason.
+    refused: BTreeMap<(&'static str, &'static str), u64>,
+}
 
 /// A program's metrics.
 #[derive(Debug, Default)]
@@ -179,6 +256,7 @@ pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
     agent_sessions_ended: AtomicU64,
+    starts: Mutex<Starts>,
 }
 
 /// The install authority's series.
@@ -236,18 +314,44 @@ impl Metrics {
             None => requests.entry(route.to_owned()).or_default(),
         };
         let series = by_route.entry((method, code)).or_default();
-        if let Some(bucket) = BUCKETS.iter().position(|bound| seconds <= *bound) {
-            series.buckets[bucket] += 1;
-        }
-        series.count += 1;
-        series.sum += seconds;
+        series.observe(seconds);
+    }
+
+    fn starts(&self) -> MutexGuard<'_, Starts> {
+        self.starts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts one start of a compute that got its slot after `waited`.
+    pub fn start_admitted(&self, class: &'static str, waited: Duration) {
+        self.starts()
+            .waits
+            .entry(class)
+            .or_default()
+            .observe(waited.as_secs_f64());
+    }
+
+    /// Counts one start of a compute that the full queue did not take.
+    pub fn start_refused(&self, class: &'static str, reason: &'static str) {
+        *self.starts().refused.entry((class, reason)).or_default() += 1;
     }
 
     /// The Prometheus text of every metric that has a series.
     #[must_use]
     pub fn render(&self) -> String {
+        self.render_with(None)
+    }
+
+    /// [`Metrics::render`] with the queue of starts as it is now; `None` when it could not be read.
+    #[must_use]
+    pub fn render_with(&self, queue: Option<StartQueue>) -> String {
         let mut out = String::new();
         self.render_requests(&mut out);
+        if let Some(queue) = queue {
+            for (def, value) in [(&START_SLOTS, queue.slots), (&STARTS_QUEUED, queue.queued)] {
+                header(&mut out, def);
+                let _ = writeln!(out, "{} {value}", def.name);
+            }
+        }
         let authority = self.authority().clone();
         if !authority.failures.is_empty() {
             let def = &INSTALL_AUTHORITY_RENEWAL_FAILURES;
@@ -267,6 +371,21 @@ impl Metrics {
             let def = &AGENT_SESSIONS_ENDED;
             header(&mut out, def);
             let _ = writeln!(out, "{} {ended}", def.name);
+        }
+        let starts = self.starts().clone();
+        if !starts.waits.is_empty() {
+            let series = starts
+                .waits
+                .iter()
+                .map(|(class, series)| ([*class], series));
+            histogram(&mut out, &START_WAIT, series);
+        }
+        if !starts.refused.is_empty() {
+            header(&mut out, &STARTS_REFUSED);
+            for ((class, reason), count) in &starts.refused {
+                let labels = label_text(STARTS_REFUSED.labels, &[class, reason]);
+                line(&mut out, STARTS_REFUSED.name, &labels, &count.to_string());
+            }
         }
         out
     }
@@ -288,32 +407,36 @@ impl Metrics {
             let labels = label_text(HTTP_REQUESTS.labels, &key);
             line(out, HTTP_REQUESTS.name, &labels, &series.count.to_string());
         }
-        let name = HTTP_REQUEST_DURATION.name;
-        header(out, &HTTP_REQUEST_DURATION);
-        for (key, series) in series_of() {
-            let labels = label_text(HTTP_REQUEST_DURATION.labels, &key);
-            let bucket = format!("{name}_bucket");
-            let mut below = 0;
-            for (bound, count) in BUCKETS.iter().zip(series.buckets) {
-                below += count;
-                let with_bound = format!("{labels},le=\"{bound}\"");
-                line(out, &bucket, &with_bound, &below.to_string());
-            }
-            let all = format!("{labels},le=\"+Inf\"");
-            line(out, &bucket, &all, &series.count.to_string());
-            line(
-                out,
-                &format!("{name}_sum"),
-                &labels,
-                &series.sum.to_string(),
-            );
-            line(
-                out,
-                &format!("{name}_count"),
-                &labels,
-                &series.count.to_string(),
-            );
+        histogram(out, &HTTP_REQUEST_DURATION, series_of());
+    }
+}
+
+/// A histogram's header and the lines of each of its series, under its label values.
+fn histogram<'a, const N: usize>(
+    out: &mut String,
+    def: &MetricDef,
+    all_series: impl Iterator<Item = ([&'a str; N], &'a Distribution)>,
+) {
+    let name = def.name;
+    header(out, def);
+    let bucket = format!("{name}_bucket");
+    for (key, series) in all_series {
+        let labels = label_text(def.labels, &key);
+        let mut below = 0;
+        for (bound, count) in BUCKETS.iter().zip(series.buckets) {
+            below += count;
+            let with_bound = format!("{labels},le=\"{bound}\"");
+            line(out, &bucket, &with_bound, &below.to_string());
         }
+        let count = series.count.to_string();
+        line(out, &bucket, &format!("{labels},le=\"+Inf\""), &count);
+        line(
+            out,
+            &format!("{name}_sum"),
+            &labels,
+            &series.sum.to_string(),
+        );
+        line(out, &format!("{name}_count"), &labels, &count);
     }
 }
 
@@ -354,8 +477,8 @@ pub fn reference() -> String {
     let mut out = String::from(
         "# Platform metrics\n\n\
          Written from the registry in `crates/krishiv-platform-telemetry`; do not edit by hand. `platformd` \
-         serves them\nin Prometheus text at `GET /metrics` on its ops listener; `krishiv-router` has no ops listener and serves \
-         none.\nA request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses\n\
+         serves them\nin Prometheus text at `GET /metrics` on its ops listener, and `krishiv-dataplane` those of its own \
+         requests;\n`krishiv-router` has no ops listener and serves none.\nA request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses\n\
          (`krishiv_platform_api::forwarded`: it answers before the frame).\n\n\
          | Metric | Kind | Labels | What it measures |\n|---|---|---|---|\n",
     );
@@ -395,7 +518,12 @@ mod tests {
             );
             let unit = match def.kind {
                 MetricKind::Counter => "_total",
-                MetricKind::Histogram | MetricKind::Gauge => "_seconds",
+                MetricKind::Histogram => "_seconds",
+                // A number of things has no unit; its name must not read as a counter's.
+                MetricKind::Gauge => {
+                    assert!(!def.name.ends_with("_total"), "{}", def.name);
+                    ""
+                }
             };
             assert!(def.name.ends_with(unit), "{}", def.name);
             assert!(
@@ -434,6 +562,8 @@ mod tests {
             Label::Role,
             Label::Backend,
             Label::Result,
+            Label::Class,
+            Label::Reason,
         ]
         .map(Label::name);
         assert_eq!(
@@ -445,7 +575,9 @@ mod tests {
                 "code",
                 "role",
                 "backend",
-                "result"
+                "result",
+                "class",
+                "reason"
             ]
         );
     }
@@ -453,6 +585,34 @@ mod tests {
     #[test]
     fn nothing_counted_renders_nothing() {
         assert_eq!(Metrics::new().render(), "");
+    }
+
+    #[test]
+    fn the_queue_of_starts_has_its_gauges_waits_and_refusals() {
+        let metrics = Metrics::new();
+        metrics.start_admitted("interactive", Duration::from_secs(2));
+        metrics.start_admitted("interactive", Duration::ZERO);
+        metrics.start_refused("job", "over_share");
+        metrics.start_refused("job", "over_share");
+        let text = metrics.render_with(Some(StartQueue {
+            slots: 4,
+            queued: 0,
+        }));
+        let name = "krishiv_platform_admission";
+        for wanted in [
+            format!("# TYPE {name}_start_slots gauge"),
+            format!("{name}_start_slots 4"),
+            format!("{name}_starts_queued 0"),
+            format!("{name}_wait_seconds_bucket{{class=\"interactive\",le=\"1\"}} 1"),
+            format!("{name}_wait_seconds_bucket{{class=\"interactive\",le=\"2.5\"}} 2"),
+            format!("{name}_wait_seconds_sum{{class=\"interactive\"}} 2"),
+            format!("{name}_refused_total{{class=\"job\",reason=\"over_share\"}} 2"),
+        ] {
+            assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
+        }
+        let unread = metrics.render();
+        assert!(!unread.contains("start_slots"), "{unread}");
+        assert!(!unread.contains("starts_queued"), "{unread}");
     }
 
     #[test]

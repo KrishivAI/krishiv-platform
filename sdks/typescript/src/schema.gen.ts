@@ -591,6 +591,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The grants on an organization object (a team, a service principal). */
+        get: operations["list_org_grants"];
+        put?: never;
+        /** Adds verbs on an organization object to a grantee. */
+        post: operations["add_org_grants"];
+        /** Removes verbs on an organization object from a grantee. */
+        delete: operations["remove_org_grants"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/oidc-providers": {
         parameters: {
             query?: never;
@@ -794,6 +813,40 @@ export interface paths {
         put?: never;
         /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`. */
         post: operations["reinvite_person"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/role-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization admins, by name. */
+        get: operations["list_org_role_bindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/role-bindings/{principal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Makes a person an organization admin, or not; the last one stays (`409 last_admin`). */
+        put: operations["set_org_role_binding"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1066,6 +1119,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/access:explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Why a principal may or may not use a verb on an object: the chain, or the missing grant. */
+        post: operations["explain_access"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/agents": {
         parameters: {
             query?: never;
@@ -1111,7 +1181,8 @@ export interface paths {
         /** The catalogs the caller may `USE`, foreign included (`kind`), by name then id. */
         get: operations["list_catalogs"];
         put?: never;
-        post?: never;
+        /** CREATE CATALOG: a managed catalog, owned by the caller. Needs `CREATE CATALOG` on the workspace (a workspace admin has it). */
+        post: operations["create_catalog"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1129,10 +1200,12 @@ export interface paths {
         get: operations["get_catalog"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** DROP CATALOG: to the trash with what lies in it (a foreign catalog is deleted). Needs `MANAGE` on it. */
+        delete: operations["drop_catalog"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Changes a catalog's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership. */
+        patch: operations["patch_catalog"];
         trace?: never;
     };
     "/api/v1/w/{ws}/catalogs/{cat}/schemas": {
@@ -1145,7 +1218,8 @@ export interface paths {
         /** The schemas of a catalog the caller may see, by name then id. */
         get: operations["list_schemas"];
         put?: never;
-        post?: never;
+        /** CREATE SCHEMA in a catalog. Needs `CREATE SCHEMA` on the catalog, with `USE` on it. */
+        post: operations["create_schema"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1308,6 +1382,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows. */
+        get: operations["list_grants"];
+        put?: never;
+        /** Adds verbs on an object to a grantee; notifies the members it reaches. */
+        post: operations["add_grants"];
+        /** Removes verbs on an object from a grantee. */
+        delete: operations["remove_grants"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/home": {
         parameters: {
             query?: never;
@@ -1353,7 +1446,8 @@ export interface paths {
         get: operations["get_object"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** DROP of an object: to the trash, or deleted for a kind the trash does not keep and an external table. Needs `MANAGE` on it. */
+        delete: operations["drop_object"];
         options?: never;
         head?: never;
         /** Changes an object's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership. */
@@ -1371,6 +1465,23 @@ export interface paths {
         put?: never;
         /** Purges a dropped object for good, before its period ends: its rows, grants and (for a managed one) files. Not undoable. */
         post: operations["purge_object"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/objects/{id}:rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Renames an object, into another schema of its catalog too; its id, grants and edges stay. Needs `MANAGE` on it, and `CREATE` of its kind on the target schema when it moves. */
+        post: operations["rename_object"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1462,6 +1573,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/role-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who holds a role in the workspace, by name. */
+        get: operations["list_role_bindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/role-bindings/{principal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Sets a member's workspace roles; an empty list removes them. */
+        put: operations["set_role_binding"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/samples:install": {
         parameters: {
             query?: never;
@@ -1490,10 +1635,12 @@ export interface paths {
         get: operations["get_schema"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** DROP SCHEMA: to the trash, with `cascade=true` what lies in it too. Needs `MANAGE` on it. */
+        delete: operations["drop_schema"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Changes a schema's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership. */
+        patch: operations["patch_schema"];
         trace?: never;
     };
     "/api/v1/w/{ws}/schemas/{sch}/objects": {
@@ -1558,6 +1705,23 @@ export interface paths {
         get: operations["get_workspace_setting"];
         /** Sets one workspace setting. */
         put: operations["set_workspace_setting"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/shared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What is shared with the caller (`with_me`) or by the caller (`by_me`); objects it cannot see are left out. */
+        get: operations["list_shared"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1659,6 +1823,60 @@ export interface paths {
         };
         /** The workspace's usage in a range: totals and groups by person, agent, job, compute or day (phase 1: from the query history, no compute-hours). */
         get: operations["get_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The webhooks of the workspace, by name. */
+        get: operations["list_webhooks"];
+        put?: never;
+        /** Adds a webhook. The signing secret is in this answer only. `503` while the server has no secrets store. */
+        post: operations["create_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/webhooks/{webhook}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One webhook. */
+        get: operations["get_webhook"];
+        put?: never;
+        post?: never;
+        /** Removes a webhook and its delivery records. */
+        delete: operations["delete_webhook"];
+        options?: never;
+        head?: never;
+        /** Changes a webhook: its name, address, events or owner, or pauses and resumes it with `state`. */
+        patch: operations["update_webhook"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/webhooks/{webhook}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The attempts to send events to a webhook, newest first; they are kept 7 days. */
+        get: operations["list_webhook_deliveries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1785,6 +2003,29 @@ export interface components {
             /** @description Whether it is a secret: the record says it changed, never from what to what. */
             secret: boolean;
         };
+        /** @description `auto`: the bounds of Auto's values. Also the schema of a create's and a patch's `auto`. */
+        AutoBounds: {
+            /**
+             * Format: int32
+             * @description The most concurrent queries; null is no bound.
+             */
+            concurrency_max?: number | null;
+            /**
+             * Format: int32
+             * @description The least concurrent queries; null is 1.
+             */
+            concurrency_min?: number | null;
+            /**
+             * Format: int32
+             * @description The longest idle timeout in seconds; null is the compute's own `idle_timeout`, which Auto then only shortens.
+             */
+            idle_timeout_max_s?: number | null;
+            /**
+             * Format: int32
+             * @description The shortest idle timeout in seconds; null is one minute.
+             */
+            idle_timeout_min_s?: number | null;
+        };
         /** @description One column of [`ObjectItem::columns`]. */
         CatalogColumn: {
             /** @description The comment, if any. */
@@ -1797,6 +2038,13 @@ export interface components {
             nullable: boolean;
             /** @description Its type as Spark SQL writes it (`decimal(10,2)`, `array<string>`). */
             type: string;
+        };
+        /** @description `POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root. */
+        CatalogCreate: {
+            /** @description Its comment, 4,000 characters at most. */
+            comment?: string | null;
+            /** @description Its name, by the rules of a catalog's name. */
+            name: string;
         };
         /** @description `GET /catalogs` item: a catalog the caller may `USE`. */
         CatalogItem: {
@@ -1820,6 +2068,22 @@ export interface components {
              * @description The row's version (`ETag`, TA4.5).
              */
             version: number;
+        };
+        /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
+        ChainLink: {
+            /**
+             * @description How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),
+             *     `organization_admin`; or `missing`.
+             */
+            held_by: string;
+            /** @description The object the grant or the missing `USE` sits on, `<kind>/<id>`. */
+            object: string;
+            /** @description The role (`viewer`, `operator`, `admin`) of a `role` link. */
+            role?: string;
+            /** @description The team it is held through (`team`, or `role` bound to a team), if any. */
+            through?: string;
+            /** @description The verb. */
+            verb: string;
         };
         /** @description `PATCH /org/agents/{agent}`, with `If-Match`. */
         ChangeAgent: {
@@ -1858,12 +2122,18 @@ export interface components {
         };
         /** @description A compute (`GET /computes/{compute}`, each item of `GET /computes`). */
         Compute: {
+            /** @description The bounds of Auto's values. */
+            auto: components["schemas"]["AutoBounds"];
             /** @description `local`, `docker`, `kubernetes`, `setu`, `registered`, `serverless`. */
             backend: string;
             /** @description RFC 3339. */
             created_at: string;
+            /** @description The values in effect of the fields that Auto can move. */
+            effective: components["schemas"]["Effective"];
             endpoints?: components["schemas"]["Endpoints"] | null;
             endpoints_note?: components["schemas"]["EndpointsNote"] | null;
+            /** @description How each limit in effect is enforced. */
+            enforcement: components["schemas"]["LimitEnforcement"];
             /** @description `stable`, `lts`, `preview`, a minor line or an exact version. */
             engine_setting: string;
             /** @description The exact version of the member that takes new sessions; null with none. */
@@ -1890,10 +2160,14 @@ export interface components {
             last_failure?: components["schemas"]["LastFailure"] | null;
             /** @description The compute's own limits. */
             limits: components["schemas"]["ComputeLimits"];
+            /** @description `auto`: Auto may move `idle_timeout` and `limits.concurrency` within `auto`, except a field in `pinned`. */
+            mode: components["schemas"]["ComputeMode"];
             /** @description The name, as written. */
             name: string;
             /** @description The owner. */
             owner_principal: components["schemas"]["ComputePrincipal"];
+            /** @description The fields that a create or a change named, which Auto does not move. */
+            pinned: components["schemas"]["PinnedField"][];
             /** @description The caller's rights on the compute: `USE`, `RUN`, `MANAGE`. */
             privileges: components["schemas"]["Privilege"][];
             /** @description The compute profile. */
@@ -1940,6 +2214,7 @@ export interface components {
         };
         /** @description The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields). */
         ComputeCreate: {
+            auto?: components["schemas"]["AutoBounds"] | null;
             /** @description A backend the install offers; by default the install's first. */
             backend?: string | null;
             /** @description `stable` (the default), `lts`, `preview`, a minor line or an exact version. */
@@ -1954,6 +2229,7 @@ export interface components {
             /** @description `shared` (the default) or `job`. */
             kind?: string | null;
             limits?: components["schemas"]["ComputeLimits"] | null;
+            mode?: ("auto" | "fixed") | null;
             /** @description A DNS label of 1 to 63 characters; not `default`. */
             name: string;
             /** @description `sql`, `notebook`, `batch` or `agent`; by default `sql` for `shared`, `batch` for `job`. */
@@ -1976,6 +2252,16 @@ export interface components {
              */
             concurrency?: number | null;
             /**
+             * Format: int32
+             * @description Queries that may wait for a slot; 0 lets none wait.
+             */
+            max_queued?: number | null;
+            /**
+             * Format: int32
+             * @description Null (and refused when set) until engine K2-E2.
+             */
+            max_queued_time_s?: number | null;
+            /**
              * Format: int64
              * @description Memory per query in bytes.
              */
@@ -1992,7 +2278,7 @@ export interface components {
             scan_bytes?: number | null;
             /**
              * Format: int32
-             * @description Statement time limit in seconds.
+             * @description Statement time limit in seconds; `enforcement` says whether a session can change it.
              */
             time_limit_seconds?: number | null;
         };
@@ -2003,6 +2289,8 @@ export interface components {
             /** @description The next page's token, or null on the last page. */
             next_page_token?: string | null;
         };
+        /** @description `mode`. */
+        ComputeMode: ("auto" | "fixed") | string;
         /**
          * @description A `PATCH` body as the document writes it: a JSON merge patch (RFC 7396) of the editable fields. A field left
          *     out keeps its value; `null` removes `idle_timeout` (always on) and `flight_sql_url`, and `limits: null` removes
@@ -2010,6 +2298,7 @@ export interface components {
          *     field is refused.
          */
         ComputePatch: {
+            auto?: components["schemas"]["AutoBounds"] | null;
             /** @description `stable`, `lts`, `preview`, a minor line or an exact version. */
             engine_setting?: string;
             /** @description A registered compute's Flight SQL address, or `null` for none. */
@@ -2020,6 +2309,16 @@ export interface components {
              */
             idle_timeout?: number | null;
             limits?: components["schemas"]["ComputeLimits"] | null;
+            /**
+             * @description `auto` or `fixed`, which drops the values that Auto chose.
+             * @enum {string}
+             */
+            mode?: "auto" | "fixed";
+            /**
+             * @description The fields that stay pinned: leave one out to give it free. A field that this change names is pinned too,
+             *     so send only the fields that a person changed.
+             */
+            pinned?: ("idle_timeout" | "concurrency")[];
             /** @description The compute's profile. */
             profile?: string;
             /** @description A registered compute: the server trusts the install's root. */
@@ -2098,6 +2397,11 @@ export interface components {
             secret: components["schemas"]["Secret"];
             /** @description The token. */
             token: components["schemas"]["Token"];
+        };
+        /** @description The answer of a create: the endpoint and its signing secret, which no later answer carries. */
+        CreatedWebhook: components["schemas"]["Webhook"] & {
+            /** @description The key of the `Krishiv-Signature` header. */
+            signing_secret: string;
         };
         /** @description A credential as the security page lists it: never its secret or its key. */
         Credential: {
@@ -2201,6 +2505,20 @@ export interface components {
             /** @description The client's name, shown on the device page: 1 to 200 characters, no control character. */
             client_name: string;
         };
+        /** @description `DELETE /{catalogs|schemas|objects}/{id}` answer: what was dropped. */
+        DropAnswer: {
+            /** @description Its full name at the drop. */
+            full_name: string;
+            /** @description The securable's id. */
+            id: string;
+            /**
+             * @description It is in the trash until its period ends (`:undrop` brings it back); `false` when it is gone for good: an
+             *     external table, a foreign catalog or a kind the trash does not keep.
+             */
+            in_trash: boolean;
+            /** @description Its kind. */
+            kind: components["schemas"]["SecurableKind"];
+        };
         /** @description `GET /dropped` answer: a TA4.3 page, newest drop first, and the workspace's period. */
         DroppedList: {
             /** @description The page's rows. */
@@ -2272,6 +2590,19 @@ export interface components {
              */
             within?: string | null;
         };
+        /** @description `effective`: the value that a person set, or else Auto's within its bounds, or else the default. */
+        Effective: {
+            /**
+             * Format: int32
+             * @description Concurrent queries; null is no limit of the compute's own. `enforcement` says whether it is in force.
+             */
+            concurrency?: number | null;
+            /**
+             * Format: int32
+             * @description Seconds; null is no idle stop by a timeout.
+             */
+            idle_timeout?: number | null;
+        };
         /** @description `endpoints`: where a client connects. */
         Endpoints: {
             /** @description Flight SQL's `host:port` (or the router's `-f` host name), or null. */
@@ -2292,6 +2623,8 @@ export interface components {
         };
         /** @description `endpoints_note`. */
         EndpointsNote: ("not_published" | "loopback_only" | "no_client_address" | "not_registered") | string;
+        /** @description How a limit is enforced. */
+        Enforcement: ("locked" | "session_default" | "pending" | "not_applicable") | string;
         /**
          * @description A second step enrolled. A restricted session becomes full (a new cookie); the first enrolment also answers the
          *     ten recovery codes, once.
@@ -2337,6 +2670,27 @@ export interface components {
         ErrorEnvelope: {
             /** @description The error. */
             error: components["schemas"]["ErrorBody"];
+        };
+        /** @description `POST /api/v1/w/{ws}/access:explain`. */
+        ExplainRequest: {
+            /** @description The object, `<kind>/<id>`. */
+            object: string;
+            /**
+             * @description The principal asked about; the caller when absent (read, not recorded). Another principal needs
+             *     `MANAGE` on the object and is recorded (`access.explain`).
+             */
+            principal?: string;
+            /** @description The verb. */
+            verb: string;
+        };
+        /** @description The answer of `access:explain`. */
+        Explanation: {
+            /** @description Whether the verb is allowed. */
+            allowed: boolean;
+            /** @description The chain that allows it, or the links up to the missing one. */
+            chain: components["schemas"]["ChainLink"][];
+            /** @description A denial by the principal's state names the state (`deactivated`) and no grant. */
+            state?: string;
         };
         /** @description One problem with one request field, for `invalid_request`. */
         FieldProblem: {
@@ -2405,11 +2759,58 @@ export interface components {
             /** @description The last replace's failure. */
             last_failure?: string | null;
         };
+        /** @description One row of an object's grants. */
+        Grant: {
+            /** @description The grantee. */
+            grantee: components["schemas"]["PrincipalRef"];
+            /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
+            kind: string;
+            /** @description Where the row comes from; inherited and role rows are read-only in the dialog. */
+            source: components["schemas"]["GrantSource"];
+            /** @description The verb (`USE`, `READ`, `WRITE`, `RUN`, `CREATE`, `MANAGE`). */
+            verb: string;
+        };
+        /**
+         * @description The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
+         *     not are no change; a call that changes nothing writes nothing.
+         */
+        GrantChange: {
+            /** @description The grantee's id. */
+            grantee: string;
+            /** @description For `CREATE`, the object kind it creates. */
+            kind?: string;
+            /** @description The object, `<kind>/<id>`. */
+            object: string;
+            /** @description The verbs to add or remove. */
+            verbs: string[];
+        };
+        /**
+         * @description A grant id.
+         * @example grt_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        GrantId: string;
+        /** @description Where a grant row comes from. */
+        GrantSource: ("direct" | string) | {
+            /** @description A grant on a parent that reaches this object: `<kind>/<id>` of the parent. */
+            inherited_from: string;
+        } | {
+            /** @description A workspace role the grantee holds (`viewer`, `operator`, `admin`). */
+            role: string;
+        };
         /**
          * @description The grants `/auth/token` redeems; an open value.
          * @enum {string}
          */
         GrantType: "device_code" | "authorization_code";
+        /** @description A warning about one grantee's rows; a caller without `MANAGE` gets only those about its own. */
+        GrantWarning: {
+            /** @description What it is. */
+            code: components["schemas"]["GrantWarningCode"];
+            /** @description Whom it is about. */
+            grantee: components["schemas"]["PrincipalRef"];
+        };
+        /** @description A warning the server attaches to an object's grants; an open value. */
+        GrantWarningCode: ("parent_not_visible" | "already_inherited") | string;
         /** @description One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job). */
         Group: components["schemas"]["Figures"] & {
             /** @description The agent's id: the actor when it is an agent, else the principal when it is one. */
@@ -2510,6 +2911,13 @@ export interface components {
             /** @description The member's stable word: `start_failed`, `start_timeout`, `crashed`, ... */
             reason: string;
         };
+        /** @description `enforcement`: one entry per limit, null where the limit is not set. */
+        LimitEnforcement: {
+            concurrency?: components["schemas"]["Enforcement"] | null;
+            max_queued?: components["schemas"]["Enforcement"] | null;
+            memory_per_query_bytes?: components["schemas"]["Enforcement"] | null;
+            time_limit_seconds?: components["schemas"]["Enforcement"] | null;
+        };
         /**
          * @description `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
          *     space) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
@@ -2591,9 +2999,9 @@ export interface components {
             /** @description The principal. */
             principal: components["schemas"]["PrincipalRef"];
         };
-        /** @description The body that makes or renames a team, a service principal or an organization (a merge patch for a rename). */
+        /** @description The body that makes or renames a team or a service principal (a merge patch for a rename). */
         Named: {
-            /** @description The name. */
+            /** @description 1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name. */
             name: string;
         };
         /** @description The answer to a new credential: the only place its secret is ever shown. */
@@ -2669,6 +3077,24 @@ export interface components {
              *     empty array).
              */
             workspaces?: components["schemas"]["WorkspaceId"][];
+        };
+        /** @description The body of a create. */
+        NewWebhook: {
+            /** @description The event types to send, as `compute.state`. */
+            events: string[];
+            /** @description 1 to 63 letters, digits, `-` and `_`, beginning with a letter. */
+            name: string;
+            /** @description An `https` address. */
+            url: string;
+        };
+        /** @description The grants of one object (`GET …/grants?object=<kind>/<id>`). */
+        ObjectGrants: {
+            /** @description The rows the caller may see. */
+            items: components["schemas"]["Grant"][];
+            /** @description The object's owner (ownership is a column, read as `MANAGE`). */
+            owner?: components["schemas"]["PrincipalRef"];
+            /** @description The server's warnings. */
+            warnings: components["schemas"]["GrantWarning"][];
         };
         /**
          * @description `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
@@ -2957,6 +3383,8 @@ export interface components {
         };
         /** @description A person's state (`principals.state`). There is no suspended state: a suspended person is `deactivated`. */
         PersonState: ("pending" | "active" | "deactivated") | string;
+        /** @description A field that Auto can move. */
+        PinnedField: ("idle_timeout" | "concurrency") | string;
         /** @description The kinds of principal. */
         PrincipalKind: ("person" | "team" | "service_principal" | "agent") | string;
         /** @description A principal by kind and id. */
@@ -3141,10 +3569,17 @@ export interface components {
             /** @description The provider's authorization address, with `state` and the nonce. */
             authorization_url: string;
         };
+        /** @description `POST /objects/{id}:rename` body: the object's new name, in its schema or another of the same catalog. */
+        RenameRequest: {
+            /** @description The new last name part. */
+            name: string;
+            /** @description The schema to move it to, of the same catalog; left out, it stays in its schema. */
+            schema_id?: string | null;
+        };
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "run" | "catalog" | "table" | "volume" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan") | string;
         };
         /** @description One result column. */
         ResultColumn: {
@@ -3184,6 +3619,24 @@ export interface components {
              */
             rows: unknown[][];
         };
+        /** @description A role: the workspace's three, or the organization admin; an open value. */
+        Role: ("viewer" | "operator" | "admin" | "org_admin") | string;
+        /** @description One principal's roles in a scope. */
+        RoleBinding: {
+            /** @description The principal's id. */
+            id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description The principal. */
+            principal: components["schemas"]["PrincipalRef"];
+            /** @description The roles it holds here. */
+            roles: components["schemas"]["Role"][];
+        };
+        /** @description The body of `PUT …/role-bindings/{principal}`. */
+        Roles: {
+            /** @description Every role the principal holds here after the call. */
+            roles: ("viewer" | "operator" | "admin" | "org_admin")[];
+        };
         /** @description `POST /statements`'s body. Its `Debug` leaves the text out. */
         RunRequest: {
             /**
@@ -3193,10 +3646,18 @@ export interface components {
             catalog?: string | null;
             /** @description The compute's name. */
             compute: string;
-            /** @description Named parameter values; not taken yet: a request with any is refused. */
+            /**
+             * @description The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a
+             *     value (never spliced into the text). Not with `positional_parameters`.
+             */
             parameters?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description The statement's parameters by position: the `?` markers' values, in order, bound as `parameters` are. Not
+             *     with `parameters`.
+             */
+            positional_parameters?: unknown[] | null;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */
@@ -3206,6 +3667,13 @@ export interface components {
              * @description Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
              */
             wait_timeout?: number | null;
+        };
+        /** @description `POST /catalogs/{cat}/schemas` body: a new schema. */
+        SchemaCreate: {
+            /** @description Its comment, 4,000 characters at most. */
+            comment?: string | null;
+            /** @description Its name, by the rules of a schema's name. */
+            name: string;
         };
         /** @description `GET /catalogs/{cat}/schemas` item. */
         SchemaItem: {
@@ -3356,6 +3824,40 @@ export interface components {
         };
         /** @description Which kind of link `platformd init` printed. */
         SetupLinkKind: ("setup" | "recover") | string;
+        /** @description One row of the shared lists. */
+        Shared: {
+            /**
+             * Format: date-time
+             * @description When (RFC 3339).
+             */
+            granted_at: string;
+            /** @description Who granted it. */
+            granted_by: components["schemas"]["PrincipalRef"];
+            /** @description The grantee. */
+            grantee: components["schemas"]["PrincipalRef"];
+            /** @description The grant row's id. */
+            id: components["schemas"]["GrantId"];
+            /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
+            kind: string;
+            /** @description The object's name. */
+            name: string;
+            /** @description The object, `<kind>/<id>`. */
+            object: string;
+            /** @description The verb (`USE`, `READ`, `WRITE`, `RUN`, `RUN CODE`, `CREATE`, `MANAGE`). */
+            verb: string;
+        };
+        /** @description One page of `GET …/shared`: the objects shared with the caller, only those the caller may see. */
+        SharedPage: {
+            /** @description The rows, by `(granted_at, id)`. */
+            items: components["schemas"]["Shared"][];
+            /** @description The token for the next page; absent on the last, and when `truncated`. */
+            next_page_token?: components["schemas"]["PageToken"];
+            /**
+             * @description The scan stopped at its bound (1,000 candidates) before the page was full: the list ends here. It tells
+             *     only that at least 1,000 rows of the caller's matched, visible or not.
+             */
+            truncated?: boolean;
+        };
         /** @description The answer of a sign-in step. */
         SignIn: {
             /** @description Under `second_step`, the steps this person has enrolled, so the page offers only those; empty otherwise. */
@@ -3638,6 +4140,67 @@ export interface components {
             deprecated: components["schemas"]["Deprecated"][];
             /** @description The platform release. */
             platform: string;
+        };
+        /** @description An endpoint as the API answers it. */
+        Webhook: {
+            /** @description When it was made. */
+            created_at: string;
+            /** @description The event types it gets. */
+            events: string[];
+            /** @description `whk_...`. */
+            id: string;
+            /** @description Its name, unique in the workspace. */
+            name: string;
+            /** @description The principal whose view decides what is sent: `usr_...` or `sp_...`. */
+            owner: string;
+            /** @description `active`, `paused` or `failing`. */
+            state: string;
+            /** @description Why the server stopped it: `owner_gone` or `retries_exhausted`. */
+            state_reason?: string | null;
+            /** @description When it last changed. */
+            updated_at: string;
+            /** @description The address events are sent to. */
+            url: string;
+            /**
+             * Format: int64
+             * @description The version, also the `ETag`.
+             */
+            version: number;
+        };
+        /** @description The body of a change; a field left out is kept. */
+        WebhookChange: {
+            /** @description The event types to send from now on. */
+            events?: string[] | null;
+            /** @description A new name. */
+            name?: string | null;
+            /** @description A new owner, a member of the workspace: `usr_...` or `sp_...`. */
+            owner?: string | null;
+            /** @description `paused` stops sending; `active` resumes, from where it stopped. */
+            state?: string | null;
+            /** @description A new address. */
+            url?: string | null;
+        };
+        /** @description One attempt to send an event. */
+        WebhookDelivery: {
+            /** @description When it was made. */
+            at: string;
+            /**
+             * Format: int32
+             * @description 1 for the first attempt.
+             */
+            attempt: number;
+            /**
+             * Format: int64
+             * @description How long the attempt took.
+             */
+            duration_ms: number;
+            /** @description The event's id, as the `Krishiv-Event-Id` header carries it. */
+            event_id: string;
+            /**
+             * Format: int32
+             * @description The receiver's HTTP status; none when it gave no answer.
+             */
+            status?: number | null;
         };
         /** @description A statement's state on the wire. */
         WireState: ("pending" | "running" | "succeeded" | "failed" | "cancelled") | string;
@@ -5296,6 +5859,124 @@ export interface operations {
             };
         };
     };
+    list_org_grants: {
+        parameters: {
+            query: {
+                /** @description The object, `<kind>/<id>`. */
+                object: string;
+                /** @description Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise. */
+                grantee?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grants. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectGrants"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_org_grants: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantChange"];
+            };
+        };
+        responses: {
+            /** @description The object's grants. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectGrants"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_org_grants: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantChange"];
+            };
+        };
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_oidc_providers: {
         parameters: {
             query?: {
@@ -5993,6 +6674,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OneUseCode"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_org_role_bindings: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["RoleBinding"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_org_role_binding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Roles"];
+            };
+        };
+        responses: {
+            /** @description The binding. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleBinding"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -7092,6 +7859,51 @@ export interface operations {
             };
         };
     };
+    explain_access: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplainRequest"];
+            };
+        };
+        responses: {
+            /** @description The explanation. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Explanation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_workspace_agents: {
         parameters: {
             query?: {
@@ -7268,6 +8080,78 @@ export interface operations {
             };
         };
     };
+    create_catalog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogCreate"];
+            };
+        };
+        responses: {
+            /** @description The new catalog. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItem"];
+                };
+            };
+            /** @description The name or the comment is not one a catalog takes. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller may not create a catalog in the workspace. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A live catalog of the workspace has this name. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_catalog: {
         parameters: {
             query?: never;
@@ -7295,6 +8179,175 @@ export interface operations {
             };
             /** @description No such securable, or the caller cannot see it. */
             404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    drop_catalog: {
+        parameters: {
+            query?: {
+                /** @description `true` drops what lies in it with it; without it a catalog or schema with a live child is refused. */
+                cascade?: "true" | "false";
+            };
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was dropped. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DropAnswer"];
+                };
+            };
+            /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description It holds a live child and `cascade=true` was not sent. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The securable changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_catalog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObjectPatch"];
+            };
+        };
+        responses: {
+            /** @description The catalog after the change. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItem"];
+                };
+            };
+            /** @description The comment is longer than 4,000 characters or holds U+0000. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The securable changed since the version in `If-Match`. */
+            412: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
@@ -7352,6 +8405,89 @@ export interface operations {
             };
             /** @description No such securable, or the caller cannot see it. */
             404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_schema: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchemaCreate"];
+            };
+        };
+        responses: {
+            /** @description The new schema. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchemaItem"];
+                };
+            };
+            /** @description The name or the comment is not one a schema takes. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A live schema of the catalog has this name. */
+            409: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
@@ -7961,6 +9097,133 @@ export interface operations {
             };
         };
     };
+    list_grants: {
+        parameters: {
+            query: {
+                /** @description The object, `<kind>/<id>`. */
+                object: string;
+                /** @description Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise. */
+                grantee?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grants. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectGrants"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_grants: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantChange"];
+            };
+        };
+        responses: {
+            /** @description The object's grants. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectGrants"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_grants: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantChange"];
+            };
+        };
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_home: {
         parameters: {
             query?: never;
@@ -8083,6 +9346,78 @@ export interface operations {
             };
             /** @description No such securable, or the caller cannot see it. */
             404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    drop_object: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was dropped. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DropAnswer"];
+                };
+            };
+            /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The securable changed since the version in `If-Match`. */
+            412: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
@@ -8238,6 +9573,100 @@ export interface operations {
             };
             /** @description `KRISHIV_PURGE_TOO_LARGE`: with the workspace's purges still running it would pass the purge safety stop; the details hold the counts and the limits. Nothing was purged. */
             409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rename_object: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameRequest"];
+            };
+        };
+        responses: {
+            /** @description The object after the rename. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectItem"];
+                };
+            };
+            /** @description The name is not one an object takes, or the schema is of another catalog. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A live object of the target schema has this name. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The securable changed since the version in `If-Match`. */
+            412: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
@@ -8526,6 +9955,97 @@ export interface operations {
             };
         };
     };
+    list_role_bindings: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["RoleBinding"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_role_binding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Roles"];
+            };
+        };
+        responses: {
+            /** @description The binding. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleBinding"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     install_samples: {
         parameters: {
             query?: never;
@@ -8603,6 +10123,175 @@ export interface operations {
             };
             /** @description No such securable, or the caller cannot see it. */
             404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    drop_schema: {
+        parameters: {
+            query?: {
+                /** @description `true` drops what lies in it with it; without it a catalog or schema with a live child is refused. */
+                cascade?: "true" | "false";
+            };
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was dropped. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DropAnswer"];
+                };
+            };
+            /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description It holds a live child and `cascade=true` was not sent. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The securable changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_schema: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sch: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObjectPatch"];
+            };
+        };
+        responses: {
+            /** @description The schema after the change. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchemaItem"];
+                };
+            };
+            /** @description The comment is longer than 4,000 characters or holds U+0000. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The securable changed since the version in `If-Match`. */
+            412: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
@@ -8924,6 +10613,51 @@ export interface operations {
             };
         };
     };
+    list_shared: {
+        parameters: {
+            query: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order granted_at, id. */
+                page_token?: string;
+                /** @description `with_me`: the rows granted to the caller or its teams; `by_me`: the rows the caller granted. */
+                direction: "with_me" | "by_me";
+                /** @description Only objects of this kind. */
+                kind?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedPage"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     run_statement: {
         parameters: {
             query?: never;
@@ -8971,7 +10705,10 @@ export interface operations {
     };
     get_statement: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description How long to wait for a running statement to end, in seconds. */
+                wait_timeout?: number;
+            };
             header?: never;
             path: {
                 /** @description The workspace's id or its name. */
@@ -9009,7 +10746,10 @@ export interface operations {
     };
     get_statement_result: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The previous page's `next_page_token`; none for the first page. */
+                page_token?: string;
+            };
             header?: never;
             path: {
                 /** @description The workspace's id or its name. */
@@ -9182,6 +10922,267 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageBody"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_webhooks: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The webhooks. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["Webhook"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_webhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWebhook"];
+            };
+        };
+        responses: {
+            /** @description The webhook and its signing secret. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedWebhook"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                webhook: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The webhook. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Webhook"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_webhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                webhook: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The webhook is removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_webhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                webhook: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookChange"];
+            };
+        };
+        responses: {
+            /** @description The webhook. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Webhook"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_webhook_deliveries: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, attempt, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                webhook: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attempts. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["WebhookDelivery"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
                 };
             };
             /** @description An error: `code` is what a program branches on. */

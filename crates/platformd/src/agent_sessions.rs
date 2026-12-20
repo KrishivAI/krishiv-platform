@@ -52,8 +52,7 @@ impl MemberSessions {
         let address = admin_address(member.address.as_deref(), backend_ref.as_ref())
             .map_err(|e| e.to_string())?;
         let tls = program_tls(&certificate, MemberId(member.id)).map_err(|e| e.to_string())?;
-        let client = AdminClient::connect_lazy(&address.to_string(), Some(&tls))
-            .map_err(|e| e.to_string())?;
+        let client = AdminClient::connect_lazy(&address, Some(&tls)).map_err(|e| e.to_string())?;
         end_sessions(&client, agents, &self.metrics).await
     }
 }

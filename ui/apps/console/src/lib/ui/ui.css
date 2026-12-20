@@ -370,8 +370,8 @@ code {
   max-width: 1320px;
   margin-inline: auto;
 }
-/* Text lines stay readable however wide the page is. */
-.k-main p {
+/* Text lines stay readable however wide the page is; a callout is a box, as wide as its neighbours. */
+.k-main p:where(:not(.k-callout)) {
   max-width: 72ch;
 }
 /* Where the main area is wider than a page, a page with one form is as wide as the form, so the form and its title
@@ -380,7 +380,7 @@ code {
   .k-page:has(.s-form) {
     max-width: calc(44rem + 2 * var(--space-6));
   }
-  .k-page:has(.jb-form) {
+  .k-page:has(.jb-form):not(:has(.jb-tabs)) {
     max-width: calc(880px + 2 * var(--space-6));
   }
   .k-page:has(.si-page) {
