@@ -143,6 +143,9 @@ impl ObjectStoreConfig {
             set(bucket, BUCKET)?,
             set(file, CREDENTIALS_FILE)?,
         );
+        let address = |name: &str, url: &str| {
+            endpoint(url).ok_or_else(|| config(format!("{name} is not http(s)://host[:port]")))
+        };
         let endpoint = address(URL, &url)?;
         let public_endpoint = match var(PUBLIC_URL) {
             Some(public) => Some(address(PUBLIC_URL, &public)?),

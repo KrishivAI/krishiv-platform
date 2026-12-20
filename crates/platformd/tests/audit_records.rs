@@ -167,7 +167,8 @@ impl World {
     async fn stop(self) -> TestResult {
         let _ = self.stop.send(());
         tokio::time::timeout(Duration::from_secs(30), self.task).await???;
-        std::fs::remove_dir_all(&self.folder)?;
+        let folder = self.folder.clone();
+        tokio::task::spawn_blocking(move || std::fs::remove_dir_all(folder)).await??;
         Ok(())
     }
 

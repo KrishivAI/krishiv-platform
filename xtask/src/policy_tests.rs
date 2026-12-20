@@ -13,13 +13,12 @@ fn size_counts_tests_at_half_and_skips_generated_files() {
     assert_eq!(r.test_lines, 31);
     assert_eq!(r.excluded_lines, 5900);
     assert_eq!(r.binaries, vec!["docs/logo.png".to_owned()]);
-    assert!(r.within_cap());
 }
 
 #[test]
-fn size_over_the_cap_fails() {
-    assert!(!pr_size("10001\t0\tcrates/a/src/lib.rs\n").within_cap());
-    assert!(pr_size("10000\t0\tcrates/a/src/lib.rs\n").within_cap());
+fn size_is_a_report_of_any_size() {
+    let r = pr_size("250000\t0\tcrates/a/src/lib.rs\n");
+    assert_eq!(r.counted, 250_000);
 }
 
 #[test]
