@@ -52,6 +52,10 @@ fn the_internal_document_is_current() -> Result<(), String> {
 
 /// Every request body, and every object it names, refuses unknown fields (`api.md` section 1 item 2): a typo such
 /// as `workspace` for `workspaces` must be a `400`, not a broader token minted with a `201`.
+///
+/// The two exceptions carry what an MCP client library sends, and their RFCs have a server ignore a field it does
+/// not know: RFC 7591 section 2 for a registration, RFC 6749 section 3.1 for an authorization request, which the
+/// consent page passes on unchanged.
 #[test]
 fn every_request_schema_refuses_unknown_fields() -> Result<(), String> {
     // Every entry, also one `serve` does not mount yet.
@@ -97,12 +101,17 @@ fn every_request_schema_refuses_unknown_fields() -> Result<(), String> {
             }
         }
     }
-    if open.is_empty() {
+    open.sort();
+    // The whole list: an exception that is no longer open fails too.
+    let expected = [
+        "post /api/v1/auth/clients -> ClientRegistration",
+        "post /api/v1/me/client-consent -> ClientDecision.request -> ClientRequest",
+    ];
+    if open == expected {
         Ok(())
     } else {
-        open.sort();
         Err(format!(
-            "request schemas without `deny_unknown_fields`: {open:?}"
+            "request schemas without `deny_unknown_fields`: {open:?}, expected only {expected:?}"
         ))
     }
 }
@@ -144,6 +153,8 @@ const SPEC_ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/auth/oidc/{provider}/callback"),
     ("post", "/api/v1/auth/device"),
     ("post", "/api/v1/auth/token"),
+    ("post", "/api/v1/auth/clients"),
+    ("get", "/api/v1/auth/authorize"),
     ("post", "/api/v1/auth/sign-out"),
     ("get", "/api/v1/auth/methods"),
     ("get", "/api/v1/auth/invitations/{code}"),
@@ -167,6 +178,8 @@ const SPEC_ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/me/device-requests/{user_code}"),
     ("post", "/api/v1/me/device-requests/{user_code}:approve"),
     ("post", "/api/v1/me/device-requests/{user_code}:deny"),
+    ("get", "/api/v1/me/client-consent"),
+    ("post", "/api/v1/me/client-consent"),
     ("get", "/api/v1/org/people"),
     ("post", "/api/v1/org/people"),
     ("post", "/api/v1/org/people/{person}:deactivate"),
