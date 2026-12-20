@@ -81,12 +81,16 @@ use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
+use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
+};
+use krishiv_platform_api::system_health::{
+    SystemHealth, mount_system_health, system_health_entries,
 };
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
@@ -102,8 +106,10 @@ use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
@@ -114,8 +120,11 @@ use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
+use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
+use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -146,12 +155,17 @@ use uuid::Uuid;
 
 use crate::compute_loop::{self, Computes};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
+use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
+use crate::notebooks_mount::{self, SignerSlot};
 use crate::program_engine::ProgramEngine;
 use crate::settings_file::Settings;
+use crate::system_health::{
+    CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
+};
 use crate::webhook_routes;
 
 /// The file holding the application role's database URL.
@@ -647,7 +661,11 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
+    entries.extend(flag_routes::entries());
+    // Self-hosted only: the open edition's binary is the one that mounts it.
+    entries.extend(system_health_entries());
     entries
 }
 
@@ -723,6 +741,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// Where the compute loop puts the signer for the notebook tickets.
+    ticket_signer: SignerSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
 }
@@ -945,6 +965,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
     let router = mount_home(router, &home)?;
+    // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
+    let health = Health::new(store.clone())
+        .part(Arc::new(ComputesHealth))
+        .part(Arc::new(QueriesHealth));
+    let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -959,14 +984,26 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleCheck::new(store.clone())),
     );
     let router = mount_usage(router, &usage)?;
+    // The notebooks' sessions, presence and tickets; the compute loop fills the signer's slot.
+    let ticket_signer = SignerSlot::default();
+    let router = mount_notebooks(
+        router,
+        &notebooks_mount::notebooks(&store, ticket_signer.clone()),
+    )?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
+    let mut kept_root = None;
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
         match (&config.storage_root, &config.samples_dir) {
             (Some(root), samples_dir) => {
                 root.prepare()
                     .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
                 log("storage", &format!("managed root {root:?}"));
+                // The system health's storage part checks later that the root is still this folder.
+                kept_root = Some(
+                    KeptRoot::at_start(root.folder())
+                        .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
+                );
                 let commits = ManagedCommits::new(root);
                 let bundle: Arc<dyn SampleData> = match samples_dir {
                     Some(dir) => {
@@ -1012,6 +1049,19 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let router = mount_samples(router, &samples)?;
+    // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
+    let disk_folders = kept_root
+        .as_ref()
+        .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
+        .into_iter()
+        .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
+    let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
+        .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
+        .part(Arc::new(StoragePart::new(kept_root.clone())))
+        .part(Arc::new(SigningKeyPart::new(authority.clone())))
+        .part(Arc::new(CollectorPart))
+        .part(Arc::new(DiskPart::new(disk_folders)));
+    let router = mount_system_health(router, &system_health)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
     let iceberg = Protocol::new(
@@ -1023,6 +1073,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     .body_limit(ICEBERG_BODY_LIMIT);
     // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
     let router = webhook_routes::mount(router)?;
+    let router = flag_routes::mount(router)?;
     let webhooks = webhook_routes::Webhooks::new(
         store.clone(),
         Rules {
@@ -1042,6 +1093,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Some(dir) => Console::dir(dir)?,
         None => Console::compiled(CONSOLE_FILES)?,
     };
+    // Upload part URLs go to the object store's address, so its origin joins `connect-src`.
+    // TODO(uploads, #25): `public_endpoint` (`KRISHIV_OBJECT_STORE_PUBLIC_URL`, the same as `endpoint` unless set).
+    let store_origin = config
+        .object_store
+        .as_ref()
+        .and_then(|store| browser_origin(&store.endpoint));
+    let console = console.connect_to(store_origin.as_slice())?;
     log("console", &format!("{console:?}"));
     let public_router = console.serve(public_router);
     // Outermost, so the console's answers see the same caller address as the API's.
@@ -1102,6 +1160,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        ticket_signer,
         admission: config.admission,
     })
 }
@@ -1232,10 +1291,21 @@ impl Started {
         // first attempt. The catalog and storage steps join when their modules are composed here.
         let runner =
             WorkspaceCreate::new(self.store.clone(), Vec::new(), Arc::new(log_step_failure));
+        // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
+        let diagnoses = Diagnoses::new(
+            self.store.clone(),
+            memory_of_size(SizeList::open_default()),
+            Arc::clone(&counters),
+            Arc::new(log_diagnoses_failure),
+        );
         for work in store_work()
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
+            .chain([Arc::new(diagnoses) as _])
             .chain(krishiv_platform_api::housekeeping::api_work())
+            .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
+                self.store.clone(),
+            ))
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
@@ -1354,6 +1424,10 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let store = self.store.clone();
             let storage_folder = self.storage_folder;
+            let signer_users = compute_loop::SignerUsers {
+                keys: platform_keys,
+                tickets: self.ticket_signer,
+            };
             let admission = self.admission;
             let metrics = Arc::clone(&self.ready.metrics);
             let setup = match (self.computes, self.authority.clone()) {
@@ -1377,7 +1451,7 @@ impl Started {
                         authority,
                         computes,
                         compute_internal_url,
-                        platform_keys,
+                        signer_users,
                         storage_folder,
                         admission,
                         metrics,
@@ -1540,6 +1614,22 @@ pub fn check_plain_listener(
     )))
 }
 
+/// The object store's address for the console's `connect-src`, or `None` with a log line when the policy header cannot
+/// name its host: the store works for the server, so `serve` starts, and only uploads from the browser do not.
+fn browser_origin(endpoint: &str) -> Option<&str> {
+    let known = Console::can_connect_to(endpoint);
+    if !known {
+        log(
+            "console",
+            &format!(
+                "{}: the browser cannot upload to `{endpoint}`: a host there is letters, digits, `-` and `.` only",
+                crate::object_store::URL
+            ),
+        );
+    }
+    known.then_some(endpoint)
+}
+
 /// One JSON line on standard error (the frame's error lines go there too, until observability's logger). `detail` is
 /// written as it is: an error that can hold the database's words is logged by [`log_error`]
 /// instead.
@@ -1548,6 +1638,42 @@ pub(crate) fn log(event: &str, detail: &str) {
     let line = serde_json::json!({ "event": event, "detail": detail });
     // A log that cannot be written stops nothing.
     let _ = writeln!(io::stderr().lock(), "{line}");
+}
+
+/// A member's memory by its size name: the size's memory times its machines; `None` for a name the list no longer
+/// has or a product past `i64`.
+fn memory_of_size(sizes: SizeList) -> MemoryOfSize {
+    Arc::new(move |name: &str| {
+        let size = sizes.get(name).ok()?;
+        let bytes = size.memory_bytes.checked_mul(u64::from(size.machines))?;
+        i64::try_from(bytes).ok()
+    })
+}
+
+/// The diagnoses task's failures: a rule that panicked (by name), a query or a workspace whose transaction the
+/// database refused (its error through [`log_error`], which keeps the database's words out).
+fn log_diagnoses_failure(failure: &DiagnosesFailure<'_>) {
+    match failure {
+        DiagnosesFailure::RuleFailed { rule } => log("diagnosis_rule_failed", rule),
+        DiagnosesFailure::Query {
+            org_id,
+            workspace_id,
+            error,
+        } => log_error(
+            "diagnosis_query_failed",
+            Some(&format!("org {org_id} workspace {workspace_id}")),
+            *error,
+        ),
+        DiagnosesFailure::Workspace {
+            org_id,
+            workspace_id,
+            error,
+        } => log_error(
+            "diagnosis_workspace_failed",
+            Some(&format!("org {org_id} workspace {workspace_id}")),
+            *error,
+        ),
+    }
 }
 
 fn log_step_failure(failure: &StepFailure) {

@@ -13,6 +13,7 @@ pub mod compute_loop;
 pub mod compute_specs;
 mod computes_mount;
 pub mod config;
+pub mod flag_routes;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
@@ -23,6 +24,7 @@ pub mod mcp_statements;
 
 pub mod migrate;
 mod mounts;
+mod notebooks_mount;
 pub mod object_store;
 pub mod probe;
 pub mod program_engine;
@@ -32,6 +34,7 @@ pub mod settings_file;
 pub mod setup;
 mod statement_access;
 pub mod status;
+pub mod system_health;
 pub mod trash;
 mod trash_gate;
 pub mod upgrade_check;
@@ -51,8 +54,12 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
+    entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.extend(webhook_routes::entries());
+    entries.extend(flag_routes::entries());
+    // Self-hosted only: not in the frame's entries, so only `platformd` serves it.
+    entries.extend(krishiv_platform_api::system_health::system_health_entries());
     entries
 }
 

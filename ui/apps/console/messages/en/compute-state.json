@@ -1,0 +1,20 @@
+{
+  "stateRunning": "Running",
+  "stateStarting": "Starting",
+  "stateQueued": "Queued",
+  "stateUpgrading": "Upgrading",
+  "stateStopping": "Stopping",
+  "stateFailedRestarting": "Failed, restarting",
+  "stateFailed": "Failed",
+  "stateStopped": "Stopped",
+  "credits": {
+    "one": "{count} credit",
+    "other": "{count} credits"
+  },
+  "pickerLabel": "{name} {meta}. Change compute",
+  "pickerHeading": "Computes you may use",
+  "pickerPrice": "{price} an hour",
+  "pickerManage": "Manage computes",
+  "pickerMeta": "{size}, {state}",
+  "stateUnreachable": "Unreachable"
+}

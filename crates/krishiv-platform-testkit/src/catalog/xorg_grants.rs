@@ -70,6 +70,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "DELETE",
         why: "housekeeping's sweep of ended ceremonies, per organization",
     },
+    XorgGrant {
+        table: "oauth_consents",
+        privilege: "DELETE",
+        why: "housekeeping's sweep of ended consents to MCP clients, per organization",
+    },
     // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
     XorgGrant {
         table: "idempotency_keys",
@@ -87,6 +92,12 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "query_history",
         privilege: "INSERT (<content>)",
         why: "the ingest loop's rows and its replace of a row",
+    },
+    XorgGrant {
+        table: "query_diagnoses_due",
+        privilege: "INSERT",
+        why: "the statement housekeeping's platform end queues a failed or cancelled query's diagnosis in its \
+              record_ends statement (OP-1 piece 6)",
     },
     XorgGrant {
         table: "ingest_positions",
