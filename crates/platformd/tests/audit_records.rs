@@ -297,11 +297,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-<<<<<<< HEAD
-const OPERATIONS: usize = 93;
-=======
-const OPERATIONS: usize = 95;
->>>>>>> public/p2/t6-agent-handlers
+const OPERATIONS: usize = 97;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
