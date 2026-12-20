@@ -508,9 +508,10 @@ async fn minio_a_file_is_read_from_its_url_as_a_download() -> TestResult {
         assert_eq!(got.status, 403);
     }
     let records = records(&v).await?;
-    assert!(
-        count(&records, "file.download", "allowed") >= 1,
-        "{records:?}"
+    assert_eq!(
+        count(&records, "file.download", "allowed"),
+        2,
+        "the owner's read and the agent's: one record each: {records:?}"
     );
     Ok(())
 }

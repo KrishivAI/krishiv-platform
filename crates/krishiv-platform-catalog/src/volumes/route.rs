@@ -40,9 +40,9 @@ use krishiv_platform_ext::storage::{
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{
-    ApiError, DEFAULT_PAGE_SIZE, ErrorCode, FieldProblem, FileId, MAX_PAGE_SIZE, PageSize,
-    PageToken, PersonId, PlatformId, PrincipalKind, PrincipalRef, ServicePrincipalId, TeamId,
-    VolumeId,
+    ApiError, DEFAULT_PAGE_SIZE, ErrorCode, ErrorEnvelope, FieldProblem, FileId, MAX_PAGE_SIZE,
+    PageSize, PageToken, PersonId, PlatformId, PrincipalKind, PrincipalRef, ServicePrincipalId,
+    TeamId, VolumeId,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -115,7 +115,11 @@ pub static READ_FILE: RouteEntry = RouteEntry::new(
     request: None,
     answers: &[
         Answer::json(200, "The file and its URL.", schema::<FileRead>),
-        Answer::empty(409, "This install's storage gives no URLs."),
+        Answer::json(
+            409,
+            "This install's storage gives no URLs.",
+            schema::<ErrorEnvelope>,
+        ),
     ],
 });
 
@@ -147,7 +151,11 @@ pub static DELETE_FILE: RouteEntry = RouteEntry::new(
             "The file's id and its new token, which an undelete names.",
             schema::<DeleteAnswer>,
         ),
-        Answer::empty(409, "The file was changed since `if_version`."),
+        Answer::json(
+            409,
+            "The file was changed since `if_version`.",
+            schema::<ErrorEnvelope>,
+        ),
     ],
 });
 

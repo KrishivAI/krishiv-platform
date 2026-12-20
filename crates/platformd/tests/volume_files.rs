@@ -564,7 +564,10 @@ async fn a_folder_install_lists_files_and_refuses_an_upload() -> TestResult {
         "{body}"
     );
     running.stop().await?;
-    std::fs::remove_dir_all(&base)?;
+    {
+        let base = base.clone();
+        tokio::task::spawn_blocking(move || std::fs::remove_dir_all(base)).await??;
+    }
     Ok(())
 }
 

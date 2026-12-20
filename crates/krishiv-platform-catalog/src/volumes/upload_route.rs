@@ -34,7 +34,7 @@ use krishiv_platform_ext::storage::{StorageBackend, StorageError};
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FileId, FileWriteHandleId, PlatformId, VolumeId,
+    ApiError, ErrorCode, ErrorEnvelope, FileId, FileWriteHandleId, PlatformId, VolumeId,
 };
 use uuid::Uuid;
 
@@ -118,7 +118,11 @@ pub static ABORT_UPLOAD: RouteEntry = RouteEntry::new(
     request: Some(schema::<HandleRequest>),
     answers: &[
         Answer::empty(204, "The upload has ended."),
-        Answer::empty(409, "The upload had ended already, or became the file."),
+        Answer::json(
+            409,
+            "The upload had ended already, or became the file.",
+            schema::<ErrorEnvelope>,
+        ),
     ],
 });
 

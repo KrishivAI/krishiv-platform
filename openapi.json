@@ -22802,6 +22802,13 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The file was changed since `if_version`.",
             "headers": {
               "X-Request-Id": {
@@ -22891,6 +22898,13 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "This install's storage gives no URLs.",
             "headers": {
               "X-Request-Id": {
@@ -23233,6 +23247,13 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
             "description": "The upload had ended already, or became the file.",
             "headers": {
               "X-Request-Id": {

@@ -149,13 +149,21 @@ impl Vol {
 const BYTES: &str = "SELECT schema_bytes FROM schemas";
 const OPEN: &str = "SELECT count(*) FROM file_write_handles WHERE state = 'open'";
 
-fn read(f: &Folder, key: &str) -> Option<Vec<u8>> {
-    std::fs::read(f.root.join(key)).ok()
+fn read(f: &Folder, key: &str) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(f.root.join(key)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The objects under `.staging/`.
-fn staged(f: &Folder) -> usize {
-    std::fs::read_dir(f.root.join("w/v/1/.staging")).map_or(0, Iterator::count)
+fn staged(f: &Folder) -> std::io::Result<usize> {
+    match std::fs::read_dir(f.root.join("w/v/1/.staging")) {
+        Ok(dir) => Ok(dir.count()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
 }
 
 fn class(refused: Result<File, RestoreError>) -> Option<&'static str> {
@@ -181,13 +189,13 @@ async fn a_restore_writes_an_earlier_version_as_a_new_one() -> TestResult {
     assert_eq!((back.file_id, back.size), (two.file_id, 3));
     assert_ne!(back.version_token, two.version_token);
     assert_eq!(back.modified_by, Some(v.person));
-    assert_eq!(read(&f, &back.head_object).as_deref(), Some(&b"one"[..]));
+    assert_eq!(read(&f, &back.head_object)?.as_deref(), Some(&b"one"[..]));
     assert_eq!(v.names(back.file_id).await?, ["s3", "s2", "s1"]);
     assert_eq!(v.count(BYTES).await?, 3 + 6 + 3);
 
     v.drain(&f, back.file_id).await?;
-    assert_eq!(read(&f, PATH_KEY).as_deref(), Some(&b"one"[..]));
-    assert_eq!((staged(&f), v.count(OPEN).await?), (0, 0));
+    assert_eq!(read(&f, PATH_KEY)?.as_deref(), Some(&b"one"[..]));
+    assert_eq!((staged(&f)?, v.count(OPEN).await?), (0, 0));
     Ok(())
 }
 
@@ -253,7 +261,7 @@ async fn a_version_is_copied_from_where_its_row_says() -> TestResult {
     v.run("UPDATE file_versions SET versions_key = 'w/v/1/.versions/x/s1' WHERE version_seq = 1")
         .await?;
     let back = v.restore(&f.backend, "s1", two.version_token, None).await?;
-    assert_eq!(read(&f, &back.head_object).as_deref(), Some(&b"kept"[..]));
+    assert_eq!(read(&f, &back.head_object)?.as_deref(), Some(&b"kept"[..]));
 
     f.put("w/v/1/.versions/x/o", b"outside")?;
     v.run(
@@ -267,7 +275,7 @@ async fn a_version_is_copied_from_where_its_row_says() -> TestResult {
         .restore(&f.backend, "xv7", back.version_token, None)
         .await?;
     assert_eq!(
-        read(&f, &back.head_object).as_deref(),
+        read(&f, &back.head_object)?.as_deref(),
         Some(&b"outside"[..])
     );
 
@@ -304,7 +312,7 @@ async fn an_outside_write_at_the_path_refuses_the_restore_and_is_adopted() -> Te
     let now = v.live().await?.ok_or("no file")?;
     assert_eq!((now.size, now.modified_by), (6, None));
     // Its handle is ended and its copy removed.
-    assert_eq!((staged(&f), v.count(OPEN).await?), (0, 0));
+    assert_eq!((staged(&f)?, v.count(OPEN).await?), (0, 0));
     Ok(())
 }
 
@@ -321,7 +329,7 @@ async fn an_undelete_brings_the_same_file_back() -> TestResult {
         "the delete's store step"
     );
     v.drain(&f, gone.file_id).await?;
-    assert_eq!(read(&f, PATH_KEY), None);
+    assert_eq!(read(&f, PATH_KEY)?, None);
     assert_eq!(v.count(BYTES).await?, 0);
 
     assert_eq!(
@@ -334,8 +342,8 @@ async fn an_undelete_brings_the_same_file_back() -> TestResult {
     assert_eq!(v.count(BYTES).await?, 3);
     assert_eq!(v.names(back.file_id).await?, ["s3", "s1"]);
     v.drain(&f, back.file_id).await?;
-    assert_eq!(read(&f, PATH_KEY).as_deref(), Some(&b"one"[..]));
-    assert_eq!((staged(&f), v.count(OPEN).await?), (0, 0));
+    assert_eq!(read(&f, PATH_KEY)?.as_deref(), Some(&b"one"[..]));
+    assert_eq!((staged(&f)?, v.count(OPEN).await?), (0, 0));
 
     let again = v
         .restore(&f.backend, "s1", back.version_token, Some(back.file_id))
@@ -347,7 +355,7 @@ async fn an_undelete_brings_the_same_file_back() -> TestResult {
     let back = v
         .restore(&f.backend, "s3", gone.version_token, Some(gone.file_id))
         .await?;
-    assert_eq!(read(&f, &back.head_object).as_deref(), Some(&b"one"[..]));
+    assert_eq!(read(&f, &back.head_object)?.as_deref(), Some(&b"one"[..]));
     Ok(())
 }
 
@@ -363,8 +371,8 @@ async fn an_undelete_gives_way_to_what_is_at_the_path() -> TestResult {
     // An engine's object.
     f.put(PATH_KEY, b"engine")?;
     assert_eq!(class(undelete().await), Some("KRISHIV_FILE_CHANGED"));
-    assert_eq!(read(&f, PATH_KEY).as_deref(), Some(&b"engine"[..]));
-    assert_eq!((staged(&f), v.count(OPEN).await?), (0, 0));
+    assert_eq!(read(&f, PATH_KEY)?.as_deref(), Some(&b"engine"[..]));
+    assert_eq!((staged(&f)?, v.count(OPEN).await?), (0, 0));
     f.remove(PATH_KEY)?;
 
     // A new file, then its delete that waits for the store.
@@ -386,13 +394,13 @@ async fn an_undelete_replaces_only_the_object_adopted_behind_the_delete() -> Tes
     f.put(PATH_KEY, b"engine")?;
     let gone = v.delete().await?;
     v.drain(&f, gone.file_id).await?;
-    assert_eq!(read(&f, PATH_KEY).as_deref(), Some(&b"engine"[..]));
+    assert_eq!(read(&f, PATH_KEY)?.as_deref(), Some(&b"engine"[..]));
     let back = v
         .restore(&f.backend, "s1", gone.version_token, Some(gone.file_id))
         .await?;
     assert_eq!(back.file_id, one.file_id);
     v.drain(&f, back.file_id).await?;
-    assert_eq!(read(&f, PATH_KEY).as_deref(), Some(&b"one"[..]));
+    assert_eq!(read(&f, PATH_KEY)?.as_deref(), Some(&b"one"[..]));
     Ok(())
 }
 
@@ -645,7 +653,7 @@ async fn a_source_the_worker_moved_is_copied_from_its_new_place_or_is_gone() -> 
         meanwhile: Meanwhile::Worker(two.file_id),
     };
     let back = v.restore(&racing, "s1", two.version_token, None).await?;
-    assert_eq!(read(&f, &back.head_object).as_deref(), Some(&b"one"[..]));
+    assert_eq!(read(&f, &back.head_object)?.as_deref(), Some(&b"one"[..]));
 
     // With no engine, the folder loses version 1 under the second copy.
     let (v, f) = (volume().await?, Folder::new());
@@ -660,7 +668,7 @@ async fn a_source_the_worker_moved_is_copied_from_its_new_place_or_is_gone() -> 
         class(v.restore(&racing, "s1", two.version_token, None).await),
         Some("KRISHIV_FILE_VERSION_GONE")
     );
-    assert_eq!((staged(&f), v.count(OPEN).await?), (0, 0));
+    assert_eq!((staged(&f)?, v.count(OPEN).await?), (0, 0));
     Ok(())
 }
 

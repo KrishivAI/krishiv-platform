@@ -364,7 +364,10 @@ async fn serves_ready_then_shuts_down() -> TestResult {
     }
 
     running.stop().await?;
-    std::fs::remove_dir_all(&base)?;
+    {
+        let base = base.clone();
+        tokio::task::spawn_blocking(move || std::fs::remove_dir_all(base)).await??;
+    }
     Ok(())
 }
 
