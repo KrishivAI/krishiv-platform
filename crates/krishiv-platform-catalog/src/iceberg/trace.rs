@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::api::wire::dotted;
+use crate::iceberg::cap::Sent;
 use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow, Writer};
 
 /// A write of these routes.
@@ -124,12 +125,25 @@ impl Subject {
 }
 
 /// Who made the call, for its record.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct By<'a> {
     pub(crate) writer: Writer,
     /// The bearer token; `None` for a session.
     pub(crate) token: Option<CallerToken>,
+    /// The client, address and user agent of the call.
+    pub(crate) sent: Sent,
     pub(crate) support_id: &'a str,
+}
+
+impl By<'_> {
+    /// Puts the call's token, client, address, user agent and support id on `record`.
+    fn fill<'r>(&'r self, record: &mut AuditRecord<'r>, token: Option<&'r str>) {
+        record.token_id = token;
+        record.client = self.sent.client;
+        record.client_ip = self.sent.address;
+        record.user_agent = self.sent.user_agent.as_deref();
+        record.support_id = Some(self.support_id);
+    }
 }
 
 /// A table's full name in `schema`.
@@ -172,8 +186,7 @@ pub(crate) async fn done(
         name: Some(&subject.full_name),
     });
     record.details = &details;
-    record.token_id = token.as_deref();
-    record.support_id = Some(by.support_id);
+    by.fill(&mut record, token.as_deref());
     write_record(tx, &record).await?;
 
     let Some(event) = act.event() else {
@@ -234,8 +247,7 @@ pub(crate) async fn denied(
         name: Some(&subject.full_name),
     });
     record.privilege = Some(privilege);
-    record.token_id = token.as_deref();
-    record.support_id = Some(by.support_id);
+    by.fill(&mut record, token.as_deref());
     let denial = Denial::Data {
         principal_id: &party,
         action: record.action,
@@ -262,4 +274,36 @@ async fn party(tx: &mut TenantTx, id: Uuid) -> Result<(PrincipalKind, String), S
         Some("agent") => (PrincipalKind::Agent, service()),
         _ => (PrincipalKind::Person, PersonId::from_uuid(id).to_string()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_types::{AuditRecords, audit_action};
+
+    use super::Act;
+
+    const ALL: [Act; 9] = [
+        Act::CreateSchema,
+        Act::UpdateSchema,
+        Act::DropSchema,
+        Act::DropTable,
+        Act::RenameTable,
+        Act::CreateTable,
+        Act::CommitTable,
+        Act::RegisterTable,
+        Act::LoadTable,
+    ];
+
+    #[test]
+    fn every_action_is_in_the_registry_and_only_a_read_leaves_no_allowed_record() {
+        for act in ALL {
+            let entry = audit_action(act.action());
+            let records = entry.map(|e| e.records);
+            let expected = match act {
+                Act::LoadTable => AuditRecords::DeniedOnly,
+                _ => AuditRecords::One,
+            };
+            assert_eq!(records, Some(expected), "{act:?}: {}", act.action());
+        }
+    }
 }
