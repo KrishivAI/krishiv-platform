@@ -144,7 +144,8 @@ test("anyone whose capability report has no settings entry reads not found, and 
     },
   });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
-  expect(sentTo(stubs, "GET", SETTINGS_PATH)).toHaveLength(0);
+  // The frame's compute picker reads `compute.default`, which every member may; the page itself asks for nothing.
+  expect(sentTo(stubs, "GET", SETTINGS_PATH).map((s) => s.path)).toEqual([`${SETTINGS_PATH}compute.default`]);
   expect(stubs.sent.some((s) => s.path === `/api/v1/org/workspaces/${WORKSPACE.id}`)).toBe(false);
 });
 
