@@ -293,7 +293,8 @@ pub async fn any(
 /// (personal ones too) and the person's `mcp_token_ids` in each workspace. The caller holds the row lock
 /// ([`active`]) and makes the reset code in the same transaction. OIDC subjects stay: the provider owns them. Their
 /// approved device requests not yet redeemed are denied (as [`crate::token::end_cli`] does), else a waiting CLI
-/// would get a new token at its next poll after the reset.
+/// would get a new token at its next poll after the reset. Every MCP client they allowed is signed out, its code and
+/// refresh tokens with it ([`crate::mcp_sign_in::end_all`]); after the sessions, whose rows a consent being given holds.
 ///
 /// # Errors
 /// The database.
@@ -312,6 +313,7 @@ pub async fn reset(conn: &mut PgConnection, org_id: Uuid, id: Uuid) -> Result<()
             .execute(&mut *conn)
             .await?;
     }
+    crate::mcp_sign_in::end_all(conn, org_id, id).await?;
     crate::service_principal::in_each_workspace(
         conn,
         org_id,
@@ -478,7 +480,8 @@ async fn not_member(
 }
 
 /// Deactivates a person (`:deactivate`): their sessions,
-/// waiting sign-ins, tokens and `mcp_token_ids` rows are deleted and their live invitation voided, the state is
+/// waiting sign-ins, tokens, MCP clients' sign-ins and `mcp_token_ids` rows are deleted (a later reactivation brings
+/// none of them back) and their live invitation voided, the state is
 /// `deactivated` and `principal_state::announce` tells the decision cache, all in `tx`. With `reassign_to`, every
 /// live object of `kinds` the person owns moves to that principal first; a target who is not a member of an owning
 /// workspace refuses the whole call ([`Refused::ReassignNotMember`]) and nothing moves. A person who is deactivated
@@ -537,6 +540,7 @@ pub async fn deactivate(
                 .execute(&mut **tx)
                 .await?;
         }
+        crate::mcp_sign_in::end_all(tx, org_id, id).await?;
         crate::service_principal::in_each_workspace(
             tx,
             org_id,

@@ -130,3 +130,29 @@ valid until it expires.
 To sign out, the tool calls `DELETE /api/v1/me/tokens/current` with its token, which ends it at once.
 
 Connection strings for each driver are added to this page with the compute endpoints.
+
+## Signing in from an MCP client
+
+**Not complete in this release.** A client can register and you can allow it, but no route exchanges its code for a
+token yet, and the console has no page that asks you. What is served:
+
+1. The client registers itself at `POST /api/v1/auth/clients` (RFC 7591) with a name and 1 to 8 redirect addresses.
+   Each must be an `http` address on your own machine (`127.0.0.1`, `[::1]` or `localhost`). The client gets an id and
+   no secret. One that nobody allows within a day is removed.
+2. The client opens your browser at `GET /api/v1/auth/authorize` with `response_type=code`, its `client_id`, its
+   `redirect_uri` (with any port), a PKCE challenge (`code_challenge_method=S256`), a `state`, and as `resource` the
+   address of one workspace, `<console origin>/w/{ws}/mcp`. The browser goes on to the console's `/authorize` page.
+3. `GET /api/v1/me/client-consent`, with the same query, answers which client asks for which workspace. The name is
+   what the client calls itself; nobody checked it. A workspace you are no member of is `404`.
+4. `POST /api/v1/me/client-consent` sends your answer, `{"request": {...}, "allow": true}` or `false`, and answers the
+   address the browser goes to, with a code or with `error=access_denied`. It takes a full console session: a token is
+   `403` with the class `KRISHIV_SESSION_REQUIRED`.
+
+| Class | Meaning |
+| --- | --- |
+| `KRISHIV_UNKNOWN_CLIENT` | The client is not registered, or was removed. It registers again. |
+| `KRISHIV_INVALID_REDIRECT_URI` | A redirect address is not on your own machine, or is not one the client registered. |
+| `KRISHIV_INVALID_CLIENT_REQUEST` | Another fault in the request, on the two routes under `/me`. |
+
+`GET /api/v1/auth/authorize` answers the first two itself, as `400`, and never sends the browser to an address it
+cannot tie to the client. It sends every later fault to the client's address as `error` (RFC 6749 section 4.1.2.1).

@@ -65,6 +65,7 @@ pub const ANSWER_NOT_STORED: &[&str] = &[
     "create_service_token",
     "create_statement_token",
     "create_ticket",
+    "decide_client_consent",
     "regenerate_my_recovery_codes",
     "reinvite_person",
     "reset_person_credentials",
