@@ -62,6 +62,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("cancel_org_operation", [403, 403, 403, 409]),
     ("cancel_statement", [404, 404, 404, 200]),
     ("complete_file_upload", [404, 404, 404, 404]),
+    ("create_alert_rule", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
@@ -77,6 +78,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("deactivate_person", [403, 403, 403, 200]),
     ("deactivate_service_principal", [403, 403, 403, 200]),
     ("decide_client_consent", [400, 400, 400, 400]),
+    ("delete_alert_rule", [403, 403, 404, 404]),
     ("delete_compute", [403, 403, 404, 412]),
     ("delete_file", [404, 404, 404, 404]),
     ("delete_flag", [403, 403, 403, 404]),
@@ -96,6 +98,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("drop_object", [404, 404, 404, 412]),
     ("drop_schema", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
+    ("get_alert_rule", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
     ("get_catalog", [404, 200, 404, 200]),
     ("get_client_consent", [400, 400, 400, 400]),
@@ -128,6 +131,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_workspace_setting", [200, 200, 404, 200]),
     ("get_workspace_flags", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
+    ("list_alert_rules", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
     ("list_compute_auto_decisions", [200, 200, 404, 200]),
     ("list_compute_sizes", [200, 200, 404, 200]),
@@ -199,6 +203,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
+    ("update_alert_rule", [403, 403, 404, 404]),
     ("update_compute", [403, 403, 404, 412]),
     ("update_flag", [403, 403, 403, 404]),
     ("update_me", [412, 412, 412, 412]),
@@ -581,6 +586,8 @@ impl World {
         self.name("op", OperationId::from_uuid(operation));
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
+        // As a webhook: a rule that is not there.
+        self.name("rule", krishiv_platform_records::alerts::new_rule_id());
         let operation = self
             .plant(
                 "INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by) \
@@ -693,6 +700,10 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_alert_rule" => {
+                json!({"name": "walked", "kind": "query_long", "params": {"seconds": 60}})
+            }
+            "update_alert_rule" => json!({"enabled": false}),
             "update_flag" => json!({"description": "changed"}),
             "set_flag_rule" => json!({"value": true}),
             "add_person" => json!({"name": "New", "email": "new@example.com"}),
