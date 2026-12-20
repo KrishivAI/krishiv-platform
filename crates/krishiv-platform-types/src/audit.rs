@@ -173,6 +173,16 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
+/// What a change of an alert rule may say: each field as JSON text.
+const ALERT_RULE: &[AuditField] = &[
+    plain("name"),
+    plain("kind"),
+    plain("params"),
+    plain("for_seconds"),
+    plain("enabled"),
+    plain("destinations"),
+];
+
 /// What a change of a feature flag may say.
 const FLAG: &[AuditField] = &[
     plain("description"),
@@ -261,6 +271,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("agent_credential.delete", &["delete_agent_credential"]),
     action("agent_membership.create", &["admit_agent"]),
     action("agent_membership.delete", &["remove_agent"]),
+    changing("alert_rule.create", &["create_alert_rule"], ALERT_RULE),
+    action("alert_rule.delete", &["delete_alert_rule"]),
+    changing("alert_rule.update", &["update_alert_rule"], ALERT_RULE),
     AuditAction {
         audited_read: true,
         records: AuditRecords::ReadOfOthers,

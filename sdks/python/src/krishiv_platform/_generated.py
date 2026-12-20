@@ -53,6 +53,33 @@ class AgentOwner(TypedDict):
     kind: Required["AgentOwnerKind"]
 
 
+class AlertRule(TypedDict):
+    """An alert rule as the API answers it."""
+
+    created_by: Required[str]
+    destinations: Required[list[dict[str, Any]]]
+    enabled: Required[bool]
+    for_seconds: Required[int]
+    id: Required[str]
+    kind: Required[str]
+    last_fired_at: NotRequired[Union[str, None]]
+    name: Required[str]
+    params: Required[dict[str, Any]]
+    params_hidden: NotRequired[list[str]]
+    state: Required[str]
+    version: Required[int]
+
+
+class AlertRuleChange(TypedDict):
+    """The body of a change; a field left out is kept. The kind cannot change."""
+
+    destinations: NotRequired[Union[list[dict[str, Any]], None]]
+    enabled: NotRequired[Union[bool, None]]
+    for_seconds: NotRequired[Union[int, None]]
+    name: NotRequired[Union[str, None]]
+    params: NotRequired[Union[dict[str, Any], None]]
+
+
 class AuditActionInfo(TypedDict):
     """An audit action."""
 
@@ -884,6 +911,17 @@ class Named(TypedDict):
     """The body that makes or renames a team or a service principal (a merge patch for a rename)."""
 
     name: Required[str]
+
+
+class NewAlertRule(TypedDict):
+    """The body of a create."""
+
+    destinations: NotRequired[list[dict[str, Any]]]
+    enabled: NotRequired[bool]
+    for_seconds: NotRequired[int]
+    kind: Required[str]
+    name: Required[str]
+    params: NotRequired[dict[str, Any]]
 
 
 class NewCredential(AgentCredential):
@@ -1805,6 +1843,8 @@ __all__ = [
     "AgentOwner",
     "AgentOwnerKind",
     "AgentState",
+    "AlertRule",
+    "AlertRuleChange",
     "AuditActionInfo",
     "AuditActions",
     "AuditChange",
@@ -1909,6 +1949,7 @@ __all__ = [
     "MePatch",
     "Member",
     "Named",
+    "NewAlertRule",
     "NewCredential",
     "NewFlagRule",
     "NewMember",
@@ -2049,6 +2090,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
+    "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
@@ -2066,6 +2108,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
     "delete_agent": ("DELETE", "/api/v1/org/agents/{agent}"),
     "delete_agent_credential": ("DELETE", "/api/v1/org/agents/{agent}/credentials/{credential}"),
+    "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
@@ -2085,6 +2128,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
+    "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
@@ -2124,6 +2168,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
+    "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
@@ -2206,6 +2251,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
     "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
+    "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),
     "update_me": ("PATCH", "/api/v1/me"),
