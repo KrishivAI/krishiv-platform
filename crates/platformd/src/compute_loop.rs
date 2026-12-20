@@ -56,6 +56,7 @@ use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::{error_text, log_error};
+use crate::notebooks_mount::SignerSlot as TicketSlot;
 use crate::serve::{ServeError, log};
 use crate::signer_keys::{Missing, SignerKeys};
 
@@ -387,6 +388,24 @@ pub(crate) struct SignerReaders {
     pub(crate) slot: SignerSlot,
 }
 
+/// Who waits for the install's signer.
+pub(crate) struct SignerUsers {
+    /// The compute-internal listener's verifier's key set: asked to reload, so a member's first token is known.
+    pub(crate) keys: Option<PlatformKeys>,
+    /// The notebook tickets' signer.
+    pub(crate) tickets: TicketSlot,
+}
+
+impl SignerUsers {
+    /// The signer is there and its key is published.
+    fn announce(&self, signer: &Arc<Signer>) {
+        if let Some(keys) = &self.keys {
+            keys.reload_soon();
+        }
+        self.tickets.fill(signer);
+    }
+}
+
 /// Gives the install's admission row the settings file's bounds.
 async fn start_limits(store: &Store, admission: &Admission) -> Result<(), StoreError> {
     let mut tx = store.cross_organization().await?;
@@ -399,10 +418,10 @@ async fn start_limits(store: &Store, admission: &Admission) -> Result<(), StoreE
 /// yet, the signer, its publish, the install id, the backend's start) is logged and tried again after
 /// [`WAIT_INSTALL`]; it never ends the process, and a fixed cause (a cgroup delegated, a volume mounted) is picked up
 /// at the next try. `compute_internal` is the base URL members reach the compute-internal listener at
-/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener.
-/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none. `readers` learn of the signer
-/// once its key is published. `admission` has the bounds of the
-/// limit on starts at once, written before the first pass, and when a start is slow. `metrics` counts how long starts waited.
+/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `users` learn of the
+/// signer once its key is published. `storage_folder` is the managed storage root's folder; `None` when `serve` has
+/// none. `admission` has the bounds of the limit on starts at once, written before the first pass, and when a start is
+/// slow. `metrics` counts how long starts waited.
 #[expect(
     clippy::too_many_arguments,
     reason = "one call site, which hands over what `serve` started"
@@ -412,6 +431,7 @@ pub(crate) async fn run(
     authority: Arc<InstallAuthority>,
     computes: Computes,
     compute_internal: Option<String>,
+    users: SignerUsers,
     storage_folder: Option<PathBuf>,
     readers: SignerReaders,
     admission: Admission,
@@ -436,7 +456,12 @@ pub(crate) async fn run(
             other => other,
         };
         match started {
-            Ok(Some(ready)) => break ready,
+            Ok(Some(ready)) => {
+                if let Some(signer) = readers.slot.get() {
+                    users.announce(&signer);
+                }
+                break ready;
+            }
             Ok(None) => {}
             Err(e) => log("compute_loop_failed", &e),
         }

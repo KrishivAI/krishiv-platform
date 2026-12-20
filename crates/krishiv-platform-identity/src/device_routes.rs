@@ -97,7 +97,7 @@ where
         .mount(&me::DEVICE_DENY, deny)
 }
 
-fn device_failure(error: DeviceError) -> HttpError {
+pub(crate) fn device_failure(error: DeviceError) -> HttpError {
     match error {
         DeviceError::Store(e) => store_failure(&krishiv_platform_store::StoreError::Database(e)),
         DeviceError::Credential(crate::credential::CredentialError::Store(e)) => {
@@ -131,7 +131,7 @@ fn refused_cause(refused: &Refused) -> &'static str {
     }
 }
 
-fn not_ready() -> HttpError {
+pub(crate) fn not_ready() -> HttpError {
     HttpError(ApiError::new(
         ErrorCode::NotReady,
         "This install is not set up yet.",
@@ -139,11 +139,11 @@ fn not_ready() -> HttpError {
 }
 
 /// A `400` of RFC 8628 section 3.5 (or RFC 6749 section 5.2) with its class.
-fn grant_error(class: &'static str, message: &str) -> HttpError {
+pub(crate) fn grant_error(class: &'static str, message: &str) -> HttpError {
     HttpError(ApiError::new(ErrorCode::InvalidRequest, message).with_class(class, None))
 }
 
-fn field(name: &str, problem: &str, message: &str) -> HttpError {
+pub(crate) fn field(name: &str, problem: &str, message: &str) -> HttpError {
     HttpError(ApiError::invalid_fields(
         message,
         vec![FieldProblem {
@@ -155,7 +155,7 @@ fn field(name: &str, problem: &str, message: &str) -> HttpError {
 
 /// The record of a public route's change, with no principal (`session.device_start`) or with the person it acts
 /// as (`token.issue`).
-fn public_record<'a>(
+pub(crate) fn public_record<'a>(
     entry: &'static RouteEntry,
     from: &'a From,
     support: Option<&'a str>,

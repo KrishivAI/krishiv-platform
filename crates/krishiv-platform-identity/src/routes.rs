@@ -225,6 +225,11 @@ impl AuthApi {
         format!("{}/device", self.origin())
     }
 
+    /// The console's page where a person allows or denies an MCP client, at [`Self::origin`].
+    pub(crate) fn consent_page(&self) -> String {
+        format!("{}/authorize", self.origin())
+    }
+
     /// The registered owned kinds.
     pub(crate) fn owned_kinds(&self) -> &[OwnedKind] {
         &self.owned
@@ -266,6 +271,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &auth::INVITATION,
         &auth::DEVICE,
         &auth::TOKEN,
+        &auth::CLIENTS,
+        &auth::AUTHORIZE,
     ]
 }
 
@@ -288,6 +295,7 @@ where
         .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)?
         .mount(&auth::INVITATION, crate::invitation::get)
         .and_then(crate::device_routes::mount_auth)
+        .and_then(crate::mcp_routes::mount_auth)
 }
 
 /// Where the request came from: the `User-Agent` and the peer's address when the listener gives one.

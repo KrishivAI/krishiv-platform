@@ -20,6 +20,8 @@
 //! takes a [`SandboxIdentity`]: a notebook kernel's as its person, a job attempt's as the job's `run_as` principal. A
 //! Git operation's sandbox has no workspace token: [`Signer::git_sandbox_token`] is a compute-internal one that names
 //! the sandbox and no one else.
+//! [`Signer::notebook_ticket`] signs what a browser or a client shows the notebook relay: audience
+//! [`NOTEBOOK_RELAY_AUDIENCE`] alone, so no other listener takes it, and no `kind`, so it is no internal token.
 //!
 //! [`Signer::jwks`] is the `platform` key set as a JWKS document, what a member is given as its verification keys.
 
@@ -64,12 +66,55 @@ pub const COMPUTE_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 /// A compute token's life. It is neither renewed nor recalled: the holder asks for a new one, which is decided again,
 /// so this is also how long one outlives its holder's `RUN`.
 pub const WORKSPACE_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
+/// The only audience of a notebook ticket: the relay *(mine)*.
+pub const NOTEBOOK_RELAY_AUDIENCE: &str = "krishiv-notebook-relay";
 /// The internal token's caller kind of a compute's member.
 pub const KIND_COMPUTE: &str = "compute";
 
 const TEMP_PREFIX: &str = ".platform-signer.json.";
 
 /// Every time is in Unix seconds. The first four fields are the key that signs.
+/// What a notebook ticket says. The times are Unix seconds; [`Signer::notebook_ticket`] adds `iss`, `aud` and `jti`.
+#[derive(Debug, Clone, Serialize)]
+pub struct NotebookTicket<'a> {
+    /// The person it was given to.
+    #[serde(rename = "sub")]
+    pub person_id: Uuid,
+    /// The person's organisation.
+    pub org_id: Uuid,
+    /// The notebook's workspace.
+    pub workspace_id: Uuid,
+    /// The notebook's file.
+    pub file_id: Uuid,
+    /// `read`, `edit` or `run`.
+    pub right: &'a str,
+    /// The kernel a `run` ticket may use; absent from every other ticket.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kernel_id: Option<Uuid>,
+    /// The presence row's generation; an `edit` ticket's only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<i64>,
+    /// `token` when a personal or CLI token asked for it, absent for a signed-in browser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<&'a str>,
+    /// When it was given.
+    #[serde(rename = "iat")]
+    pub issued_at: i64,
+    /// When it ends.
+    #[serde(rename = "exp")]
+    pub expires_at: i64,
+}
+
+/// A [`NotebookTicket`] with the claims the signer adds.
+#[derive(Serialize)]
+struct TicketClaims<'a> {
+    iss: &'a str,
+    aud: &'a str,
+    jti: Uuid,
+    #[serde(flatten)]
+    ticket: &'a NotebookTicket<'a>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct SignerFile {
     version: u32,
@@ -605,5 +650,18 @@ impl Signer {
             token: Secret::new(self.sign(&claims)?),
             expires_at,
         })
+    }
+    /// The signed form of `ticket` (see the module doc), each with a fresh `jti`.
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
+    pub fn notebook_ticket(&self, ticket: &NotebookTicket<'_>) -> Result<String, AuthorityError> {
+        let claims = TicketClaims {
+            iss: PLATFORM_ISSUER,
+            aud: NOTEBOOK_RELAY_AUDIENCE,
+            jti: Uuid::new_v4(),
+            ticket,
+        };
+        self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
     }
 }

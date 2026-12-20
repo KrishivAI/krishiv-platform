@@ -316,6 +316,147 @@
         ],
         "type": "object"
       },
+      "ClientConsent": {
+        "description": "What the consent page shows before the person answers.",
+        "properties": {
+          "client_name": {
+            "description": "The client's name, as it states it: nobody verified it.",
+            "type": "string"
+          },
+          "redirect_uri": {
+            "description": "The address the answer goes to.",
+            "type": "string"
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/WorkspaceId",
+            "description": "The workspace the client would use as the person."
+          },
+          "workspace_name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_name",
+          "redirect_uri",
+          "workspace_id",
+          "workspace_name"
+        ],
+        "type": "object"
+      },
+      "ClientDecided": {
+        "description": "Where the browser goes after the answer.",
+        "properties": {
+          "redirect_to": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The client's address with the one-use code, or with `error=access_denied`."
+          }
+        },
+        "required": [
+          "redirect_to"
+        ],
+        "type": "object"
+      },
+      "ClientDecision": {
+        "additionalProperties": false,
+        "description": "The person's answer on the consent page.",
+        "properties": {
+          "allow": {
+            "description": "Whether the client may use the workspace as the person.",
+            "type": "boolean"
+          },
+          "request": {
+            "$ref": "#/components/schemas/ClientRequest",
+            "description": "The request, as the page's address holds it."
+          }
+        },
+        "required": [
+          "request",
+          "allow"
+        ],
+        "type": "object"
+      },
+      "ClientRegistration": {
+        "description": "`POST /api/v1/auth/clients`: an MCP client registers itself (RFC 7591 section 2). Client libraries send more than\nthis reads (`scope`, `grant_types`, `logo_uri`); the RFC has a server ignore what it does not use.",
+        "properties": {
+          "client_name": {
+            "description": "The client's name, shown on the page where the person allows it: 1 to 200 characters, no control character.",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*[^\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\x00-\\x1F\\x7F-\\x9F](?:[^\\x00-\\x1F\\x7F-\\x9F]*[^\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\x00-\\x1F\\x7F-\\x9F])?[\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*$",
+            "type": "string"
+          },
+          "redirect_uris": {
+            "description": "Where the client is answered: 1 to 8 `http` addresses on the person's own machine (`127.0.0.1`, `[::1]` or\n`localhost`). The port may differ at each sign-in.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "client_name",
+          "redirect_uris"
+        ],
+        "type": "object"
+      },
+      "ClientRequest": {
+        "description": "An MCP client's request to sign a person in (RFC 6749 section 4.1.1, RFC 7636, RFC 8707): the query of\n`GET /api/v1/auth/authorize`, which the consent page passes on unchanged. A missing field is answered as the\nRFCs say, and a field not named here is ignored.",
+        "properties": {
+          "client_id": {
+            "description": "The client's id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code_challenge": {
+            "description": "The `S256` challenge.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code_challenge_method": {
+            "description": "`S256`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "redirect_uri": {
+            "description": "One of the client's registered addresses, with any port.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource": {
+            "description": "The MCP address of one workspace.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_type": {
+            "description": "`code`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "Sent back unchanged; at most 2,048 bytes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ClosedPage": {
         "description": "A console page that is closed to the caller.",
         "properties": {
@@ -1064,6 +1205,27 @@
         ],
         "type": "object"
       },
+      "CreateNotebookSession": {
+        "additionalProperties": false,
+        "description": "Asks for the caller's session of a notebook.",
+        "properties": {
+          "compute": {
+            "description": "A compute the caller may use; absent, the last one used for this file, else the workspace's default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_id": {
+            "description": "The notebook's catalog file id: a rename or move keeps it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "type": "object"
+      },
       "CreatedToken": {
         "description": "A token just made: the secret is in this answer once, and never again.",
         "properties": {
@@ -1288,7 +1450,7 @@
         "description": "`POST /api/v1/auth/device`: the CLI asks for a device code (RFC 8628 section 3.1).",
         "properties": {
           "client_name": {
-            "description": "The client's name, shown on the device page: 1 to 200 characters, no control character.",
+            "description": "The client's name, shown on the page where the person allows it: 1 to 200 characters, no control character.",
             "maxLength": 200,
             "minLength": 1,
             "pattern": "^[\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*[^\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\x00-\\x1F\\x7F-\\x9F](?:[^\\x00-\\x1F\\x7F-\\x9F]*[^\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\x00-\\x1F\\x7F-\\x9F])?[\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*$",
@@ -2105,6 +2267,21 @@
         ],
         "description": "One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job)."
       },
+      "HandoverState": {
+        "anyOf": [
+          {
+            "enum": [
+              "handing_over"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Where a take over is.",
+        "x-krishiv-open": true
+      },
       "HomeBody": {
         "description": "The answer of `GET /api/v1/w/{ws}/home`.",
         "properties": {
@@ -2286,6 +2463,175 @@
         ],
         "type": "object"
       },
+      "Kernel": {
+        "description": "A kernel of a session.",
+        "properties": {
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "kernel_no": {
+            "description": "A label for the session's kernels, never an order: the page tells a restarted kernel from the one it knew.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "language": {
+            "description": "Its language: `python`.",
+            "type": "string"
+          },
+          "outputs_lost": {
+            "description": "While `stopped`: some output never reached the store.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KernelStopped",
+                "description": "While `stopped`: why."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "description": "Since when it is in this state.",
+            "type": "string"
+          },
+          "stage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KernelStage",
+                "description": "While `starting`: the stage it is in."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/KernelState",
+            "description": "Its state."
+          },
+          "stop_reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KernelStopReason",
+                "description": "With `stops_at`: which stop it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stops_at": {
+            "description": "Set from 10 minutes before an idle stop, and from an hour before the lifetime ends: the earlier of the two.\nWhile a cell runs only the lifetime applies. True at the read; a later cell moves it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "language",
+          "state",
+          "kernel_no",
+          "since"
+        ],
+        "type": "object"
+      },
+      "KernelList": {
+        "description": "The kernels that run in the workspace.",
+        "properties": {
+          "kernels": {
+            "description": "The kernels that are not stopped, the newest state first; at most 1,000.",
+            "items": {
+              "$ref": "#/components/schemas/ListedKernel"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kernels"
+        ],
+        "type": "object"
+      },
+      "KernelStage": {
+        "anyOf": [
+          {
+            "enum": [
+              "queued",
+              "sandbox",
+              "environment",
+              "kernel",
+              "session"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How far a starting kernel is.",
+        "x-krishiv-open": true
+      },
+      "KernelState": {
+        "anyOf": [
+          {
+            "enum": [
+              "starting",
+              "ready",
+              "restarting",
+              "stopped"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "The state of a kernel.",
+        "x-krishiv-open": true
+      },
+      "KernelStopReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "idle",
+              "lifetime"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Which stop is coming.",
+        "x-krishiv-open": true
+      },
+      "KernelStopped": {
+        "anyOf": [
+          {
+            "enum": [
+              "user",
+              "idle",
+              "lifetime",
+              "admin",
+              "crash"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a kernel stopped.",
+        "x-krishiv-open": true
+      },
       "KeySet": {
         "description": "The `platform` key set: a JWKS (RFC 7517 section 5).",
         "properties": {
@@ -2375,6 +2721,53 @@
         },
         "type": "object"
       },
+      "ListedKernel": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Kernel",
+            "description": "The kernel."
+          },
+          {
+            "properties": {
+              "compute": {
+                "description": "The compute's name. Absent when the compute no longer exists.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "file_id": {
+                "description": "The notebook's file id. Absent when the caller may not read the file.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "description": "The notebook's path. Absent when the caller may not read the file.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "person": {
+                "$ref": "#/components/schemas/NotebookPerson",
+                "description": "Whose it is."
+              },
+              "session_id": {
+                "description": "Its session.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "session_id",
+              "person"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A kernel of the workspace's list."
+      },
       "LookupAnswer": {
         "description": "`GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name\nspace) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is\n`404`, never an empty list.",
         "properties": {
@@ -2413,6 +2806,14 @@
           "full_name"
         ],
         "type": "object"
+      },
+      "McpClientId": {
+        "description": "A MCP client id.",
+        "examples": [
+          "mcpc_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^mcpc_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
       },
       "Me": {
         "description": "The caller, as `GET /api/v1/me` answers.",
@@ -3193,6 +3594,188 @@
           "name",
           "url",
           "events"
+        ],
+        "type": "object"
+      },
+      "NotebookHandover": {
+        "description": "Editing is being handed over to the caller.",
+        "properties": {
+          "holder": {
+            "$ref": "#/components/schemas/NotebookPerson",
+            "description": "Who is still editing."
+          },
+          "retry_after_ms": {
+            "description": "Ask again after this many milliseconds (500 today).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HandoverState",
+            "description": "Where the take over is."
+          }
+        },
+        "required": [
+          "state",
+          "retry_after_ms",
+          "holder"
+        ],
+        "type": "object"
+      },
+      "NotebookPerson": {
+        "description": "A person, as others see them.",
+        "properties": {
+          "id": {
+            "description": "Their id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Their name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "NotebookPresence": {
+        "description": "Who is editing a notebook.",
+        "properties": {
+          "file_id": {
+            "description": "The notebook's catalog file id.",
+            "type": "string"
+          },
+          "holder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotebookPerson",
+                "description": "Absent when nobody is editing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "description": "Since when they are editing. Absent when nobody is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "type": "object"
+      },
+      "NotebookSession": {
+        "description": "A person's session for one notebook.",
+        "properties": {
+          "compute": {
+            "description": "The compute's name. Absent when the compute no longer exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "description": "When it was made.",
+            "type": "string"
+          },
+          "file_id": {
+            "description": "The notebook's catalog file id.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "kernels": {
+            "description": "Its kernels, one for each language: the live one, else the last one stopped.",
+            "items": {
+              "$ref": "#/components/schemas/Kernel"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "file_id",
+          "kernels",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "NotebookTicket": {
+        "description": "A ticket for the notebook paths of the data plane.",
+        "properties": {
+          "expires_at": {
+            "description": "When it ends: 60 seconds after it was made.",
+            "type": "string"
+          },
+          "generation": {
+            "description": "With `edit`: the editing row's generation, to read only. A save after a take over is refused with\n`KRISHIV_NOTEBOOK_BEING_EDITED`; a stale `If-Match` with `KRISHIV_NOTEBOOK_CHANGED`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "right": {
+            "$ref": "#/components/schemas/TicketRight",
+            "description": "What it allows."
+          },
+          "ticket": {
+            "description": "Sent as `Authorization: Bearer` on the notebook paths of the data plane, and as the first message on a kernel\nsocket; never with the cookie.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "right",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "NotebookTicketRequest": {
+        "additionalProperties": false,
+        "description": "Asks for a ticket.",
+        "properties": {
+          "file_id": {
+            "description": "The notebook's catalog file id: a rename or move keeps it.",
+            "type": "string"
+          },
+          "kernel_id": {
+            "description": "With `run`: the kernel the socket is for (the caller's own).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "right": {
+            "description": "What the ticket is to allow.",
+            "enum": [
+              "read",
+              "edit",
+              "run"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "take_over": {
+            "description": "With `edit`: take editing over from the person holding it.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "file_id",
+          "right"
         ],
         "type": "object"
       },
@@ -4308,6 +4891,53 @@
         ],
         "type": "object"
       },
+      "RegisteredClient": {
+        "description": "A registered client (RFC 7591 section 3.2.1). It has no secret: PKCE proves it at each sign-in.",
+        "properties": {
+          "client_id": {
+            "$ref": "#/components/schemas/McpClientId",
+            "description": "Its id."
+          },
+          "client_name": {
+            "description": "Its name, as it stated it.",
+            "type": "string"
+          },
+          "grant_types": {
+            "description": "`authorization_code` and `refresh_token`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "redirect_uris": {
+            "description": "Where it is answered.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "response_types": {
+            "description": "`code`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token_endpoint_auth_method": {
+            "description": "`none`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "client_name",
+          "redirect_uris",
+          "token_endpoint_auth_method",
+          "grant_types",
+          "response_types"
+        ],
+        "type": "object"
+      },
       "RenameRequest": {
         "additionalProperties": false,
         "description": "`POST /objects/{id}:rename` body: the object's new name, in its schema or another of the same catalog.",
@@ -4349,6 +4979,7 @@
                   "token",
                   "credential",
                   "agent credential",
+                  "MCP client",
                   "proposal",
                   "context item",
                   "oidc provider",
@@ -4364,6 +4995,9 @@
                   "compute",
                   "sandbox",
                   "project deployment",
+                  "file",
+                  "notebook session",
+                  "kernel",
                   "project plan"
                 ],
                 "type": "string"
@@ -5244,6 +5878,20 @@
         "pattern": "^[0-9a-f]{32}$",
         "type": "string"
       },
+      "SwitchNotebookCompute": {
+        "additionalProperties": false,
+        "description": "Moves a session to another compute.",
+        "properties": {
+          "compute": {
+            "description": "The name of a compute the caller may use.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compute"
+        ],
+        "type": "object"
+      },
       "Team": {
         "description": "A team.",
         "properties": {
@@ -5329,6 +5977,23 @@
           }
         ],
         "description": "The console's theme (`principals.theme`).",
+        "x-krishiv-open": true
+      },
+      "TicketRight": {
+        "anyOf": [
+          {
+            "enum": [
+              "read",
+              "edit",
+              "run"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a ticket allows.",
         "x-krishiv-open": true
       },
       "TlsRoot": {
@@ -6032,6 +6697,166 @@
           }
         },
         "summary": "The registered audit actions."
+      }
+    },
+    "/api/v1/auth/authorize": {
+      "get": {
+        "operationId": "authorize_mcp_client",
+        "parameters": [
+          {
+            "description": "`code`.",
+            "in": "query",
+            "name": "response_type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The client's id.",
+            "in": "query",
+            "name": "client_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One of the client's registered addresses, with any port.",
+            "in": "query",
+            "name": "redirect_uri",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The PKCE challenge.",
+            "in": "query",
+            "name": "code_challenge",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`S256`.",
+            "in": "query",
+            "name": "code_challenge_method",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The MCP address of one workspace.",
+            "in": "query",
+            "name": "resource",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sent back as it is, up to 2048 bytes.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To the console's consent page, or to the client's redirect address with `error`. An unknown client or redirect address is a `400` and is never sent on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Where an MCP client sends the browser (RFC 6749, with PKCE `S256` and one workspace's MCP address as `resource`)."
+      }
+    },
+    "/api/v1/auth/clients": {
+      "post": {
+        "operationId": "register_mcp_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisteredClient"
+                }
+              }
+            },
+            "description": "Registered.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "An MCP client registers itself (RFC 7591), with addresses on the person's own machine only. One that nobody allows within a day is removed."
       }
     },
     "/api/v1/auth/device": {
@@ -6851,6 +7676,202 @@
           }
         },
         "summary": "Changes the caller's own name, theme or time zone.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/me/client-consent": {
+      "get": {
+        "operationId": "get_client_consent",
+        "parameters": [
+          {
+            "description": "`code`.",
+            "in": "query",
+            "name": "response_type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The client's id.",
+            "in": "query",
+            "name": "client_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One of the client's registered addresses, with any port.",
+            "in": "query",
+            "name": "redirect_uri",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The PKCE challenge.",
+            "in": "query",
+            "name": "code_challenge",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`S256`.",
+            "in": "query",
+            "name": "code_challenge_method",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The MCP address of one workspace.",
+            "in": "query",
+            "name": "resource",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sent back as it is, up to 2048 bytes.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientConsent"
+                }
+              }
+            },
+            "description": "The request.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What an MCP client asks for: its request is the query, as `/auth/authorize` takes it. A workspace the caller is no member of is `404`.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "decide_client_consent",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientDecided"
+                }
+              }
+            },
+            "description": "Where the browser goes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Allows or denies the MCP client. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "principal",
           "verb": "use"
@@ -14402,6 +15423,67 @@
         }
       }
     },
+    "/api/v1/w/{ws}/kernels": {
+      "get": {
+        "operationId": "list_kernels",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KernelList"
+                }
+              }
+            },
+            "description": "The kernels.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's live kernels, newest first; with `MANAGE` on the workspace, everyone's. The notebook is named only where the caller may read it.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/lookup": {
       "get": {
         "operationId": "lookup_name",
@@ -14865,6 +15947,676 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-presence/{file}": {
+      "delete": {
+        "operationId": "release_notebook_presence",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Given up.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Gives up the caller's own editing row.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_notebook_presence",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookPresence"
+                }
+              }
+            },
+            "description": "The presence.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Who is editing the notebook and since when; no content. 404 without read access to the file.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions": {
+      "post": {
+        "operationId": "create_notebook_session",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNotebookSession"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            },
+            "description": "The session.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's session for one notebook: the workspace, the file, the person and the compute its kernels use. Idempotent per person and file: a second call answers the same session.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions/{session}": {
+      "delete": {
+        "operationId": "delete_notebook_session",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends the session and stops its kernels.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_notebook_session",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            },
+            "description": "The session.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "switch_notebook_compute",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchNotebookCompute"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            },
+            "description": "The session on its new compute.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Moves the session to another compute: temporary views and settings are gone.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop": {
+      "post": {
+        "operationId": "stop_kernel",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "kernel",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Kernel"
+                }
+              }
+            },
+            "description": "The kernel as it stops.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stops one kernel of the session now; its outputs and the file stay. Another person's kernel needs `MANAGE` on the workspace.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-tickets": {
+      "post": {
+        "operationId": "create_notebook_ticket",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotebookTicketRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookTicket"
+                }
+              }
+            },
+            "description": "The ticket.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookHandover"
+                }
+              }
+            },
+            "description": "Handing over: ask again after `retry_after_ms`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },

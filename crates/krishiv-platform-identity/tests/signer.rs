@@ -21,7 +21,8 @@ use krishiv_platform_identity::signer::rotate::{
     KeyRotation, KeyStep, OVERLAP, PUBLISH_AHEAD, ROTATE_AFTER,
 };
 use krishiv_platform_identity::signer::{
-    COMPUTE_TOKEN_LIFE, PLATFORM_ISSUER, SIGNER_FILE, SandboxIdentity, Signer,
+    COMPUTE_TOKEN_LIFE, NOTEBOOK_RELAY_AUDIENCE, NotebookTicket, PLATFORM_ISSUER, SIGNER_FILE,
+    SandboxIdentity, Signer,
 };
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_types::{PlatformId as _, WorkspaceId};
@@ -254,6 +255,60 @@ fn checked(signer: &Signer, token: &str) -> Result<Value, Box<dyn Error>> {
     key.verify(format!("{header}.{claims}").as_bytes(), &signature)?;
     assert_eq!(part(header)?["kid"], signer.kid());
     part(claims)
+}
+
+#[test]
+fn a_notebook_ticket_is_signed_for_the_relay_alone_and_is_no_internal_token() -> TestResult {
+    let dir = Dir::new()?;
+    let (signer, _) = Signer::load_or_create(&dir.0, SystemTime::now())?;
+    let kernel = Uuid::new_v4();
+    let ticket = NotebookTicket {
+        person_id: Uuid::new_v4(),
+        org_id: Uuid::new_v4(),
+        workspace_id: Uuid::new_v4(),
+        file_id: Uuid::new_v4(),
+        right: "run",
+        kernel_id: Some(kernel),
+        generation: None,
+        client: Some("token"),
+        issued_at: 1_000,
+        expires_at: 1_060,
+    };
+    let token = signer.notebook_ticket(&ticket)?;
+    let parts: Vec<&str> = token.split('.').collect();
+    let [header, claims, signature] = parts.as_slice() else {
+        return Err(format!("not a compact JWS: {} parts", parts.len()).into());
+    };
+    let key = VerifyingKey::from_sec1_bytes(&signer.public_key())?;
+    let signature = Signature::from_slice(&decode(signature)?)?;
+    key.verify(format!("{header}.{claims}").as_bytes(), &signature)?;
+
+    let claims = part(claims)?;
+    let jti = claims["jti"].as_str().ok_or("jti")?;
+    assert_eq!(
+        claims,
+        serde_json::json!({
+            "iss": PLATFORM_ISSUER,
+            "aud": NOTEBOOK_RELAY_AUDIENCE,
+            "jti": jti,
+            "sub": ticket.person_id,
+            "org_id": ticket.org_id,
+            "workspace_id": ticket.workspace_id,
+            "file_id": ticket.file_id,
+            "right": "run",
+            "kernel_id": kernel,
+            "client": "token",
+            "iat": 1_000,
+            "exp": 1_060,
+        }),
+        "a claim without a value is absent, so `generation` is not there"
+    );
+    assert!(
+        serde_json::from_value::<InternalClaims>(claims).is_err(),
+        "it has no caller kind"
+    );
+    assert_ne!(token, signer.notebook_ticket(&ticket)?);
+    Ok(())
 }
 
 /// The whole payload is compared here too: a kernel's token names no job, a run's names its attempt.
