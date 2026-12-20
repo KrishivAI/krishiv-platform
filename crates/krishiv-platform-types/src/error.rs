@@ -124,8 +124,40 @@ struct Parts {
     hint: Option<String>,
     details: Option<ErrorDetails>,
     chain: Option<serde_json::Value>,
+    /// `Retry-After`, in seconds: a header of the answer, not a part of its body.
+    retry_after: Option<u32>,
     /// What went wrong inside, for the log line the support id finds: never written to the answer.
     cause: Option<Cause>,
+    /// Set on a `404` that hides an object which is there: never written to the answer.
+    hidden: Mark,
+}
+
+/// [`Parts::hidden`]. It takes no part in a comparison: two errors that answer the same are equal.
+#[derive(Debug, Clone, Default)]
+struct Mark(Option<Hidden>);
+
+impl PartialEq for Mark {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+/// What a `404` hides ([`ApiError::hidden`]): the caller was refused, and is told that nothing is there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hidden {
+    /// The object, when the request's path does not name it.
+    pub object: Option<HiddenObject>,
+}
+
+/// An object that a request named in its body ([`ApiError::hidden_object`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenObject {
+    /// Its kind, as an audit record names it.
+    pub kind: &'static str,
+    /// Its id, as the API writes it.
+    pub id: String,
+    /// The privilege the caller lacks on it.
+    pub privilege: &'static str,
 }
 
 /// The fixed message of `not_found`, the same whether the object is missing or hidden.
@@ -145,7 +177,9 @@ impl ApiError {
             hint: None,
             details: None,
             chain: None,
+            retry_after: None,
             cause: None,
+            hidden: Mark::default(),
         }))
     }
 
@@ -164,6 +198,26 @@ impl ApiError {
     #[must_use]
     pub fn not_found() -> Self {
         Self::new(ErrorCode::NotFound, NOT_FOUND_MESSAGE)
+    }
+
+    /// [`ApiError::not_found`] for an object that is there and that the access rules hide from the caller. The answer
+    /// is the same; the mark is for the audit record of the refusal ([`ApiError::hides`]), which an object that is not
+    /// there does not get.
+    #[must_use]
+    pub fn hidden() -> Self {
+        let mut error = Self::not_found();
+        error.0.hidden = Mark(Some(Hidden::default()));
+        error
+    }
+
+    /// [`ApiError::hidden`] for an object that the request's body names.
+    #[must_use]
+    pub fn hidden_object(object: HiddenObject) -> Self {
+        let mut error = Self::not_found();
+        error.0.hidden = Mark(Some(Hidden {
+            object: Some(object),
+        }));
+        error
     }
 
     /// `412 conflict`: the `If-Match` version is not the object's current one.
@@ -255,6 +309,19 @@ impl ApiError {
         self
     }
 
+    /// Sets `Retry-After`, in seconds.
+    #[must_use]
+    pub fn with_retry_after(mut self, seconds: u32) -> Self {
+        self.0.retry_after = Some(seconds);
+        self
+    }
+
+    /// `Retry-After` in seconds, if [`ApiError::with_retry_after`] set it.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<u32> {
+        self.0.retry_after
+    }
+
     /// The HTTP status to answer with.
     #[must_use]
     pub fn status(&self) -> u16 {
@@ -279,6 +346,12 @@ impl ApiError {
         self.0.class.as_deref()
     }
 
+    /// The access checker's chain ([`ApiError::permission_denied`]), if it has one.
+    #[must_use]
+    pub fn chain(&self) -> Option<&serde_json::Value> {
+        self.0.chain.as_ref()
+    }
+
     /// Keeps what went wrong inside for the server's log, beside the support id. It is never part of the answer
     /// ([`ApiError::into_envelope`] drops it), so it may name tables and constraints that [`ApiError::new`]'s
     /// message may not. A [`Cause`] holds no value so long as its callers keep [`Cause::plain`]'s rule: the
@@ -293,6 +366,12 @@ impl ApiError {
     #[must_use]
     pub fn cause(&self) -> Option<&Cause> {
         self.0.cause.as_ref()
+    }
+
+    /// What this `404` hides, if it is one of [`ApiError::hidden`]. Never part of the answer.
+    #[must_use]
+    pub fn hides(&self) -> Option<&Hidden> {
+        self.0.hidden.0.as_ref()
     }
 
     /// The wire form, with the request's support id.
@@ -382,6 +461,25 @@ mod tests {
 
     fn support() -> SupportId {
         SupportId::from_bytes([0x11; 16]).unwrap_or_else(|_| unreachable!("non-zero bytes"))
+    }
+
+    #[test]
+    fn a_hidden_object_answers_as_one_that_is_not_there() {
+        let named = ApiError::hidden_object(HiddenObject {
+            kind: "compute",
+            id: "cmp_x".to_owned(),
+            privilege: "RUN",
+        });
+        assert!(ApiError::not_found().hides().is_none());
+        for error in [ApiError::hidden(), named] {
+            assert!(error.hides().is_some());
+            assert_eq!(error.status(), ApiError::not_found().status());
+            assert_eq!(error, ApiError::not_found());
+            assert_eq!(
+                error.into_envelope(support()),
+                ApiError::not_found().into_envelope(support())
+            );
+        }
     }
 
     #[test]

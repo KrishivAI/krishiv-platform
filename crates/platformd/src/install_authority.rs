@@ -293,11 +293,12 @@ async fn blocking<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use krishiv_platform_computes::statement_api::STATEMENT_GROUPS;
-    use krishiv_platform_identity::authority::STATEMENTS_GROUP;
+    use krishiv_platform_computes::statement_api::{STATEMENT_GROUPS, WRITE_GROUPS};
+    use krishiv_platform_identity::authority::{STATEMENTS_GROUP, WRITES_GROUP};
 
     #[test]
     fn the_program_impersonates_the_group_the_statement_path_sends() {
-        assert_eq!(STATEMENT_GROUPS.first().copied(), Some(STATEMENTS_GROUP));
+        assert_eq!(STATEMENT_GROUPS, [STATEMENTS_GROUP]);
+        assert_eq!(WRITE_GROUPS, [WRITES_GROUP]);
     }
 }

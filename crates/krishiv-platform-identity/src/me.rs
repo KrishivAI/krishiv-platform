@@ -7,7 +7,7 @@ use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::PasskeyChallenge;
+use crate::auth::{CLIENT_QUERY, PasskeyChallenge};
 use crate::common::{CreatedToken, NewToken, SELF, Token};
 
 /// The console's theme (`principals.theme`).
@@ -245,6 +245,36 @@ pub struct DeviceRequest {
     /// When the code ends (RFC 3339).
     #[schema(format = DateTime)]
     pub expires_at: String,
+}
+
+/// What the consent page shows before the person answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClientConsent {
+    /// The client's name, as it states it: nobody verified it.
+    pub client_name: String,
+    /// The address the answer goes to.
+    pub redirect_uri: String,
+    /// The workspace the client would use as the person.
+    pub workspace_id: krishiv_platform_types::WorkspaceId,
+    /// Its name.
+    pub workspace_name: String,
+}
+
+/// The person's answer on the consent page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClientDecision {
+    /// The request, as the page's address holds it.
+    pub request: crate::auth::ClientRequest,
+    /// Whether the client may use the workspace as the person.
+    pub allow: bool,
+}
+
+/// Where the browser goes after the answer.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClientDecided {
+    /// The client's address with the one-use code, or with `error=access_denied`.
+    pub redirect_to: krishiv_platform_types::Secret,
 }
 
 /// `GET /api/v1/me/tokens`.
@@ -593,8 +623,47 @@ pub static DEVICE_DENY: RouteEntry = RouteEntry::new(
     answers: &[Answer::empty(204, "Denied.")],
 });
 
+/// `GET /api/v1/me/client-consent`.
+pub static CLIENT_CONSENT: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/me/client-consent",
+    SELF,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "get_client_consent",
+    summary: "What an MCP client asks for: its request is the query, as `/auth/authorize` takes it. A workspace the caller is no member of is `404`.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The request.",
+        schema::<ClientConsent>,
+    )],
+})
+.query(CLIENT_QUERY);
+
+/// `POST /api/v1/me/client-consent`.
+pub static CLIENT_DECIDE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/me/client-consent",
+    SELF,
+    Audit::Action("client.consent"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "decide_client_consent",
+    summary: "Allows or denies the MCP client. A console session only: a token is `403 session_required`.",
+    request: Some(schema::<ClientDecision>),
+    answers: &[Answer::json(
+        200,
+        "Where the browser goes.",
+        schema::<ClientDecided>,
+    )],
+});
+
 /// The caller's own entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 21] {
+pub(crate) fn entries() -> [&'static RouteEntry; 23] {
     [
         &ME,
         &ME_UPDATE,
@@ -617,6 +686,8 @@ pub(crate) fn entries() -> [&'static RouteEntry; 21] {
         &DEVICE_REQUEST,
         &DEVICE_APPROVE,
         &DEVICE_DENY,
+        &CLIENT_CONSENT,
+        &CLIENT_DECIDE,
     ]
 }
 

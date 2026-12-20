@@ -14,7 +14,9 @@
 //! limits, profiles and the workspace's idle defaults, engine channels and pins, and the billing intervals'
 //! rules with the open edition's Usage feed.
 
+pub mod admission;
 pub mod adopt;
+pub mod auto;
 pub mod billing;
 pub mod catalog_settings;
 pub mod claims;
@@ -31,15 +33,19 @@ pub mod reconcile;
 pub mod refusal;
 pub mod registered;
 pub mod registered_url;
+pub mod resource_groups;
 pub mod router_stream;
 pub mod router_table;
 pub mod serve;
 pub mod settings;
 pub mod sizes;
 pub mod start;
+pub mod start_queue;
 pub mod statement_api;
 mod statement_history;
+pub mod statement_token;
 pub mod statements;
+pub mod stored_limits;
 pub mod wake_route;
 
 /// The backend interface, in its own crate so backend crates need no store.

@@ -52,12 +52,22 @@ services:
       KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS: "true"
       KRISHIV_COMPUTES_LOCAL_ROOT: /var/lib/krishiv/computes
       KRISHIV_COMPUTES_LOCAL_PORTS: 8480-8499
+      # Each member's stdout and stderr go to its own log writer (the image carries it), which keeps them in a ring
+      # of two 16 MiB files in the member's logs/ folder: a busy compute cannot fill the volume with logs.
+      KRISHIV_COMPUTES_LOCAL_LOG_WRITER: /usr/libexec/krishiv/krishiv-logwriter
       # No address for clients: these ports are not published, so drivers cannot reach a compute (0.1).
       KRISHIV_COMPUTES_LOCAL_ADVERTISED_HOST: none
       # The sample bundle the release image ships (deploy/images/platformd-image.sh). Set only here, where the
       # image has the folder: a missing or broken bundle stops the start, and platformd also needs
       # KRISHIV_STORAGE_ROOT with it (managed storage, where the samples are copied).
       KRISHIV_SAMPLES_DIR: /usr/share/krishiv/samples
+      # Single sign-on (docs/reference/identity/index.md), all optional. Ranges no identity provider may resolve to:
+      # KRISHIV_EGRESS_CELL_RANGES: 172.16.0.0/12
+      # Identity providers on a private network, by host name (their certificate must be from a public authority):
+      # KRISHIV_EGRESS_PRIVATE_HOSTS: login.example.com
+      # Where `file:NAME` client secrets are read, as <dir>/<organization id>/<NAME>; mount it read-only. platformd
+      # does not start when it is set and is not a directory:
+      # KRISHIV_PLATFORM_OIDC_SECRETS_DIR: /run/secrets/oidc
     ports:
       - "127.0.0.1:8470:8470"
       - "127.0.0.1:8471:8471"

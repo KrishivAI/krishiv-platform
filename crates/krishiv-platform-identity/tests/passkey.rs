@@ -842,8 +842,12 @@ async fn passkey_only_refuses_a_credential_that_is_not_discoverable() -> TestRes
     );
     key.extensions = json!({ "credProps": { "rk": true } });
     register(&db, &enrol, &mut key).await??;
+    Ok(())
+}
 
-    // Under the default methods a key that is not discoverable is still a second step.
+#[tokio::test]
+async fn the_default_methods_take_a_credential_that_is_not_discoverable() -> TestResult {
+    // Such a key is still a second step.
     let db = TestDb::new().await?;
     let (_, _, enrol) = enrolling(&db).await?;
     let mut key = Authenticator::new(1)?;

@@ -174,6 +174,10 @@ impl ProgramEngine {
 }
 
 impl StatementEngine for ProgramEngine {
+    fn takes_writes<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>> {
+        Box::pin(async move { self.engine().await?.takes_writes(target).await })
+    }
+
     fn submit<'a>(
         &'a self,
         submission: &'a Submission,
@@ -230,6 +234,7 @@ mod tests {
             principal: Uuid::new_v4(),
             session_id: Uuid::new_v4(),
             operation_id: Uuid::new_v4(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         }
     }

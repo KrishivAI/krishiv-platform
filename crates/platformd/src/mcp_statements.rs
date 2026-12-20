@@ -109,12 +109,14 @@ impl McpTokenRows for StoreTokens {
                 return Ok(false);
             };
             let mut tx = self.0.workspace(org, ws).await.map_err(store_failed)?;
-            // The principal's kind is compared too: a person's UUID named as a service principal is not live.
+            // The principal's kind is compared too: a person's UUID named as a service principal is not live. A
+            // principal that is no longer active has no live token either, whatever its rows say.
             let live: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM mcp_token_ids t \
                  JOIN principals p ON p.org_id = t.org_id AND p.id = t.principal_id \
                  WHERE t.org_id = $1 AND t.workspace_id = $2 AND t.jti = $3 AND t.principal_id = $4 \
-                   AND t.client_id = $5 AND t.expires_at > now() AND p.kind = $6)",
+                   AND t.client_id = $5 AND t.expires_at > now() AND p.kind = $6 \
+                   AND p.state = 'active')",
             )
             .bind(org)
             .bind(ws)

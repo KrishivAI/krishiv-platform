@@ -44,8 +44,8 @@ two live credentials, so a secret can be rotated with no gap; each has an end da
 organization setting).
 
 The agent exchanges its credential for tokens of at most 15 minutes. A token is good for one surface of one
-workspace, named by its audience: `krishiv:ws:<id>:compute`, `krishiv:ws:<id>:gateway`, `krishiv:ws:<id>:mcp` or
-`krishiv:ws:<id>:api`. The agent asks for each one separately. The platform MCP accepts only a token whose
+workspace, named by its audience: `krishiv:ws:<id>` (its computes), `krishiv:ws:<id>:gateway`, `krishiv:ws:<id>:mcp`
+or `krishiv:ws:<id>:api`. The agent asks for each one separately. The platform MCP accepts only a token whose
 audience is exactly `krishiv:ws:<id>:mcp` for its workspace.
 
 ## What an agent can never be granted *(design)*
@@ -56,6 +56,9 @@ These are refused when the grant is made and again when it is used, with `KRISHI
 - `READ` of a secret's value (using a secret through a connection stays allowed);
 - the operator or admin role, or membership of a team;
 - deletes: `DROP`, `TRUNCATE`, `DELETE`, purge, early snapshot expiry.
+
+An agent's grants can have an end ([a grant with an end](../reference/identity/access.md#a-grant-with-an-end)), so
+a right for one task goes away on its own.
 
 Until the engine tells agents apart from other principals, an agent holds no `WRITE` grant at all. It changes
 things by filing a [proposal](approvals.md) that a person approves or, later, by starting a job run it may run

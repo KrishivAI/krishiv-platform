@@ -11,9 +11,12 @@ use std::time::Duration;
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, StatementId};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -32,7 +35,7 @@ use crate::statements::{
 };
 
 /// A progress call's bound beyond its own wait.
-const PROGRESS_SLACK: Duration = Duration::from_secs(2);
+pub(super) const PROGRESS_SLACK: Duration = Duration::from_secs(2);
 
 /// The class the result route answers for a statement still `pending`.
 pub const NOT_FINISHED: &str = "KRISHIV_STATEMENT_NOT_FINISHED";
@@ -58,15 +61,29 @@ pub(super) async fn console_row(
     owner: &Owner,
     id: Uuid,
 ) -> Result<Statement, HttpError> {
-    let row = statements::get(&api.store, owner, id)
-        .await
-        .map_err(store_internal)?
-        .filter(|s| s.origin == Origin::Console)
+    let row = own_row(api, owner, id)
+        .await?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    if row.finished_at.is_some() && row.expires_at <= api.clock.now() {
+    if is_expired(api, &row) {
         return Err(expired());
     }
     Ok(row)
+}
+
+/// The caller's own console row `id`, also an expired one.
+async fn own_row(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+) -> Result<Option<Statement>, HttpError> {
+    Ok(statements::get(&api.store, owner, id)
+        .await
+        .map_err(store_internal)?
+        .filter(|s| s.origin == Origin::Console))
+}
+
+fn is_expired(api: &StatementApi, row: &Statement) -> bool {
+    row.finished_at.is_some() && row.expires_at <= api.clock.now()
 }
 
 /// The compute's name and the target of the row's member, when the member is not gone.
@@ -88,6 +105,7 @@ async fn place(
             principal: owner.principal,
             session_id: s.session_id,
             operation_id: s.operation_id,
+            mode: s.mode,
             engine_handle: s.engine_handle.clone(),
         });
     Ok((placement.compute_name, target))
@@ -224,10 +242,26 @@ async fn follow_keeping(
     Ok((s, live))
 }
 
-/// A submit found the operation known (or a repeat found another member recorded): follow it on `member_id`. A
-/// gone member ends the row `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`; no answer leaves it `pending` for the
-/// housekeeping.
-pub(super) async fn reattach(api: &StatementApi, owner: &Owner, s: &Statement, member_id: Uuid) {
+/// Whether an operation was sent before it is followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sent {
+    /// The engine just said that it knows the operation.
+    Known,
+    /// Another submit task recorded the row and may be about to send it.
+    Maybe,
+}
+
+/// Follows the operation on `member_id` instead of sending it: the engine knows it, or another submit recorded the
+/// row first. A gone member ends the row `KRISHIV_STATEMENT_OUTCOME_UNKNOWN`; no answer leaves it `pending` for the
+/// housekeeping, and so does an operation the engine does not know while it may still be on its way
+/// ([`Sent::Maybe`]).
+pub(super) async fn reattach(
+    api: &StatementApi,
+    owner: &Owner,
+    s: &Statement,
+    member_id: Uuid,
+    sent: Sent,
+) {
     let Ok((_, target)) = place(api, owner, s, Some(member_id)).await else {
         return;
     };
@@ -244,6 +278,9 @@ pub(super) async fn reattach(api: &StatementApi, owner: &Owner, s: &Statement, m
     else {
         return;
     };
+    if progress == Progress::Unknown && sent == Sent::Maybe {
+        return;
+    }
     if progress != Progress::Unknown {
         // The engine has it: `running` first, so the row records its member and start.
         let _ = statements::submitted(
@@ -317,7 +354,7 @@ pub(super) async fn state(
 }
 
 /// The answer to a page read of a statement neither `running` nor `succeeded`.
-fn not_succeeded(s: &Statement) -> HttpError {
+pub(super) fn not_succeeded(s: &Statement) -> HttpError {
     let error = match s.state {
         StatementState::Pending | StatementState::Running => ApiError::new(
             ErrorCode::NotReady,
@@ -379,7 +416,17 @@ pub(super) async fn result(
     if token.as_ref().is_some_and(|t| t.len() > MAX_PAGE_TOKEN) {
         return Err(invalid("The page token is not one this route gave."));
     }
-    let row = console_row(&api, &owner, id).await?;
+    Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+}
+
+/// One page of a statement's result, at `token` (none: the first).
+pub(super) async fn page_of(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    token: Option<String>,
+) -> Result<ResultPage, HttpError> {
+    let row = console_row(api, owner, id).await?;
     // A running statement's pages are read as its rows come: a page waits a while for more, then answers what it has
     // (maybe none) with the next page at the same place; the last has no next page once the statement ends.
     if !matches!(
@@ -388,7 +435,7 @@ pub(super) async fn result(
     ) {
         return Err(not_succeeded(&row));
     }
-    let (_, target) = place(&api, &owner, &row, row.member_id).await?;
+    let (_, target) = place(api, owner, &row, row.member_id).await?;
     let target = target.ok_or_else(expired)?;
     // The result's types: the first page reads them from the result's schema, later pages from the row.
     let known = token
@@ -410,7 +457,7 @@ pub(super) async fn result(
     let page = match read {
         Ok(Ok(PageRead::Page(page))) => page,
         Ok(Ok(PageRead::RowTooLarge { bytes })) => {
-            statements::row_too_large(&api.store, &owner, id, api.clock.now())
+            statements::row_too_large(&api.store, owner, id, api.clock.now())
                 .await
                 .map_err(store_internal)?;
             return Err(HttpError(
@@ -437,8 +484,7 @@ pub(super) async fn result(
             // The operation failed or was cancelled while its pages were read: the row takes the engine's end, and
             // the read answers what a statement that is not `succeeded` answers. A failure's message is not this
             // answer's, so its session stays for the state route to answer it.
-            let (ended, _) =
-                follow_keeping(&api, &owner, row, Duration::ZERO, Message::Kept).await?;
+            let (ended, _) = follow_keeping(api, owner, row, Duration::ZERO, Message::Kept).await?;
             if matches!(
                 ended.state,
                 StatementState::Running | StatementState::Succeeded
@@ -474,7 +520,7 @@ pub(super) async fn result(
     };
     statements::page_read(
         &api.store,
-        &owner,
+        owner,
         id,
         page.next_cursor.as_deref(),
         page.types.as_ref().and_then(ResultTypes::to_value).as_ref(),
@@ -482,7 +528,7 @@ pub(super) async fn result(
     )
     .await
     .map_err(store_internal)?;
-    Ok(ApiJson(ResultPage {
+    Ok(ResultPage {
         columns: page
             .columns
             .into_iter()
@@ -499,34 +545,123 @@ pub(super) async fn result(
             rows: CONSOLE_PAGE.rows,
             bytes: CONSOLE_PAGE.bytes,
         },
-    }))
+    })
+}
+
+async fn begin(api: &StatementApi, owner: &Owner) -> Result<TenantTx, HttpError> {
+    api.store
+        .workspace(owner.org_id, owner.workspace_id)
+        .await
+        .map_err(store_internal)
+}
+
+/// The audit record of the cancel of the statement `row`.
+async fn record_cancel(
+    recorder: &Recorder,
+    tx: &mut TenantTx,
+    row: &Statement,
+) -> Result<(), HttpError> {
+    let (id, compute) = (
+        StatementId::from_uuid(row.id).to_string(),
+        ComputeId::from_uuid(row.compute_id).to_string(),
+    );
+    recorder
+        .record(tx, &super::CANCEL, &cancelled(&id, &compute))
+        .await
+}
+
+/// The audit record of a cancel of the statement `row` that failed with `error`, and the answer: `error`.
+async fn record_failed_cancel(
+    api: &StatementApi,
+    owner: &Owner,
+    recorder: &Recorder,
+    row: &Statement,
+    error: HttpError,
+) -> HttpError {
+    let (id, compute) = (
+        StatementId::from_uuid(row.id).to_string(),
+        ComputeId::from_uuid(row.compute_id).to_string(),
+    );
+    let attempt = match begin(api, owner).await {
+        Ok(tx) => Attempt::begin(tx).await,
+        Err(e) => Err(e),
+    };
+    let Ok(attempt) = attempt else {
+        return error;
+    };
+    let on = cancelled(&id, &compute);
+    attempt.failed(recorder, &super::CANCEL, &on, error).await
+}
+
+/// What a record of a cancel names.
+const fn cancelled<'a>(id: &'a str, compute: &'a str) -> Changed<'a> {
+    Changed {
+        table: RecordTable::Workspace,
+        object: Object {
+            kind: StatementId::KIND.name,
+            id: Some(id),
+            name: None,
+        },
+        changes: &[],
+        details: &[],
+        compute_id: Some(compute),
+    }
 }
 
 /// `POST /api/v1/w/{ws}/statements/{statement}:cancel`: an ended statement answers as it is (a repeat answers
 /// the stored outcome); a `pending` one that names no member was never submitted and ends `cancelled` at once;
-/// otherwise the engine's cancel, answered once the engine has it.
+/// otherwise the engine's cancel, answered once the engine has it. A cancel that took effect leaves its audit record
+/// in the transaction that ends the row; one that found the statement ended changed nothing and leaves none. One of an
+/// expired statement (`410`) or that the compute did not answer (`503`) leaves a `failed` record; another person's
+/// statement answers as one that is not there, and the access check records the refusal.
 pub(super) async fn cancel(
     State(api): State<StatementApi>,
     caught: Caught,
+    recorder: Recorder,
     path: Result<Path<(String, String)>, PathRejection>,
 ) -> Result<ApiJson<StatementBody>, HttpError> {
     let (owner, id) = statement_path(caught, path)?;
-    let row = console_row(&api, &owner, id).await?;
-    let (mut row, mut live) = follow(&api, &owner, row, Duration::ZERO).await?;
-    let ended = |api: &StatementApi| {
-        let api = api.clone();
-        async move {
-            statements::finish(&api.store, &owner, id, &End::Cancelled, api.clock.now())
-                .await
-                .map_err(store_internal)
-        }
+    // In the request's own task, so a dropped request cannot part the engine's cancel from its record.
+    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder).await })
+        .await
+        .map_err(|e| {
+            internal(if e.is_panic() {
+                "the cancel's task panicked"
+            } else {
+                "the cancel's task was stopped"
+            })
+        })?
+        .map(ApiJson)
+}
+
+/// Cancels one statement as [`cancel`] says (its audit record included) and answers it as it then is.
+pub(super) async fn cancel_one(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    recorder: &Recorder,
+) -> Result<StatementBody, HttpError> {
+    let Some(row) = own_row(api, owner, id).await? else {
+        let theirs = statements::belongs_to_another(&api.store, owner, id)
+            .await
+            .map_err(store_internal)?;
+        return Err(HttpError(if theirs {
+            ApiError::hidden()
+        } else {
+            ApiError::not_found()
+        }));
     };
+    if is_expired(api, &row) {
+        return Err(record_failed_cancel(api, owner, recorder, &row, expired()).await);
+    }
+    let (mut row, mut live) = follow(api, owner, row, Duration::ZERO).await?;
     if (row.state, row.member_id) == (StatementState::Pending, None) {
         // Never submitted: cancelled at once, but only while it still names no member. A submit task that
         // recorded one meanwhile may be submitting, so that row goes to the engine's cancel below.
-        let unsubmitted = statements::end_pending(
-            &api.store,
-            &owner,
+        let mut tx = begin(api, owner).await?;
+        let unsubmitted = statements::end_pending_in(
+            &mut tx,
+            owner,
             id,
             &End::Cancelled,
             api.clock.now(),
@@ -534,14 +669,18 @@ pub(super) async fn cancel(
         )
         .await
         .map_err(store_internal)?;
+        if unsubmitted {
+            record_cancel(recorder, &mut tx, &row).await?;
+        }
+        tx.commit().await.map_err(store_internal)?;
         if !unsubmitted {
-            row = console_row(&api, &owner, id).await?;
+            row = console_row(api, owner, id).await?;
         }
     }
     if let (StatementState::Pending | StatementState::Running, Some(member_id)) =
         (row.state, row.member_id)
     {
-        let (_, target) = place(&api, &owner, &row, Some(member_id)).await?;
+        let (_, target) = place(api, owner, &row, Some(member_id)).await?;
         match target {
             // The member is gone: a pending row's submit may have reached it (the housekeeping ends it
             // `OUTCOME_UNKNOWN`); a running one was ended `MEMBER_LOST` by `follow`.
@@ -550,8 +689,15 @@ pub(super) async fn cancel(
                 let answer = tokio::time::timeout(CANCEL_CALL, api.engine.cancel(&target)).await;
                 match answer {
                     Ok(Ok(CancelAnswer::Cancelled | CancelAnswer::Unknown)) => {
-                        ended(&api).await?;
-                        release(&api, &target).await;
+                        // Recorded also when the row ended meanwhile: the engine had this cancel.
+                        let mut tx = begin(api, owner).await?;
+                        let now = api.clock.now();
+                        statements::finish_in(&mut tx, owner, id, &End::Cancelled, now)
+                            .await
+                            .map_err(store_internal)?;
+                        record_cancel(recorder, &mut tx, &row).await?;
+                        tx.commit().await.map_err(store_internal)?;
+                        release(api, &target).await;
                     }
                     Ok(Ok(CancelAnswer::AlreadyEnded)) => {
                         if let Ok(Ok(progress)) = tokio::time::timeout(
@@ -561,28 +707,29 @@ pub(super) async fn cancel(
                         .await
                         {
                             let result = matches!(progress, Progress::Succeeded { .. });
-                            settle(&api, &owner, id, progress, &mut live).await?;
+                            settle(api, owner, id, progress, &mut live).await?;
                             if !result {
-                                release(&api, &target).await;
+                                release(api, &target).await;
                             }
                         }
                     }
                     Ok(Err(_)) | Err(_) => {
-                        return Err(HttpError(ApiError::new(
+                        let error = HttpError(ApiError::new(
                             ErrorCode::Unavailable,
                             "The compute did not answer the cancel; try again.",
-                        )));
+                        ));
+                        return Err(record_failed_cancel(api, owner, recorder, &row, error).await);
                     }
                 }
             }
         }
     }
-    let row = console_row(&api, &owner, id).await?;
+    let row = console_row(api, owner, id).await?;
     if row.state != StatementState::Failed {
         live.message = None;
     }
-    let (compute, _) = place(&api, &owner, &row, None).await?;
-    Ok(ApiJson(body(&row, &compute, live)))
+    let (compute, _) = place(api, owner, &row, None).await?;
+    Ok(body(&row, &compute, live))
 }
 
 #[cfg(test)]
@@ -622,6 +769,7 @@ mod tests {
             principal: Uuid::nil(),
             session_id: Uuid::nil(),
             operation_id: Uuid::nil(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         };
         let out = Buffer::default();

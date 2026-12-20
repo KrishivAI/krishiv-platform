@@ -6,6 +6,7 @@
 use std::error::Error;
 use std::time::{Duration, Instant};
 
+use krishiv_platform_catalog::iceberg::cap::Sent;
 use krishiv_platform_catalog::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal};
 use krishiv_platform_catalog::iceberg::commit::hooks::HookRefusal;
 use krishiv_platform_catalog::iceberg::commit::swap::{
@@ -147,6 +148,7 @@ impl Ws {
         TableSwap {
             table_id: table,
             schema_id: self.schema,
+            full_name: "c.s.t".to_owned(),
             staged: false,
             base: Some("m0".to_owned()),
             metadata_location: to.to_owned(),
@@ -155,6 +157,7 @@ impl Ws {
             write_id: None,
             last: false,
             tracking_epoch: None,
+            stats: None,
         }
     }
 
@@ -163,6 +166,8 @@ impl Ws {
             org_id: self.org,
             workspace_id: self.ws,
             principal: self.ws,
+            token: None,
+            sent: Sent::default(),
             actor: r#"{"type":"test"}"#.to_owned(),
             compute_member: None,
             support_id: "sup".to_owned(),
@@ -287,6 +292,21 @@ async fn a_commit_swaps_the_pointer_and_writes_its_log_event_and_bytes() -> Test
             .fetch_one(&mut *tx)
             .await?;
     assert_eq!(event, (2, "7".to_owned()));
+    let record: (String, String, String, String) = sqlx::query_as(
+        "SELECT action, object_name, details ->> 'snapshot_id', support_id FROM audit_records WHERE object_id = $1",
+    )
+    .bind(t.to_string())
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(
+        record,
+        (
+            "table.commit".into(),
+            "c.s.t".into(),
+            "7".into(),
+            "sup".into()
+        )
+    );
     let stored: i64 = sqlx::query_scalar("SELECT stored_bytes FROM tables WHERE object_id = $1")
         .bind(t)
         .fetch_one(&mut *tx)

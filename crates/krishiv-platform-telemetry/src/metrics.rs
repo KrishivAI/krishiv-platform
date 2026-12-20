@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -23,25 +24,30 @@ pub const BUCKETS: &[f64] = &[
     0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
 ];
 
+/// The upper bounds of how long a job's run took, in seconds: a run may take hours.
+pub const RUN_BUCKETS: &[f64] = &[
+    1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1800.0, 3600.0, 7200.0, 14400.0, 43200.0, 86400.0,
+];
+
 /// What a metric measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetricKind {
     /// A sum that only grows.
     Counter,
-    /// A distribution over [`BUCKETS`].
-    Histogram,
-    /// A value as it is now.
+    /// A value as it is at the scrape.
     Gauge,
+    /// A distribution over [`BUCKETS`] or [`RUN_BUCKETS`].
+    Histogram,
 }
 
 impl MetricKind {
-    /// `counter`, `histogram` or `gauge`.
+    /// `counter`, `gauge` or `histogram`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Counter => "counter",
-            Self::Histogram => "histogram",
             Self::Gauge => "gauge",
+            Self::Histogram => "histogram",
         }
     }
 }
@@ -63,6 +69,14 @@ pub enum Label {
     Backend,
     /// How something ended.
     Result,
+    /// The class of a compute's start in the queue of starts.
+    Class,
+    /// Why something was refused, or why a run waits, a word of a closed list.
+    Reason,
+    /// The state a run ended in.
+    State,
+    /// The kind of trigger that started a run.
+    Trigger,
 }
 
 impl Label {
@@ -77,6 +91,10 @@ impl Label {
             Self::Role => "role",
             Self::Backend => "backend",
             Self::Result => "result",
+            Self::Class => "class",
+            Self::Reason => "reason",
+            Self::State => "state",
+            Self::Trigger => "trigger",
         }
     }
 }
@@ -137,12 +155,132 @@ pub static INSTALL_AUTHORITY_NOT_AFTER: MetricDef = MetricDef {
            epoch. Renewal starts 30 days before; past it no compute member starts.",
 };
 
+/// Snapshot summaries' counts that did not read as a number.
+pub static SNAPSHOT_COUNTS_UNREADABLE: MetricDef = MetricDef {
+    name: "krishiv_platform_snapshot_counts_unreadable_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Counts of a committed snapshot's summary that were there and did not read as a number of 0 or more. The \
+           commit is not refused; the table's statistics leave the number out.",
+};
+
+/// The process's count of them: the commit path holds no [`Metrics`].
+static UNREADABLE_COUNTS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a snapshot summary's count that does not read.
+pub fn snapshot_count_unreadable() {
+    UNREADABLE_COUNTS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The limit on computes that start at once.
+pub static START_SLOTS: MetricDef = MetricDef {
+    name: "krishiv_platform_admission_start_slots",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "How many computes of the install may start at once now (the limit follows how long starts take). One \
+           number for the install, read from the database at the scrape: every `platformd` process shows the same, \
+           so do not add them up. Absent when the read failed.",
+};
+
+/// The starts that wait.
+pub static STARTS_QUEUED: MetricDef = MetricDef {
+    name: "krishiv_platform_admission_starts_queued",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "Computes of the install whose start waits for a slot, those whose place is kept for a client that may \
+           come back among them. Read as `krishiv_platform_admission_start_slots` is.",
+};
+
+/// How long starts waited for their slot.
+pub static START_WAIT: MetricDef = MetricDef {
+    name: "krishiv_platform_admission_wait_seconds",
+    kind: MetricKind::Histogram,
+    labels: &[Label::Class],
+    help: "Seconds from the request of a compute's start to its slot, for the starts this process gave one; a start \
+           that got none is not in it. `class` is `restore` (a compute that was running), `interactive`, `job` or \
+           `warm`.",
+};
+
+/// The starts the queue did not take.
+pub static STARTS_REFUSED: MetricDef = MetricDef {
+    name: "krishiv_platform_admission_refused_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Class, Label::Reason],
+    help: "Starts this process refused because the queue of starts was full. `class` as for the wait; `reason` is \
+           `over_share` (the workspace or the organization has its part of the queue) or `degraded` (the whole \
+           install is the cause). A start that was in the queue and lost its place to another one is not in it.",
+};
+
+/// Job runs that ended.
+pub static JOBS_RUNS: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_runs_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::State, Label::Trigger],
+    help: "Job runs that ended, by their last `state` (`succeeded`, `failed`, `cancelled`, `timed_out`, or \
+           `skipped` for a fire that started nothing) and the kind of `trigger` that started them. Counted by the copy \
+           that wrote the end.",
+};
+
+/// How long job runs took.
+pub static JOBS_RUN_DURATION: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_run_duration_seconds",
+    kind: MetricKind::Histogram,
+    labels: &[],
+    help: "Seconds from the start of a job run's first attempt to the run's end. A run that never started is not in it.",
+};
+
+/// How long attempts waited for their start.
+pub static JOBS_DISPATCH_LATENCY: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_dispatch_latency_seconds",
+    kind: MetricKind::Histogram,
+    labels: &[],
+    help: "Seconds from the time a task attempt was due (a schedule's fire time, the end of the tasks before it, or \
+           the end of a retry's backoff) to its start. Every wait is in it: the overlap policy's, a cap's, a machine's.",
+};
+
+/// Runs that wait.
+pub static JOBS_WAITING: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_waiting_runs",
+    kind: MetricKind::Gauge,
+    labels: &[Label::Reason],
+    help: "Job runs that have not started and wait, by `reason`. Every copy that runs the scheduler reports the \
+           whole install's number: take one copy's, not the sum.",
+};
+
+/// Leases a copy lost.
+pub static JOBS_LEASES_LOST: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_leases_lost_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Task attempts this copy had to let go: it could not renew the lease in time, or found the attempt ended \
+           or held by another copy.",
+};
+
+/// Leases a copy took over.
+pub static JOBS_LEASES_TAKEN_OVER: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_leases_taken_over_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Task attempts this copy took over after their lease lapsed, those a stopped copy gave back among them.",
+};
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
     &HTTP_REQUEST_DURATION,
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
+    &SNAPSHOT_COUNTS_UNREADABLE,
+    &START_SLOTS,
+    &STARTS_QUEUED,
+    &START_WAIT,
+    &STARTS_REFUSED,
+    &JOBS_RUNS,
+    &JOBS_RUN_DURATION,
+    &JOBS_DISPATCH_LATENCY,
+    &JOBS_WAITING,
+    &JOBS_LEASES_LOST,
+    &JOBS_LEASES_TAKEN_OVER,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -150,23 +288,97 @@ pub static CATALOGUE: &[&MetricDef] = &[
 type MethodCode = (&'static str, &'static str);
 
 /// One series of a histogram.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct Distribution {
-    /// `buckets[i]` counts the observations in `(BUCKETS[i-1], BUCKETS[i]]`.
-    buckets: [u64; BUCKETS.len()],
+    /// The upper bounds of `buckets`.
+    bounds: &'static [f64],
+    /// `buckets[i]` counts the observations in `(bounds[i-1], bounds[i]]`.
+    buckets: Vec<u64>,
     count: u64,
     sum: f64,
+}
+
+impl Default for Distribution {
+    fn default() -> Self {
+        Self::new(BUCKETS)
+    }
+}
+
+impl Distribution {
+    fn new(bounds: &'static [f64]) -> Self {
+        Self {
+            bounds,
+            buckets: vec![0; bounds.len()],
+            count: 0,
+            sum: 0.0,
+        }
+    }
+
+    fn observe(&mut self, seconds: f64) {
+        let bucket = self.bounds.iter().position(|bound| seconds <= *bound);
+        if let Some(count) = bucket.and_then(|i| self.buckets.get_mut(i)) {
+            *count += 1;
+        }
+        self.count += 1;
+        self.sum += seconds;
+    }
 }
 
 /// The series of the request metrics: the counter is the histogram's count, so the two never disagree.
 /// By route first, so a request of a known route allocates nothing.
 type Requests = BTreeMap<String, BTreeMap<MethodCode, Distribution>>;
 
+/// The install's queue of compute starts at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartQueue {
+    /// [`START_SLOTS`].
+    pub slots: u64,
+    /// [`STARTS_QUEUED`].
+    pub queued: u64,
+}
+
+/// What the process counted of the queue of compute starts.
+#[derive(Debug, Clone, Default)]
+struct Starts {
+    /// By class.
+    waits: BTreeMap<&'static str, Distribution>,
+    /// By class and reason.
+    refused: BTreeMap<(&'static str, &'static str), u64>,
+}
+
+/// The series of the jobs metrics.
+#[derive(Debug, Clone)]
+struct JobSeries {
+    /// By state and trigger.
+    runs: BTreeMap<(&'static str, &'static str), u64>,
+    run_duration: Distribution,
+    dispatch_latency: Distribution,
+    /// By reason; empty until the scheduler runs here.
+    waiting: BTreeMap<&'static str, u64>,
+    leases_lost: u64,
+    leases_taken_over: u64,
+}
+
+impl Default for JobSeries {
+    fn default() -> Self {
+        Self {
+            runs: BTreeMap::new(),
+            run_duration: Distribution::new(RUN_BUCKETS),
+            dispatch_latency: Distribution::new(BUCKETS),
+            waiting: BTreeMap::new(),
+            leases_lost: 0,
+            leases_taken_over: 0,
+        }
+    }
+}
+
 /// A program's metrics.
 #[derive(Debug, Default)]
 pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
+    starts: Mutex<Starts>,
+    jobs: Mutex<JobSeries>,
 }
 
 /// The install authority's series.
@@ -218,18 +430,78 @@ impl Metrics {
             None => requests.entry(route.to_owned()).or_default(),
         };
         let series = by_route.entry((method, code)).or_default();
-        if let Some(bucket) = BUCKETS.iter().position(|bound| seconds <= *bound) {
-            series.buckets[bucket] += 1;
+        series.observe(seconds);
+    }
+
+    fn starts(&self) -> MutexGuard<'_, Starts> {
+        self.starts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts one start of a compute that got its slot after `waited`.
+    pub fn start_admitted(&self, class: &'static str, waited: Duration) {
+        self.starts()
+            .waits
+            .entry(class)
+            .or_default()
+            .observe(waited.as_secs_f64());
+    }
+
+    /// Counts one start of a compute that the full queue did not take.
+    pub fn start_refused(&self, class: &'static str, reason: &'static str) {
+        *self.starts().refused.entry((class, reason)).or_default() += 1;
+    }
+
+    fn jobs(&self) -> MutexGuard<'_, JobSeries> {
+        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts a job run that ended in `state`, with the time since its start when it had started.
+    pub fn job_run_ended(&self, state: &'static str, trigger: &'static str, ran: Option<Duration>) {
+        let mut jobs = self.jobs();
+        *jobs.runs.entry((state, trigger)).or_default() += 1;
+        if let Some(ran) = ran {
+            jobs.run_duration.observe(ran.as_secs_f64());
         }
-        series.count += 1;
-        series.sum += seconds;
+    }
+
+    /// Counts a task attempt that started `waited` after it was due.
+    pub fn job_attempt_started(&self, waited: Duration) {
+        self.jobs().dispatch_latency.observe(waited.as_secs_f64());
+    }
+
+    /// Sets how many job runs wait for each reason; a reason not in `by_reason` has no number any more.
+    pub fn job_runs_waiting(&self, by_reason: impl IntoIterator<Item = (&'static str, u64)>) {
+        let waiting = by_reason.into_iter().collect();
+        self.jobs().waiting = waiting;
+    }
+
+    /// Counts a task attempt this program had to let go.
+    pub fn job_lease_lost(&self) {
+        self.jobs().leases_lost += 1;
+    }
+
+    /// Counts `n` task attempts this program took over.
+    pub fn job_leases_taken_over(&self, n: usize) {
+        self.jobs().leases_taken_over += u64::try_from(n).unwrap_or(u64::MAX);
     }
 
     /// The Prometheus text of every metric that has a series.
     #[must_use]
     pub fn render(&self) -> String {
+        self.render_with(None)
+    }
+
+    /// [`Metrics::render`] with the queue of starts as it is now; `None` when it could not be read.
+    #[must_use]
+    pub fn render_with(&self, queue: Option<StartQueue>) -> String {
         let mut out = String::new();
         self.render_requests(&mut out);
+        if let Some(queue) = queue {
+            for (def, value) in [(&START_SLOTS, queue.slots), (&STARTS_QUEUED, queue.queued)] {
+                header(&mut out, def);
+                let _ = writeln!(out, "{} {value}", def.name);
+            }
+        }
         let authority = self.authority().clone();
         if !authority.failures.is_empty() {
             let def = &INSTALL_AUTHORITY_RENEWAL_FAILURES;
@@ -244,6 +516,30 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {end}", def.name);
         }
+        let unreadable = UNREADABLE_COUNTS.load(Ordering::Relaxed);
+        if unreadable > 0 {
+            let def = &SNAPSHOT_COUNTS_UNREADABLE;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {unreadable}", def.name);
+        }
+
+        let starts = self.starts().clone();
+        if !starts.waits.is_empty() {
+            let series = starts
+                .waits
+                .iter()
+                .map(|(class, series)| ([*class], series));
+            histogram(&mut out, &START_WAIT, series);
+        }
+        if !starts.refused.is_empty() {
+            header(&mut out, &STARTS_REFUSED);
+            for ((class, reason), count) in &starts.refused {
+                let labels = label_text(STARTS_REFUSED.labels, &[class, reason]);
+                line(&mut out, STARTS_REFUSED.name, &labels, &count.to_string());
+            }
+        }
+        let jobs = self.jobs().clone();
+        render_jobs(&mut out, &jobs);
         out
     }
 
@@ -264,31 +560,71 @@ impl Metrics {
             let labels = label_text(HTTP_REQUESTS.labels, &key);
             line(out, HTTP_REQUESTS.name, &labels, &series.count.to_string());
         }
-        let name = HTTP_REQUEST_DURATION.name;
-        header(out, &HTTP_REQUEST_DURATION);
-        for (key, series) in series_of() {
-            let labels = label_text(HTTP_REQUEST_DURATION.labels, &key);
-            let bucket = format!("{name}_bucket");
-            let mut below = 0;
-            for (bound, count) in BUCKETS.iter().zip(series.buckets) {
-                below += count;
-                let with_bound = format!("{labels},le=\"{bound}\"");
-                line(out, &bucket, &with_bound, &below.to_string());
-            }
-            let all = format!("{labels},le=\"+Inf\"");
-            line(out, &bucket, &all, &series.count.to_string());
-            line(
-                out,
-                &format!("{name}_sum"),
-                &labels,
-                &series.sum.to_string(),
-            );
-            line(
-                out,
-                &format!("{name}_count"),
-                &labels,
-                &series.count.to_string(),
-            );
+        histogram(out, &HTTP_REQUEST_DURATION, series_of());
+    }
+}
+
+/// A histogram's header and the lines of each of its series, under its label values.
+fn histogram<'a, const N: usize>(
+    out: &mut String,
+    def: &MetricDef,
+    all_series: impl Iterator<Item = ([&'a str; N], &'a Distribution)>,
+) {
+    let name = def.name;
+    header(out, def);
+    let bucket = format!("{name}_bucket");
+    for (key, series) in all_series {
+        let labels = label_text(def.labels, &key);
+        let mut below = 0;
+        let comma = if labels.is_empty() { "" } else { "," };
+        for (bound, count) in series.bounds.iter().zip(&series.buckets) {
+            below += count;
+            let with_bound = format!("{labels}{comma}le=\"{bound}\"");
+            line(out, &bucket, &with_bound, &below.to_string());
+        }
+        let count = series.count.to_string();
+        line(out, &bucket, &format!("{labels}{comma}le=\"+Inf\""), &count);
+        line(
+            out,
+            &format!("{name}_sum"),
+            &labels,
+            &series.sum.to_string(),
+        );
+        line(out, &format!("{name}_count"), &labels, &count);
+    }
+}
+
+fn render_jobs(out: &mut String, jobs: &JobSeries) {
+    if !jobs.runs.is_empty() {
+        header(out, &JOBS_RUNS);
+        for ((state, trigger), count) in &jobs.runs {
+            let labels = label_text(JOBS_RUNS.labels, &[state, trigger]);
+            number(out, JOBS_RUNS.name, &labels, *count);
+        }
+    }
+    for (def, series) in [
+        (&JOBS_RUN_DURATION, &jobs.run_duration),
+        (&JOBS_DISPATCH_LATENCY, &jobs.dispatch_latency),
+    ] {
+        if series.count > 0 {
+            histogram(out, def, std::iter::once(([], series)));
+        }
+    }
+    if !jobs.waiting.is_empty() {
+        header(out, &JOBS_WAITING);
+        for (reason, count) in &jobs.waiting {
+            let labels = label_text(JOBS_WAITING.labels, &[reason]);
+            number(out, JOBS_WAITING.name, &labels, *count);
+        }
+    }
+    for (def, count) in [
+        (&JOBS_LEASES_LOST, jobs.leases_lost),
+        (&JOBS_LEASES_TAKEN_OVER, jobs.leases_taken_over),
+    ] {
+        // From 0 where the scheduler runs, so the first one shows as an increase.
+        if count > 0 || !jobs.waiting.is_empty() {
+            header(out, def);
+            number(out, def.name, "", count);
         }
     }
 }
@@ -321,7 +657,16 @@ fn escaped(value: &str) -> String {
 
 /// One sample line.
 fn line(out: &mut String, name: &str, labels: &str, value: &str) {
-    let _ = writeln!(out, "{name}{{{labels}}} {value}");
+    let _ = if labels.is_empty() {
+        writeln!(out, "{name} {value}")
+    } else {
+        writeln!(out, "{name}{{{labels}}} {value}")
+    };
+}
+
+/// One sample line of a whole number.
+fn number(out: &mut String, name: &str, labels: &str, value: u64) {
+    line(out, name, labels, &value.to_string());
 }
 
 /// The metrics reference (`docs/reference/platform-metrics.md`), written from [`CATALOGUE`].
@@ -330,8 +675,8 @@ pub fn reference() -> String {
     let mut out = String::from(
         "# Platform metrics\n\n\
          Written from the registry in `crates/krishiv-platform-telemetry`; do not edit by hand. `platformd` \
-         serves them\nin Prometheus text at `GET /metrics` on its ops listener; `krishiv-router` has no ops listener and serves \
-         none.\nA request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses\n\
+         serves them\nin Prometheus text at `GET /metrics` on its ops listener, and `krishiv-dataplane` those of its own \
+         requests;\n`krishiv-router` has no ops listener and serves none.\nA request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses\n\
          (`krishiv_platform_api::forwarded`: it answers before the frame).\n\n\
          | Metric | Kind | Labels | What it measures |\n|---|---|---|---|\n",
     );
@@ -371,7 +716,12 @@ mod tests {
             );
             let unit = match def.kind {
                 MetricKind::Counter => "_total",
-                MetricKind::Histogram | MetricKind::Gauge => "_seconds",
+                MetricKind::Histogram => "_seconds",
+                // A number of things has no unit; its name must not read as a counter's.
+                MetricKind::Gauge => {
+                    assert!(!def.name.ends_with("_total"), "{}", def.name);
+                    ""
+                }
             };
             assert!(def.name.ends_with(unit), "{}", def.name);
             assert!(
@@ -410,6 +760,10 @@ mod tests {
             Label::Role,
             Label::Backend,
             Label::Result,
+            Label::Class,
+            Label::Reason,
+            Label::State,
+            Label::Trigger,
         ]
         .map(Label::name);
         assert_eq!(
@@ -421,7 +775,11 @@ mod tests {
                 "code",
                 "role",
                 "backend",
-                "result"
+                "result",
+                "class",
+                "reason",
+                "state",
+                "trigger"
             ]
         );
     }
@@ -429,6 +787,34 @@ mod tests {
     #[test]
     fn nothing_counted_renders_nothing() {
         assert_eq!(Metrics::new().render(), "");
+    }
+
+    #[test]
+    fn the_queue_of_starts_has_its_gauges_waits_and_refusals() {
+        let metrics = Metrics::new();
+        metrics.start_admitted("interactive", Duration::from_secs(2));
+        metrics.start_admitted("interactive", Duration::ZERO);
+        metrics.start_refused("job", "over_share");
+        metrics.start_refused("job", "over_share");
+        let text = metrics.render_with(Some(StartQueue {
+            slots: 4,
+            queued: 0,
+        }));
+        let name = "krishiv_platform_admission";
+        for wanted in [
+            format!("# TYPE {name}_start_slots gauge"),
+            format!("{name}_start_slots 4"),
+            format!("{name}_starts_queued 0"),
+            format!("{name}_wait_seconds_bucket{{class=\"interactive\",le=\"1\"}} 1"),
+            format!("{name}_wait_seconds_bucket{{class=\"interactive\",le=\"2.5\"}} 2"),
+            format!("{name}_wait_seconds_sum{{class=\"interactive\"}} 2"),
+            format!("{name}_refused_total{{class=\"job\",reason=\"over_share\"}} 2"),
+        ] {
+            assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
+        }
+        let unread = metrics.render();
+        assert!(!unread.contains("start_slots"), "{unread}");
+        assert!(!unread.contains("starts_queued"), "{unread}");
     }
 
     #[test]
@@ -461,6 +847,45 @@ mod tests {
             assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
         }
         assert_eq!(text.matches("# HELP ").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn the_jobs_metrics_are_in_the_text() {
+        let metrics = Metrics::new();
+        metrics.job_run_ended("succeeded", "cron", Some(Duration::from_secs(7200)));
+        metrics.job_run_ended("succeeded", "cron", Some(Duration::from_secs(2)));
+        metrics.job_run_ended("skipped", "cron", None);
+        metrics.job_attempt_started(Duration::from_millis(500));
+        metrics.job_runs_waiting([("overlap", 4), ("quota", 1)]);
+        metrics.job_runs_waiting([("overlap", 3), ("quota", 0)]);
+        metrics.job_leases_taken_over(2);
+        let text = metrics.render();
+        for wanted in [
+            "krishiv_platform_jobs_runs_total{state=\"succeeded\",trigger=\"cron\"} 2",
+            "krishiv_platform_jobs_runs_total{state=\"skipped\",trigger=\"cron\"} 1",
+            "krishiv_platform_jobs_run_duration_seconds_bucket{le=\"5\"} 1",
+            "krishiv_platform_jobs_run_duration_seconds_bucket{le=\"7200\"} 2",
+            "krishiv_platform_jobs_run_duration_seconds_bucket{le=\"+Inf\"} 2",
+            "krishiv_platform_jobs_run_duration_seconds_sum 7202",
+            "krishiv_platform_jobs_run_duration_seconds_count 2",
+            "krishiv_platform_jobs_dispatch_latency_seconds_bucket{le=\"0.5\"} 1",
+            "# TYPE krishiv_platform_jobs_waiting_runs gauge",
+            "krishiv_platform_jobs_waiting_runs{reason=\"overlap\"} 3",
+            "krishiv_platform_jobs_waiting_runs{reason=\"quota\"} 0",
+            "krishiv_platform_jobs_leases_lost_total 0",
+            "krishiv_platform_jobs_leases_taken_over_total 2",
+        ] {
+            assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
+        }
+        assert!(!text.contains("krishiv_platform_http"), "{text}");
+        for name in text.lines().filter_map(|l| l.strip_prefix("# TYPE ")) {
+            let name = name.split(' ').next().unwrap_or_default();
+            let types = text
+                .lines()
+                .filter(|l| l.starts_with(&format!("# TYPE {name} ")))
+                .count();
+            assert_eq!(types, 1, "{name} has {types} TYPE lines\n{text}");
+        }
     }
 
     #[test]

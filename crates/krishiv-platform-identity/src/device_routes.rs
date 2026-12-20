@@ -31,6 +31,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiJson, HttpError, RouteEntry};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Client, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable,
@@ -96,7 +97,7 @@ where
         .mount(&me::DEVICE_DENY, deny)
 }
 
-fn device_failure(error: DeviceError) -> HttpError {
+pub(crate) fn device_failure(error: DeviceError) -> HttpError {
     match error {
         DeviceError::Store(e) => store_failure(&krishiv_platform_store::StoreError::Database(e)),
         DeviceError::Credential(crate::credential::CredentialError::Store(e)) => {
@@ -130,7 +131,7 @@ fn refused_cause(refused: &Refused) -> &'static str {
     }
 }
 
-fn not_ready() -> HttpError {
+pub(crate) fn not_ready() -> HttpError {
     HttpError(ApiError::new(
         ErrorCode::NotReady,
         "This install is not set up yet.",
@@ -138,11 +139,11 @@ fn not_ready() -> HttpError {
 }
 
 /// A `400` of RFC 8628 section 3.5 (or RFC 6749 section 5.2) with its class.
-fn grant_error(class: &'static str, message: &str) -> HttpError {
+pub(crate) fn grant_error(class: &'static str, message: &str) -> HttpError {
     HttpError(ApiError::new(ErrorCode::InvalidRequest, message).with_class(class, None))
 }
 
-fn field(name: &str, problem: &str, message: &str) -> HttpError {
+pub(crate) fn field(name: &str, problem: &str, message: &str) -> HttpError {
     HttpError(ApiError::invalid_fields(
         message,
         vec![FieldProblem {
@@ -154,7 +155,7 @@ fn field(name: &str, problem: &str, message: &str) -> HttpError {
 
 /// The record of a public route's change, with no principal (`session.device_start`) or with the person it acts
 /// as (`token.issue`).
-fn public_record<'a>(
+pub(crate) fn public_record<'a>(
     entry: &'static RouteEntry,
     from: &'a From,
     support: Option<&'a str>,
@@ -385,12 +386,12 @@ fn answer(found: device::Pending) -> DeviceRequest {
 async fn get_request(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     let plain = match looked_up(&api, &context, path) {
         Ok(Some(plain)) => plain,
         Ok(None) => return Err(HttpError(ApiError::not_found())),
@@ -438,34 +439,39 @@ async fn decide(
         None
     };
     let decided = async {
-        let mut tx = open(api, org_id).await?;
-        let decided = device::decide(
-            &mut tx,
-            org_id,
-            &plain,
-            context.signed.principal_id,
-            approving,
-        )
-        .await
-        .map_err(device_failure)?;
-        let Some(decided) = decided else {
-            return Ok(false);
+        let mut attempt = context.attempt(api).await?;
+        let made = async {
+            let tx = attempt.tx();
+            let decided =
+                device::decide(tx, org_id, &plain, context.signed.principal_id, approving)
+                    .await
+                    .map_err(device_failure)?;
+            let Some(decided) = decided else {
+                return Ok(false);
+            };
+            let id = decided.id.to_string();
+            context
+                .record(
+                    tx,
+                    entry,
+                    Object {
+                        kind: "device_request",
+                        id: Some(&id),
+                        name: Some(&decided.client_name),
+                    },
+                    &[],
+                )
+                .await?;
+            Ok(true)
+        }
+        .await;
+        // The code is a secret: the record of a failure names no request.
+        let object = Object {
+            kind: "device_request",
+            id: None,
+            name: None,
         };
-        let id = decided.id.to_string();
-        context
-            .record(
-                &mut tx,
-                entry,
-                Object {
-                    kind: "device_request",
-                    id: Some(&id),
-                    name: Some(&decided.client_name),
-                },
-                &[],
-            )
-            .await?;
-        commit(tx).await?;
-        Ok(true)
+        context.end(attempt, entry, object, &[], made).await
     }
     .await
     .inspect_err(|_: &HttpError| un_count(api, context))?;
@@ -487,12 +493,12 @@ fn un_count(api: &AuthApi, context: &Context) {
 async fn approve(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     if context.signed.session().is_none() {
         return Err(session_required());
     }
@@ -503,12 +509,12 @@ async fn approve(
 async fn deny(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     decide(&api, &context, path, &me::DEVICE_DENY, false).await
 }
