@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Zero-copy branches (C2): what is not tested yet of the journeys and the done criterion. Each test is ignored and fails
 //! with what is missing when it is run. The rest is in `iceberg_routes/branch_warehouse.rs` (the warehouse and the
 //! journey J14), `iceberg_commit.rs` (the cut and the pins) and `platformd/tests/branch_routes.rs` (the API and the

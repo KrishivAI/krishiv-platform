@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Zero-copy branches (platform 0.2 bundle C2; journeys J14 and J-DEV).
 //!
 //! A branch is a named, copy-on-write view of a workspace's managed Iceberg tables (scope `workspace`) or of one

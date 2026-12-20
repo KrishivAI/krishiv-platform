@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What a branch's create and discard leave behind: one audit record and one event each, in the change's transaction.
 
 use krishiv_platform_api::audited::Recorder;

@@ -60,6 +60,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
     ("cancel_statement", [404, 404, 404, 200]),
+    ("create_branch", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
@@ -83,10 +84,12 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
+    ("discard_branch", [403, 403, 404, 202]),
     ("drop_catalog", [404, 403, 404, 412]),
     ("drop_object", [404, 404, 404, 412]),
     ("drop_schema", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
+    ("get_branch", [200, 200, 404, 200]),
     ("get_catalog", [404, 200, 404, 200]),
     ("get_compute", [200, 200, 404, 200]),
     ("get_device_request", [404, 404, 404, 404]),
@@ -110,6 +113,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_workspace", [200, 200, 404, 200]),
     ("get_workspace_setting", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
+    ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
     ("list_compute_sizes", [200, 200, 404, 200]),
     ("list_computes", [200, 200, 404, 200]),
@@ -506,6 +510,17 @@ impl World {
         )
         .await?;
         self.name("compute", "etl");
+        let branch = self
+            .make(
+                boss,
+                "/w/{ws}/branches",
+                json!({"name": "fixture", "scope": "workspace"}),
+            )
+            .await?;
+        self.name(
+            "branch",
+            branch["id"].as_str().ok_or("a branch with no id")?,
+        );
         let ran = self
             .make(
                 boss,
@@ -645,6 +660,7 @@ impl World {
             "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
             "create_catalog" | "create_schema" => json!({"name": "walked"}),
             "rename_object" => json!({"name": "walked"}),
+            "create_branch" => json!({"name": "walk", "scope": "workspace"}),
             "create_webhook" => json!({
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),

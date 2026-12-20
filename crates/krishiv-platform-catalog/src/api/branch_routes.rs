@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The routes of zero-copy branches ([`crate::branches`]; 0.2 bundle C2, **draft**): create, list, get and discard.
 //!
 //! **Who may.** A workspace branch takes `CREATE BRANCH` on the workspace, since it pins tables its creator may not

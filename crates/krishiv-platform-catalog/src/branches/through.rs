@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! One table as the Iceberg routes serve it through a branch's warehouse: its base, read from the base file when the
 //! create did not know it, and the two rewrites of [`crate::branches::view`] on the table's stored metadata.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The routes of zero-copy branches as `platformd` decides them (bundle C2): who creates, sees and discards one, its
 //! life and number, and what a change leaves in the audit log, the outbox and the operations.
 

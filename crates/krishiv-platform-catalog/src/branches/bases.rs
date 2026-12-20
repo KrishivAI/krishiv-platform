@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The housekeeping that reads the bases a branch's create did not know.
 //!
 //! A create copies a table's base snapshot from `commit_log`. Without a row there (the log is kept 400 days) the base

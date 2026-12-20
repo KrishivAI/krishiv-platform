@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The daily check for refs `krishiv-branch-<id>` in a table's metadata whose branch does not hold the table.
 //!
 //! No such ref should exist: the housekeeping removes a `branch_tables` row only after it has seen the metadata

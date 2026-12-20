@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The warehouse of a zero-copy branch, `<workspace>@<branch>/<catalog>`: what it serves, what a load and a commit
 //! through it do, and what `main` sees of it (journeys J14 and J-DEV).
 

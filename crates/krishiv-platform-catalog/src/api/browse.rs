@@ -845,7 +845,7 @@ impl BrowseRoutes {
                     action,
                     privilege,
                     party: &party,
-                    kind: kind,
+                    kind,
                     id: &id.to_string(),
                     recorder,
                 }
