@@ -61,6 +61,10 @@ range, and its log says which.
 
 Tables and the sample data are in the Docker volume `krishiv_krishiv-platformd`, under `lake/`.
 
+Each process of a compute keeps its output in two files of 16 MiB that take turns, under `computes/` in the same
+volume, so its logs never take more than about 32 MiB. The oldest lines go first; the files go when the process is
+replaced or the compute is deleted.
+
 ## Signing in
 
 - **One person per install.** 0.1 has no way to invite or remove people. The recovery below adds an account for the same
@@ -104,6 +108,6 @@ password. If the passkey was stolen and not just lost, stop the install (`./kris
   using more. Where the machine or the container has less memory than that, the compute uses 80% of what there is.
   Computes also add up: two that run at once can together need more than the machine has, and the system then ends one
   of the processes. Run only as many as fit. A memory limit on the `platformd` service keeps that inside its container.
-- **The computes' logs grow without a limit.** Each writes to files in its folder, under `computes/` in the same volume
-  as the tables. They go when the compute's process is replaced or the compute is deleted. Watch the volume's size.
+- **A compute that fails at start does not show its last lines.** Its `last_failure` names how it ended (for example
+  `exited with status 1`), but not what the engine wrote before: that output is in its log files only.
 - **Computes stop with `platformd`.** A restart of the container ends every compute and its running queries.
