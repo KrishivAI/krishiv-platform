@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `serve`'s compute manager loop for the `local` backend (J6-A2): with [`LOCAL_ENGINE`] set, `serve` runs one
-//! [`Executor`] beside its listeners, so a compute asked to start gets a member: a `krishiv server` child of
-//! `platformd` ([`LocalBackend`]), checked ready by the admin probe ([`AdminProbe`]) and given the spec of
-//! [`PlatformSpecs`]. Without it `serve` runs no loop (logged once): a compute asked to start stays `starting`.
+//! `serve`'s compute manager loop (J6-A2, KB-1): with [`LOCAL_ENGINE`] or [`KUBERNETES_NAMESPACE`] set, `serve`
+//! runs one [`Executor`] beside its listeners, so a compute asked to start gets a member, given the spec of
+//! [`PlatformSpecs`]: a `krishiv server` child of `platformd` ([`LocalBackend`]), or a `KrishivCompute` object the
+//! operator runs ([`KubernetesBackend`]), either checked ready by the admin probe ([`AdminProbe`]). Without either
+//! `serve` runs no loop (logged once): a compute asked to start stays `starting`. A `kubernetes` member declares no
+//! catalogs and has no client address yet.
 //!
 //! The loop needs the install authority ([`crate::serve::AUTHORITY_DIR`]; a configured engine without it is a
 //! configuration error) and an install: it waits for the program certificate, so a `serve` started before `init`
@@ -21,6 +23,7 @@
 //! *Readings mine:* `compute.local_users` is not configured here yet (members run as `platformd`'s user, the
 //! compose form); the install's size list is the open edition's default, as the compute routes'.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -28,22 +31,30 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use jiff::Timestamp;
-use krishiv_platform_computes::backend::InstallId;
-use krishiv_platform_computes::local::{AdminProbe, LocalBackend, LocalConfig};
+use krishiv_platform_compute_kubernetes::backend::{
+    self as kubernetes, KubernetesBackend, KubernetesConfig,
+};
+use krishiv_platform_compute_kubernetes::cluster::KubeApi;
+use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::backend::{ComputeBackend, EngineArtifact, InstallId, MemberId};
+use krishiv_platform_computes::local::{AdminProbe, LocalBackend, LocalConfig, ReadyProbe};
 use krishiv_platform_computes::pass::Executor;
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
+use krishiv_platform_computes::start_queue;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ProgramCertificate;
 use krishiv_platform_identity::signer::{PLATFORM_ISSUER, Signer};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use uuid::Uuid;
 
 use crate::compute_internal::ICEBERG_ROOT;
-use crate::compute_specs::{CatalogWiring, LocalEngine, MemberCredentials, PlatformSpecs};
+use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::{error_text, log_error};
+use crate::notebooks_mount::SignerSlot;
 use crate::serve::{ServeError, log};
 
 /// The engine binary `local` members run; set, `serve` runs the compute loop.
@@ -73,6 +84,35 @@ pub const LOCAL_CGROUP: &str = "KRISHIV_COMPUTES_LOCAL_CGROUP";
 /// The `krishiv-logwriter` binary; unset: members' output goes to files in their directory.
 pub const LOCAL_LOG_WRITER: &str = "KRISHIV_COMPUTES_LOCAL_LOG_WRITER";
 
+/// The namespace `kubernetes` members run in; set, `serve` runs the compute loop over the cluster it is in.
+pub const KUBERNETES_NAMESPACE: &str = "KRISHIV_COMPUTES_KUBERNETES_NAMESPACE";
+/// The engine image members run, pinned by digest (required with the namespace).
+pub const KUBERNETES_IMAGE: &str = "KRISHIV_COMPUTES_KUBERNETES_IMAGE";
+/// That image's exact engine version (required with the namespace).
+pub const KUBERNETES_ENGINE_VERSION: &str = "KRISHIV_COMPUTES_KUBERNETES_ENGINE_VERSION";
+/// As [`LOCAL_ENGINE_MEMBER_ID`], for the image (required with the namespace).
+pub const KUBERNETES_ENGINE_MEMBER_ID: &str = "KRISHIV_COMPUTES_KUBERNETES_ENGINE_MEMBER_ID";
+/// The ephemeral storage of a member in bytes; default [`DEFAULT_EPHEMERAL_BYTES`].
+pub const KUBERNETES_EPHEMERAL_BYTES: &str = "KRISHIV_COMPUTES_KUBERNETES_EPHEMERAL_BYTES";
+/// The Kueue local queue members wait in; unset: no queue.
+pub const KUBERNETES_QUEUE: &str = "KRISHIV_COMPUTES_KUBERNETES_QUEUE";
+/// The default ephemeral storage of a `kubernetes` member.
+pub const DEFAULT_EPHEMERAL_BYTES: u64 = 20 << 30;
+/// The policy of the pass.
+fn policy() -> Policy {
+    Policy::default()
+}
+
+/// The drain grace a `kubernetes` member's object is made with: the pass's own, in whole seconds rounded up. A
+/// graceful stop keeps it, so it must not end before the pass's kill.
+fn drain_grace_seconds() -> u32 {
+    let grace = policy().drain_grace;
+    let whole = grace.as_secs() + i64::from(grace.subsec_nanos() > 0);
+    u32::try_from(whole).unwrap_or(u32::MAX)
+}
+/// The longest one lookup of a member's Service name takes.
+const LOOKUP_BOUND: Duration = Duration::from_secs(2);
+
 /// How often the loop looks for the install before `init`.
 pub const WAIT_INSTALL: Duration = Duration::from_secs(5);
 
@@ -80,7 +120,7 @@ pub const WAIT_INSTALL: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalComputes {
     /// The engine members run.
-    pub engine: LocalEngine,
+    pub engine: MemberEngine,
     /// Where and how they run.
     pub local: LocalConfig,
 }
@@ -100,23 +140,10 @@ impl LocalComputes {
                 ServeError::Config(format!("{name} is not set (required with {LOCAL_ENGINE})"))
             })
         };
-        let member_id = match required(LOCAL_ENGINE_MEMBER_ID)?.as_str() {
-            "false" => false,
-            "true" => true,
-            other => {
-                return Err(ServeError::Config(format!(
-                    "{LOCAL_ENGINE_MEMBER_ID}: `{other}` is not true or false"
-                )));
-            }
-        };
-        let catalogs = match set(LOCAL_ENGINE_CATALOGS).as_deref() {
-            None | Some("false") => false,
-            Some("true") => true,
-            Some(other) => {
-                return Err(ServeError::Config(format!(
-                    "{LOCAL_ENGINE_CATALOGS}: `{other}` is not true or false"
-                )));
-            }
+        let member_id = boolean(LOCAL_ENGINE_MEMBER_ID, &required(LOCAL_ENGINE_MEMBER_ID)?)?;
+        let catalogs = match set(LOCAL_ENGINE_CATALOGS) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_CATALOGS, &text)?,
         };
         let ports_text = required(LOCAL_PORTS)?;
         let bad_ports = || {
@@ -144,8 +171,8 @@ impl LocalComputes {
             })?,
         };
         Ok(Some(Self {
-            engine: LocalEngine {
-                binary: PathBuf::from(binary),
+            engine: MemberEngine {
+                artifact: EngineArtifact::Binary(PathBuf::from(binary)),
                 version: required(LOCAL_ENGINE_VERSION)?,
                 member_id,
                 catalogs,
@@ -163,6 +190,146 @@ impl LocalComputes {
                 log_writer: set(LOCAL_LOG_WRITER).map(PathBuf::from),
             },
         }))
+    }
+}
+
+fn boolean(name: &str, text: &str) -> Result<bool, ServeError> {
+    match text {
+        "false" => Ok(false),
+        "true" => Ok(true),
+        other => Err(ServeError::Config(format!(
+            "{name}: `{other}` is not true or false"
+        ))),
+    }
+}
+
+/// The `kubernetes` compute settings ([`KUBERNETES_NAMESPACE`] and the rest).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KubernetesComputes {
+    /// The engine members run.
+    pub engine: MemberEngine,
+    /// Where and how they run.
+    pub kubernetes: KubernetesConfig,
+}
+
+impl KubernetesComputes {
+    /// The settings through `var`; `None` when [`KUBERNETES_NAMESPACE`] is unset or empty.
+    ///
+    /// # Errors
+    /// [`ServeError::Config`] naming the variable that is missing or malformed.
+    pub fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ServeError> {
+        let set = |name: &str| var(name).filter(|v| !v.is_empty());
+        let Some(namespace) = set(KUBERNETES_NAMESPACE) else {
+            return Ok(None);
+        };
+        let required = |name: &str| {
+            set(name).ok_or_else(|| {
+                ServeError::Config(format!(
+                    "{name} is not set (required with {KUBERNETES_NAMESPACE})"
+                ))
+            })
+        };
+        let image = required(KUBERNETES_IMAGE)?;
+        if !image.contains("@sha256:") {
+            return Err(ServeError::Config(format!(
+                "{KUBERNETES_IMAGE}: `{image}` is not pinned by digest"
+            )));
+        }
+        let ephemeral = match set(KUBERNETES_EPHEMERAL_BYTES) {
+            None => DEFAULT_EPHEMERAL_BYTES,
+            Some(text) => text.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                ServeError::Config(format!(
+                    "{KUBERNETES_EPHEMERAL_BYTES}: `{text}` is not a number of bytes above 0"
+                ))
+            })?,
+        };
+        Ok(Some(Self {
+            engine: MemberEngine {
+                artifact: EngineArtifact::Image(image),
+                version: required(KUBERNETES_ENGINE_VERSION)?,
+                member_id: boolean(
+                    KUBERNETES_ENGINE_MEMBER_ID,
+                    &required(KUBERNETES_ENGINE_MEMBER_ID)?,
+                )?,
+                // The operator takes no compute-internal URL yet, so there is nothing to declare them at.
+                catalogs: false,
+            },
+            kubernetes: KubernetesConfig {
+                namespace,
+                ephemeral_storage_bytes: BTreeMap::new(),
+                default_ephemeral_storage_bytes: ephemeral,
+                drain_grace_seconds: drain_grace_seconds(),
+                queue_name: set(KUBERNETES_QUEUE),
+            },
+        }))
+    }
+}
+
+/// The compute settings of the one backend `serve` runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Computes {
+    /// Members are children of `platformd`.
+    Local(LocalComputes),
+    /// Members are `KrishivCompute` objects.
+    Kubernetes(KubernetesComputes),
+}
+
+impl Computes {
+    /// The settings through `var`; `None` when neither backend is configured.
+    ///
+    /// # Errors
+    /// [`ServeError::Config`] for a missing or malformed variable, or when both backends are configured.
+    pub fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ServeError> {
+        match (
+            LocalComputes::from_vars(var)?,
+            KubernetesComputes::from_vars(var)?,
+        ) {
+            (Some(_), Some(_)) => Err(ServeError::Config(format!(
+                "{LOCAL_ENGINE} and {KUBERNETES_NAMESPACE} are both set: a platformd runs one backend"
+            ))),
+            (Some(local), None) => Ok(Some(Self::Local(local))),
+            (None, Some(kubernetes)) => Ok(Some(Self::Kubernetes(kubernetes))),
+            (None, None) => Ok(None),
+        }
+    }
+
+    /// The backend's kind (`computes.backend`).
+    #[must_use]
+    pub fn backend(&self) -> &'static str {
+        self.engine().backend()
+    }
+
+    /// The variable that selected it.
+    #[must_use]
+    pub fn selector(&self) -> &'static str {
+        match self {
+            Self::Local(_) => LOCAL_ENGINE,
+            Self::Kubernetes(_) => KUBERNETES_NAMESPACE,
+        }
+    }
+
+    fn engine(&self) -> &MemberEngine {
+        match self {
+            Self::Local(c) => &c.engine,
+            Self::Kubernetes(c) => &c.engine,
+        }
+    }
+}
+
+/// The `kubernetes` backend's probe: the admin probe at an address the member's Service name resolves to.
+struct ServiceProbe(AdminProbe);
+
+impl kubernetes::ReadyProbe for ServiceProbe {
+    async fn probe(&self, admin: &str, member: MemberId) -> Option<kubernetes::Identity> {
+        let address = tokio::time::timeout(LOOKUP_BOUND, tokio::net::lookup_host(admin))
+            .await
+            .ok()?
+            .ok()?
+            .next()?;
+        let identity = self.0.probe(address, member).await?;
+        Some(kubernetes::Identity {
+            member: identity.member,
+        })
     }
 }
 
@@ -222,36 +389,68 @@ pub(crate) async fn publish(store: &Store, signer: &Signer) -> Result<Vec<String
     Ok(retired)
 }
 
+/// Who waits for the install's signer.
+pub(crate) struct SignerUsers {
+    /// The compute-internal listener's verifier's key set: asked to reload, so a member's first token is known.
+    pub(crate) keys: Option<PlatformKeys>,
+    /// The notebook tickets' signer.
+    pub(crate) tickets: SignerSlot,
+}
+
+impl SignerUsers {
+    /// The signer is there and its key is published.
+    fn announce(&self, signer: &Arc<Signer>) {
+        if let Some(keys) = &self.keys {
+            keys.reload_soon();
+        }
+        self.tickets.fill(signer);
+    }
+}
+
+/// Gives the install's admission row the settings file's bounds.
+async fn start_limits(store: &Store, admission: &Admission) -> Result<(), StoreError> {
+    let mut tx = store.cross_organization().await?;
+    start_queue::set_limits(&mut tx, admission.slots()).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Runs the compute loop until `stop` (see the module doc). Every failure before the executor serves (no install
 /// yet, the signer, its publish, the install id, the backend's start) is logged and tried again after
 /// [`WAIT_INSTALL`]; it never ends the process, and a fixed cause (a cgroup delegated, a volume mounted) is picked up
 /// at the next try. `compute_internal` is the base URL members reach the compute-internal listener at
-/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `keys` is that listener's
-/// verifier's key set: asked to reload once the signer's key is published, so a member's first token is known.
-/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none.
+/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `users` learn of the
+/// signer once its key is published. `storage_folder` is the managed storage root's folder; `None` when `serve` has
+/// none. `admission` has the bounds of the limit on starts at once, written before the first pass, and when a start is
+/// slow. `metrics` counts how long starts waited.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call site, which hands over what `serve` started"
+)]
 pub(crate) async fn run(
     store: Store,
     authority: Arc<InstallAuthority>,
-    computes: LocalComputes,
+    computes: Computes,
     compute_internal: Option<String>,
-    keys: Option<PlatformKeys>,
+    users: SignerUsers,
     storage_folder: Option<PathBuf>,
+    admission: Admission,
+    metrics: Arc<Metrics>,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
     let (certificate, signer, backend) = loop {
-        match start(
-            &store,
-            &authority,
-            &computes.local,
-            compute_internal.as_deref(),
-        )
-        .await
+        let started = match start(&store, &authority, &computes, compute_internal.as_deref()).await
         {
+            Ok(Some(ready)) => start_limits(&store, &admission)
+                .await
+                .map(|()| Some(ready))
+                .map_err(|e| format!("the limits on starts: {e}")),
+            other => other,
+        };
+        match started {
             Ok(Some(ready)) => {
-                if let Some(keys) = &keys {
-                    keys.reload_soon();
-                }
+                users.announce(&ready.1);
                 break ready;
             }
             Ok(None) => {}
@@ -262,9 +461,10 @@ pub(crate) async fn run(
             () = tokio::time::sleep(WAIT_INSTALL) => {}
         }
     };
-    let engine_catalogs = computes.engine.catalogs;
+    let engine = computes.engine().clone();
+    let engine_catalogs = engine.catalogs;
     let specs = PlatformSpecs::new(
-        computes.engine,
+        engine,
         SizeList::open_default(),
         certificate,
         Arc::new(SignerCredentials(signer)),
@@ -288,13 +488,36 @@ pub(crate) async fn run(
             specs
         }
     };
+    match backend {
+        Backend::Local(backend) => {
+            execute(&store, &*backend, &specs, &admission, &metrics, stop).await
+        }
+        Backend::Kubernetes(backend) => {
+            execute(&store, &*backend, &specs, &admission, &metrics, stop).await
+        }
+    }
+}
+
+/// Serves the computes of `backend` until `stop`, starting no more at once than `admission` lets; `metrics` counts
+/// how long starts waited.
+async fn execute<B: ComputeBackend>(
+    store: &Store,
+    backend: &B,
+    specs: &PlatformSpecs,
+    admission: &Admission,
+    metrics: &Metrics,
+    stop: impl Future<Output = ()> + Send,
+) {
     let executor = Executor {
-        store: &store,
+        store,
         holder: Uuid::new_v4(),
-        backend: &backend,
-        specs: &specs,
+        backend,
+        specs,
         clock: Timestamp::now,
-        policy: Policy::default(),
+        policy: Policy {
+            start_target: admission.start_target(),
+            ..policy()
+        },
         local_users: None,
         on_failure: |f| {
             log(
@@ -310,6 +533,7 @@ pub(crate) async fn run(
                 ),
             );
         },
+        metrics,
     };
     log("compute_loop", "serving");
     executor
@@ -338,19 +562,21 @@ pub(crate) fn catalog_wiring(
     })
 }
 
+/// The opened backend.
+enum Backend {
+    Local(Box<LocalBackend<AdminProbe>>),
+    Kubernetes(Box<KubernetesBackend<KubeApi, ServiceProbe>>),
+}
+
 /// What the executor needs: the program certificate, the published signer and the opened backend.
-type Started = (
-    Arc<ProgramCertificate>,
-    Arc<Signer>,
-    LocalBackend<AdminProbe>,
-);
+type Started = (Arc<ProgramCertificate>, Arc<Signer>, Backend);
 
 /// One try of everything before the executor serves; `None` before `init`, an error (the reason, logged) to try
 /// again.
 async fn start(
     store: &Store,
     authority: &InstallAuthority,
-    local: &LocalConfig,
+    computes: &Computes,
     compute_internal: Option<&str>,
 ) -> Result<Option<Started>, String> {
     let Some((certificate, signer)) = prepare(store, authority)
@@ -372,14 +598,31 @@ async fn start(
             domain: String::new(),
         })
     }));
-    let config = local.clone();
-    let backend = tokio::task::spawn_blocking(move || LocalBackend::new(config, install, probe))
-        .await
-        .map_err(|e| format!("the local backend: {e}"))?
-        .map_err(|e| format!("the local backend: {e}"))?;
-    let backend = match compute_internal {
-        Some(url) => backend.with_compute_internal(url),
-        None => backend,
+    let backend = match computes {
+        Computes::Local(computes) => {
+            let config = computes.local.clone();
+            let backend =
+                tokio::task::spawn_blocking(move || LocalBackend::new(config, install, probe))
+                    .await
+                    .map_err(|e| format!("the local backend: {e}"))?
+                    .map_err(|e| format!("the local backend: {e}"))?;
+            Backend::Local(Box::new(match compute_internal {
+                Some(url) => backend.with_compute_internal(url),
+                None => backend,
+            }))
+        }
+        Computes::Kubernetes(computes) => {
+            let config = computes.kubernetes.clone();
+            let cluster = KubeApi::from_environment(&config.namespace)
+                .await
+                .map_err(|e| format!("the kubernetes client: {e}"))?;
+            Backend::Kubernetes(Box::new(KubernetesBackend::new(
+                config,
+                install,
+                cluster,
+                ServiceProbe(probe),
+            )))
+        }
     };
     Ok(Some((certificate, signer, backend)))
 }
@@ -415,6 +658,8 @@ async fn prepare(
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -453,6 +698,71 @@ mod tests {
             catalog_wiring(true, Some("http://127.0.0.1:7443"), None).is_none(),
             "no storage root"
         );
+    }
+
+    #[test]
+    fn one_backend_is_selected_by_its_variable_and_never_both() -> Result<(), String> {
+        let image = format!("registry.example/krishiv@sha256:{}", "a".repeat(64));
+        let kube = [
+            (KUBERNETES_NAMESPACE, "krishiv-computes"),
+            (KUBERNETES_IMAGE, image.as_str()),
+            (KUBERNETES_ENGINE_VERSION, "0.3.1"),
+            (KUBERNETES_ENGINE_MEMBER_ID, "true"),
+        ];
+        let got = Computes::from_vars(&vars(&kube))
+            .map_err(|e| e.to_string())?
+            .ok_or("no backend")?;
+        assert_eq!(got.backend(), kubernetes::KIND);
+        assert_eq!(got.selector(), KUBERNETES_NAMESPACE);
+        let Computes::Kubernetes(got) = got else {
+            return Err("not kubernetes".to_owned());
+        };
+        assert_eq!(got.engine.artifact, EngineArtifact::Image(image.clone()));
+        assert!(!got.engine.catalogs, "nothing to declare them at");
+        assert_eq!(
+            got.kubernetes.default_ephemeral_storage_bytes,
+            DEFAULT_EPHEMERAL_BYTES
+        );
+        assert_eq!(got.kubernetes.queue_name, None);
+        assert!(
+            SignedDuration::from_secs(i64::from(got.kubernetes.drain_grace_seconds))
+                >= policy().drain_grace,
+            "a graceful stop is not cut before the pass's kill"
+        );
+
+        for skip in 1..kube.len() {
+            let mut pairs = kube.to_vec();
+            let (name, _) = pairs.remove(skip);
+            let error = Computes::from_vars(&vars(&pairs))
+                .err()
+                .ok_or_else(|| format!("{name} is not required"))?;
+            assert!(error.to_string().contains(name), "{error}");
+        }
+        for (name, bad) in [
+            (KUBERNETES_IMAGE, "registry.example/krishiv:0.3.1"),
+            (KUBERNETES_ENGINE_MEMBER_ID, "yes"),
+            (KUBERNETES_EPHEMERAL_BYTES, "0"),
+            (KUBERNETES_EPHEMERAL_BYTES, "20Gi"),
+        ] {
+            let mut pairs: Vec<_> = kube.iter().copied().filter(|(n, _)| *n != name).collect();
+            pairs.push((name, bad));
+            let error = Computes::from_vars(&vars(&pairs))
+                .err()
+                .ok_or_else(|| format!("{name}={bad} is accepted"))?;
+            assert!(error.to_string().contains(name), "{error}");
+        }
+
+        let mut both = kube.to_vec();
+        both.extend([
+            (LOCAL_ENGINE, "/bin/krishiv"),
+            (LOCAL_ENGINE_VERSION, "0.3.1"),
+            (LOCAL_ROOT, "/var/lib/platformd/computes"),
+            (LOCAL_PORTS, "20000-20099"),
+            (LOCAL_ENGINE_MEMBER_ID, "false"),
+        ]);
+        assert!(Computes::from_vars(&vars(&both)).is_err(), "two backends");
+        assert_eq!(Computes::from_vars(&vars(&[])).ok(), Some(None));
+        Ok(())
     }
 
     #[test]
@@ -537,7 +847,7 @@ mod tests {
             matches!(
                 LocalComputes::from_vars(&vars(&on)),
                 Ok(Some(LocalComputes {
-                    engine: LocalEngine {
+                    engine: MemberEngine {
                         member_id: true,
                         catalogs: false,
                         ..
@@ -551,7 +861,7 @@ mod tests {
         assert!(matches!(
             LocalComputes::from_vars(&vars(&on)),
             Ok(Some(LocalComputes {
-                engine: LocalEngine { catalogs: true, .. },
+                engine: MemberEngine { catalogs: true, .. },
                 ..
             }))
         ));

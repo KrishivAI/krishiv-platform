@@ -287,6 +287,8 @@ ids! {
     /// An agent's credential: a client id and a secret (the prefix is ours). An agent itself is a service principal,
     /// `sp_...`.
     AgentCredentialId => "agc", "agent credential";
+    /// A program that registered itself to sign a person in to MCP (the prefix is ours).
+    McpClientId => "mcpc", "MCP client";
     /// A proposal (the prefix is ours).
     ProposalId => "prp", "proposal";
     /// A term, relationship or verified query of a workspace's context (the prefix is ours).
@@ -297,6 +299,8 @@ ids! {
     GrantId => "grt", "grant";
     /// A job.
     JobId => "job", "job";
+    /// A job's trigger.
+    TriggerId => "trg", "job trigger";
     /// A run of a job.
     RunId => "run", "run";
     /// A catalog (`catalog.md` section 3.1).
@@ -305,6 +309,8 @@ ids! {
     TableId => "tbl", "table";
     /// A volume (`catalog.md` section 3.1).
     VolumeId => "vol", "volume";
+    /// A webhook endpoint (`api.md` section 8a).
+    WebhookId => "whk", "webhook";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
@@ -313,6 +319,12 @@ ids! {
     SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.
     ProjectDeploymentId => "dep", "project deployment";
+    /// A file of a volume: a rename or a move keeps it. The prefix is ours, like the two below.
+    FileId => "fil", "file";
+    /// A person's session for one notebook.
+    NotebookSessionId => "nbs", "notebook session";
+    /// A kernel of a notebook session.
+    KernelId => "krn", "kernel";
     /// A plan of a project for a target, which a deployment applies. The prefix is ours.
     ProjectPlanId => "pln", "project plan";
 }

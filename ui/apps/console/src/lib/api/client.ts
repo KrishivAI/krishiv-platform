@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The one module that calls `fetch` (ESLint refuses `fetch` and `EventSource` elsewhere). It adds the CSRF
+// The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`
+// and `part.ts`). It adds the CSRF
 // header a cookie session needs, an `Idempotency-Key` on the operations the document marks, and turns the
 // error object into one typed error.
 import createClient, { type Middleware } from "openapi-fetch";
@@ -88,6 +89,14 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-C's (BP4 statements).
   "POST /api/v1/w/{ws}/statements",
   "POST /api/v1/w/{ws}/samples:install",
+  // The catalog pages' (draft shapes until served): an undrop restores one object, an upload
+  // start, end or abort changes one file once (the files API requires the key on all three).
+  "POST /api/v1/w/{ws}/objects/{id}:undrop",
+  "POST /api/v1/w/{ws}/schemas/{sch}:undrop",
+  "POST /api/v1/w/{ws}/catalogs/{cat}:undrop",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
   // A job, and Run now.
   "POST /api/v1/w/{ws}/jobs",
   "POST /api/v1/w/{ws}/jobs/{job}:run",
@@ -141,7 +150,8 @@ async function withWorkspaceId(request: Request, ids: WorkspaceIds): Promise<Req
   });
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
+/** The typed error of an error answer. */
+export async function toApiError(response: Response): Promise<ApiError> {
   let parsed: unknown;
   try {
     parsed = await response.clone().json();
@@ -179,44 +189,6 @@ export async function openStream(
   if (!response.ok) throw await toApiError(response);
   if (!response.body) throw new ApiError(response.status, undefined);
   return response.body;
-}
-
-/**
- * A call to the data plane's small-file path with a ticket from `POST …/tickets`: the ticket is the only
- * credential, so the request carries no cookie and no CSRF header. The URL must be on the page's own origin (the
- * console's CSP allows no other). Throws `ApiError` on an error answer.
- */
-export async function dataPlane(
-  url: string,
-  ticket: string,
-  init: { method: "GET" | "PUT" | "POST" | "DELETE"; body?: string; headers?: Record<string, string> },
-  options: { fetch?: typeof globalThis.fetch; scheme?: "Ticket" | "Bearer" } = {},
-): Promise<Response> {
-  const target = new URL(url, globalThis.location?.origin);
-  if (globalThis.location && target.origin !== globalThis.location.origin) throw new ApiError(0, undefined);
-  const headers = new Headers(init.headers);
-  // Files tickets are `Ticket`; the notebook relay's are `Bearer`.
-  headers.set("Authorization", `${options.scheme ?? "Ticket"} ${ticket}`);
-  const request = new Request(target, {
-    method: init.method,
-    headers,
-    body: init.body,
-    credentials: "omit",
-    cache: "no-store",
-  });
-  const response = await (options.fetch ?? globalThis.fetch)(request);
-  if (!response.ok) throw await toApiError(response);
-  return response;
-}
-
-/**
- * Opens a data-plane socket (the notebook's kernel socket) on the console's own origin
- * only. Its ticket is the first message the caller sends, never in the address and never a cookie.
- */
-export function dataPlaneSocket(url: string, protocol: string): WebSocket {
-  const target = new URL(url, globalThis.location?.origin);
-  if (globalThis.location && target.host !== globalThis.location.host) throw new ApiError(0, undefined);
-  return new WebSocket(target, protocol);
 }
 
 // TODO(UI-C, first list page): a list helper that follows `next_page_token`.

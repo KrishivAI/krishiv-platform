@@ -5,7 +5,8 @@
 //! writes the install's identity and makes the setup link ([`platformd::init`]); `platformd probe --ready` is the compose
 //! healthcheck ([`platformd::probe`]); `platformd status --json [--form compose|binary]` prints I5's line
 //! ([`platformd::status`]); with no argument it prints its version. `platformd setup --open | --print` is the single-binary
-//! form's `krishiv setup` ([`platformd::setup`]).
+//! form's `krishiv setup` ([`platformd::setup`]). `platformd upgrade-check` lists the stored limits that wait for an admin
+//! ([`platformd::upgrade_check`]).
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -58,10 +59,11 @@ async fn main() -> ExitCode {
         Some("probe") => probe(rest).await,
         Some("status") => status(rest).await,
         Some("setup") => setup(rest).await,
+        Some("upgrade-check") => upgrade_check(rest).await,
         Some(other) => {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "platformd: unknown command `{other}` (serve, migrate, init or admin init, probe --ready, status --json, setup --open | --print, --version)"
+                "platformd: unknown command `{other}` (serve, migrate, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, --version)"
             );
             ExitCode::from(2)
         }
@@ -173,6 +175,36 @@ async fn status(args: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// `upgrade-check`: the list on stdout, exit 0 whether or not it is empty; 1 when the store cannot be read, 2 on a
+/// usage error.
+async fn upgrade_check(args: &[String]) -> ExitCode {
+    if !args.is_empty() {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "platformd upgrade-check: usage: platformd upgrade-check (no arguments)"
+        );
+        return ExitCode::from(2);
+    }
+    let list = match platformd::status::store(|name| std::env::var(name).ok()) {
+        Ok(store) => platformd::upgrade_check::list(&store).await,
+        Err(e) => Err(e),
+    };
+    // A list that could not be written whole is a failure too: a cut one would read as complete.
+    let written = list.map_err(|e| e.to_string()).and_then(|text| {
+        let mut stdout = std::io::stdout().lock();
+        let done = stdout.write_all(text.as_bytes());
+        done.and_then(|()| stdout.flush())
+            .map_err(|e| e.to_string())
+    });
+    match written {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd upgrade-check: {e}");
+            ExitCode::FAILURE
+        }
     }
 }
 

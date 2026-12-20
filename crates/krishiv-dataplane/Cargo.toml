@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+[package]
+name = "krishiv-dataplane"
+description = "The Krishiv data plane: what moves between people and the workspace's storage beside the control plane. Its first role is the notebook relay (layer 4, no store)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1", "server"] }
+hyper-util = { workspace = true, features = ["service", "tokio"] }
+krishiv-notebook-format = { workspace = true }
+krishiv-platform-http = { workspace = true }
+krishiv-platform-kernel-relay = { workspace = true }
+krishiv-platform-telemetry = { workspace = true }
+krishiv-platform-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+toml = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+base64 = { workspace = true }
+p256 = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "test-util", "time"] }

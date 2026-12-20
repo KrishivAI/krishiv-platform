@@ -83,6 +83,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &me::DEVICE_REQUEST,
         &me::DEVICE_APPROVE,
         &me::DEVICE_DENY,
+        &me::CLIENT_CONSENT,
+        &me::CLIENT_DECIDE,
     ]
 }
 
@@ -110,6 +112,7 @@ where
         .mount(&me::SESSIONS_REVOKE_ALL, revoke_all)?
         .mount(&me::RECOVERY_REGENERATE, regenerate_recovery)
         .and_then(crate::device_routes::mount_me)
+        .and_then(crate::mcp_routes::mount_me)
 }
 
 /// The access check of the `/me/` routes until the decision (ID1-6) is composed: `use` on `principal` (the
@@ -157,6 +160,14 @@ fn changed<'a>(object: Object<'a>, details: &'a [(&'a str, &'a str)]) -> Changed
         changes: &[],
         details,
         compute_id: None,
+    }
+}
+
+/// A change of `object`, as its record in the workspace's table says it.
+fn changed_in_workspace(object: Object<'_>) -> Changed<'_> {
+    Changed {
+        table: RecordTable::Workspace,
+        ..changed(object, &[])
     }
 }
 
@@ -222,6 +233,45 @@ impl Context {
     ) -> Result<T, HttpError> {
         attempt
             .end(&self.recorder, entry, &changed(object, details), made)
+            .await
+    }
+
+    /// [`Context::record`] in the table of `tx`'s workspace.
+    pub(crate) async fn record_in_workspace(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+    ) -> Result<(), HttpError> {
+        self.recorder
+            .record(tx, entry, &changed_in_workspace(object))
+            .await
+    }
+
+    /// Opens the transaction of a change in `workspace`; [`Context::end_in_workspace`] ends it.
+    pub(crate) async fn attempt_in_workspace(
+        &self,
+        api: &AuthApi,
+        workspace: Uuid,
+    ) -> Result<Attempt, HttpError> {
+        let tx = api
+            .store()
+            .workspace(self.signed.org_id, workspace)
+            .await
+            .map_err(|e| store_failure(&e))?;
+        Attempt::begin(tx).await
+    }
+
+    /// [`Context::end`], with the failed record in the table of the attempt's workspace.
+    pub(crate) async fn end_in_workspace<T>(
+        &self,
+        attempt: Attempt,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        made: Result<T, HttpError>,
+    ) -> Result<T, HttpError> {
+        attempt
+            .end(&self.recorder, entry, &changed_in_workspace(object), made)
             .await
     }
 }
@@ -460,8 +510,8 @@ fn me_refusal(error: profile::MeError) -> HttpError {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ListQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 /// One request's page: its size, the `(created_at, id)` it starts after, and the list's filters.

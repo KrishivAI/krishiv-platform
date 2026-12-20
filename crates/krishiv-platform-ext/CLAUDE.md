@@ -1,0 +1,16 @@
+# krishiv-platform-ext
+
+Layer 1 extension-point crate (TA3.7): the traits the closed repository implements, each with a suite in
+`krishiv-platform-ext-tests`. **A public surface towards the closed repository**: a change adds the new item, moves
+the callers, then removes the old one, never an edit in place. No store, no sqlx (`xtask/layers.toml`'s TA3.8 (c)
+wall).
+
+Design: the secrets' store design note in the maintainers' notes (the root key, associated data); the storage
+spec for `storage`.
+
+## Layout
+- `src/lib.rs`: the crate doc and re-exports.
+- `src/root_key.rs`: `RootKey` (`Send` futures, no `dyn`), `RootKeyRef` (`<provider>:<id>`), `Key32` (zeroized, no
+  `Debug`/`Clone`), `Wrapped` (opaque bytes of any length), `RootKeyError` (`Unavailable`, `Refused`, `NotOpened`),
+  `MAP_AAD_KEY` + `map_aad_value` (the one map entry a map-AAD key service gets).
+- `src/storage/`: the `StorageBackend` trait, its types, the session-policy templates and the open `folder` backend.

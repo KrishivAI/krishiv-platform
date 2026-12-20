@@ -15,6 +15,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -94,6 +95,7 @@ fn mount_frame(router: ApiRouter<()>) -> Result<ApiRouter<()>, Box<dyn Error>> {
         &Operations::new(lazy_store()),
     )?;
     let router = mount_home(router, &Home::new(lazy_store()))?;
+    let router = mount_health(router, &Health::new(lazy_store()))?;
     Ok(mount_usage(
         router,
         &Usage::new(
@@ -159,6 +161,23 @@ fn assert_frame(status: StatusCode, headers: &axum::http::HeaderMap, body: &Valu
         assert!(body["error"]["code"].is_string(), "{what}: {body}");
         assert_eq!(body["error"]["support_id"].as_str(), id, "{what}");
     }
+}
+
+/// The system health is `platformd`'s alone (self-hosted): the frame's table does not hold it, so a router built
+/// from the frame answers `404` to it, also to a signed-in caller.
+#[tokio::test]
+async fn the_system_health_is_not_in_the_frame() -> TestResult {
+    let caller = Caller {
+        org_id: Uuid::from_u128(3),
+        principal_id: Uuid::from_u128(4),
+    };
+    let (table, app) = app_as(Some(caller))?;
+    let path = krishiv_platform_api::system_health::GET_SYSTEM_HEALTH.path;
+    assert!(table.entries().iter().all(|e| e.path != path));
+    let (status, headers, body) = call(&app, Method::Get, path).await?;
+    assert_frame(status, &headers, &body, path);
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    Ok(())
 }
 
 #[tokio::test]

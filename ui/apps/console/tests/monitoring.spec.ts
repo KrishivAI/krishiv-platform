@@ -50,7 +50,7 @@ test("each part has its state, its reason, its counts and the way to look closer
 test("a reader without Monitor is led to their own failed queries, and the link says so", async ({ page }) => {
   await open(page, {
     [`GET ${WS}/me/capabilities`]: {
-      json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "monitoring"], monitor: [] },
+      json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "monitoring"], monitor: [] },
     },
   });
   await part(page, "Queries").getByRole("link", { name: "Open my failed queries" }).click();

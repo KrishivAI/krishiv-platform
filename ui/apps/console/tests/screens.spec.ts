@@ -7,11 +7,14 @@ import { expect, test } from "@playwright/test";
 import {
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
+  DROPPED_PAGE,
+  lookedUp,
   MONITORING_OVERRIDES,
   NOW,
   setupLink,
   stubApi,
   type Overrides,
+  VOLUME_PAGE,
 } from "./stubs";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
@@ -117,6 +120,36 @@ const PAGES: Screen[] = [
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
+  { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
+  {
+    name: "catalog-schema",
+    path: "/w/acme/catalog/main/sales",
+    ready: "main.sales",
+    at: NOW,
+    overrides: lookedUp("sch_sales", "schema", "main.sales"),
+  },
+  {
+    name: "catalog-table",
+    path: "/w/acme/catalog/main/sales/order",
+    ready: "main.sales.order",
+    at: NOW,
+    overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    name: "catalog-files",
+    path: "/w/acme/catalog/main/raw/landing",
+    ready: "main.raw.landing",
+    at: NOW,
+    part: "[role=tabpanel] input[type=file]",
+    overrides: VOLUME_PAGE,
+  },
+  {
+    name: "catalog-deleted",
+    path: "/w/acme/catalog/~deleted",
+    ready: "Recently deleted",
+    at: NOW,
+    overrides: DROPPED_PAGE,
+  },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },

@@ -215,6 +215,12 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
              VALUES ($1, $2, 'history', 30, 'p-1')",
             "INSERT INTO system_exports (org_id, workspace_id, table_name, position) \
              VALUES ($1, $2, 'query_history', 1)",
+            "INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             history_order, cause, rule, rules_version, facts) \
+             VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}')",
+            "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             due_at) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), now())",
+            "INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ($1, $2)",
         ] {
             sqlx::query(statement)
                 .bind(org)
@@ -241,15 +247,19 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(IDENTITY_ORG_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_ORG_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_ORG_ROWS)).await?;
+        (&mut *tx).execute(ids(SECRETS_ORG_ROWS)).await?;
         tx.commit().await?;
         let mut tx = db.store.workspace(org, ws).await?;
         (&mut *tx).execute(ids(IDENTITY_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(SECRETS_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(JOBS_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(WEBHOOK_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
@@ -284,12 +294,22 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
+    INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, 'console.x', {p}); \
+    INSERT INTO flag_rules (org_id, flag_key, value) VALUES ({org}, 'console.x', 'true'); \
     INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, gen_random_uuid(), 'team', 'x', 'MANAGE', '', {p}, {p}); \
     INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ({org}, {p}, 'org_admin', {p}); \
     INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
     VALUES ({org}, sha256('i'), 'invite', {p}, {p}, now() + interval '7 days'); \
-    INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step')";
+    INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step'); \
+    WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) \
+               VALUES ({org}, gen_random_uuid(), 'c', ARRAY['http://127.0.0.1/cb']) RETURNING id), \
+         s AS (INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, \
+                                           challenge, code_hash, expires_at) \
+               SELECT {org}, gen_random_uuid(), id, {ws}, {p}, 'http://127.0.0.1/cb', \
+                      'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', sha256('c'), now() + interval '1 minute' \
+               FROM c RETURNING id) \
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
@@ -305,6 +325,24 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+
+/// The secrets' store's organization table: the organization's active key, version 1 (opaque wrapped bytes).
+const SECRETS_ORG_ROWS: &str = "\
+    INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped) \
+    VALUES ({org}, 1, 'active', 'file:rk_test', decode(repeat('00', 28), 'hex'))";
+
+/// One row of every workspace table of the secrets' store: a `secret` object in the catalog's schema, its kind row
+/// and one version under the organization key of [`SECRETS_ORG_ROWS`]. Runs after [`CATALOG_WORKSPACE_ROWS`].
+const SECRETS_WORKSPACE_ROWS: &str = "\
+    INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'secret', 'secret', 's', 's', {p}, {p} FROM schemas; \
+    INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+    SELECT org_id, workspace_id, id, 'generic', 1, {p} FROM objects WHERE kind = 'secret'; \
+    INSERT INTO secret_versions (org_id, workspace_id, secret_id, version, kind, org_key_version, dk_nonce, dk, \
+                                 value_nonce, ct, created_by) \
+    SELECT org_id, workspace_id, object_id, 1, 'generic', 1, decode(repeat('00', 12), 'hex'), \
+           decode(repeat('00', 48), 'hex'), decode(repeat('00', 12), 'hex'), decode(repeat('00', 17), 'hex'), {p} \
+    FROM secrets";
 
 /// One row of every workspace table of the sandbox manager.
 const SANDBOX_WORKSPACE_ROWS: &str = "\
@@ -367,6 +405,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     FROM volume_files; \
     INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) \
     SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
+    SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
@@ -401,8 +441,36 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started) \
     SELECT {org}, {ws}, gen_random_uuid(), id, '192.0.2.1', true FROM computes \
     WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, \
+                                        to_value, reason) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, now(), 'idle_timeout', 600, 450, 'idle_unused' FROM computes \
+    WHERE org_id = {org} AND workspace_id = {ws}; \
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
     SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
+
+/// One row of every workspace table of the jobs module: a job with a version and a trigger, and
+/// a run with an attempt, a task value and an event, owned by `{p}`.
+const JOBS_WORKSPACE_ROWS: &str = "\
+    WITH j AS (INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, \
+                                 created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'nightly', 'nightly', {p}, {p}, {p}) RETURNING id), \
+         v AS (INSERT INTO job_versions (org_id, workspace_id, id, job_id, number, definition, definition_hash, \
+                                         source, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 1, '{}', decode('00', 'hex'), 'api', {p} FROM j \
+               RETURNING id, job_id), \
+         t AS (INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 'cron', '{}', {p} FROM j), \
+         r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                                 run_as_principal) \
+               SELECT {org}, {ws}, gen_random_uuid(), job_id, 'nightly', id, 'queued', 'manual', {p} FROM v \
+               RETURNING id, job_version_id), \
+         a AS (INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                                          task_kind, job_version_id) \
+               SELECT {org}, {ws}, id, 'a', 0, 1, 'pending', 'sql', job_version_id FROM r), \
+         tv AS (INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
+                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r) \
+    INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
+    SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
 /// One row of every organization table of the agents module: an agent owned by `{p}`.
 const AGENT_ORG_ROWS: &str = "\
@@ -453,6 +521,16 @@ const PROJECT_WORKSPACE_ROWS: &str = "\
     INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, applied) \
     SELECT org_id, workspace_id, 'job', gen_random_uuid(), id, 'job/load', 'declared', '{}' FROM project_targets";
 
+/// One row of every notebook table (NB2-1): `{p}` a person of the organization.
+const NOTEBOOK_WORKSPACE_ROWS: &str = "\
+    INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, gen_random_uuid(), gen_random_uuid()); \
+    INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, file_id, person_id, 'python', 1 FROM notebook_sessions; \
+    INSERT INTO notebook_presence (org_id, workspace_id, file_id) VALUES ({org}, {ws}, gen_random_uuid()); \
+    INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'o', gen_random_uuid(), {p})";
+
 /// The tables whose `tenancy` policy reads the workspace setting.
 async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let mut admin = db.connect_admin().await?;
@@ -468,6 +546,9 @@ async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error
     Ok(found.into_iter().collect())
 }
 
+/// Tenant tables the application role may not delete from: an organization key goes only with its organization.
+const NO_DELETE: &[&str] = &["org_keys"];
+
 /// The tenant tables, kept by hand so a table that loses its row security is still tested (and fails): name,
 /// tenancy column, and an assignment of a constant to a writable column, which reads no column, so an `UPDATE`
 /// with it is under the table's `UPDATE` policy alone (a read of a column would add the `SELECT` policy). In the
@@ -480,6 +561,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("schemas", "org_id", "comment = 'renamed'"),
     ("objects", "org_id", "comment = 'renamed'"),
     ("tables", "org_id", "reconciling = true"),
+    ("secrets", "org_id", "rotated_at = now()"),
+    ("org_keys", "org_id", "wraps = 1"),
+    ("secret_versions", "org_id", "created_at = now()"),
     ("views", "org_id", "security = 'invoker'"),
     ("functions", "org_id", "security = 'invoker'"),
     ("volumes", "org_id", "versions = true"),
@@ -487,6 +571,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("file_write_handles", "org_id", "replace_head = true"),
     ("file_versions", "org_id", "checksum = 'renamed'"),
     ("commit_log", "org_id", "support_id = 'renamed'"),
+    ("table_commit_stats", "org_id", "operation = 'renamed'"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
     ("computes", "org_id", "kind = 'job'"),
@@ -495,8 +580,16 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
     ("compute_wakes", "org_id", "at = now()"),
+    ("compute_auto_decisions", "org_id", "reason = 'install_max'"),
     ("compute_claims", "org_id", "due_at = now()"),
     ("workspace_agent_settings", "org_id", "set_at = now()"),
+    ("jobs", "org_id", "paused = true"),
+    ("job_versions", "org_id", "source = 'renamed'"),
+    ("job_triggers", "org_id", "enabled = false"),
+    ("runs", "org_id", "wait_holder = 'renamed'"),
+    ("task_attempts", "org_id", "executor_ref = 'renamed'"),
+    ("task_values", "org_id", "value = '2'"),
+    ("job_run_events", "org_id", "kind = 'renamed'"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),
@@ -524,6 +617,11 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
     ("device_requests", "org_id", "polled_at = now()"),
+    ("flags", "org_id", "state = 'archived'"),
+    ("flag_rules", "org_id", "version = 2"),
+    ("oauth_clients", "org_id", "name = 'renamed'"),
+    ("oauth_consents", "org_id", "redirect_uri = 'renamed'"),
+    ("oauth_refresh_tokens", "org_id", "used_at = now()"),
     ("grants", "org_id", "granted_at = now()"),
     ("org_grants", "org_id", "granted_at = now()"),
     ("grant_versions", "org_id", "version = 1"),
@@ -551,12 +649,19 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("project_plans", "org_id", "made_at = now()"),
     ("project_deployment_resources", "org_id", "attempts = 1"),
     ("managed_objects", "org_id", "applied = '{}'"),
+    ("notebook_sessions", "org_id", "last_used_at = now()"),
+    ("notebook_kernels", "org_id", "outputs_lost = true"),
+    ("notebook_presence", "org_id", "generation = 1"),
+    ("notebook_snapshots", "org_id", "object = 'renamed'"),
     ("webhook_endpoints", "org_id", "version = 2"),
     ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),
     ("ingest_positions", "org_id", "stream = 'renamed'"),
+    ("query_diagnoses", "org_id", "rule = 'renamed'"),
+    ("query_diagnoses_due", "org_id", "tries = 1"),
+    ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
     ("audit_records", "org_id", "object_name = 'renamed'"),
     ("org_audit_records", "org_id", "object_name = 'renamed'"),
     ("audit_denial_counts", "org_id", "name = 'renamed'"),
@@ -635,7 +740,7 @@ async fn sees_and_writes_nothing(
         .execute(&mut *conn)
         .await;
     for (what, done) in [("updated", updated), ("deleted from", deleted)] {
-        if POSITIONED.contains(&table) {
+        if POSITIONED.contains(&table) || (what == "deleted from" && NO_DELETE.contains(&table)) {
             // The application role may not change a positioned table at all (`position_apply`).
             assert_eq!(sqlstate(done).as_deref(), DENIED, "{table} {what}");
         } else {
@@ -857,8 +962,9 @@ async fn a_deletes_its_own_rows_only_in_every_tenant_table() -> TestResult {
         // The count deleted is the count of own rows: a policy that admitted the other's rows would delete more.
         // Children first, so no key refuses a parent's delete; rolled back at the end.
         for (table, org_col, _) in tables.iter().rev() {
-            if POSITIONED.contains(&table.as_str()) {
-                // The application role may not delete from it at all (`position_apply`).
+            if POSITIONED.contains(&table.as_str()) || NO_DELETE.contains(&table.as_str()) {
+                // The application role may not delete from it at all (`position_apply`; `org_keys`, which the
+                // organization's delete takes with it).
                 sqlx::query("SAVEPOINT positioned")
                     .execute(&mut *tx)
                     .await?;
@@ -967,6 +1073,14 @@ async fn the_application_role_cannot_get_around_the_policies() -> TestResult {
         "UPDATE schema_compat SET oldest_release = '0.0'",
         "INSERT INTO relay_lease DEFAULT VALUES",
         "SELECT * FROM relay_lease",
+        "SELECT * FROM compute_start_queue",
+        "DELETE FROM compute_start_queue",
+        "UPDATE compute_admission SET slots = 100",
+        "SELECT compute_start_limits(1, 100, 100)",
+        "SELECT compute_start_sample(gen_random_uuid(), true, now(), now())",
+        "SELECT compute_start_restore(gen_random_uuid(), now())",
+        "SELECT * FROM compute_start_counts(now())",
+        "SELECT * FROM compute_start_waited(gen_random_uuid(), now())",
         "SELECT * FROM endpoint_labels",
         "TRUNCATE organizations",
     ] {
@@ -1810,6 +1924,11 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("device_requests", "device_hash", "expires_at"),
         ("device_requests", "user_hash", "principal_id"),
         ("device_requests", "address", "id"),
+        ("oauth_clients", "name", "id"),
+        ("oauth_clients", "address", "registered_at"),
+        ("oauth_consents", "code_hash", "expires_at"),
+        ("oauth_consents", "challenge", "principal_id"),
+        ("oauth_refresh_tokens", "token_hash", "consent_id"),
         ("invitations", "hash", "used_at"),
     ] {
         let mut tx = f.db.store.cross_organization().await?;

@@ -24,12 +24,16 @@
 //! steps, the move to `active`, the 10-minute failure rule and the creator's admin binding are the operation's
 //! runner ([`crate::runner`]). The purge is the housekeeping loop's.
 
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{FromRef, Path, RawQuery, State};
+use axum::handler::Handler;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::catalog_names::{CatalogNames, WorkspaceNamed};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::page;
@@ -65,22 +69,26 @@ pub const GRACE_DAYS: i64 = 7;
 /// Draws of a new label before giving up (a taken label of 129 random bits is not expected even once).
 const LABEL_TRIES: usize = 3;
 
-/// Mounts the seven workspace entries on `router`.
+/// Mounts the seven workspace entries on `router`; `catalog` answers the three that give a workspace a name.
 ///
 /// # Errors
 /// [`MountError`] when an entry is not in the router's table or is mounted already.
-pub fn mount<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+pub fn mount<S>(
+    router: ApiRouter<S>,
+    catalog: &Arc<dyn CatalogNames>,
+) -> Result<ApiRouter<S>, MountError>
 where
     S: Clone + Send + Sync + 'static,
     Store: FromRef<S>,
 {
+    let catalog = Extension(Arc::clone(catalog));
     router
         .mount(&WORKSPACES, list)
-        .and_then(|r| r.mount(&WORKSPACE_CREATE, create))
+        .and_then(|r| r.mount(&WORKSPACE_CREATE, create.layer(catalog.clone())))
         .and_then(|r| r.mount(&WORKSPACE, get))
-        .and_then(|r| r.mount(&WORKSPACE_UPDATE, rename))
+        .and_then(|r| r.mount(&WORKSPACE_UPDATE, rename.layer(catalog.clone())))
         .and_then(|r| r.mount(&WORKSPACE_DELETE, delete))
-        .and_then(|r| r.mount(&WORKSPACE_RESTORE, restore))
+        .and_then(|r| r.mount(&WORKSPACE_RESTORE, restore.layer(catalog)))
         .and_then(|r| r.mount(&WORKSPACE_RETRY, retry))
 }
 
@@ -524,13 +532,14 @@ async fn list(
 /// `202` with the operation.
 async fn create(
     State(store): State<Store>,
+    Extension(catalog): Extension<Arc<dyn CatalogNames>>,
     who: Option<Extension<Caller>>,
     recorder: Recorder,
     IdempotentRequest(reservation): IdempotentRequest,
     ApiJson(body): ApiJson<Named>,
 ) -> Result<Response, HttpError> {
     let caller = caller(who)?;
-    let key = workspace_name_key(&body.name)?;
+    let key = workspace_name_key(&body.name, &*catalog)?;
     let tx = store
         .organization(caller.org_id)
         .await
@@ -538,6 +547,7 @@ async fn create(
     let mut attempt = Attempt::begin(tx).await?;
     let made = create_in(
         attempt.tx(),
+        &*catalog,
         caller,
         (&body.name, &key),
         (&recorder, reservation.as_ref()),
@@ -557,6 +567,7 @@ async fn create(
 /// The create, in its transaction.
 async fn create_in(
     tx: &mut TenantTx,
+    catalog: &dyn CatalogNames,
     caller: Caller,
     (name, key): (&str, &str),
     (recorder, reservation): (&Recorder, Option<&Reservation>),
@@ -607,6 +618,7 @@ async fn create_in(
     .fetch_one(&mut **tx)
     .await
     .map_err(|e| unique_name(e, name))?;
+    named(tx, catalog, caller, id, None, (name, key)).await?;
     let op = operation::create(
         tx,
         caller.org_id,
@@ -643,6 +655,26 @@ async fn create_in(
         .await
         .map_err(HttpError)?;
     Ok(answer)
+}
+
+/// The catalog's part of a name that was just written ([`CatalogNames::named`]): `new` is the name and its key.
+async fn named(
+    tx: &mut TenantTx,
+    catalog: &dyn CatalogNames,
+    caller: Caller,
+    workspace_id: Uuid,
+    old_key: Option<&str>,
+    new: (&str, &str),
+) -> Result<(), HttpError> {
+    let (name, new_key) = new;
+    let change = WorkspaceNamed {
+        org_id: caller.org_id,
+        workspace_id,
+        name,
+        old_key,
+        new_key,
+    };
+    catalog.named(tx, change).await.map_err(HttpError)
 }
 
 /// A unique violation on the live-name index (a create or rename that raced another) is `409`.
@@ -696,6 +728,7 @@ async fn live_for_change(tx: &mut TenantTx, id: Uuid) -> Result<Row, HttpError> 
 /// `PATCH /api/v1/org/workspaces/{ws}`: a rename, with the create's name checks (section 6).
 async fn rename(
     State(store): State<Store>,
+    Extension(catalog): Extension<Arc<dyn CatalogNames>>,
     who: Option<Extension<Caller>>,
     recorder: Recorder,
     Path(ws): Path<String>,
@@ -703,7 +736,7 @@ async fn rename(
     ApiJson(body): ApiJson<Named>,
 ) -> Result<Response, HttpError> {
     let caller = caller(who)?;
-    let key = workspace_name_key(&body.name)?;
+    let key = workspace_name_key(&body.name, &*catalog)?;
     let id = require_admin(&store, caller, &ws, true, "rename a workspace").await?;
     let tx = store
         .organization(caller.org_id)
@@ -713,6 +746,7 @@ async fn rename(
     let mut attempt = Attempt::begin(tx).await?;
     let made = rename_in(
         attempt.tx(),
+        &*catalog,
         caller,
         (id, &if_match),
         (&body.name, &key),
@@ -733,6 +767,7 @@ async fn rename(
 /// The rename, in its transaction.
 async fn rename_in(
     tx: &mut TenantTx,
+    catalog: &dyn CatalogNames,
     caller: Caller,
     (id, if_match): (Uuid, &IfMatch),
     (name, key): (&str, &str),
@@ -744,6 +779,7 @@ async fn rename_in(
         return Err(name_conflict(name));
     }
     let before = row.name.clone();
+    let old_key = before.to_ascii_lowercase();
     let row = sqlx::query_as!(
         Row,
         "UPDATE workspaces SET name = $2, name_key = $3, version = version + 1 WHERE id = $1 \
@@ -758,6 +794,7 @@ async fn rename_in(
     .fetch_one(&mut **tx)
     .await
     .map_err(|e| unique_name(e, name))?;
+    named(tx, catalog, caller, id, Some(&old_key), (name, key)).await?;
     event(
         tx,
         caller,
@@ -861,6 +898,7 @@ struct RestoreBody {
 /// `409 conflict` when a live workspace has its name now, and the request is sent again with `name`.
 async fn restore(
     State(store): State<Store>,
+    Extension(catalog): Extension<Arc<dyn CatalogNames>>,
     who: Option<Extension<Caller>>,
     recorder: Recorder,
     IdempotentRequest(reservation): IdempotentRequest,
@@ -887,7 +925,7 @@ async fn restore(
         })?
     };
     let renamed = match &body.name {
-        Some(name) => Some((name.clone(), workspace_name_key(name)?)),
+        Some(name) => Some((name.clone(), workspace_name_key(name, &*catalog)?)),
         None => None,
     };
     let id = require_admin(&store, caller, &ws, false, "restore a workspace").await?;
@@ -899,6 +937,7 @@ async fn restore(
     let mut attempt = Attempt::begin(tx).await?;
     let made = restore_in(
         attempt.tx(),
+        &*catalog,
         caller,
         id,
         renamed,
@@ -919,6 +958,7 @@ async fn restore(
 /// The restore, in its transaction.
 async fn restore_in(
     tx: &mut TenantTx,
+    catalog: &dyn CatalogNames,
     caller: Caller,
     id: Uuid,
     renamed: Option<(String, String)>,
@@ -942,7 +982,8 @@ async fn restore_in(
         return Err(not_found());
     }
     let before = row.name.clone();
-    let (name, key) = renamed.unwrap_or_else(|| (row.name.clone(), row.name.to_ascii_lowercase()));
+    let old_key = before.to_ascii_lowercase();
+    let (name, key) = renamed.unwrap_or_else(|| (before.clone(), old_key.clone()));
     if name_taken(tx, &key, Some(row.id)).await? {
         return Err(HttpError(
             ApiError::new(
@@ -967,6 +1008,7 @@ async fn restore_in(
     .fetch_one(&mut **tx)
     .await
     .map_err(|e| unique_name(e, &name))?;
+    named(tx, catalog, caller, id, Some(&old_key), (&name, &key)).await?;
     event(
         tx,
         caller,

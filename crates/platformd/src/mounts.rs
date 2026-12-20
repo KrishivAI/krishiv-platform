@@ -51,10 +51,13 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_records::queries::{ManagedComputes, ManagedFuture};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
+use krishiv_platform_types::flags::REGISTRY;
 use uuid::Uuid;
 
+use crate::flag_routes::Flags;
 use crate::grant_gate::GrantGate;
 use crate::statement_access::DecisionStatements;
+use crate::webhook_routes::Webhooks;
 
 /// What the public router's handlers share: the store (tenancy, operations), the statement routes' state and
 /// the compute routes' ([`crate::computes_mount`]).
@@ -64,6 +67,8 @@ pub(crate) struct PublicState {
     statements: StatementApi,
     computes: ComputeApi,
     auth: AuthApi,
+    webhooks: Webhooks,
+    flags: Flags,
 }
 
 impl PublicState {
@@ -73,19 +78,25 @@ impl PublicState {
         auth: AuthApi,
         computes: ComputeApi,
         engine: Arc<dyn StatementEngine>,
+        webhooks: Webhooks,
     ) -> Self {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-        let statements = StatementApi::new(
+        let mut statements = StatementApi::new(
             store.clone(),
             Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
             engine,
             clock,
         );
+        // One set of bounds for every path into the queue of starts.
+        statements.admission = computes.rules.admission;
+        statements.metrics = Arc::clone(&computes.metrics);
         Self {
+            flags: Flags::new(store.clone(), REGISTRY),
             store,
             statements,
             computes,
             auth,
+            webhooks,
         }
     }
 }
@@ -105,6 +116,18 @@ impl FromRef<PublicState> for Store {
 impl FromRef<PublicState> for StatementApi {
     fn from_ref(state: &PublicState) -> Self {
         state.statements.clone()
+    }
+}
+
+impl FromRef<PublicState> for Webhooks {
+    fn from_ref(state: &PublicState) -> Self {
+        state.webhooks.clone()
+    }
+}
+
+impl FromRef<PublicState> for Flags {
+    fn from_ref(state: &PublicState) -> Self {
+        state.flags.clone()
     }
 }
 
