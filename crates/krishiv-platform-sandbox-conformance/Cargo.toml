@@ -1,0 +1,20 @@
+[package]
+name = "krishiv-platform-sandbox-conformance"
+description = "The suite every sandbox backend passes: lifecycle, the agent's channels, limits and confinement"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+jiff = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-platform-types = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "time"] }

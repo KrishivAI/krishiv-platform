@@ -34,8 +34,8 @@ release() {
       echo "$v https://github.com/gitleaks/gitleaks/releases/download/v$v/gitleaks_${v}_linux_x64.tar.gz 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb" ;;
     typos)
       # renovate: datasource=github-releases depName=crate-ci/typos
-      v=1.52.2
-      echo "$v https://github.com/crate-ci/typos/releases/download/v$v/typos-v$v-x86_64-unknown-linux-musl.tar.gz 3b13d1291281d39d01822e54035636487a7a0f228e70097899b1e33aeb0e7e93" ;;
+      v=1.53.0
+      echo "$v https://github.com/crate-ci/typos/releases/download/v$v/typos-v$v-x86_64-unknown-linux-musl.tar.gz e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681" ;;
     osv-scanner)
       # renovate: datasource=github-releases depName=google/osv-scanner
       v=2.7.1
@@ -48,12 +48,12 @@ release() {
       echo "$v https://github.com/ossf/scorecard/releases/download/v$v/scorecard_${v}_linux_amd64.tar.gz 3b08ec0a8681806c3e744ec9210742a502c7d66f06f25523b70f7128738235d3" ;;
     trivy)
       # renovate: datasource=github-releases depName=aquasecurity/trivy
-      v=0.76.2
-      echo "$v https://github.com/aquasecurity/trivy/releases/download/v$v/trivy_${v}_Linux-64bit.tar.gz bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf" ;;
+      v=0.77.0
+      echo "$v https://github.com/aquasecurity/trivy/releases/download/v$v/trivy_${v}_Linux-64bit.tar.gz c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" ;;
     hadolint)
       # renovate: datasource=github-releases depName=hadolint/hadolint
-      v=2.15.1
-      echo "$v https://github.com/hadolint/hadolint/releases/download/v$v/hadolint-linux-x86_64 c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507" ;;
+      v=2.16.1
+      echo "$v https://github.com/hadolint/hadolint/releases/download/v$v/hadolint-linux-x86_64 a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244" ;;
     kube-linter)
       # renovate: datasource=github-releases depName=stackrox/kube-linter
       v=0.8.3
@@ -72,16 +72,16 @@ release() {
       echo "$v https://github.com/google/go-containerregistry/releases/download/v$v/go-containerregistry_Linux_x86_64.tar.gz 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0" ;;
     shellcheck)
       # renovate: datasource=github-releases depName=koalaman/shellcheck
-      v=0.11.0
-      echo "$v https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.x86_64.tar.gz b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6" ;;
+      v=0.12.0
+      echo "$v https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.x86_64.tar.gz 11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e" ;;
     cargo-nextest)
       # renovate: datasource=crate depName=cargo-nextest
-      v=0.9.148
-      echo "$v https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$v/cargo-nextest-$v-x86_64-unknown-linux-gnu.tar.gz 223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc" ;;
+      v=0.9.152
+      echo "$v https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$v/cargo-nextest-$v-x86_64-unknown-linux-gnu.tar.gz d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a" ;;
     uv)
       # renovate: datasource=github-releases depName=astral-sh/uv
-      v=0.13.1
-      echo "$v https://github.com/astral-sh/uv/releases/download/$v/uv-x86_64-unknown-linux-gnu.tar.gz eadd9d27c134ab5ac1ffd4473b97a741407f3ea238288f03121fc4deddf90220" ;;
+      v=0.13.14
+      echo "$v https://github.com/astral-sh/uv/releases/download/$v/uv-x86_64-unknown-linux-gnu.tar.gz 7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595" ;;
     cargo-machete)
       # renovate: datasource=github-releases depName=bnjbvr/cargo-machete
       v=0.10.1
@@ -116,7 +116,7 @@ if spec=$(release "$tool"); then
   rm -rf "$out"
   mkdir -p "$out" "$cache"
   if [ ! -f "$archive" ] || ! echo "$sha  $archive" | sha256sum --check --status; then
-    curl -fsSL --proto '=https' -o "$out/fetched" "$url"
+    curl -fsSL --proto '=https' --connect-timeout 30 --retry 3 --retry-all-errors -o "$out/fetched" "$url"
     echo "$sha  $out/fetched" | sha256sum --check --quiet
     mv "$out/fetched" "$archive"
   fi

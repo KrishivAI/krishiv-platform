@@ -174,6 +174,8 @@ pub struct RouteEntry {
     pub version_field: Option<VersionField>,
     /// The release that deprecated the route.
     pub deprecated_since: Option<&'static str>,
+    /// The day the deprecation was released (RFC 3339 date), the `Deprecation` header of every answer.
+    pub deprecated_on: Option<&'static str>,
     /// The date after which the route answers `410` (RFC 3339 date).
     pub sunset_at: Option<&'static str>,
     /// What the documents say of it; required of every entry on a documented listener ([`crate::openapi`]).
@@ -199,6 +201,10 @@ pub struct RouteEntry {
     /// The request body may be left out (no content and no `Content-Type`); the documents mark it not required.
     /// The handler gives the absent body its meaning ([`RouteEntry::optional_body`]).
     pub body_optional: bool,
+    /// The handler records its own refusals ([`RouteEntry::records_own_denials`]).
+    pub records_own_denials: bool,
+    /// The media type of a request body that is bytes and not JSON ([`RouteEntry::bytes_body`]).
+    pub bytes_body: Option<&'static str>,
 }
 
 impl RouteEntry {
@@ -224,6 +230,7 @@ impl RouteEntry {
             stability: Stability::Stable,
             version_field: None,
             deprecated_since: None,
+            deprecated_on: None,
             sunset_at: None,
             doc: None,
             list_order: None,
@@ -234,7 +241,25 @@ impl RouteEntry {
             object: None,
             stage: Stage::Full,
             body_optional: false,
+            records_own_denials: false,
+            bytes_body: None,
         }
+    }
+
+    /// Says that the request body is bytes of `media_type`, as a file, for the documents. The handler reads them as
+    /// they are; [`RouteEntry::body_limit`] holds.
+    #[must_use]
+    pub const fn bytes_body(mut self, media_type: &'static str) -> Self {
+        self.bytes_body = Some(media_type);
+        self
+    }
+
+    /// Says that the handler writes the audit record of its own `403`s (a decision on an object only the handler can
+    /// name), so the access check does not write a second one. A refusal before the handler is still recorded.
+    #[must_use]
+    pub const fn records_own_denials(mut self) -> Self {
+        self.records_own_denials = true;
+        self
     }
 
     /// Marks the request body optional: a request without one is valid, and the documents say so. The handler
@@ -285,7 +310,8 @@ impl RouteEntry {
         self
     }
 
-    /// Marks the route a list with its total order: the item fields it sorts by, ending in `id`.
+    /// Marks the route a list with its total order: the item fields it sorts by, ending in `id`; one
+    /// it sorts from the newest is written `<field> descending`.
     #[must_use]
     pub const fn lists(mut self, order: &'static [&'static str]) -> Self {
         self.list_order = Some(order);
@@ -342,14 +368,17 @@ impl RouteEntry {
         self
     }
 
-    /// Marks the route deprecated, with its sunset date if one is set.
+    /// Marks the route deprecated in the release `since`, released on the day `on`, with its sunset date if one
+    /// is set.
     #[must_use]
     pub const fn deprecated(
         mut self,
         since: &'static str,
+        on: &'static str,
         sunset_at: Option<&'static str>,
     ) -> Self {
         self.deprecated_since = Some(since);
+        self.deprecated_on = Some(on);
         self.sunset_at = sunset_at;
         self
     }
@@ -392,9 +421,22 @@ pub enum QueryKind {
         /// The value when it is absent.
         default: u32,
     },
+    /// `true` or `false`, `false` when absent unless the description says otherwise.
+    Boolean,
 }
 
 impl QueryParam {
+    /// An optional `true` or `false`.
+    #[must_use]
+    pub const fn boolean(name: &'static str, description: &'static str) -> Self {
+        Self {
+            name,
+            description,
+            required: false,
+            kind: QueryKind::Boolean,
+        }
+    }
+
     /// A parameter a request may leave out, any string.
     #[must_use]
     pub const fn optional(name: &'static str, description: &'static str) -> Self {
@@ -809,6 +851,14 @@ fn check_entry(entry: &RouteEntry) -> Vec<String> {
     if entry.sunset_at.is_some() && entry.deprecated_since.is_none() {
         rules.push("a sunset needs a deprecation".to_owned());
     }
+    if entry.deprecated_since.is_some() != entry.deprecated_on.is_some() {
+        rules.push("a deprecation names its release and its day".to_owned());
+    }
+    for day in [entry.deprecated_on, entry.sunset_at].into_iter().flatten() {
+        if day.parse::<jiff::civil::Date>().is_err() {
+            rules.push(format!("`{day}` is not a date"));
+        }
+    }
     if entry.idempotent == (entry.method == Method::Post) {
         rules.push("every method but `POST` is idempotent, and `POST` is not".to_owned());
     }
@@ -1101,6 +1151,34 @@ mod tests {
         );
         let found = RouteTable::new(vec![&A, &B, &C]).err().unwrap_or_default();
         assert_eq!(found.len(), 3, "{found:?}");
+    }
+
+    #[test]
+    fn a_deprecation_names_its_release_and_day_as_dates() {
+        static NO_DAY: RouteEntry = RouteEntry {
+            deprecated_since: Some("0.1.0"),
+            ..RouteEntry::new(
+                Method::Get,
+                "/api/v1/w/{ws}/jobs",
+                Credential::Public,
+                Audit::ReadNotRecorded,
+            )
+        };
+        static BAD: RouteEntry = RouteEntry::new(
+            Method::Get,
+            "/api/v1/w/{ws}/runs",
+            Credential::Public,
+            Audit::ReadNotRecorded,
+        )
+        .deprecated("0.1.0", "2027-13-01", Some("soon"));
+        assert_eq!(
+            problems(&NO_DAY),
+            ["a deprecation names its release and its day"]
+        );
+        assert_eq!(
+            problems(&BAD),
+            ["`2027-13-01` is not a date", "`soon` is not a date"]
+        );
     }
 
     #[test]

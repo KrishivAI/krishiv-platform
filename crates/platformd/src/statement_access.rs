@@ -14,6 +14,12 @@
 //! with an empty chain: the authenticator refuses such a principal first, so this is the fallback only, and
 //! [`RunDecision`] has no field for the state rule 4 names.
 //!
+//! **Whether its statements may write** (WR1-a): the caller holds `CREATE CATALOG` on the workspace, which the roles
+//! `operator` and `admin` give and `viewer` does not. A service principal is decided by its roles as a person is. The
+//! organization admin has no data right, and the decision counts neither role nor row of an agent for it (rule 8),
+//! so both only read. It picks the kind of session only: what the statement may write is the grants' decision at the
+//! catalog's commit. A viewer with a `WRITE` row on one table writes it through the catalog's own API, not in SQL.
+//!
 //! **One transaction** *(mine)*: the owner is read `FOR SHARE` and the grants are read in the same workspace
 //! transaction. An ownership transfer updates the compute's row, so it cannot commit between the two reads: a
 //! transfer to the caller committed with a revoke of its `RUN` row is seen whole or not at all. No route changes
@@ -30,14 +36,15 @@
 //! workspace's `audit_records`, in the decision's own transaction, so it commits before the answer is sent; when it
 //! cannot be written the answer is `unavailable`, never the `403`. The record names the caller (its kind read from
 //! `principals`), the compute (object and `compute_id`), the privilege `RUN`, the answer's code as `reason_class`
-//! and the decision's chain, the same JSON the `403` carries. It is counted first ([`count_denial`], the action,
-//! the compute and the reason, cap 10 a minute; then the caller over all objects, cap 100), so a client retrying a
-//! refused statement in a loop leaves at most 10 records a minute and one summary. An allowed decision is no record
-//! (rule 4: the run is its `query_history` row), and a hidden one is none either: the caller does not see the
-//! compute, and a record naming it would be in the workspace's log of a compute it may not know of *(mine)*. The
-//! record carries the request's support id, as the `403` does, so the person's report finds its row. An inactive
-//! principal's fallback refusal (above) is recorded the same way, reason `permission_denied` and an empty chain:
-//! the record cannot tell it from a missing grant, as the answer cannot.
+//! and the decision's chain, the same JSON the `403` carries. It is counted first ([`count_denial`], the caller,
+//! the action, the compute and the reason, cap 10 a minute; then the caller over all objects, cap 100), so a client
+//! retrying a refused statement in a loop leaves at most 10 records a minute and one summary. An allowed decision
+//! is no record (rule 4: the run is its `query_history` row). A hidden one is recorded by the route's access check
+//! ([`krishiv_platform_types::ApiError::hidden_object`]), not here: the caller is told that nothing is there, the
+//! workspace's admins that it was refused. The record carries the request's token, client, address and support id, as
+//! every record of a request does, so the person's report finds its row.
+//! An inactive principal's fallback refusal (above) is recorded the same way, reason `permission_denied` and an
+//! empty chain: the record cannot tell it from a missing grant, as the answer cannot.
 //!
 //! **Uncached** *(mine)*: a statement is one decision, read now; neither an allowed nor a refused answer is
 //! kept, so a revoke holds from the next statement. The replica's 5-second cache
@@ -47,9 +54,7 @@
 //! organization certificate rows (cloud), so those causes never hold; the operations organization is read again
 //! at each call.
 //!
-//! **Replaced when:** the cloud's admin run state and `org_certificates` answer [`StatementAccess::outside`];
-//! and J6-B replaces `NoEngine` with a writable session, which needs the rule for an agent's
-//! principal (no credential of one reaches this route today: an agent holds no `api_tokens` row and no session).
+//! **Replaced when:** the cloud's admin run state and `org_certificates` answer [`StatementAccess::outside`].
 
 use jiff::Timestamp;
 use std::sync::Arc;
@@ -59,6 +64,7 @@ use krishiv_platform_access::explain::chain;
 use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::principal_party;
 use krishiv_platform_access::read::decide_many_in;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::start::Outside;
@@ -74,8 +80,13 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, WorkspaceId};
 use uuid::Uuid;
 
+use crate::run_as::compute_owner;
+
 /// The privilege a refused run lacked.
 const RUN_PRIVILEGE: &str = "RUN";
+
+/// The right on the workspace whose holder's statements may write.
+const MAY_WRITE: Verb = Verb::Create(Kind::Catalog);
 
 /// The statement routes' access over the decision function (see the module documentation).
 #[derive(Debug, Clone)]
@@ -102,7 +113,7 @@ impl DecisionStatements {
     async fn decide(
         &self,
         caller: &Caller,
-        support: Option<&str>,
+        recorder: &Recorder,
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> Result<RunDecision, ApiError> {
@@ -119,7 +130,12 @@ impl DecisionStatements {
             tx.commit().await.map_err(|e| failure(&e))?;
             return Ok(RunDecision::Hidden);
         };
-        let answer = run_decision(&decision, &path)?;
+        let mut answer = run_decision(&decision, &path)?;
+        if let RunDecision::Allowed { may_write: writes } = &mut answer {
+            *writes = may_write(&mut tx, caller, workspace_id)
+                .await
+                .map_err(|e| failure(&e))?;
+        }
         if let RunDecision::Denied { chain } = &answer {
             // Release the compute's row before the counter rows are locked (see the module documentation).
             execute(&mut tx, "ROLLBACK TO SAVEPOINT run_decision")
@@ -128,7 +144,7 @@ impl DecisionStatements {
             record_denial(
                 &mut tx,
                 caller,
-                support,
+                recorder,
                 compute_id,
                 chain,
                 self.denial_minute(),
@@ -161,14 +177,7 @@ async fn decide_in(
     workspace_id: Uuid,
     compute_id: Uuid,
 ) -> Result<Option<(Decision, Vec<Named>)>, StoreError> {
-    let owner: Option<Uuid> = sqlx::query_scalar(
-        "SELECT owner_principal FROM computes WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
-    )
-    .bind(compute_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(StoreError::Database)?;
-    let Some(owner) = owner else {
+    let Some(owner) = compute_owner(tx, compute_id).await? else {
         return Ok(None);
     };
     let path = compute_path(workspace_id, compute_id, owner);
@@ -184,12 +193,30 @@ async fn decide_in(
     Ok(decided.pop().map(|decision| (decision, path)))
 }
 
+/// Whether the caller's statements may write: it holds [`MAY_WRITE`] on the workspace (see the module documentation).
+async fn may_write(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    workspace_id: Uuid,
+) -> Result<bool, StoreError> {
+    let root = [Node {
+        kind: Kind::Workspace,
+        id: workspace_id.to_string(),
+        owner: None,
+    }];
+    let decided =
+        decide_many_in(tx, workspace_id, caller.principal_id, MAY_WRITE, &[&root]).await?;
+    Ok(decided
+        .first()
+        .is_some_and(|d| d.outcome == Outcome::Allowed))
+}
+
 /// Counts the refusal and, unless its key's cap is reached this minute, writes its `denied` record, in `tx`
 /// (see the module documentation). Any failure is `unavailable`: the `403` is not sent unrecorded.
 async fn record_denial(
     tx: &mut TenantTx,
     caller: &Caller,
-    support: Option<&str>,
+    recorder: &Recorder,
     compute_id: Uuid,
     chain: &serde_json::Value,
     minute: Timestamp,
@@ -235,7 +262,7 @@ async fn record_denial(
     });
     record.privilege = Some(RUN_PRIVILEGE);
     record.compute_id = Some(&compute);
-    record.support_id = support;
+    recorder.fill(&mut record);
     audit::write_record(tx, &record)
         .await
         .map_err(|e| unrecorded(&e))?;
@@ -289,7 +316,8 @@ pub(crate) fn compute_path(workspace_id: Uuid, compute_id: Uuid, owner: Uuid) ->
 /// The route's answer for a decision over `path`.
 pub(crate) fn run_decision(decision: &Decision, path: &[Named]) -> Result<RunDecision, ApiError> {
     match decision.outcome {
-        Outcome::Allowed => Ok(RunDecision::Allowed),
+        // Whether it may write is asked apart: the compute's path does not say it.
+        Outcome::Allowed => Ok(RunDecision::Allowed { may_write: false }),
         Outcome::Hidden => Ok(RunDecision::Hidden),
         // An inactive principal's state is dropped here: the authenticator refuses it first, so this arm is the
         // fallback only, and `RunDecision` carries no field for the state.
@@ -317,11 +345,11 @@ impl StatementAccess for DecisionStatements {
     fn run<'a>(
         &'a self,
         caller: &'a Caller,
-        support: Option<&'a str>,
+        recorder: &'a Recorder,
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
-        Box::pin(self.decide(caller, support, workspace_id, compute_id))
+        Box::pin(self.decide(caller, recorder, workspace_id, compute_id))
     }
 
     fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
@@ -354,7 +382,7 @@ async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError
 
 #[cfg(test)]
 mod tests {
-    use krishiv_platform_access::decision::{How, Link, State};
+    use krishiv_platform_access::decision::{How, Link, Role, State, Subject, decide};
 
     use super::*;
     use krishiv_platform_types::clock::SystemClock;
@@ -368,7 +396,7 @@ mod tests {
         let (ws, cmp, owner) = ids();
         let path = compute_path(ws, cmp, owner);
         for (outcome, want) in [
-            (Outcome::Allowed, RunDecision::Allowed),
+            (Outcome::Allowed, RunDecision::Allowed { may_write: false }),
             (Outcome::Hidden, RunDecision::Hidden),
         ] {
             let decision = Decision {
@@ -378,6 +406,44 @@ mod tests {
             assert_eq!(run_decision(&decision, &path)?, want);
         }
         Ok(())
+    }
+
+    /// Operators and admins write, and a member with the right by name; viewers, plain members, organization admins and
+    /// agents, whatever role the store holds for them, do not.
+    #[test]
+    fn only_an_operators_or_admins_statements_write() {
+        let (ws, principal, _) = ids();
+        let root = [Node {
+            kind: Kind::Workspace,
+            id: ws.to_string(),
+            owner: None,
+        }];
+        let subject = |role: Option<Role>, agent: bool, org_admin: bool| Subject {
+            id: principal,
+            state: State::Active,
+            teams: Vec::new(),
+            org_admin,
+            member: true,
+            roles: role.map(|r| (r, principal)).into_iter().collect(),
+            agent,
+            person: !agent,
+        };
+        for (role, agent, org_admin, writes) in [
+            (Some(Role::Admin), false, false, true),
+            (Some(Role::Operator), false, false, true),
+            (Some(Role::Viewer), false, false, false),
+            (None, false, false, false),
+            (None, false, true, false),
+            (Some(Role::Admin), true, false, false),
+            (Some(Role::Operator), true, false, false),
+        ] {
+            let decision = decide(&subject(role, agent, org_admin), &root, &[], MAY_WRITE);
+            assert_eq!(
+                decision.outcome == Outcome::Allowed,
+                writes,
+                "{role:?}, agent {agent}, organization admin {org_admin}"
+            );
+        }
     }
 
     /// The refusal names the right: the missing link is `RUN` on the compute, by its wire id.
@@ -393,12 +459,14 @@ mod tests {
                     verb: Verb::Use,
                     at: 0,
                     how: How::Member,
+                    expires_at: None,
                 },
                 Link {
                     on: 1,
                     verb: Verb::Run,
                     at: 1,
                     how: How::Missing,
+                    expires_at: None,
                 },
             ],
         };
@@ -433,7 +501,12 @@ mod tests {
             principal_id: Uuid::new_v4(),
         };
         let decided = access
-            .run(&caller, None, Uuid::new_v4(), Uuid::new_v4())
+            .run(
+                &caller,
+                &Recorder::default(),
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+            )
             .await?;
         assert_eq!(decided, RunDecision::Hidden);
         let outside = access.outside(&caller).await?;
@@ -497,7 +570,7 @@ mod tests {
         let refused = record_denial(
             &mut tx,
             &caller,
-            None,
+            &Recorder::default(),
             Uuid::new_v4(),
             &serde_json::json!([]),
             DecisionStatements::new(db.store.clone(), Arc::new(SystemClock)).denial_minute(),

@@ -20,14 +20,17 @@ use krishiv_platform_catalog::volumes::api::{
     FileEntry, FileList, FileRead, UploadAnswer, UploadState,
 };
 use krishiv_platform_catalog::volumes::copy_loop;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_ext::storage::policy::PolicyDialect;
 use krishiv_platform_ext::storage::sigv4::Method as StoreMethod;
 use krishiv_platform_ext::storage::{PartUrl, checksum};
 use krishiv_platform_ext_tests::http::{get_from, put_to};
 use krishiv_platform_ext_tests::minio::{ENDPOINT_VAR, Minio, REGION};
+use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
+use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::queue::{self, Claim};
 use krishiv_platform_store::roles::Role;
@@ -177,6 +180,9 @@ impl World {
             computes: None,
             storage_root: None,
             samples_dir: None,
+            egress: Egress::default(),
+            oidc_secrets: EnvOrFile::env_only(),
+            admission: Admission::default(),
         })
     }
 

@@ -5,13 +5,16 @@
 //! request's `Idempotency-Key` in the change's own transaction. Its body runs as a task of its own, as an upload's
 //! calls do.
 //!
-//! **Not here yet:** the `file.move` audit record, and the check of a Git
-//! working copy's folder, which comes with the Git module.
+//! It leaves `file.move` in that transaction, or a `failed` one when an allowed move does not happen. A file's record
+//! names the file; a folder's names the folder's new path.
+//!
+//! **Not here yet:** the check of a Git working copy's folder, which comes with the Git module.
 
 use axum::Extension;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{
@@ -25,8 +28,11 @@ use crate::volumes::api::{MoveAnswer, MoveRequest};
 use crate::volumes::commit_read::CommitError;
 use crate::volumes::handles::HandleError;
 use crate::volumes::moves::{MAX_FOLDER_FILES, Move, MoveError, Moving, move_open};
+use crate::volumes::records;
 use crate::volumes::route::{Files, path_refusal, refused};
-use crate::volumes::upload_route::{Call, classed, refusal as write_refusal, to_its_end};
+use crate::volumes::upload_route::{
+    Call, classed, record_of, refusal as write_refusal, to_its_end,
+};
 use crate::volumes::{FilePath, VolumePathError};
 
 /// `POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:move`.
@@ -96,10 +102,32 @@ impl<B: StorageBackend + 'static> Files<B> {
         path: &str,
         body: &MoveRequest,
         reservation: Option<&Reservation>,
+        recorder: &Recorder,
+    ) -> Result<Response, ApiError> {
+        let what = moving(path, body)?;
+        match self
+            .move_at(call, what, &body.to, reservation, recorder)
+            .await
+        {
+            Ok(answer) => Ok(answer),
+            Err(error) => {
+                let of = (None, Some(path));
+                Err(self.unchanged(call, recorder, &MOVE_FILE, of, error).await)
+            }
+        }
+    }
+
+    async fn move_at(
+        &self,
+        call: &Call,
+        what: Moving,
+        to: &str,
+        reservation: Option<&Reservation>,
+        recorder: &Recorder,
     ) -> Result<Response, ApiError> {
         let change = Move {
             volume_id: call.volume_id,
-            what: moving(path, body)?,
+            what,
             principal_id: call.caller.principal_id,
         };
         self.opening(call, None).await?;
@@ -115,6 +143,14 @@ impl<B: StorageBackend + 'static> Files<B> {
         let mut answer = json!({ "moved": moved.files });
         if let Some(file_id) = moved.file_id {
             answer["file"] = call.file_answer(&mut tx, file_id).await?;
+            record_of(&mut tx, call, recorder, &MOVE_FILE, file_id).await?;
+        } else {
+            let of = records::Of {
+                volume_id: call.volume_id,
+                file_id: None,
+                path: Some(to),
+            };
+            records::changed(&mut tx, recorder, &MOVE_FILE, of).await?;
         }
         let answer = StoredAnswer::new(StatusCode::OK, answer);
         idempotency::commit(tx, reservation, &answer).await?;
@@ -164,12 +200,13 @@ where
         &MOVE_FILE,
         move |caller: Option<Extension<Caller>>,
               Path((ws, vol, path)): Path<(String, String, String)>,
+              recorder: Recorder,
               IdempotentRequest(reservation): IdempotentRequest,
               ApiJson(body): ApiJson<MoveRequest>| async move {
             let call = Call::new(caller, &ws, &vol).map_err(HttpError)?;
             to_its_end(async move {
                 files
-                    .move_to(&call, &path, &body, reservation.as_ref())
+                    .move_to(&call, &path, &body, reservation.as_ref(), &recorder)
                     .await
             })
             .await

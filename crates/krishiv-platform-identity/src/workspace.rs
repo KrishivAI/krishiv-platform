@@ -182,7 +182,7 @@ pub struct Ticket {
 }
 
 /// The kinds `kind` takes in the member and principal searches (agents are service principals).
-const MEMBER_KINDS: &[&str] = &["person", "team", "service_principal"];
+pub(crate) const MEMBER_KINDS: &[&str] = &["person", "team", "service_principal"];
 
 /// `GET /api/v1/w/{ws}/members?q=&kind=`.
 pub static MEMBERS: RouteEntry = RouteEntry::new(

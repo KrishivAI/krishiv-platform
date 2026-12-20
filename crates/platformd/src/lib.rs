@@ -6,6 +6,8 @@
 //! `krishiv setup`.
 
 mod act_as;
+mod capability_lists;
+pub mod catalog_objects;
 pub mod compute_internal;
 pub mod compute_loop;
 pub mod compute_specs;
@@ -24,13 +26,20 @@ mod mounts;
 pub mod object_store;
 pub mod probe;
 pub mod program_engine;
+pub mod run_as;
 pub mod s3_transport;
 pub mod serve;
+pub mod settings_file;
 pub mod setup;
 mod statement_access;
 pub mod status;
+pub mod trash;
+mod trash_gate;
+pub mod upgrade_check;
 pub mod volume_access;
 pub mod volume_files;
+pub mod webhook_routes;
+pub mod webhook_sender;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 
@@ -44,14 +53,16 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
+    entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
+    entries.extend(webhook_routes::entries());
     entries
 }
 
 /// The entries this release serves: every entry of the internal listeners, and of the public listener only the
-/// ones `serve` mounts ([`serve::public_entries`]). An entry of a later phase (the people directory, teams, OIDC
-/// providers, grants) is in [`entries`] but answers `404` until `serve` mounts it, so it is not published.
+/// ones `serve` mounts ([`serve::public_entries`]). An entry of a later phase is in
+/// [`entries`] but answers `404` until `serve` mounts it, so it is not published.
 #[must_use]
 pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     let public = serve::public_entries();

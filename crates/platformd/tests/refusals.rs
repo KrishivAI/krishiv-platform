@@ -1,0 +1,771 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! What each served operation answers a person who may not use it. One platform is started as `platformd serve` starts
+//! it, so the access checker is the mounted one, and every entry of the public listener is called by a plain member
+//! of the workspace, a viewer of it, and a person of the organization who is in no workspace. [`ANSWERS`] holds the
+//! expected status of each call: an entry without a line fails, so a new route comes with its refusals.
+//!
+//! Each call names things that exist and has a body the route accepts, and the admin sends the same one last. So a
+//! member's 403 or 404 is a refusal, not a mistake in the request.
+//!
+//! Not here: what a session may do before its second factor and what a token's scope leaves out (`audit_records.rs`
+//! and the crates' own tests).
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use krishiv_platform_api::{Credential, RouteEntry};
+use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_identity::session::{self, Origin, Stage};
+use krishiv_platform_identity::setup::{SetupRequest, redeem};
+use krishiv_platform_identity::token::{self, Expiry, NewRow};
+use krishiv_platform_identity::{TokenKind, TokenScope};
+use krishiv_platform_outbound::Egress;
+use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+use krishiv_platform_store::roles::Role;
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{
+    FileWriteHandleId, OidcProviderId, OperationId, PersonId, PlatformId as _, SessionId, TeamId,
+    TokenId, VolumeId, WebhookId, WorkspaceId,
+};
+use platformd::serve::{ServeConfig, ServeError, public_entries, start};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const CONSOLE_URL: &str = "https://console.krishiv.test";
+
+/// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no workspace,
+/// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
+/// admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or removed. Their
+/// 409 is the state of what the walk planted. A 400 or 404 for all four is a route of the caller's own: a passkey or a
+/// device request that was never begun, and a token that a console session does not have.)
+const ANSWERS: &[(&str, [u16; 4])] = &[
+    ("abort_file_upload", [404, 404, 404, 404]),
+    ("add_grants", [403, 403, 404, 200]),
+    ("add_member", [403, 403, 404, 201]),
+    ("add_org_grants", [403, 403, 403, 200]),
+    ("add_passkey_begin", [200, 200, 200, 200]),
+    ("add_passkey_finish", [400, 400, 400, 400]),
+    ("add_person", [403, 403, 403, 201]),
+    ("add_team_member", [403, 403, 403, 201]),
+    ("approve_device_request", [404, 404, 404, 404]),
+    ("cancel_operation", [409, 409, 404, 409]),
+    ("cancel_org_operation", [403, 403, 403, 409]),
+    ("cancel_statement", [404, 404, 404, 200]),
+    ("complete_file_upload", [404, 404, 404, 404]),
+    ("create_catalog", [403, 403, 404, 201]),
+    ("create_compute", [403, 403, 404, 201]),
+    ("create_my_token", [201, 201, 201, 201]),
+    ("create_oidc_provider", [403, 403, 403, 201]),
+    ("create_schema", [404, 403, 404, 201]),
+    ("create_service_principal", [403, 403, 403, 201]),
+    ("create_service_token", [403, 403, 403, 201]),
+    ("create_team", [403, 403, 403, 201]),
+    ("create_webhook", [403, 403, 404, 400]),
+    ("create_workspace", [403, 403, 403, 202]),
+    ("deactivate_person", [403, 403, 403, 200]),
+    ("deactivate_service_principal", [403, 403, 403, 200]),
+    ("delete_compute", [403, 403, 404, 412]),
+    ("delete_file", [404, 404, 404, 404]),
+    ("delete_my_current_token", [400, 400, 400, 400]),
+    ("delete_my_session", [404, 404, 404, 204]),
+    ("delete_my_token", [404, 404, 404, 204]),
+    ("delete_oidc_provider", [403, 403, 403, 412]),
+    ("delete_service_principal", [403, 403, 403, 412]),
+    ("delete_service_token", [403, 403, 403, 204]),
+    ("delete_team", [403, 403, 403, 412]),
+    ("delete_webhook", [403, 403, 404, 404]),
+    ("delete_workspace", [403, 403, 403, 412]),
+    ("deny_device_request", [404, 404, 404, 404]),
+    ("drop_catalog", [404, 403, 404, 412]),
+    ("drop_object", [404, 404, 404, 412]),
+    ("drop_schema", [404, 404, 404, 412]),
+    ("explain_access", [403, 403, 404, 200]),
+    ("get_catalog", [404, 200, 404, 200]),
+    ("get_compute", [200, 200, 404, 200]),
+    ("get_device_request", [404, 404, 404, 404]),
+    ("get_file_upload", [404, 404, 404, 404]),
+    ("get_home", [200, 200, 404, 200]),
+    ("get_me", [200, 200, 200, 200]),
+    ("get_my_capabilities", [200, 200, 404, 200]),
+    ("get_object", [404, 404, 404, 200]),
+    ("get_oidc_provider", [403, 403, 403, 200]),
+    ("get_operation", [200, 200, 404, 200]),
+    ("get_org_operation", [403, 403, 403, 200]),
+    ("get_organization", [200, 200, 200, 200]),
+    ("get_person", [403, 403, 403, 200]),
+    ("get_query", [404, 404, 404, 200]),
+    ("get_schema", [404, 404, 404, 200]),
+    ("get_service_principal", [403, 403, 403, 200]),
+    ("get_statement", [404, 404, 404, 200]),
+    ("get_statement_result", [404, 404, 404, 409]),
+    ("get_team", [403, 403, 403, 200]),
+    ("get_usage", [200, 200, 404, 200]),
+    ("get_webhook", [403, 403, 404, 404]),
+    ("get_workspace", [200, 200, 404, 200]),
+    ("get_workspace_setting", [200, 200, 404, 200]),
+    ("install_samples", [403, 403, 404, 202]),
+    ("list_catalogs", [200, 200, 404, 200]),
+    ("list_compute_sizes", [200, 200, 404, 200]),
+    ("list_computes", [200, 200, 404, 200]),
+    ("list_dropped", [200, 200, 404, 200]),
+    ("list_file_versions", [404, 404, 404, 404]),
+    ("list_files", [404, 404, 404, 404]),
+    ("list_grants", [200, 200, 404, 200]),
+    ("list_members", [403, 403, 404, 200]),
+    ("list_my_sessions", [200, 200, 200, 200]),
+    ("list_my_tokens", [200, 200, 200, 200]),
+    ("list_objects", [404, 404, 404, 200]),
+    ("list_oidc_providers", [403, 403, 403, 200]),
+    ("list_org_grants", [403, 403, 403, 200]),
+    ("list_org_role_bindings", [403, 403, 403, 200]),
+    ("list_people", [403, 403, 403, 200]),
+    ("list_person_owned", [403, 403, 403, 200]),
+    ("list_queries", [200, 200, 404, 200]),
+    ("list_role_bindings", [403, 403, 404, 200]),
+    ("list_schemas", [404, 200, 404, 200]),
+    ("list_service_principals", [403, 403, 403, 200]),
+    ("list_service_tokens", [403, 403, 403, 200]),
+    ("list_shared", [200, 200, 404, 200]),
+    ("list_table_commits", [404, 404, 404, 200]),
+    ("list_team_members", [403, 403, 403, 200]),
+    ("list_teams", [403, 403, 403, 200]),
+    ("list_webhook_deliveries", [403, 403, 404, 404]),
+    ("list_webhooks", [403, 403, 404, 200]),
+    ("list_workspaces", [200, 200, 200, 200]),
+    ("lookup_name", [404, 404, 404, 200]),
+    ("move_file", [404, 404, 404, 404]),
+    ("patch_catalog", [404, 403, 404, 412]),
+    ("patch_object", [404, 404, 404, 412]),
+    ("patch_schema", [404, 404, 404, 412]),
+    ("purge_catalog", [404, 404, 404, 202]),
+    ("purge_object", [404, 404, 404, 202]),
+    ("purge_schema", [404, 404, 404, 202]),
+    ("reactivate_person", [403, 403, 403, 200]),
+    ("reactivate_service_principal", [403, 403, 403, 200]),
+    ("read_file", [404, 404, 404, 404]),
+    ("regenerate_my_recovery_codes", [409, 409, 409, 409]),
+    ("reinvite_person", [403, 403, 403, 200]),
+    ("remove_grants", [403, 403, 404, 204]),
+    ("remove_member", [403, 403, 404, 204]),
+    ("remove_org_grants", [403, 403, 403, 204]),
+    ("remove_team_member", [403, 403, 403, 204]),
+    ("rename_object", [404, 404, 404, 412]),
+    ("restart_compute", [403, 403, 404, 409]),
+    ("restore_file", [404, 404, 404, 404]),
+    ("restore_workspace", [403, 403, 403, 200]),
+    ("retry_workspace", [403, 403, 403, 409]),
+    ("revoke_my_sessions", [204, 204, 204, 204]),
+    ("revoke_person_sessions", [403, 403, 403, 204]),
+    ("run_statement", [404, 200, 404, 200]),
+    ("set_org_role_binding", [403, 403, 403, 200]),
+    ("set_role_binding", [403, 403, 404, 200]),
+    ("set_workspace_setting", [403, 403, 404, 412]),
+    ("start_compute", [403, 202, 404, 202]),
+    ("start_file_upload", [404, 404, 404, 404]),
+    ("stop_compute", [403, 403, 404, 202]),
+    ("test_oidc_provider", [403, 403, 403, 200]),
+    ("undrop_catalog", [404, 404, 404, 200]),
+    ("undrop_object", [404, 404, 404, 200]),
+    ("undrop_schema", [404, 404, 404, 200]),
+    ("update_compute", [403, 403, 404, 412]),
+    ("update_me", [412, 412, 412, 412]),
+    ("update_oidc_provider", [403, 403, 403, 412]),
+    ("update_organization", [403, 403, 403, 412]),
+    ("update_person", [403, 403, 403, 412]),
+    ("update_service_principal", [403, 403, 403, 412]),
+    ("update_team", [403, 403, 403, 412]),
+    ("update_webhook", [403, 403, 404, 404]),
+    ("update_workspace", [403, 403, 404, 412]),
+];
+
+/// The lists that answer these callers (by their place in [`ANSWERS`]) with nothing, and the admin with something.
+const EMPTY: &[(&str, &[usize])] = &[
+    ("list_catalogs", &[0]),
+    ("list_dropped", &[0, 1]),
+    ("list_queries", &[0, 1]),
+    ("list_schemas", &[1]),
+    ("list_workspaces", &[2]),
+];
+
+/// The served operations that need a caller, by their id.
+fn operations() -> Result<BTreeMap<&'static str, &'static RouteEntry>, String> {
+    let mut all = BTreeMap::new();
+    for entry in public_entries() {
+        if matches!(entry.credential, Credential::Public) {
+            continue;
+        }
+        let doc = entry
+            .doc
+            .ok_or_else(|| format!("{} has no operation id", entry.path))?;
+        if all.insert(doc.operation_id, entry).is_some() {
+            return Err(format!("two operations are called {}", doc.operation_id));
+        }
+    }
+    Ok(all)
+}
+
+/// A served platform with one workspace, its admin, and the things the calls name.
+struct World {
+    db: TestDb,
+    org: Uuid,
+    admin: Uuid,
+    ws: Uuid,
+    public: SocketAddr,
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<Result<(), ServeError>>,
+    calls: u32,
+    /// The value of a path parameter, by `<operation id>.<parameter>` or, for every other operation, by `<parameter>`.
+    named: BTreeMap<String, String>,
+}
+
+impl World {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let mut tx = db.store.cross_organization().await?;
+        let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+        let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+        tx.commit().await?;
+        let made = redeem(
+            &db.store,
+            &SetupRequest {
+                code: &link.secret,
+                organization: Some("Acme"),
+                name: "Asha Rao",
+                email: "asha@example.com",
+                password: "a long enough password",
+            },
+        )
+        .await?;
+        let (org, admin) = (made.org_id, made.principal_id);
+        let ws = made
+            .workspace_id
+            .ok_or("setup makes the default workspace")?;
+        made.tx.commit().await?;
+        let any: SocketAddr = "127.0.0.1:0".parse()?;
+        let started = start(&ServeConfig {
+            app: db.options(Role::App),
+            cross_org: db.options(Role::CrossOrg),
+            position: db.options(Role::Position),
+            housekeeping: db.options(Role::Housekeeping),
+            public: any,
+            ops: any,
+            object_store: None,
+            console_dir: None,
+            forwarded: None,
+            console_url: CONSOLE_URL.to_owned(),
+            programs_socket: None,
+            compute_internal: None,
+            authority_dir: None,
+            computes: None,
+            admission: Admission::default(),
+            storage_root: None,
+            samples_dir: None,
+            egress: Egress::default(),
+            oidc_secrets: EnvOrFile::env_only(),
+        })
+        .await?;
+        let public = started.public_addr()?;
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(started.run(async move {
+            let _ = stopped.await;
+        }));
+        Ok(Self {
+            db,
+            org,
+            admin,
+            ws,
+            public,
+            stop,
+            task,
+            calls: 0,
+            named: BTreeMap::new(),
+        })
+    }
+
+    async fn stop(self) -> TestResult {
+        let _ = self.stop.send(());
+        tokio::time::timeout(Duration::from_secs(30), self.task).await???;
+        Ok(())
+    }
+
+    fn name(&mut self, key: &str, value: impl ToString) {
+        self.named.insert(key.to_owned(), value.to_string());
+    }
+
+    /// One id, from a statement on the organization `$1`, the workspace `$2` and the admin `$3`.
+    async fn plant(&self, sql: &str) -> Result<Uuid, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+            .bind(self.org)
+            .bind(self.ws)
+            .bind(self.admin)
+            .fetch_one(&mut admin)
+            .await?)
+    }
+
+    /// A person of the organization, in no workspace.
+    async fn person(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        self.plant(&format!(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             SELECT $1, gen_random_uuid(), 'person', '{name}', '{name}', '{name}@example.com', '{name}@example.com', \
+                    'active' WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL RETURNING id"
+        ))
+        .await
+    }
+
+    /// A new member of the workspace, with `role` or none.
+    async fn member(&self, name: &str, role: Option<&str>) -> Result<Uuid, Box<dyn Error>> {
+        let id = self.person(name).await?;
+        self.plant(&format!(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+             VALUES ($1, $2, '{id}', $3) RETURNING principal_id"
+        ))
+        .await?;
+        if let Some(role) = role {
+            self.plant(&format!(
+                "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+                 VALUES ($1, $2, '{id}', '{role}', $3) RETURNING principal_id"
+            ))
+            .await?;
+        }
+        Ok(id)
+    }
+
+    /// The text of a new full session of `principal`.
+    async fn session(&self, principal: Uuid) -> Result<String, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let origin = Origin {
+            client: None,
+            address: None,
+        };
+        let opened = session::open(&mut tx, self.org, principal, Stage::Full, &origin).await?;
+        tx.commit().await?;
+        Ok(opened.text.expose().to_owned())
+    }
+
+    /// The id of a new personal token of `principal`.
+    async fn token(&self, principal: Uuid) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        token::create(
+            &mut tx,
+            self.org,
+            &NewRow {
+                kind: TokenKind::Personal,
+                principal_id: principal,
+                name: "walk",
+                scope: TokenScope::Write,
+                expiry: Expiry::Longest,
+                workspaces: &[],
+            },
+        )
+        .await?
+        .map_err(|r| format!("the token is made: {r:?}"))?;
+        tx.commit().await?;
+        self.plant(&format!(
+            "SELECT id FROM api_tokens WHERE org_id = $1 AND principal_id = '{principal}' \
+             AND $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL"
+        ))
+        .await
+    }
+
+    /// One request in the session `who`: the status and the body.
+    async fn send(
+        &mut self,
+        method: &str,
+        path: &str,
+        who: &str,
+        extra: &str,
+        body: &Value,
+    ) -> Result<(u16, Value), Box<dyn Error>> {
+        self.calls += 1;
+        let key = if method == "POST" {
+            format!("Idempotency-Key: call-{}\r\n", self.calls)
+        } else {
+            String::new()
+        };
+        let body = match body {
+            Value::Null => String::new(),
+            body => body.to_string(),
+        };
+        let mut stream = TcpStream::connect(self.public).await?;
+        stream
+            .write_all(
+                format!(
+                    "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\nCookie: {}={who}\r\n\
+                     Origin: {CONSOLE_URL}\r\nX-Krishiv-Csrf: 1\r\n{key}{extra}\r\n{body}",
+                    body.len(),
+                    session::COOKIE
+                )
+                .as_bytes(),
+            )
+            .await?;
+        let mut answer = String::new();
+        tokio::time::timeout(Duration::from_secs(30), stream.read_to_string(&mut answer)).await??;
+        let (head, body) = answer.split_once("\r\n\r\n").ok_or("no head")?;
+        let status = head.split(' ').nth(1).ok_or("no status line")?.parse()?;
+        Ok((status, serde_json::from_str(body).unwrap_or(Value::Null)))
+    }
+
+    /// What the admin makes with a call that must succeed.
+    async fn make(&mut self, who: &str, path: &str, body: Value) -> Result<Value, Box<dyn Error>> {
+        let path = path.replace("{ws}", &WorkspaceId::from_uuid(self.ws).to_string());
+        let (status, made) = self
+            .send("POST", &format!("/api/v1{path}"), who, "", &body)
+            .await?;
+        if !(200..300).contains(&status) {
+            return Err(format!("POST {path}: {status} {made}").into());
+        }
+        Ok(made)
+    }
+
+    /// The path of `entry` with everything it names.
+    fn path(&self, operation: &str, entry: &RouteEntry) -> Result<String, Box<dyn Error>> {
+        let mut out = String::new();
+        let mut rest = entry.path;
+        while let Some((before, after)) = rest.split_once('{') {
+            let (name, tail) = after.split_once('}').ok_or("an open parameter")?;
+            let value = self
+                .named
+                .get(&format!("{operation}.{name}"))
+                .or_else(|| self.named.get(name))
+                .ok_or_else(|| format!("{operation}: nothing to put for {{{name}}}"))?;
+            out.push_str(before);
+            out.push_str(value);
+            rest = tail;
+        }
+        Ok(out + rest)
+    }
+
+    /// Makes one of everything the paths name, all of it the admin's.
+    async fn fill(&mut self, boss: &str, token: Uuid) -> TestResult {
+        let trash = "now(), now() + interval '7 days'";
+        let catalog = |name: &str, gone: &str| {
+            format!(
+                "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by, \
+                 deleted_at, purge_after) \
+                 VALUES ($1, $2, gen_random_uuid(), '{name}', '{name}', 'managed', $3, $3, {gone}) RETURNING id"
+            )
+        };
+        let schema = |catalog: Uuid, name: &str, gone: &str| {
+            format!(
+                "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by, \
+                 deleted_at, purge_after) \
+                 VALUES ($1, $2, gen_random_uuid(), '{catalog}', '{name}', '{name}', $3, $3, {gone}) RETURNING id"
+            )
+        };
+        let object = |schema: Uuid, name: &str, gone: &str| {
+            format!(
+                "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                 created_by, deleted_at, purge_after) \
+                 VALUES ($1, $2, gen_random_uuid(), '{schema}', 'table', 'relation', '{name}', '{name}', $3, $3, \
+                 {gone}) RETURNING id"
+            )
+        };
+        let cat = self.plant(&catalog("main", "NULL, NULL")).await?;
+        let sch = self.plant(&schema(cat, "sales", "NULL, NULL")).await?;
+        let table = self.plant(&object(sch, "orders", "NULL, NULL")).await?;
+        self.plant(&format!(
+            "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
+             VALUES ($1, $2, '{table}', 'iceberg', 's3://b/orders', true, $3) RETURNING object_id"
+        ))
+        .await?;
+        self.name("cat", cat);
+        self.name("sch", sch);
+        self.name("id", table);
+        for verb in ["purge", "undrop"] {
+            let id = self.plant(&catalog(&format!("{verb}_c"), trash)).await?;
+            self.name(&format!("{verb}_catalog.cat"), id);
+            let id = self
+                .plant(&schema(cat, &format!("{verb}_s"), trash))
+                .await?;
+            self.name(&format!("{verb}_schema.sch"), id);
+            let id = self
+                .plant(&object(sch, &format!("{verb}_o"), trash))
+                .await?;
+            self.name(&format!("{verb}_object.id"), id);
+        }
+
+        let ws = WorkspaceId::from_uuid(self.ws).to_string();
+        self.name("ws", &ws);
+        self.name("key", "run_code");
+        self.name("vol", VolumeId::from_uuid(Uuid::new_v4()));
+        self.name("path", "data/a.csv");
+        self.name("handle", FileWriteHandleId::from_uuid(Uuid::new_v4()));
+        let dropped = self
+            .plant(
+                "WITH label AS (INSERT INTO endpoint_labels (region, label) VALUES ('eu-1', 'dropped') RETURNING label) \
+                 INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region, state, created_by, \
+                 deleted_at, purge_after) \
+                 SELECT $1, gen_random_uuid(), 'dropped', 'dropped', label, 'eu-1', 'deleting', $3, now(), \
+                 now() + interval '7 days' FROM label WHERE $2::uuid IS NOT NULL RETURNING id",
+            )
+            .await?;
+        self.name("restore_workspace.ws", WorkspaceId::from_uuid(dropped));
+        self.make(
+            boss,
+            "/w/{ws}/computes",
+            json!({"name": "etl", "size": "XS"}),
+        )
+        .await?;
+        self.name("compute", "etl");
+        let ran = self
+            .make(
+                boss,
+                "/w/{ws}/statements",
+                json!({"compute": "etl", "text": "SELECT 1"}),
+            )
+            .await?;
+        self.name(
+            "statement",
+            ran["id"].as_str().ok_or_else(|| ran.to_string())?,
+        );
+        let admin = PersonId::from_uuid(self.admin).to_string();
+        self.plant(&format!(
+            "WITH made AS (INSERT INTO query_history (org_id, workspace_id, compute_id, compute_name, session_id, \
+             query_id, ended_at, member_id, principal_id, principal_name, principal_kind, state, wall_ns, seq, \
+             ended_by) \
+             SELECT $1, $2, id::text, 'etl', 's', 'q1', now(), 'm', '{admin}', 'Asha Rao', 'person', 'finished', 1, 1, \
+             'engine' FROM computes WHERE org_id = $1 AND workspace_id = $2 RETURNING 1) \
+             SELECT $3::uuid FROM made"
+        ))
+        .await?;
+        self.name("query_id", "q1");
+        let operation = self
+            .plant(
+                "INSERT INTO operations (org_id, workspace_id, id, kind, target_type, target_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'walk', 'workspace', $2, $3) RETURNING id",
+            )
+            .await?;
+        self.name("op", OperationId::from_uuid(operation));
+        // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
+        self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
+        let operation = self
+            .plant(
+                "INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by) \
+                 VALUES ($1, gen_random_uuid(), 'walk', 'workspace', $2, $3) RETURNING id",
+            )
+            .await?;
+        for id in ["get_org_operation.op", "cancel_org_operation.op"] {
+            self.name(id, OperationId::from_uuid(operation));
+        }
+
+        let person = PersonId::from_uuid(self.member("target", None).await?);
+        self.name("person", person);
+        self.name("principal", person);
+        let other = PersonId::from_uuid(self.person("other").await?);
+        self.name("other", other);
+        let provider = self
+            .plant(
+                "INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref) \
+                 SELECT $1, gen_random_uuid(), 'Corp', 'https://idp.example.com', 'krishiv', 'env:WALK' \
+                 WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL RETURNING id",
+            )
+            .await?;
+        self.name("provider", OidcProviderId::from_uuid(provider));
+        // Two, because the admin deactivates the first, which revokes its tokens.
+        let mut service = String::new();
+        for (key, name) in [
+            ("service_principal", "loader"),
+            ("delete_service_token.service_principal", "reader"),
+        ] {
+            let made = self
+                .make(boss, "/org/service-principals", json!({"name": name}))
+                .await?;
+            made["id"].as_str().ok_or("no id")?.clone_into(&mut service);
+            self.name(key, &service);
+        }
+        let made = self
+            .make(
+                boss,
+                &format!("/org/service-principals/{service}/tokens"),
+                json!({"name": "ci"}),
+            )
+            .await?;
+        self.name(
+            "delete_service_token.token",
+            made["id"]
+                .as_str()
+                .or(made["token"]["id"].as_str())
+                .ok_or_else(|| made.to_string())?,
+        );
+        let made = self
+            .make(boss, "/org/teams", json!({"name": "data"}))
+            .await?;
+        let team = made["id"].as_str().ok_or("no id")?.to_owned();
+        self.make(
+            boss,
+            &format!("/org/teams/{team}/members"),
+            json!({"principal": person.to_string()}),
+        )
+        .await?;
+        self.name("team", &team);
+        let _: TeamId = team.parse()?;
+
+        self.session(self.admin).await?;
+        let session = self
+            .plant(
+                "SELECT id FROM sessions WHERE org_id = $1 AND principal_id = $3 AND $2::uuid IS NOT NULL \
+                 ORDER BY created_at DESC LIMIT 1",
+            )
+            .await?;
+        self.name("session", SessionId::from_uuid(session));
+        self.name("token", TokenId::from_uuid(token));
+        self.name("user_code", "BCDF-GHJK");
+        Ok(())
+    }
+
+    /// The query a call needs.
+    fn query(&self, operation: &str) -> String {
+        match operation {
+            "list_grants" => format!("?object=workspace/{}", self.named["ws"]),
+            "list_org_grants" => format!("?object=team/{}", self.named["team"]),
+            "list_shared" => "?direction=with_me".to_owned(),
+            "lookup_name" => "?name=main.sales.orders".to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    /// The body of a call, as the route accepts it.
+    fn body(&self, operation: &str) -> Value {
+        let ws = format!("workspace/{}", self.named["ws"]);
+        let person = &self.named["person"];
+        let team = format!("team/{}", self.named["team"]);
+        match operation {
+            "add_org_grants" | "remove_org_grants" => {
+                json!({"object": team, "grantee": person, "verbs": ["MANAGE"]})
+            }
+            "add_grants" | "remove_grants" => {
+                json!({"object": ws, "grantee": person, "verbs": ["USE"]})
+            }
+            "explain_access" => json!({"principal": person, "verb": "USE", "object": ws}),
+            "set_org_role_binding" => json!({"roles": ["org_admin"]}),
+            "set_role_binding" => json!({"roles": ["viewer"]}),
+            "set_workspace_setting" => json!({"value": true}),
+            "create_compute" => json!({"name": "mine", "size": "XS"}),
+            "update_compute" => json!({"idle_timeout": 120}),
+            "run_statement" => json!({"compute": "etl", "text": "SELECT 1"}),
+            "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
+            "create_catalog" | "create_schema" => json!({"name": "walked"}),
+            "rename_object" => json!({"name": "walked"}),
+            "create_webhook" => json!({
+                "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
+            }),
+            "update_webhook" => json!({"name": "renamed"}),
+            "add_person" => json!({"name": "New", "email": "new@example.com"}),
+            "create_oidc_provider" => json!({
+                "name": "Other", "issuer": "https://other.example.com", "client_id": "krishiv",
+                "client_secret_ref": "env:WALK",
+            }),
+            "update_oidc_provider" => json!({"name": "Renamed"}),
+            "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
+            "create_my_token" | "create_service_token" => json!({"name": "second"}),
+            "undrop_catalog" | "undrop_schema" | "undrop_object" | "deactivate_person" => json!({}),
+            "create_service_principal"
+            | "create_team"
+            | "create_workspace"
+            | "update_me"
+            | "update_organization"
+            | "update_person"
+            | "update_service_principal"
+            | "update_team"
+            | "update_workspace" => json!({"name": "renamed"}),
+            _ => Value::Null,
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
+    let mut w = World::new().await?;
+    let boss = w.session(w.admin).await?;
+    let token = w.token(w.admin).await?;
+    w.fill(&boss, token).await?;
+    let mut callers = Vec::new();
+    for id in [
+        w.member("member", None).await?,
+        w.member("viewer", Some("viewer")).await?,
+        w.person("outsider").await?,
+    ] {
+        callers.push(w.session(id).await?);
+    }
+    callers.push(boss);
+    let operations = operations()?;
+    let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
+    // What removes things comes last, and what ends the caller's own session after everything else.
+    all.sort_by_key(|(id, e)| {
+        let removes = e.method.as_str() == "DELETE" || id.starts_with("purge");
+        (*id == "revoke_my_sessions", removes, *id)
+    });
+    let mut answers: BTreeMap<&str, Vec<(u16, Value)>> = BTreeMap::new();
+    for who in &callers {
+        for (id, entry) in &all {
+            let path = w.path(id, entry)? + &w.query(id);
+            let answer = w
+                .send(
+                    entry.method.as_str(),
+                    &path,
+                    who,
+                    "If-Match: \"99\"\r\n",
+                    &w.body(id),
+                )
+                .await?;
+            answers.entry(id).or_default().push(answer);
+        }
+    }
+    w.stop().await?;
+
+    let expected: BTreeMap<&str, [u16; 4]> = ANSWERS.iter().copied().collect();
+    assert_eq!(
+        expected.len(),
+        ANSWERS.len(),
+        "an operation is listed twice"
+    );
+    let mut wrong = Vec::new();
+    for (id, got) in &answers {
+        let statuses: Vec<u16> = got.iter().map(|(status, _)| *status).collect();
+        match expected.get(id) {
+            Some(want) if statuses == want => {}
+            want => wrong.push(format!(
+                "{id}: {statuses:?}, not {want:?}; the admin's answer: {}",
+                got[3].1
+            )),
+        }
+    }
+    for id in expected.keys().filter(|id| !answers.contains_key(*id)) {
+        wrong.push(format!("{id}: no such operation is served"));
+    }
+    for (id, nothing_for) in EMPTY {
+        for (caller, (status, body)) in answers[id].iter().enumerate() {
+            let nothing = body["items"].as_array().is_some_and(Vec::is_empty);
+            let expects_nothing = nothing_for.contains(&caller);
+            if *status == 200 && nothing != expects_nothing && (expects_nothing || caller == 3) {
+                wrong.push(format!("{id}: caller {caller} reads {body}"));
+            }
+        }
+    }
+    // Who manages nothing reads their own grants of an object, not those of others.
+    for (caller, (_, body)) in answers["list_grants"].iter().enumerate() {
+        if body.to_string().contains("\"target\"") != (caller == 3) {
+            wrong.push(format!("list_grants: caller {caller} reads {body}"));
+        }
+    }
+    for (caller, (status, body)) in answers["get_usage"].iter().enumerate() {
+        let scope = if caller == 3 { "workspace" } else { "own" };
+        if *status == 200 && body["scope"] != scope {
+            wrong.push(format!("get_usage: caller {caller} reads {body}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}

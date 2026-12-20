@@ -18,9 +18,8 @@
 //!
 //! [`Signer::jwks`] is the `platform` key set as a JWKS document, what a member is given as its verification keys.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::fs;
+use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -37,7 +36,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::authority::{
-    AuthorityError, new_key, owner_only, place_new, remove_stale_temps, rename_noreplace,
+    AuthorityError, new_key, owner_only, remove_stale_temps, rename_noreplace, write_new_key,
 };
 
 /// The signer's file in the authority directory.
@@ -150,33 +149,11 @@ impl Signer {
             })
             .map_err(build_err)?,
         );
-        let mut suffix = [0_u8; 8];
-        getrandom::fill(&mut suffix).map_err(build_err)?;
-        let temp = dir.join(format!("{TEMP_PREFIX}{}", u64::from_le_bytes(suffix)));
-        let mut out = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)
-            .map_err(io_err(&temp))?;
-        let written = out.write_all(&text).and_then(|()| out.sync_all());
-        drop(out);
-        let renamed = written.and_then(|()| place_new(&temp, &file, rename));
-        if renamed.is_err() {
-            let _removed = fs::remove_file(&temp);
+        if write_new_key(dir, SIGNER_FILE, TEMP_PREFIX, &text, rename)? {
+            return Ok((made, true));
         }
-        let synced = fs::File::open(dir).and_then(|d| d.sync_all());
-        match renamed {
-            Ok(()) => {
-                synced.map_err(io_err(dir))?;
-                Ok((made, true))
-            }
-            // Another start made it first: theirs is the signer.
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                Self::load(&file).map(|s| (s, false))
-            }
-            Err(e) => Err(io_err(&file)(e)),
-        }
+        // Another start made it first: theirs is the signer.
+        Self::load(&file).map(|s| (s, false))
     }
 
     fn load(file: &Path) -> Result<Self, AuthorityError> {

@@ -28,8 +28,10 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
 
+use crate::audited::Recorder;
 use crate::caller::{Caller, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
-use crate::respond::HttpError;
+use crate::denials::Denials;
+use crate::respond::{HttpError, answered_error};
 use crate::route::{Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, Stage};
 
 /// The future an [`AccessCheck`] answers with.
@@ -92,22 +94,23 @@ impl fmt::Debug for dyn AccessCheck {
 /// [`Stage::Full`] is `403` with class [`SECOND_FACTOR_REQUIRED`], before the decision; on a public entry it
 /// counts as no session, so its [`Caller`] is removed. A full session or a token passes untouched.
 pub(crate) async fn stage(
-    State(entry): State<&'static RouteEntry>,
+    State((entry, denials)): State<(&'static RouteEntry, Option<Denials>)>,
+    params: Result<RawPathParams, RawPathParamsRejection>,
     mut request: Request,
     next: Next,
 ) -> Response {
     if request.extensions().get::<Restricted>().is_some() {
         match (entry.credential, entry.stage) {
             (Credential::Needs { .. }, Stage::Full) => {
-                return HttpError(
-                    ApiError::new(
-                        ErrorCode::PermissionDenied,
-                        "Add a passkey or an authenticator app first.",
-                    )
-                    .with_class(SECOND_FACTOR_REQUIRED, None)
-                    .with_hint("Finish setting up a second sign-in step, then try again."),
+                let refused = ApiError::new(
+                    ErrorCode::PermissionDenied,
+                    "Add a passkey or an authenticator app first.",
                 )
-                .into_response();
+                .with_class(SECOND_FACTOR_REQUIRED, None)
+                .with_hint("Finish setting up a second sign-in step, then try again.");
+                let recorder = Recorder::of(request.extensions(), request.headers());
+                let params = params.map(|p| pairs(&p)).unwrap_or_default();
+                return refuse(denials.as_ref(), &recorder, entry, &params, refused).await;
             }
             (Credential::Needs { .. }, Stage::Enrol) => {}
             _ => {
@@ -118,14 +121,39 @@ pub(crate) async fn stage(
     next.run(request).await
 }
 
+/// The path's parameters, by name.
+fn pairs(params: &RawPathParams) -> Vec<(String, String)> {
+    params
+        .iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+}
+
+/// The answer for `refused`, once its audit record is written ([`Denials`]).
+async fn refuse(
+    denials: Option<&Denials>,
+    recorder: &Recorder,
+    entry: &'static RouteEntry,
+    params: &[(String, String)],
+    refused: ApiError,
+) -> Response {
+    let recorded = match denials {
+        Some(denials) => denials.record(recorder, entry, params, &refused).await,
+        None => Ok(()),
+    };
+    HttpError(recorded.err().unwrap_or(refused)).into_response()
+}
+
 /// The state of the check in front of one `Needs` entry.
 #[derive(Clone)]
 pub(crate) struct Gate {
     pub(crate) entry: &'static RouteEntry,
     pub(crate) check: Arc<dyn AccessCheck>,
+    /// The records of refused calls; `None` on a router without a store.
+    pub(crate) denials: Option<Denials>,
 }
 
-/// The check: a caller, then the decision, then the handler.
+/// The check: a caller, then the decision, then the handler. A refusal of any of them is recorded before it is sent.
 pub(crate) async fn gate(
     State(gate): State<Gate>,
     params: Result<RawPathParams, RawPathParamsRejection>,
@@ -147,10 +175,7 @@ pub(crate) async fn gate(
     // A path whose parameters do not decode (not UTF-8) is refused here and never handed to the checker as "no
     // parameters", which a checker could read as "nothing to check".
     let params: Vec<(String, String)> = match params {
-        Ok(p) => p
-            .iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+        Ok(p) => pairs(&p),
         Err(_) => {
             return HttpError(
                 ApiError::new(
@@ -162,23 +187,43 @@ pub(crate) async fn gate(
             .into_response();
         }
     };
+    let recorder = Recorder::of(request.extensions(), request.headers());
+    let denials = gate.denials.as_ref();
     if let Some(cap) = request.extensions().get::<TokenCap>()
         && let Some(refused) = capped(cap, gate.entry, verb, resource_kind, &params)
     {
-        return HttpError(refused).into_response();
+        return refuse(denials, &recorder, gate.entry, &params, refused).await;
     }
-    match gate
+    let decided = gate
         .check
         .check(&caller, verb, resource_kind, gate.entry, &params)
+        .await;
+    if let Err(refused) = decided {
+        return refuse(denials, &recorder, gate.entry, &params, refused).await;
+    }
+    let response = next.run(request).await;
+    let recorded_by_handler =
+        |e: &ApiError| e.code() == ErrorCode::PermissionDenied && gate.entry.records_own_denials;
+    let refused = answered_error(&response)
+        .filter(|e| !recorded_by_handler(e))
+        .cloned();
+    let (Some(refused), Some(denials)) = (refused, denials) else {
+        return response;
+    };
+    // The handler's own response goes out, with the headers that were put on it.
+    match denials
+        .record(&recorder, gate.entry, &params, &refused)
         .await
     {
-        Ok(()) => next.run(request).await,
-        Err(e) => HttpError(e).into_response(),
+        Ok(()) => response,
+        Err(unrecorded) => HttpError(unrecorded).into_response(),
     }
 }
 
-/// Why `cap` does not cover `entry` (its `verb` on `resource_kind`, the path's `params`); `None` when it does.
-fn capped(
+/// Why `cap` does not cover `entry` (its `verb` on `resource_kind`, the path's `params`); `None` when it does. The gate
+/// asks this before the decision; a report of what a caller may do asks the same.
+#[must_use]
+pub fn capped(
     cap: &TokenCap,
     entry: &RouteEntry,
     verb: &str,

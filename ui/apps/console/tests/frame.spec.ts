@@ -12,7 +12,7 @@ test("the menu shows only what the capability report names and this build has a 
   await page.goto("/w/acme");
   await stubs.settled();
   const nav = page.getByRole("navigation", { name: "Workspace" });
-  // The report also names catalog, files, jobs and pipelines: no page in 0.1, so no entry (rc.1 audit).
+  // The report also names catalog, files and pipelines (no page in this build) and jobs (no routes in the server yet): no entry.
   await expect(nav.getByRole("link")).toHaveText(["Home", "SQL", "Computes", "Queries", "Access", "Settings"]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "New" }).click();

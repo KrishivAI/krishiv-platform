@@ -21,16 +21,22 @@ use krishiv_platform_computes::compute_state::DesiredState;
 use krishiv_platform_computes::local::{self, AdminProbe, Identity, ReadyProbe};
 use krishiv_platform_computes::member::MemberState;
 use krishiv_platform_computes::pass::{Activity, Specs};
+use krishiv_platform_computes::resource_groups;
+use krishiv_platform_computes::settings::{Limits, Profile};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_engine_client::fake::{self, Admin};
-use krishiv_platform_identity::authority::{Authority, ProgramCertificate, ROLE_STATEMENTS};
+use krishiv_platform_identity::authority::{
+    Authority, ISSUER_LIFE, LOCK_WAIT, ProgramCertificate, ROLE_STATEMENTS,
+};
 use krishiv_platform_testkit::TestDb;
 use platformd::compute_specs::{
-    CatalogWiring, LocalEngine, MEMBER_ID_KEY, MemberCredentials, PlatformSpecs,
+    CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
+
+const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -78,8 +84,8 @@ fn probe_of(certificate: &Arc<ProgramCertificate>) -> AdminProbe {
 
 fn specs(certificate: &Arc<ProgramCertificate>, member_id: bool) -> PlatformSpecs {
     PlatformSpecs::new(
-        LocalEngine {
-            binary: "/usr/local/bin/krishiv".into(),
+        MemberEngine {
+            artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
             version: "0.3.1".into(),
             member_id,
             catalogs: false,
@@ -94,6 +100,7 @@ fn compute(backend: &str) -> ComputeRow {
     ComputeRow {
         name: "default".into(),
         kind: "interactive".into(),
+        profile: Profile::Sql,
         size: "S".into(),
         backend: backend.into(),
         spark_version: "4.1".into(),
@@ -148,6 +155,34 @@ fn key() -> ComputeKey {
 }
 
 #[tokio::test]
+async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
+    let image = format!("registry.example/krishiv@sha256:{}", "a".repeat(64));
+    let specs = PlatformSpecs::new(
+        MemberEngine {
+            artifact: EngineArtifact::Image(image.clone()),
+            version: "0.3.1".into(),
+            member_id: true,
+            catalogs: false,
+        },
+        SizeList::open_default(),
+        certificate()?,
+        Arc::new(Fixed),
+    );
+    let (key, row) = (key(), member(Uuid::new_v4(), None, None));
+    let spec = specs
+        .member_spec(&key, &compute("kubernetes"), &row)
+        .await?;
+    assert_eq!(spec.engine, EngineArtifact::Image(image));
+    assert!(
+        specs
+            .member_spec(&key, &compute(local::KIND), &row)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_token() -> TestResult {
     let certificate = certificate()?;
     let specs = specs(&certificate, false);
@@ -181,6 +216,11 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
             .program_ca_pem
     );
     assert_ne!(spec.trust.client_ca_pem, certificate.authority().root_pem());
+    // The groups of the compute's profile, without its limits: those answer `pending` until the pass sets them.
+    assert_eq!(
+        spec.resource_groups,
+        Some(resource_groups::document(Profile::Sql, &Limits::default()).to_string())
+    );
     assert_eq!(
         spec.trust.member_token.expose(),
         format!("token-{}-{id}", key.compute_id)
@@ -216,6 +256,51 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
 }
 
 #[tokio::test]
+async fn a_renewed_authority_changes_a_running_members_trust_version_and_files() -> TestResult {
+    let now = SystemTime::now();
+    let dir = std::env::temp_dir().join(format!("platformd-specs-{}", Uuid::new_v4()));
+    let install = Uuid::new_v4().to_string();
+    let (old, _) = Authority::load_or_create(&dir, &install, now - ISSUER_LIFE + 20 * DAY)?;
+    let root = old.root_sha256()?;
+    let certificate = Arc::new(ProgramCertificate::new(
+        Arc::new(old),
+        ROLE_STATEMENTS,
+        now,
+    )?);
+    let specs = specs(&certificate, false);
+    let (key, row) = (key(), member(Uuid::new_v4(), None, None));
+    let before = specs
+        .member_trust(&key, &compute(local::KIND), &row)
+        .await?;
+    let version = specs
+        .trust_version(&key, &compute(local::KIND), &row)
+        .await?;
+    assert_eq!(version, before.version());
+
+    let (renewed, did) = Authority::renew(&dir, &install, &root, now, LOCK_WAIT)?;
+    std::fs::remove_dir_all(&dir)?;
+    assert!(did.is_some());
+    certificate.adopt(Arc::new(renewed), now)?;
+    assert_ne!(
+        specs
+            .trust_version(&key, &compute(local::KIND), &row)
+            .await?,
+        version,
+        "the compute pass sees a difference"
+    );
+    let after = specs
+        .member_trust(&key, &compute(local::KIND), &row)
+        .await?;
+    assert_eq!(
+        after.client_ca_pem,
+        certificate.authority().program_ca_pem()
+    );
+    assert_ne!(after.client_ca_pem, before.client_ca_pem);
+    assert_ne!(after.certificate_pem, before.certificate_pem);
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_another() -> TestResult {
     let certificate = certificate()?;
     let specs = specs(&certificate, false);
@@ -233,6 +318,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         revision: 4,
         member_id: String::new(),
         not_ready: false,
+        ..Admin::default()
     };
     let probe = probe_of(&certificate);
     assert_eq!(
@@ -277,6 +363,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         revision: 5,
         member_id: String::new(),
         not_ready: false,
+        ..Admin::default()
     };
     assert_eq!(
         probe.probe(admin, MemberId(id)).await,
@@ -288,6 +375,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         revision: 5,
         member_id: other.to_string(),
         not_ready: false,
+        ..Admin::default()
     };
     assert_eq!(
         probe.probe(admin, MemberId(id)).await,

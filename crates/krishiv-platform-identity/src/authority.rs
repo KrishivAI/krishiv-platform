@@ -11,13 +11,22 @@
 //! install (`CN=platformd, OU=<role>, O=<install>`, URI SAN `spiffe://<install>/platformd/<role>`, no DNS name),
 //! lives 24 hours and is renewed at 12; its key is made per issue and never written down.
 //!
-//! On a member's engine the program's URI is the engine role [`ENGINE_ROLE`] (`krishiv.auth.roles.operator`), and
-//! [`STATEMENTS_GROUP`], the only group it may impersonate, is that same role's one impersonation group
-//! (`krishiv.auth.impersonation.roles.operator`): an end user's role is capped at the program's.
+//! On a member's engine the program's URI has the engine role [`ENGINE_ROLE`], and it may impersonate two groups,
+//! each the one impersonation group of its role:
 //!
-//! The issuing certificates live [`ISSUER_LIFE`] and are not renewed here (row HQ1-2c renews them from the root):
-//! a file whose root or issuing certificate is past its `notAfter` is refused ([`EXPIRED`]), and no leaf outlives
-//! the certificate that issued it.
+//! | Group | Engine role | For |
+//! |---|---|---|
+//! | [`STATEMENTS_GROUP`] | [`STATEMENTS_ROLE`] | a statement that only reads; the role cannot write |
+//! | [`WRITES_GROUP`] | [`ENGINE_ROLE`] | a statement that may write |
+//!
+//! The program's own role is the higher one because the engine caps an end user's role at the caller's; the engine
+//! lets only `admin` write. `admin` also may run client code and write outside the workspace's catalogs, so
+//! [`WRITES_GROUP`] is only for a session the engine confirms to refuse those, never for a plain one. A member
+//! started before the group existed does not know it and refuses the call.
+//!
+//! The issuing certificates live [`ISSUER_LIFE`]; [`Authority::renew`] signs them again from the root, same keys,
+//! before they end (module `renew`). [`Authority::open`] refuses a file whose root or issuing certificate is past
+//! its `notAfter` ([`EXPIRED`]), and no leaf outlives the certificate that issued it.
 //!
 //! The three private keys and their certificates are one file, [`KEYS_FILE`] under the directory `platformd` is given (directory `0700`, file `0600`,
 //! created without replacing: a second start keeps the first authority). A file that does not read stops the caller with [`AuthorityError`]: a new
@@ -56,6 +65,9 @@ use x509_cert::spki::{SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef};
 use x509_cert::time::{Time, Validity};
 use x509_cert::{Certificate, TbsCertificate};
 
+mod renew;
+pub use renew::{ISSUER_RENEW_LEFT, LOCK_FILE, LOCK_WAIT, RENEW_ACTION};
+
 /// The file holding the authority, under the directory the caller names.
 pub const KEYS_FILE: &str = "keys.json";
 /// The file's format version; a reader refuses any other.
@@ -72,14 +84,18 @@ pub const NOT_YET_VALID: &str = "install_authority_not_yet_valid";
 /// The reason word when a name, a key or a certificate cannot be built.
 pub const BUILD: &str = "install_authority_build";
 /// The engine role the program's URI has on a member (`krishiv.auth.roles.<role>`), and the role whose one
-/// impersonation group is [`STATEMENTS_GROUP`].
-pub const ENGINE_ROLE: &str = "operator";
+/// impersonation group is [`WRITES_GROUP`]: an end user's role is capped at the program's, and only `admin` writes.
+pub const ENGINE_ROLE: &str = "admin";
+/// The engine role whose one impersonation group is [`STATEMENTS_GROUP`]: it reads, and cannot write.
+pub const STATEMENTS_ROLE: &str = "operator";
 /// The audit action of the authority's creation (an install record, no organization).
 pub const CREATE_ACTION: &str = "install_authority.create";
 /// The role of the program certificate the statement routes present (`/api/v1` statements and the MCP route).
 pub const ROLE_STATEMENTS: &str = "statements";
 /// The group the platform principal impersonates on a member's engine (CS13 (2)).
 pub const STATEMENTS_GROUP: &str = "krishiv-platform-statements";
+/// The group of a statement that may write (see the module docs for the sessions it is for).
+pub const WRITES_GROUP: &str = "krishiv-platform-writes";
 /// How long the root lives.
 pub const ROOT_LIFE: Duration = Duration::from_secs(20 * 365 * 24 * 3600);
 /// How long an issuing certificate lives.
@@ -144,9 +160,28 @@ pub enum AuthorityError {
         /// Its `notBefore`, seconds since the epoch.
         not_before: u64,
     },
+    /// The directory holds another authority than the caller expects ([`Authority::renew`]); nothing was written.
+    #[error("{UNREADABLE}: {path}: root {found}, expected {expected}")]
+    OtherRoot {
+        /// The file.
+        path: PathBuf,
+        /// The root fingerprint the caller expects.
+        expected: String,
+        /// The file's root fingerprint.
+        found: String,
+    },
     /// A name, a key or a certificate could not be built.
     #[error("{BUILD}: {0}")]
     Build(String),
+}
+
+impl AuthorityError {
+    /// Whether [`Authority::renew`] mends it: an issuing certificate has ended or is not valid yet (one signed while
+    /// the clock was ahead), and the root is valid.
+    #[must_use]
+    pub fn is_renewable_issuer(&self) -> bool {
+        matches!(self, Self::Expired { what, .. } | Self::NotYetValid { what, .. } if *what != "root")
+    }
 }
 
 fn build_err(e: impl std::fmt::Display) -> AuthorityError {
@@ -439,6 +474,17 @@ fn unexpired(
     Ok(())
 }
 
+/// The SHA-256 of a certificate's DER, lower-case hex.
+fn sha256(cert: &Certificate) -> Result<String, AuthorityError> {
+    use sha2::Digest as _;
+    use x509_cert::der::Encode as _;
+    let der = cert.to_der().map_err(build_err)?;
+    Ok(sha2::Sha256::digest(&der)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
 /// Syncs `dir` and then its parent, so both the names in `dir` and `dir`'s own name are durable.
 fn sync_dir_and_parent(dir: &Path) -> Result<(), AuthorityError> {
     let parent = dir
@@ -601,13 +647,7 @@ impl Authority {
     /// # Errors
     /// [`AuthorityError::Build`] when the certificate does not encode.
     pub fn root_sha256(&self) -> Result<String, AuthorityError> {
-        use sha2::Digest as _;
-        use x509_cert::der::Encode as _;
-        let der = self.root.cert.to_der().map_err(build_err)?;
-        Ok(sha2::Sha256::digest(&der)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect())
+        sha256(&self.root.cert)
     }
 
     /// The install id the authority issues for.
@@ -714,9 +754,9 @@ impl Authority {
     }
 
     /// The trust a member's engine is given for `platformd`'s `role` certificate (CS13 (2)): client certificates
-    /// required, anchored at the program issuing certificate, the program's URI a principal that may only
-    /// impersonate [`STATEMENTS_GROUP`], with engine role [`ENGINE_ROLE`] and that group the role's one
-    /// impersonation group.
+    /// required, anchored at the program issuing certificate, the program's URI a principal with engine role
+    /// [`ENGINE_ROLE`] that may only impersonate [`STATEMENTS_GROUP`] (role [`STATEMENTS_ROLE`]) and
+    /// [`WRITES_GROUP`] (role [`ENGINE_ROLE`]).
     ///
     /// # Errors
     /// [`AuthorityError::Build`] when `role` is not a plain name.
@@ -732,11 +772,15 @@ impl Authority {
             ),
             (
                 &*format!("krishiv.auth.principals.{uri}.impersonates"),
-                format!("group:{STATEMENTS_GROUP}"),
+                format!("group:{STATEMENTS_GROUP},group:{WRITES_GROUP}"),
+            ),
+            (
+                &*format!("krishiv.auth.impersonation.roles.{STATEMENTS_ROLE}"),
+                STATEMENTS_GROUP.to_owned(),
             ),
             (
                 &*format!("krishiv.auth.impersonation.roles.{ENGINE_ROLE}"),
-                STATEMENTS_GROUP.to_owned(),
+                WRITES_GROUP.to_owned(),
             ),
         ]
         .into_iter()
@@ -754,6 +798,16 @@ impl Authority {
     /// # Errors
     /// [`AuthorityError::Missing`] when there is no file; otherwise as [`Authority::load_or_create`].
     pub fn open(dir: &Path, install: &str, now: SystemTime) -> Result<Self, AuthorityError> {
+        Self::open_with(dir, install, now, true)
+    }
+
+    /// As [`Authority::open`]; `issuers_checked` as in [`Authority::load_with`].
+    fn open_with(
+        dir: &Path,
+        install: &str,
+        now: SystemTime,
+        issuers_checked: bool,
+    ) -> Result<Self, AuthorityError> {
         let file = dir.join(KEYS_FILE);
         owner_only(
             dir,
@@ -765,7 +819,7 @@ impl Authority {
                 },
             })?,
         )?;
-        match Self::load(&file, install, now) {
+        match Self::load_with(&file, install, now, issuers_checked) {
             Err(AuthorityError::Io { source, path })
                 if source.kind() == io::ErrorKind::NotFound =>
             {
@@ -819,22 +873,11 @@ impl Authority {
         }
         remove_stale_temps(dir, TEMP_PREFIX, now);
         let made = Self::create(install, now)?;
-        let text = Zeroizing::new(serde_json::to_vec_pretty(&made.to_file()?).map_err(build_err)?);
         // Written under a fresh name, then put under the final one without replacing ([`place_new`]): a file that
         // is there (a concurrent start's) is refused, and a crash leaves no half-written authority under the final
         // name.
-        let mut suffix = [0_u8; 8];
-        getrandom::fill(&mut suffix).map_err(build_err)?;
-        let temp = dir.join(format!("{TEMP_PREFIX}{}", u64::from_le_bytes(suffix)));
-        let mut out = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)
-            .map_err(io_err(&temp))?;
-        let written = out.write_all(&text).and_then(|()| out.sync_all());
-        drop(out);
-        let renamed = written.and_then(|()| place_new(&temp, &file, rename));
+        let temp = made.write_temp(dir)?;
+        let renamed = place_new(&temp, &file, rename);
         if renamed.is_err() {
             let _removed = fs::remove_file(&temp);
         }
@@ -855,7 +898,42 @@ impl Authority {
         }
     }
 
+    /// Writes this authority's file under a fresh temp name in `dir` (mode `0600`, synced) and returns the name. A
+    /// failed write leaves no temp file.
+    fn write_temp(&self, dir: &Path) -> Result<PathBuf, AuthorityError> {
+        let text = Zeroizing::new(serde_json::to_vec_pretty(&self.to_file()?).map_err(build_err)?);
+        let mut suffix = [0_u8; 8];
+        getrandom::fill(&mut suffix).map_err(build_err)?;
+        let temp = dir.join(format!("{TEMP_PREFIX}{}", u64::from_le_bytes(suffix)));
+        let failed = |source| AuthorityError::Io {
+            path: temp.clone(),
+            source,
+        };
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)
+            .map_err(failed)?;
+        if let Err(source) = out.write_all(&text).and_then(|()| out.sync_all()) {
+            let _removed = fs::remove_file(&temp);
+            return Err(failed(source));
+        }
+        Ok(temp)
+    }
+
     fn load(file: &Path, install: &str, now: SystemTime) -> Result<Self, AuthorityError> {
+        Self::load_with(file, install, now, true)
+    }
+
+    /// As [`Authority::load`]; with `issuers_checked` false an ended issuing certificate is read (the root's end is
+    /// always refused), for [`Authority::renew`].
+    fn load_with(
+        file: &Path,
+        install: &str,
+        now: SystemTime,
+        issuers_checked: bool,
+    ) -> Result<Self, AuthorityError> {
         let corrupt = |reason: &str| AuthorityError::Corrupt {
             path: file.to_path_buf(),
             reason: reason.to_owned(),
@@ -898,7 +976,9 @@ impl Authority {
                 if *parsed.tbs_certificate().subject_public_key_info() != spki(&key)? {
                     return Err(corrupt(&format!("{what} certificate is not its key's")));
                 }
-                unexpired(&parsed, what, now)?;
+                if issuers_checked || what == "root" {
+                    unexpired(&parsed, what, now)?;
+                }
                 Ok(Issuer {
                     what,
                     key,
@@ -946,6 +1026,43 @@ const TEMP_PREFIX: &str = ".keys.json.";
 /// A temp file older than this is a crashed start's, not a concurrent one's.
 const STALE_TEMP: Duration = Duration::from_secs(600);
 
+/// Writes `text` to the new key file `name` in `dir`: owner-only and synced under a fresh temp name first, then put
+/// in place without replacing. `false` when a file of that name is there by then: another start made it first.
+pub(crate) fn write_new_key(
+    dir: &Path,
+    name: &str,
+    temp_prefix: &str,
+    text: &[u8],
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> Result<bool, AuthorityError> {
+    let io_err = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| AuthorityError::Io { path, source }
+    };
+    let file = dir.join(name);
+    let mut suffix = [0_u8; 8];
+    getrandom::fill(&mut suffix).map_err(build_err)?;
+    let temp = dir.join(format!("{temp_prefix}{}", u64::from_le_bytes(suffix)));
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(io_err(&temp))?;
+    let written = out.write_all(text).and_then(|()| out.sync_all());
+    drop(out);
+    let renamed = written.and_then(|()| place_new(&temp, &file, rename));
+    if renamed.is_err() {
+        let _removed = fs::remove_file(&temp);
+    }
+    let synced = fs::File::open(dir).and_then(|d| d.sync_all());
+    match renamed {
+        Ok(()) => synced.map(|()| true).map_err(io_err(dir)),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(io_err(&file)(e)),
+    }
+}
+
 /// Removes the temp files `prefix…` of `dir` older than [`STALE_TEMP`] that a crashed start left (each holds private
 /// keys). Best effort: one that cannot be read or removed is left.
 pub(crate) fn remove_stale_temps(dir: &Path, prefix: &str, now: SystemTime) {
@@ -980,11 +1097,17 @@ pub(crate) fn owner_only(path: &Path, meta: &fs::Metadata) -> Result<(), Authori
 }
 
 /// `platformd`'s current program certificate for one role, renewed at the first read with less than
-/// [`PROGRAM_RENEW_LEFT`] left. A renewed pair is presented from the next channel on.
+/// [`PROGRAM_RENEW_LEFT`] left. A renewed pair is presented from the next channel on. Every holder shares one, so an
+/// authority with renewed issuing certificates reaches them all through [`ProgramCertificate::adopt`].
 pub struct ProgramCertificate {
-    authority: Arc<Authority>,
     role: String,
-    current: RwLock<Issued>,
+    current: RwLock<Current>,
+}
+
+/// The authority and the pair it issued, changed together.
+struct Current {
+    authority: Arc<Authority>,
+    issued: Issued,
 }
 
 impl std::fmt::Debug for ProgramCertificate {
@@ -1005,18 +1128,41 @@ impl ProgramCertificate {
         role: &str,
         now: SystemTime,
     ) -> Result<Self, AuthorityError> {
-        let current = authority.issue_program(role, now)?;
+        let issued = authority.issue_program(role, now)?;
         Ok(Self {
-            authority,
             role: role.to_owned(),
-            current: RwLock::new(current),
+            current: RwLock::new(Current { authority, issued }),
         })
     }
 
-    /// The authority.
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Current> {
+        self.current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, Current> {
+        self.current
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The authority as of now; a later call may give a renewed one.
     #[must_use]
-    pub fn authority(&self) -> &Authority {
-        &self.authority
+    pub fn authority(&self) -> Arc<Authority> {
+        Arc::clone(&self.read().authority)
+    }
+
+    /// Takes `authority` (the same install's, its issuing certificates renewed) and a pair issued from it, for this
+    /// and every later read. On an error the held authority and pair stay. Does not check that the root is the same:
+    /// the caller compares it with the install's.
+    ///
+    /// # Errors
+    /// As [`Authority::issue_program`].
+    pub fn adopt(&self, authority: Arc<Authority>, now: SystemTime) -> Result<(), AuthorityError> {
+        let issued = authority.issue_program(&self.role, now)?;
+        *self.write() = Current { authority, issued };
+        Ok(())
     }
 
     /// The pair to present at `now`, renewed first when due. A failed renewal keeps the current pair while it is
@@ -1028,36 +1174,31 @@ impl ProgramCertificate {
         // A leaf already cut to its issuer's `notAfter` is not due while it is still valid: a new one would end at
         // the same time, so the issuer's last hours would issue a key at every read. Once it has ended it is due, and
         // the renewal's error (the issuer has ended too) is the answer.
-        let issuer_end = not_after(&self.authority.program.cert);
-        let due = |issued: &Issued| {
+        let due = |held: &Current| {
+            let issued = &held.issued;
             issued
                 .not_after
                 .duration_since(now)
                 .map_or(true, |left| left < PROGRAM_RENEW_LEFT)
                 && (now > issued.not_after
-                    || issued.not_after + Duration::from_secs(1) < issuer_end)
+                    || issued.not_after + Duration::from_secs(1)
+                        < not_after(&held.authority.program.cert))
         };
         {
-            let read = self
-                .current
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let read = self.read();
             if !due(&read) {
-                return Ok(read.clone());
+                return Ok(read.issued.clone());
             }
         }
-        let mut write = self
-            .current
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut write = self.write();
         if due(&write) {
-            match self.authority.issue_program(&self.role, now) {
-                Ok(fresh) => *write = fresh,
-                Err(e) if now > write.not_after => return Err(e),
+            match write.authority.issue_program(&self.role, now) {
+                Ok(fresh) => write.issued = fresh,
+                Err(e) if now > write.issued.not_after => return Err(e),
                 Err(_) => {}
             }
         }
-        Ok(write.clone())
+        Ok(write.issued.clone())
     }
 }
 
@@ -1087,14 +1228,13 @@ mod tests {
     use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, SubjectAltName};
 
     use super::{
-        Authority, AuthorityError, CLIENT_CA_PATH, ENGINE_ROLE, ISSUER_LIFE, Issued, KEYS_FILE,
+        Authority, AuthorityError, CLIENT_CA_PATH, ISSUER_LIFE, Issued, KEYS_FILE,
         MEMBER_SERVER_LIFE, NOT_YET_VALID, PROGRAM_LIFE, ProgramCertificate, ROLE_STATEMENTS,
-        STATEMENTS_GROUP,
     };
 
     type Res = Result<(), Box<dyn std::error::Error>>;
 
-    const INSTALL: &str = "inst-0f3a";
+    pub(super) const INSTALL: &str = "inst-0f3a";
 
     fn ders(pem: &str) -> Vec<CertificateDer<'static>> {
         CertificateDer::pem_slice_iter(pem.as_bytes())
@@ -1119,7 +1259,7 @@ mod tests {
     }
 
     /// Whether a member engine anchored at `anchor_pem` (as `krishiv.auth.clientCa`) takes `issued` at `now`.
-    fn member_takes(
+    pub(super) fn member_takes(
         anchor_pem: &str,
         issued: &Issued,
         now: SystemTime,
@@ -1132,7 +1272,7 @@ mod tests {
     }
 
     /// Whether `platformd` anchored at the root takes `issued` as the server `name`.
-    fn platformd_takes(
+    pub(super) fn platformd_takes(
         root_pem: &str,
         issued: &Issued,
         name: &str,
@@ -1282,7 +1422,6 @@ mod tests {
         let authority = Authority::create(INSTALL, SystemTime::now())?;
         assert!(authority.member_trust("a.b=c").is_err());
         let trust = authority.member_trust(ROLE_STATEMENTS)?;
-        assert_eq!(ENGINE_ROLE, "operator");
         assert_eq!(trust.program_ca_pem, authority.program_ca_pem());
         assert_ne!(trust.program_ca_pem, authority.root_pem());
         let uri = format!("spiffe://{INSTALL}/platformd/statements");
@@ -1295,18 +1434,22 @@ mod tests {
                 "krishiv.auth.clientCa".to_owned(),
                 format!("file:{CLIENT_CA_PATH}"),
             ),
-            ("krishiv.auth.roles.operator".to_owned(), uri.clone()),
+            ("krishiv.auth.roles.admin".to_owned(), uri.clone()),
             (
                 format!("krishiv.auth.principals.{uri}.privileges"),
                 "impersonate".to_owned(),
             ),
             (
                 format!("krishiv.auth.principals.{uri}.impersonates"),
-                format!("group:{STATEMENTS_GROUP}"),
+                "group:krishiv-platform-statements,group:krishiv-platform-writes".to_owned(),
             ),
             (
                 "krishiv.auth.impersonation.roles.operator".to_owned(),
-                STATEMENTS_GROUP.to_owned(),
+                "krishiv-platform-statements".to_owned(),
+            ),
+            (
+                "krishiv.auth.impersonation.roles.admin".to_owned(),
+                "krishiv-platform-writes".to_owned(),
             ),
         ]
         .into();
@@ -1317,7 +1460,7 @@ mod tests {
     /// A fresh directory of this user only (mode `0700`, set explicitly and checked: tempfile's default is
     /// `0777 & !umask`; a unique name, made by an exclusive `mkdir`; removed when the guard drops, also when a test
     /// returns early) and a path `name` in it that does not exist yet, for the authority's directory.
-    fn scratch(name: &str) -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
+    pub(super) fn scratch(name: &str) -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
         let held = tempfile::Builder::new()
             .prefix("krishiv-authority-")
             .permissions(std::fs::Permissions::from_mode(0o700))

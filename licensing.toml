@@ -42,6 +42,21 @@ path = "crates/krishiv-platform-mcp-vocabulary/"
 licence = "Apache-2.0"
 reason = "decision 0051 rule 2: the MCP tool vocabulary 0.x is Apache-2.0 from its first commit, so the engine's MCP-E1 crate takes it over without relicensing"
 
+[[island_crate]]
+path = "sdks/"
+licence = "Apache-2.0"
+reason = "decision A23: the SDKs are Apache-2.0, so a program that uses one does not take on the AGPL (owner approved the island 12-18)"
+
+[[island_crate]]
+path = "crates/krishiv-sandbox-protocol/"
+licence = "Apache-2.0"
+reason = "decision 0057 point 3: the sandbox agent ships inside images customers extend, and shares this crate with the sandbox manager"
+
+[[island_crate]]
+path = "crates/krishiv-sandboxd/"
+licence = "Apache-2.0"
+reason = "decision 0057 point 3: the sandbox agent ships inside images customers extend"
+
 [[island_file]]
 path = "xtask/src/layering.rs"
 licence = "Apache-2.0"

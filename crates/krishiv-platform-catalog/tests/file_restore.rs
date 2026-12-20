@@ -34,8 +34,10 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 mod common;
+mod records;
 
 use common::{Folder, TestResult, Vol, volume};
+use records::{count, records};
 
 const PATH_KEY: &str = "w/v/1/a";
 
@@ -858,6 +860,10 @@ async fn the_route_restores_once_and_replays_its_answer() -> TestResult {
     let (status, _, back) = post(&app, &v, "a", "k4", &undo).await?;
     assert_eq!(status, StatusCode::OK, "{back}");
     assert_eq!(back["file_id"], undo["file_id"]);
+    // The replay left none.
+    let records = records(&v).await?;
+    assert_eq!(count(&records, "file.restore", "allowed"), 2, "{records:?}");
+    assert_eq!(count(&records, "file.restore", "failed"), 2, "{records:?}");
     Ok(())
 }
 

@@ -32,6 +32,7 @@ export const sampleNote = (): string => msg("onboarding", "sampleNote", "TPC-H a
 export const sampleInstalling = (): string => msg("onboarding", "sampleInstalling", "Loading the sample data");
 export const sampleInstalled = (): string => msg("onboarding", "sampleInstalled", "Sample data loaded in samples.tpch");
 export const sampleFailed = (): string => msg("onboarding", "sampleFailed", "Loading the sample data failed.");
+export const sampleUnknown = (): string => msg("onboarding", "sampleUnknown", "Could not read how the loading goes. It may still be running.");
 export const samplePresent = (): string => msg("onboarding", "samplePresent", "The sample data is already loaded in samples.tpch.");
 export const sampleQuery = (): string => msg("onboarding", "sampleQuery", "Run the sample query in the SQL editor:");
 export const sampleRetry = (): string => msg("onboarding", "sampleRetry", "Load again");

@@ -30,9 +30,11 @@
 //!    settings, grants: managing the workspace, section 4 rule 2) and no data right (rule 2: "gives no data
 //!    right"); anything else goes by the caller's workspace roles: `admin` holds every verb (`MANAGE` covers the
 //!    rest; `run_code` is granted by name, access model section 6, so never by a role), `operator` `use`, `run`
-//!    and `create`, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
+//!    and the `create` of a catalog, a compute and a job, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
 //!    a member nor holds a role nor is the organization admin gets `404` (hidden means absent, rule 5); one who
 //!    sees the workspace but lacks the verb gets `403`.
+//!    **Which roles count** is the full decision's rule, so this gate is never wider than it: a person's only while
+//!    it is a member of the workspace, an agent's only `viewer`.
 //! 5. Anything else is refused.
 //!
 //! A bearer token's scope and workspace limit are applied by the frame's gate before this check
@@ -108,6 +110,17 @@ enum Outcome {
     Hidden,
 }
 
+/// What a principal is to a workspace now, for work done on its behalf with no request (a webhook's owner).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Deactivated, unknown, or no longer in the workspace (or the workspace is deleted).
+    Gone,
+    /// In the workspace without an admin role: what it may see of an object needs that object's grants.
+    Member,
+    /// The workspace's admin or an organization admin of a live workspace.
+    Admin,
+}
+
 /// The minimal checker: organization admin and workspace roles, read from the store on each request.
 #[derive(Debug, Clone)]
 pub struct RoleCheck {
@@ -137,6 +150,20 @@ impl RoleCheck {
         Ok(is_workspace_admin(&facts))
     }
 
+    /// The caller's [`Standing`] in `workspace_id`, read from the store on each call.
+    ///
+    /// # Errors
+    ///
+    /// A store failure.
+    pub async fn standing(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+    ) -> Result<Standing, StoreError> {
+        let facts = self.facts(caller, Some(workspace_id), None).await?;
+        Ok(standing(&facts))
+    }
+
     async fn facts(
         &self,
         caller: &Caller,
@@ -154,8 +181,12 @@ impl RoleCheck {
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2), \
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL), \
                EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1), \
-               coalesce((SELECT array_agg(role ORDER BY role) FROM role_bindings \
-                         WHERE workspace_id = $2 AND principal_id = $1), '{}'), \
+               coalesce((SELECT array_agg(b.role ORDER BY b.role) FROM role_bindings b \
+                         JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id \
+                         WHERE b.workspace_id = $2 AND b.principal_id = $1 \
+                           AND (p.kind <> 'agent' OR b.role = 'viewer') \
+                           AND (p.kind <> 'person' OR EXISTS (SELECT 1 FROM workspace_members m \
+                             WHERE m.workspace_id = $2 AND m.principal_id = $1))), '{}'), \
                coalesce((SELECT kind <> 'agent' FROM principals WHERE id = $1), false) \
                  AND EXISTS (SELECT 1 FROM org_grants WHERE object_type = $3 AND object_id = $4 \
                    AND verb = 'MANAGE' AND kind = '' AND (grantee_id = $1 OR grantee_id IN \
@@ -244,6 +275,8 @@ impl AccessCheck for RoleCheck {
                 .map_err(|e| failure(&e))?;
             match rule(&facts, place, verb, resource_kind) {
                 Outcome::Allowed => Ok(()),
+                // A workspace that is not there, or no longer, hides nothing.
+                Outcome::Hidden if facts.live => Err(ApiError::hidden()),
                 Outcome::Hidden => Err(ApiError::not_found()),
                 Outcome::Denied => Err(ApiError::new(
                     ErrorCode::PermissionDenied,
@@ -286,6 +319,18 @@ impl HoldsCheck for RoleCheck {
 /// [`RoleCheck::workspace_admin`] over what was read.
 fn is_workspace_admin(facts: &Facts) -> bool {
     facts.active && facts.live && facts.roles.contains(&WsRole::Admin)
+}
+
+fn standing(facts: &Facts) -> Standing {
+    if !facts.active || !facts.live {
+        Standing::Gone
+    } else if facts.org_admin || is_workspace_admin(facts) {
+        Standing::Admin
+    } else if facts.member || !facts.roles.is_empty() {
+        Standing::Member
+    } else {
+        Standing::Gone
+    }
 }
 
 /// The decision over what was read (the module doc's rule).
@@ -348,7 +393,11 @@ fn in_workspace(facts: &Facts, verb: &str, kind: &str) -> Outcome {
 fn role_holds(role: WsRole, verb: &str, kind: &str) -> bool {
     match role {
         WsRole::Admin => verb != "run_code",
-        WsRole::Operator => matches!(verb, "use" | "run" | "create"),
+        // The kinds `decision::Role::gives` names: an operator makes no project, for one, without a grant.
+        WsRole::Operator => {
+            matches!(verb, "use" | "run")
+                || (verb == "create" && matches!(kind, "catalog" | "compute" | "job"))
+        }
         WsRole::Viewer => verb == "use" || (verb == "run" && kind == "compute"),
     }
 }
@@ -523,7 +572,13 @@ mod tests {
 
         let operator = facts(false, true, &[WsRole::Operator]);
         assert_eq!(rule(&operator, ws, "run", "job"), Outcome::Allowed);
-        assert_eq!(rule(&operator, ws, "create", "job"), Outcome::Allowed);
+        for kind in ["catalog", "compute", "job"] {
+            assert_eq!(rule(&operator, ws, "create", kind), Outcome::Allowed);
+        }
+        // Not the operator role's (access model section 5): an admin's, or a grant's.
+        for kind in ["project", "connection", "app"] {
+            assert_eq!(rule(&operator, ws, "create", kind), Outcome::Denied);
+        }
         assert_eq!(rule(&operator, ws, "read", "job"), Outcome::Denied);
         assert_eq!(rule(&operator, ws, "manage", "workspace"), Outcome::Denied);
 
@@ -533,6 +588,7 @@ mod tests {
             ("manage", "object"),
             ("read", "job"),
             ("write", "table"),
+            ("create", "project"),
         ] {
             assert_eq!(
                 rule(&admin, ws, verb, kind),

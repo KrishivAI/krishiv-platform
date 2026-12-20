@@ -284,12 +284,21 @@ ids! {
     /// A credential of a person: a password, a passkey, a one-time code or the recovery codes
     /// (the prefix is ours, SH1-1).
     CredentialId => "cred", "credential";
+    /// An agent's credential: a client id and a secret (the prefix is ours). An agent itself is a service principal,
+    /// `sp_...`.
+    AgentCredentialId => "agc", "agent credential";
+    /// A proposal (the prefix is ours).
+    ProposalId => "prp", "proposal";
+    /// A term, relationship or verified query of a workspace's context (the prefix is ours).
+    ContextItemId => "ctx", "context item";
     /// An organization's OIDC provider (the prefix is ours, SH1-1).
     OidcProviderId => "idp", "oidc provider";
     /// One grant row of a workspace or of the organization (the prefix is ours, SH1-1).
     GrantId => "grt", "grant";
     /// A job.
     JobId => "job", "job";
+    /// A job's trigger.
+    TriggerId => "trg", "job trigger";
     /// A run of a job.
     RunId => "run", "run";
     /// A catalog.
@@ -302,10 +311,18 @@ ids! {
     FileId => "fil", "file";
     /// A write handle of a file: one upload or one write.
     FileWriteHandleId => "fwh", "file write handle";
+    /// A webhook endpoint (`api.md` section 8a).
+    WebhookId => "whk", "webhook";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
+    /// A sandbox: the place a notebook's kernel or a job's task runs in.
+    SandboxId => "sbx", "sandbox";
+    /// A deployment of a project to a target. The prefix is ours.
+    ProjectDeploymentId => "dep", "project deployment";
+    /// A plan of a project for a target, which a deployment applies. The prefix is ours.
+    ProjectPlanId => "pln", "project plan";
 }
 
 #[cfg(test)]

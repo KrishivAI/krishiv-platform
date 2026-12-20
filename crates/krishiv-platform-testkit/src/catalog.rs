@@ -53,7 +53,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use krishiv_platform_store::roles::Role;
 use sqlx::postgres::PgRow;
-use sqlx::{Connection, Executor, PgConnection, Row};
+use sqlx::{PgConnection, Row};
+
+mod helper;
+
+use helper::{
+    Helper, Policy, fold_content, grants, helper_output, helper_pinned, pairs, policies,
+    policies_of,
+};
+
+mod webhooks;
+mod xorg_grants;
+pub use xorg_grants::{XORG_GRANTS, XorgGrant};
 
 /// One install-wide table: its row-security state and the exact privileges each role has (table-level privileges
 /// as `SELECT`, column-level as `SELECT (col)`). The migration owner owns every table and is not listed.
@@ -158,6 +169,18 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         row_security: false,
         grants: &[(XORG, "SELECT"), (XORG, "INSERT"), (XORG, "UPDATE")],
     },
+    // The starts of every tenant's computes share one queue and one admission row (T8 RT-2, K2.2): no role reads or
+    // writes either, only the `compute_start_*` definer functions.
+    InstallWide {
+        table: "compute_admission",
+        row_security: false,
+        grants: &[],
+    },
+    InstallWide {
+        table: "compute_start_queue",
+        row_security: false,
+        grants: &[],
+    },
     InstallWide {
         table: "endpoint_labels",
         row_security: false,
@@ -260,10 +283,18 @@ pub const OWNER_READ_POLICY: (&str, &str, &str, &str) = ("owner_read", "r", OWNE
 
 /// The migration owner's policies on a tenant table besides the helper's two, exactly, for a definer function that
 /// writes it (forced row security binds the owner, which has no `BYPASSRLS`). Each reaches the holder's rows only,
-/// with tenancy's own expression ([`WS_COND`]), so an unset setting reaches none. `query_history`:
-/// `query_history_rewrite()`, the ingest loop's fill and replace; `query_history_platform_end()` reads through the
-/// select.
+/// with tenancy's own expression ([`WS_COND`]) or, on `grants`, the lapsed ones of the holder's organization
+/// ([`LAPSED_COND`]), so an unset setting reaches none. `query_history`: `query_history_rewrite()`, the ingest loop's
+/// fill and replace; `query_history_platform_end()` reads through the select.
 pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
+    // `grants_lapse()`, `principals_lapsed_grants()` and `grants_lapsed_key()` remove lapsed grants.
+    (
+        "grants",
+        &[
+            ("owner_delete", "d", OWNER, LAPSED_COND, ""),
+            ("owner_select", "r", OWNER, LAPSED_COND, ""),
+        ],
+    ),
     (
         "query_history",
         &[
@@ -275,6 +306,19 @@ pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
     // `query_history_end()` reads the live row's content as the owner.
     ("query_live", &[("owner_select", "r", OWNER, WS_COND, "")]),
 ];
+
+/// The restrictive policies on a tenant table, exactly: each narrows `tenancy` for the application role. `grants`: a
+/// grant past its end is not read.
+pub const RESTRICTIVE_POLICIES: &[(&str, &[ListedPolicy])] = &[(
+    "grants",
+    &[(
+        "unexpired",
+        "r",
+        APP,
+        "((expires_at IS NULL) OR (expires_at > statement_timestamp()))",
+        "",
+    )],
+)];
 
 /// The tenant tables whose rows the relay stamps with a position: each has the position role's grants and two
 /// policies, exactly as `position_apply` writes them.
@@ -303,344 +347,10 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("org_audit_records", "at"),
 ];
 
-/// A write grant of the cross-organization role on a tenant table beyond the helper's defaults (`tenancy.md`
-/// sections 5 and 6). Each names its loop and spec row.
-#[derive(Debug, Clone, Copy)]
-pub struct XorgGrant {
-    /// The tenant table.
-    pub table: &'static str,
-    /// The privilege as [`check`] prints it: `DELETE`, `UPDATE (col)` for a column grant, or
-    /// `INSERT (<content>)` for a positioned table's content columns (folded as for the application role).
-    pub privilege: &'static str,
-    /// The loop and the spec row that need it.
-    pub why: &'static str,
+/// [`XORG_GRANTS`] and the lists kept in files of their own.
+fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
+    XORG_GRANTS.iter().chain(webhooks::GRANTS)
 }
-
-/// The cross-organization role's named writes on tenant tables, exactly.
-pub const XORG_GRANTS: &[XorgGrant] = &[
-    XorgGrant {
-        table: "workspaces",
-        privilege: "UPDATE (state)",
-        why: "workspace create, creating to active (tenancy.md section 6 Create)",
-    },
-    XorgGrant {
-        table: "workspaces",
-        privilege: "UPDATE (version)",
-        why: "workspace create, creating to active (tenancy.md section 6 Create)",
-    },
-    XorgGrant {
-        table: "workspaces",
-        privilege: "DELETE",
-        why: "a failed create's removal, the purge's last row (tenancy.md section 6 Create, Delete)",
-    },
-    XorgGrant {
-        table: "objects",
-        privilege: "UPDATE (updated_at)",
-        why: "the trash purge's row lock before a folder purge, FOR UPDATE (catalog.md section 10)",
-    },
-    XorgGrant {
-        table: "outbox",
-        privilege: "DELETE",
-        why: "housekeeping's aged-row removal, per organization (api.md section 3; design note item 3)",
-    },
-    XorgGrant {
-        table: "outbox",
-        privilege: "INSERT (<content>)",
-        why: "query.state in the transaction that changes a query_live row's state, through outbox::append_holder \
-              (AU-T2)",
-    },
-    XorgGrant {
-        table: "sign_in_steps",
-        privilege: "DELETE",
-        why: "housekeeping's sweep of ended steps, per organization",
-    },
-    XorgGrant {
-        table: "passkey_ceremonies",
-        privilege: "DELETE",
-        why: "housekeeping's sweep of ended ceremonies, per organization",
-    },
-    // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
-    XorgGrant {
-        table: "idempotency_keys",
-        privilege: "DELETE",
-        why: "housekeeping's removal of keys past 24 hours (api.md section 3; API1-1)",
-    },
-    XorgGrant {
-        table: "org_operations",
-        privilege: "DELETE",
-        why: "housekeeping's removal of operations finished 7 days ago (TA4.8; API1-1)",
-    },
-    // Records (REC-A, `tenancy.md` section 5 "Who deletes rows" (a) and (d)): the cross-organization role writes
-    // these under one holder's settings.
-    XorgGrant {
-        table: "query_history",
-        privilege: "INSERT (<content>)",
-        why: "the ingest loop's rows and its replace of a row",
-    },
-    XorgGrant {
-        table: "ingest_positions",
-        privilege: "INSERT",
-        why: "the ingest loop's first position of a member's stream (AU-T2)",
-    },
-    XorgGrant {
-        table: "audit_records",
-        privilege: "INSERT (<content>)",
-        why: "retention.apply records and the denial sweep's summaries (audit section 10.2 step 4, section 5.4)",
-    },
-    XorgGrant {
-        table: "org_audit_records",
-        privilege: "INSERT (<content>)",
-        why: "retention.apply, organization.update (plan) and the denial sweep's summaries (audit 10.2, 5.4)",
-    },
-    XorgGrant {
-        table: "org_audit_records",
-        privilege: "DELETE",
-        why: "the hourly retention delete (tenancy.md section 5 Who deletes rows (a); audit section 10.2 step 2)",
-    },
-    XorgGrant {
-        table: "org_audit_denial_counts",
-        privilege: "DELETE",
-        why: "the denial sweep's delete of a past minute's counters (audit section 5.4)",
-    }, // The computes' reconcile loop (CM-T4, `computes.md` section 6.1): it writes one compute at a time under
-    // that compute's settings.
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (due_at)",
-        why: "the reconcile loop's claim and lease (computes.md section 6.1)",
-    },
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (lease_epoch)",
-        why: "the reconcile loop's claim and lease (computes.md section 6.1)",
-    },
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (lease_owner)",
-        why: "the reconcile loop's claim and lease (computes.md section 6.1)",
-    },
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (lease_until)",
-        why: "the reconcile loop's claim and lease (computes.md section 6.1)",
-    },
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (start_cause)",
-        why: "the pass that inserts the asked member clears the asked cause (computes.md sections 6.1, 6.2)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "INSERT",
-        why: "the reconcile loop's new member, pending before the backend call (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (accepts_new)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (address)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (backend_ref)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (client_endpoints)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (engine_version)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (generation)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (idle_since)",
-        why: "the reconcile loop's idle window, written with its observations (computes.md section 6.3)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (last_seen_at)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (local_uid)",
-        why: "the reconcile loop's allocation of a member's compute.local_users user (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (local_uid_freed_at)",
-        why: "the reconcile loop frees a final member's compute.local_users user (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (local_uid_held_back)",
-        why: "the reconcile loop holds back an orphaned member's compute.local_users user (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (ready_at)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (started_at)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (state)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (state_reason)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (token_minted_at)",
-        why: "the reconcile loop's renewal of a member's token (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (trust_version)",
-        why: "the start's and the reconcile loop's stamp of a member's trust material (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (updated_at)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_intervals",
-        privilege: "INSERT",
-        why: "the billing record opened in the member's fenced transaction (computes.md sections 6.1, 9)",
-    },
-    XorgGrant {
-        table: "compute_intervals",
-        privilege: "UPDATE (stop_reason)",
-        why: "the billing record closed in the member's fenced transaction (computes.md sections 6.1, 9)",
-    },
-    XorgGrant {
-        table: "compute_intervals",
-        privilege: "UPDATE (stopped_at)",
-        why: "the billing record closed in the member's fenced transaction (computes.md sections 6.1, 9)",
-    },
-    XorgGrant {
-        table: "compute_intervals",
-        privilege: "UPDATE (updated_at)",
-        why: "the billing record closed in the member's fenced transaction (computes.md sections 6.1, 9)",
-    },
-    XorgGrant {
-        table: "compute_events",
-        privilege: "INSERT",
-        why: "the reconcile loop's compute events (computes.md section 13)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (desired_state)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (generation)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (start_refusal)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (stop_reason)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (updated_at)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    // The router table (`router.md` section 4.2).
-    XorgGrant {
-        table: "router_rows",
-        privilege: "INSERT",
-        why: "the reconcile loop's router rows and their changes, one version each (router.md section 4.2)",
-    },
-    XorgGrant {
-        table: "router_rows",
-        privilege: "UPDATE (content)",
-        why: "the reconcile loop's router rows and their changes, one version each (router.md section 4.2)",
-    },
-    XorgGrant {
-        table: "router_rows",
-        privilege: "UPDATE (version)",
-        why: "the reconcile loop's router rows and their changes, one version each (router.md section 4.2)",
-    },
-    XorgGrant {
-        table: "router_changes",
-        privilege: "INSERT",
-        why: "the reconcile loop's router rows and their changes, one version each (router.md section 4.2)",
-    },
-    // The temporary statement routes' housekeeping loop (HQ1-1, `computes.md` section 10).
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (expires_at)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (member_id)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (submitted_at)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (engine_handle)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (error)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (error_class)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (finished_at)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (state)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (updated_at)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-];
 
 /// Column grants of the cross-organization role on a tenant table beyond the helper's defaults, one entry per
 /// table and command: each column is checked as `<privilege> (<col>)`, exactly as an entry of [`XORG_GRANTS`].
@@ -658,6 +368,43 @@ pub struct XorgColumnGrant {
 
 /// The cross-organization role's column writes on tenant tables, exactly (with [`XORG_GRANTS`]).
 pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
+    XorgColumnGrant {
+        table: "runs",
+        privilege: "UPDATE",
+        columns: &[
+            "cancel_requested_at",
+            "overlap_outcome",
+            "state",
+            "wait_reason",
+            "wait_holder",
+            "ended_at",
+            "compute_id",
+            "compute_rule",
+            "started_at",
+        ],
+        why: "the Trigger loop: overlap replace; Dispatch: the run starts or waits",
+    },
+    XorgColumnGrant {
+        table: "task_attempts",
+        privilege: "UPDATE",
+        columns: &[
+            "state",
+            "wait_reason",
+            "ended_at",
+            "lease_owner",
+            "lease_epoch",
+            "lease_expires_at",
+            "compute_id",
+            "engine_session_id",
+            "started_at",
+            "error_class",
+            "error_message",
+            "session_closed_at",
+        ],
+        why: "the Trigger loop: overlap replace ends a waiting run's attempts; Dispatch: the claim; the Reaper: the \
+          take-over, a lost attempt's end and the close of its session \
+",
+    },
     XorgColumnGrant {
         table: "query_live",
         privilege: "INSERT",
@@ -726,6 +473,35 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
         columns: &["position", "updated_at", "member_ended_at", "final_at"],
         why: "the batch's position, the final batch and the interval close (AU-T2)",
     },
+    XorgColumnGrant {
+        table: "sandboxes",
+        privilege: "UPDATE",
+        columns: &[
+            "state",
+            "state_since",
+            "stop_reason",
+            "problem_class",
+            "problem",
+            "end_kind",
+            "end_value",
+            "finished_at",
+            "backend",
+            "backend_ref",
+            "channel_endpoint",
+            "isolation",
+            "spec_hash",
+            "control_key_id",
+            "local_uid",
+            "last_activity_at",
+            "check_at",
+            "claim_owner",
+            "claim_until",
+            "claim_epoch",
+            "version",
+            "updated_at",
+        ],
+        why: "the sandbox manager's claim and the fenced writes of a pass (sandboxes.md sections 3.1, 3.2, 10)",
+    },
 ];
 
 /// Tenant tables whose migration passes `xorg_select` as a column list (a records table: its tenancy columns,
@@ -785,6 +561,27 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "api_tokens",
         &["org_id", "id", "principal_id", "expires_at"],
     ),
+    // The secret's hash and the client id stay out.
+    (
+        "agent_credentials",
+        &["org_id", "id", "agent_id", "expires_at"],
+    ),
+    // Never the summary, the target or the payload.
+    (
+        "proposals",
+        &[
+            "org_id",
+            "workspace_id",
+            "id",
+            "kind",
+            "state",
+            "expires_at",
+            "apply_by",
+            "lease_until",
+            "lease_epoch",
+        ],
+    ),
+    ("context_items", &["org_id", "workspace_id", "id"]),
     (
         "device_requests",
         &["org_id", "id", "principal_id", "expires_at"],
@@ -814,6 +611,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "expires_at",
             "owner_principal",
             "updated_at",
+            "writes",
         ],
     ),
 ];
@@ -832,8 +630,15 @@ pub const ORG_COND: &str =
 pub const WS_COND: &str = "((<org> = (NULLIF(current_setting('krishiv.org_id'::text, true), ''::text))::uuid) \
      AND (workspace_id = (NULLIF(current_setting('krishiv.workspace_id'::text, true), ''::text))::uuid))";
 
+/// The grants of the holder's organization that are past their end, as Postgres prints it.
+pub const LAPSED_COND: &str = "((<org> = (NULLIF(current_setting('krishiv.org_id'::text, true), ''::text))::uuid) \
+     AND (expires_at <= statement_timestamp()))";
+
 /// The helper's one signature, as Postgres prints it.
 const HELPER: &str = "tenancy_apply(regclass,text,name,text[],text[])";
+
+/// The columns the relay alone writes on a positioned table.
+pub const RELAY_COLUMNS: [&str; 3] = ["insert_order", "position", "positioned_at"];
 
 /// The unique indexes that must hold across organizations (`tenancy.md` section 4 rule 5).
 pub const CROSS_ORG_UNIQUE: &[CrossOrgUnique] = &[
@@ -849,6 +654,13 @@ pub const CROSS_ORG_UNIQUE: &[CrossOrgUnique] = &[
         columns: &["region", "endpoint_label"],
         predicate: None,
     },
+    // A sandbox's id keys its backend object and its control credential, and the orphan sweep looks a row up by it.
+    CrossOrgUnique {
+        table: "sandboxes",
+        index: "sandboxes_id",
+        columns: &["id"],
+        predicate: None,
+    },
 ];
 
 /// The foreign keys from a tenant table to an install-wide one.
@@ -859,8 +671,12 @@ pub const CROSS_ORG_KEYS: &[CrossOrgKey] = &[CrossOrgKey {
     target_columns: &["region", "label"],
 }];
 
+/// The `SECURITY DEFINER` trigger functions. A trigger needs no `EXECUTE`, so no role holds it.
+pub const DEFINER_TRIGGERS: &[&str] = &["grants_lapsed_key()", "principals_lapsed_grants()"];
+
 /// The `SECURITY DEFINER` functions, by signature as Postgres prints it, and the one role that may execute each.
 pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
+    ("grants_lapse(text,text)", APP),
     ("setup_link_redeem(bytea)", APP),
     ("setup_link_peek(bytea)", APP),
     (
@@ -889,6 +705,25 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
     ),
     ("vended_keys_partition_ensure()", HOUSEKEEPING),
     ("vended_keys_partition_drop()", HOUSEKEEPING),
+    (
+        "compute_start_enqueue(uuid,smallint,timestamp with time zone,timestamp with time zone,\
+         timestamp with time zone,integer,integer,integer)",
+        APP,
+    ),
+    ("compute_start_waits(uuid,timestamp with time zone)", APP),
+    ("compute_start_woken(uuid,timestamp with time zone)", APP),
+    ("compute_start_restore(uuid,timestamp with time zone)", XORG),
+    ("compute_start_admit(uuid,timestamp with time zone)", XORG),
+    ("compute_start_release(uuid,bigint)", XORG),
+    ("compute_start_counts(timestamp with time zone)", XORG),
+    ("compute_start_waited(uuid,timestamp with time zone)", XORG),
+    ("compute_start_next(timestamp with time zone)", XORG),
+    ("compute_start_limits(integer,integer,integer)", XORG),
+    ("compute_start_recover(timestamp with time zone)", XORG),
+    (
+        "compute_start_sample(uuid,boolean,timestamp with time zone,timestamp with time zone)",
+        XORG,
+    ),
 ];
 
 /// The materialized views and foreign tables allowed (none: row security applies to neither).
@@ -1088,21 +923,25 @@ async fn tables(
                 ));
             }
         }
-        if let Some((_, listed)) = OWNER_POLICIES.iter().find(|(t, _)| *t == name) {
-            for (n, cmd, role, qual, chk) in *listed {
-                let owner = (
+        for (list, of, permissive) in [
+            ("OWNER_POLICIES", OWNER_POLICIES, true),
+            ("RESTRICTIVE_POLICIES", RESTRICTIVE_POLICIES, false),
+        ] {
+            let listed = of.iter().find(|(t, _)| *t == name).map(|(_, l)| *l);
+            for (n, cmd, role, qual, chk) in listed.unwrap_or_default() {
+                let policy = (
                     (*n).to_owned(),
                     (*cmd).to_owned(),
-                    true,
+                    permissive,
                     (*role).to_owned(),
                     (*qual).to_owned(),
                     (*chk).to_owned(),
                 );
-                if let Some(i) = have.iter().position(|p| *p == owner) {
+                if let Some(i) = have.iter().position(|p| *p == policy) {
                     have.remove(i);
                 } else {
                     found.push(format!(
-                        "{name}: on OWNER_POLICIES and without the owner's {n} policy {owner:?}"
+                        "{name}: on {list} and without the {n} policy {policy:?}"
                     ));
                 }
             }
@@ -1560,6 +1399,14 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
                     ));
                 }
             }
+            None if DEFINER_TRIGGERS.contains(&name.as_str()) => {
+                seen.extend(DEFINER_TRIGGERS.iter().filter(|t| **t == name));
+                if !definer || !holders.is_empty() {
+                    found.push(format!(
+                        "{name}: definer {definer}, EXECUTE {holders:?}; a trigger's is held by nobody"
+                    ));
+                }
+            }
             None if definer => found.push(format!("{name}: SECURITY DEFINER and not on the list")),
             None if !holders.is_empty() => {
                 found.push(format!("{name}: EXECUTE held by {holders:?}"));
@@ -1567,7 +1414,8 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
             None => {}
         }
     }
-    for (listed, _) in DEFINER_FUNCTIONS {
+    let functions = DEFINER_FUNCTIONS.iter().map(|(listed, _)| listed);
+    for listed in functions.chain(DEFINER_TRIGGERS) {
         if !seen.contains(listed) {
             found.push(format!("{listed}: a listed definer function is missing"));
         }
@@ -1671,8 +1519,7 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             .map(|(_, c)| (POSITION.to_owned(), format!("SELECT ({c})"))),
     );
     out.extend(
-        XORG_GRANTS
-            .iter()
+        xorg_grants()
             .filter(|g| g.table == table)
             .map(|g| (XORG.to_owned(), g.privilege.to_owned())),
     );
@@ -1687,273 +1534,4 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             }),
     );
     out
-}
-
-/// The helper is compared with itself on every table, so what it writes is pinned here: a helper changed back to
-/// `FOR ALL`, `USING (true)` or a write grant, in a migration that also remakes every table with it, would
-/// otherwise pass on all of them at once. Also: exactly one `tenancy_apply`, with the five-argument signature;
-/// and every [`XORG_GRANTS`], [`XORG_COLUMN_GRANTS`], [`XORG_SELECT`], [`OWNER_POLICIES`] and [`POSITION_SELECT`]
-/// entry names a tenant table that exists.
-async fn helper_pinned(
-    conn: &mut PgConnection,
-    helper: &BTreeMap<&'static str, Helper>,
-    found: &mut Vec<String>,
-) -> Result<(), sqlx::Error> {
-    let roles = format!("{APP},{XORG}");
-    // `tenancy_apply`'s own output only: a `+position` scratch table also carries `position_apply`'s pair and
-    // grants, which the table checks compare with that function's output.
-    for (kind, h) in helper.iter().filter(|(k, _)| !k.ends_with("+position")) {
-        let cond = if *kind == "workspace" {
-            WS_COND
-        } else {
-            ORG_COND
-        };
-        let tenancy = h.policies.iter().find(|p| p.0 == "tenancy");
-        if tenancy.is_none_or(|p| p.1 != "*" || !p.2 || p.3 != roles || p.4 != cond || p.5 != cond)
-        {
-            found.push(format!(
-                "tenancy_apply: the {kind} tenancy policy {tenancy:?} is not permissive, for all commands, TO \
-                 {roles}, USING and WITH CHECK {cond}"
-            ));
-        }
-        let cross: Policy = (
-            "cross_org".to_owned(),
-            "r".to_owned(),
-            true,
-            XORG.to_owned(),
-            CROSS_ORG_QUAL.to_owned(),
-            String::new(),
-        );
-        if h.policies.len() != 2 || !h.policies.contains(&cross) {
-            found.push(format!(
-                "tenancy_apply: the {kind} policies {:?} are not tenancy and a select-only cross_org with no \
-                 holder set",
-                h.policies
-            ));
-        }
-        let mut want: BTreeSet<(String, String)> = ["SELECT", "INSERT", "UPDATE", "DELETE"]
-            .iter()
-            .map(|p| (APP.to_owned(), (*p).to_owned()))
-            .collect();
-        want.insert((XORG.to_owned(), "SELECT".to_owned()));
-        if *kind == "workspace" {
-            want.insert((XORG.to_owned(), "DELETE".to_owned()));
-        }
-        if h.grants != want {
-            found.push(format!(
-                "tenancy_apply: the {kind} grants {:?} are not {want:?}",
-                h.grants
-            ));
-        }
-    }
-    let helpers = sqlx::query_scalar::<_, String>(
-        "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
-         WHERE n.nspname = 'public' AND p.proname = 'tenancy_apply' ORDER BY 1",
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    if helpers != [HELPER] {
-        found.push(format!(
-            "tenancy_apply: the functions {helpers:?}, not exactly {HELPER}"
-        ));
-    }
-    let listed: BTreeSet<&str> = XORG_GRANTS
-        .iter()
-        .map(|g| g.table)
-        .chain(XORG_COLUMN_GRANTS.iter().map(|g| g.table))
-        .chain(XORG_SELECT.iter().map(|(t, _)| *t))
-        .chain(OWNER_POLICIES.iter().map(|(t, _)| *t))
-        .chain(POSITION_SELECT.iter().map(|(t, _)| *t))
-        .collect();
-    for table in listed {
-        let present: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid \
-             JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = 'public' AND c.relname = $1 AND p.polname = 'tenancy')",
-        )
-        .bind(table)
-        .fetch_one(&mut *conn)
-        .await?;
-        if !present {
-            found.push(format!(
-                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT, OWNER_POLICIES or POSITION_SELECT \
-                 and not a tenant table"
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn pairs(list: &[(&str, &str)]) -> BTreeSet<(String, String)> {
-    list.iter()
-        .map(|(r, p)| ((*r).to_owned(), (*p).to_owned()))
-        .collect()
-}
-
-/// Table- and column-level privileges of every role but the owner on each of `oids`; `PUBLIC` by that name.
-async fn grants(
-    conn: &mut PgConnection,
-    oids: &[i64],
-) -> Result<BTreeMap<i64, BTreeSet<(String, String)>>, sqlx::Error> {
-    let rows = sqlx::query(
-        "SELECT c.oid::bigint AS oid, CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee)::text END AS role, \
-                a.privilege_type::text || CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END \
-                    AS privilege \
-         FROM pg_class c, aclexplode(c.relacl) a \
-         WHERE c.oid = ANY ($1::bigint[]::oid[]) AND a.grantee <> c.relowner \
-         UNION ALL \
-         SELECT c.oid::bigint, CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee)::text END, \
-                a.privilege_type::text || ' (' || t.attname::text || ')' \
-                    || CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END \
-         FROM pg_attribute t JOIN pg_class c ON c.oid = t.attrelid, aclexplode(t.attacl) a \
-         WHERE t.attrelid = ANY ($1::bigint[]::oid[]) AND t.attacl IS NOT NULL AND a.grantee <> c.relowner",
-    )
-    .bind(oids)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut out: BTreeMap<i64, BTreeSet<(String, String)>> = BTreeMap::new();
-    for r in &rows {
-        let held = out.entry(r.try_get("oid")?).or_default();
-        held.insert((r.try_get("role")?, r.try_get("privilege")?));
-    }
-    Ok(out)
-}
-
-/// Name, command, permissive or restrictive, roles, `USING` and `WITH CHECK`.
-type Policy = (String, String, bool, String, String, String);
-
-/// The policies of each of `oids`, by name, as Postgres writes them.
-async fn policies(
-    conn: &mut PgConnection,
-    oids: &[i64],
-) -> Result<BTreeMap<i64, Vec<Policy>>, sqlx::Error> {
-    let rows = sqlx::query(
-        "SELECT polrelid::bigint AS oid, polname::text AS name, polcmd::text AS cmd, polpermissive AS permissive, \
-                ARRAY(SELECT rolname::text FROM pg_roles WHERE oid = ANY (polroles) ORDER BY 1) AS roles, \
-                coalesce(pg_get_expr(polqual, polrelid), '') AS qual, \
-                coalesce(pg_get_expr(polwithcheck, polrelid), '') AS chk \
-         FROM pg_policy WHERE polrelid = ANY ($1::bigint[]::oid[]) ORDER BY 2",
-    )
-    .bind(oids)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut out: BTreeMap<i64, Vec<Policy>> = BTreeMap::new();
-    for p in &rows {
-        let roles: Vec<String> = p.try_get("roles")?;
-        out.entry(p.try_get("oid")?).or_default().push((
-            p.try_get("name")?,
-            p.try_get("cmd")?,
-            p.try_get("permissive")?,
-            roles.join(","),
-            p.try_get("qual")?,
-            p.try_get("chk")?,
-        ));
-    }
-    Ok(out)
-}
-
-/// One table's policies, with its tenancy column written as `<org>` where a policy compares it.
-fn policies_of(all: &BTreeMap<i64, Vec<Policy>>, oid: i64, org_col: &str) -> Vec<Policy> {
-    let org = format!("({org_col} = ");
-    all.get(&oid)
-        .into_iter()
-        .flatten()
-        .cloned()
-        .map(|mut p| {
-            p.4 = p.4.replace(&org, "(<org> = ");
-            p.5 = p.5.replace(&org, "(<org> = ");
-            p
-        })
-        .collect()
-}
-
-/// The columns the relay alone writes on a positioned table.
-pub const RELAY_COLUMNS: [&str; 3] = ["insert_order", "position", "positioned_at"];
-
-/// A positioned table's application role may insert exactly its content columns (every column but
-/// [`RELAY_COLUMNS`]), which differ per table: that set of column grants is written as one `INSERT (<content>)`, so
-/// the comparison with the helper's scratch table holds. Any other set is left as it is and fails the comparison.
-async fn fold_content(
-    conn: &mut PgConnection,
-    oid: i64,
-    grants: BTreeSet<(String, String)>,
-) -> Result<BTreeSet<(String, String)>, sqlx::Error> {
-    let columns: Vec<String> = sqlx::query_scalar(
-        "SELECT attname::text FROM pg_attribute WHERE attrelid = $1::bigint::oid AND attnum > 0 \
-         AND NOT attisdropped ORDER BY attnum",
-    )
-    .bind(oid)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut folded = grants;
-    for role in [APP, XORG] {
-        let content: BTreeSet<(String, String)> = columns
-            .iter()
-            .filter(|c| !RELAY_COLUMNS.contains(&c.as_str()))
-            .map(|c| (role.to_owned(), format!("INSERT ({c})")))
-            .collect();
-        if content.is_subset(&folded) {
-            folded = folded.difference(&content).cloned().collect();
-            folded.insert((role.to_owned(), "INSERT (<content>)".to_owned()));
-        }
-    }
-    Ok(folded)
-}
-
-/// What the helper writes for one kind of table.
-#[derive(Debug)]
-struct Helper {
-    policies: Vec<Policy>,
-    grants: BTreeSet<(String, String)>,
-}
-
-/// What the helpers write for each kind, read back from four scratch tables in a rolled-back transaction: a
-/// workspace and an organization table, each without and with `position_apply`. All five arguments of
-/// `tenancy_apply` are passed, so a leftover overload with fewer cannot make the call ambiguous (it fails its own
-/// line).
-async fn helper_output(
-    conn: &mut PgConnection,
-) -> Result<BTreeMap<&'static str, Helper>, sqlx::Error> {
-    let mut tx = conn.begin().await?;
-    tx.execute(
-        "CREATE TABLE krishiv_check_ws (org_id uuid, workspace_id uuid, id uuid); \
-         CREATE TABLE krishiv_check_org (org_id uuid, id uuid); \
-         CREATE TABLE krishiv_check_ws_pos (org_id uuid, workspace_id uuid, id uuid, insert_order bigint, \
-                                            position bigint, positioned_at timestamptz); \
-         CREATE TABLE krishiv_check_org_pos (org_id uuid, id uuid, insert_order bigint, position bigint, \
-                                             positioned_at timestamptz); \
-         SELECT tenancy_apply('krishiv_check_ws', 'workspace', 'org_id', ARRAY['table'], NULL); \
-         SELECT tenancy_apply('krishiv_check_org', 'organization', 'org_id', ARRAY['table'], NULL); \
-         SELECT tenancy_apply('krishiv_check_ws_pos', 'workspace', 'org_id', ARRAY['table'], NULL), \
-                position_apply('krishiv_check_ws_pos'); \
-         SELECT tenancy_apply('krishiv_check_org_pos', 'organization', 'org_id', ARRAY['table'], NULL), \
-                position_apply('krishiv_check_org_pos');",
-    )
-    .await?;
-    let mut out = BTreeMap::new();
-    for (kind, table) in [
-        ("workspace", "krishiv_check_ws"),
-        ("organization", "krishiv_check_org"),
-        ("workspace+position", "krishiv_check_ws_pos"),
-        ("organization+position", "krishiv_check_org_pos"),
-    ] {
-        let oid: i64 = sqlx::query_scalar("SELECT $1::regclass::oid::bigint")
-            .bind(table)
-            .fetch_one(&mut *tx)
-            .await?;
-        let mut grants = grants(&mut tx, &[oid])
-            .await?
-            .remove(&oid)
-            .unwrap_or_default();
-        if kind.ends_with("+position") {
-            grants = fold_content(&mut tx, oid, grants).await?;
-        }
-        let helper = Helper {
-            policies: policies_of(&policies(&mut tx, &[oid]).await?, oid, "org_id"),
-            grants,
-        };
-        out.insert(kind, helper);
-    }
-    tx.rollback().await?;
-    Ok(out)
 }

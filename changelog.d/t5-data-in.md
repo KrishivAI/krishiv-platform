@@ -21,3 +21,6 @@
 - Added: a broken upload to a volume can go on: `GET /api/v1/w/{ws}/volumes/{vol}/uploads/{handle}` names the parts the
   store holds and gives a new URL for each of the others. On AWS, the role the install assumes for uploads needs
   `s3:ListMultipartUploadParts`.
+- Added: starting, completing, aborting, deleting, restoring, moving and downloading a file in a volume leave an audit
+  record (`file.upload`, `file.commit`, `file.upload_abort`, `file.delete`, `file.restore`, `file.move`,
+  `file.download`) that names the file (a moved folder: its new path) and its volume.

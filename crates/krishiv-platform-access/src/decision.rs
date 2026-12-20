@@ -47,8 +47,11 @@
 //! held). A denial or a hidden object ends the chain at the first missing link ([`How::Missing`]), so `access
 //! explain` names the missing `USE` (section 7). Which source a link names, when several give the right, is
 //! fixed: the verb's own row (the principal's before a team's, the nearest node first), then the principal's
-//! roles, then `MANAGE` by a row, by ownership, then the admin role, then the organization admin.
+//! roles, then `MANAGE` by a row, by ownership, then the admin role, then the organization admin. **What has no end
+//! comes before every grant with one** ([`GrantRow::expires_at`]): the chain names a grant that ends only when
+//! nothing permanent gives the right, so the end it shows is one the principal will notice.
 
+use jiff::Timestamp;
 use uuid::Uuid;
 
 /// A kind of node in a workspace's tree (access model section 4a; `catalog.md` section 5.1).
@@ -96,11 +99,13 @@ pub enum Kind {
     Alert,
     /// An app.
     App,
+    /// A project (what `krishiv deploy` deploys): its targets have owners, so it takes no verb but `MANAGE`.
+    Project,
 }
 
 impl Kind {
     /// Every kind, in declaration order.
-    pub const ALL: [Kind; 21] = [
+    pub const ALL: [Kind; 22] = [
         Kind::Workspace,
         Kind::Catalog,
         Kind::ForeignCatalog,
@@ -122,6 +127,7 @@ impl Kind {
         Kind::Deployment,
         Kind::Alert,
         Kind::App,
+        Kind::Project,
     ];
 
     /// The kind's wire word (`grants.object_type`).
@@ -149,6 +155,7 @@ impl Kind {
             Kind::Deployment => "deployment",
             Kind::Alert => "alert",
             Kind::App => "app",
+            Kind::Project => "project",
         }
     }
 
@@ -399,6 +406,9 @@ pub struct GrantRow {
     pub verb: Verb,
     /// The grantee.
     pub grantee: Uuid,
+    /// When the grant ends; `None` for one without an end. The decision does not compare it with a clock: a row past
+    /// its end is never read (the store's policy hides it). It orders the sources and is carried to the [`Link`].
+    pub expires_at: Option<Timestamp>,
 }
 
 /// Whether a grant row of `row_verb` on `path[at]` reaches `path[on]` (rule 2, and rule 5's exceptions for
@@ -477,6 +487,8 @@ pub struct Link {
     pub at: usize,
     /// How it is held.
     pub how: How,
+    /// When the grant row that gives it ends; `None` for a row without an end and for every other way of holding.
+    pub expires_at: Option<Timestamp>,
 }
 
 /// What a decision answers.
@@ -567,6 +579,7 @@ const fn missing(on: usize, verb: Verb) -> Link {
         verb,
         at: on,
         how: How::Missing,
+        expires_at: None,
     }
 }
 
@@ -580,34 +593,46 @@ const PROBE_VERBS: [Verb; 6] = [
     Verb::Manage,
 ];
 
+/// One row the subject holds.
+#[derive(Debug, Clone, Copy)]
+struct HeldRow {
+    at: usize,
+    how: How,
+    verb: Verb,
+    expires_at: Option<Timestamp>,
+}
+
 /// The rows of the principal and its teams, sorted for the fixed choice of source.
 struct Held<'a> {
     subject: &'a Subject,
     path: &'a [Node],
-    /// `(at, how, verb)` of each row the subject holds, nearest node first, the principal's before a team's.
-    rows: Vec<(usize, How, Verb)>,
+    /// The rows the subject holds, nearest node first, the principal's before a team's.
+    rows: Vec<HeldRow>,
     /// Index of the first foreign catalog on the path, if any.
     foreign: Option<usize>,
 }
 
 impl<'a> Held<'a> {
     fn new(subject: &'a Subject, path: &'a [Node], grants: &[GrantRow]) -> Self {
-        let mut rows: Vec<(usize, How, Verb)> = grants
+        let mut rows: Vec<HeldRow> = grants
             .iter()
             .filter(|row| row.at < path.len())
             .filter(|row| !(subject.agent && matches!(row.verb, Verb::Manage | Verb::Write)))
             .filter_map(|row| {
-                subject
-                    .holds_as(row.grantee)
-                    .map(|how| (row.at, how, row.verb))
+                subject.holds_as(row.grantee).map(|how| HeldRow {
+                    at: row.at,
+                    how,
+                    verb: row.verb,
+                    expires_at: row.expires_at,
+                })
             })
             .collect();
-        rows.sort_by_key(|(at, how, _)| {
-            let team = match how {
-                How::Team(team) => Some(*team),
+        rows.sort_by_key(|row| {
+            let team = match row.how {
+                How::Team(team) => Some(team),
                 _ => None,
             };
-            (std::cmp::Reverse(*at), team)
+            (std::cmp::Reverse(row.at), team)
         });
         let foreign = path
             .iter()
@@ -635,20 +660,47 @@ impl<'a> Held<'a> {
         }
     }
 
-    /// The link that gives `verb` on `path[on]`, by the module doc's fixed order; `None` when nothing does.
+    /// The link that gives `verb` on `path[on]`, by the module doc's fixed order; `None` when nothing does. What
+    /// has no end comes first: a grant with an end is named only when nothing else gives the verb.
     fn source(&self, on: usize, verb: Verb) -> Option<Link> {
-        let link = |at: usize, verb: Verb, how: How| Link { on, verb, at, how };
+        self.source_among(on, verb, false).or_else(|| {
+            self.rows
+                .iter()
+                .any(|row| row.expires_at.is_some())
+                .then(|| self.source_among(on, verb, true))
+                .flatten()
+        })
+    }
+
+    /// [`Held::source`] over every way of holding, the rows with an end among them only when `ending`.
+    fn source_among(&self, on: usize, verb: Verb, ending: bool) -> Option<Link> {
+        let link = |at: usize, verb: Verb, how: How| Link {
+            on,
+            verb,
+            at,
+            how,
+            expires_at: None,
+        };
+        let row_of = |wanted: Verb| {
+            self.rows
+                .iter()
+                .find(|row| {
+                    row.verb == wanted
+                        && (ending || row.expires_at.is_none())
+                        && self.reaches(row.at, on, wanted, row.how)
+                })
+                .map(|row| Link {
+                    expires_at: row.expires_at,
+                    ..link(row.at, wanted, row.how)
+                })
+        };
         let kind = self.path[on].kind;
         if self.subject.agent && never_an_agents(verb, kind) {
             return None;
         }
         // The verb's own rows, nearest first.
-        if let Some((at, how, _)) = self
-            .rows
-            .iter()
-            .find(|(at, how, row_verb)| *row_verb == verb && self.reaches(*at, on, verb, *how))
-        {
-            return Some(link(*at, verb, *how));
+        if let Some(held) = row_of(verb) {
+            return Some(held);
         }
         if verb == Verb::RunCode {
             return None;
@@ -664,10 +716,8 @@ impl<'a> Held<'a> {
         }
         // `MANAGE` that covers the verb.
         if self.covered(on, verb) {
-            if let Some((at, how, _)) = self.rows.iter().find(|(at, how, row_verb)| {
-                *row_verb == Verb::Manage && self.reaches(*at, on, Verb::Manage, *how)
-            }) {
-                return Some(link(*at, Verb::Manage, *how));
+            if let Some(held) = row_of(Verb::Manage) {
+                return Some(held);
             }
             if !self.subject.agent
                 && let Some(at) = (0..=on)
@@ -700,8 +750,8 @@ impl<'a> Held<'a> {
         PROBE_VERBS
             .into_iter()
             .any(|verb| self.source(on, verb).is_some())
-            || self.rows.iter().any(|(at, how, row_verb)| {
-                matches!(row_verb, Verb::Create(_)) && self.reaches(*at, on, *row_verb, *how)
+            || self.rows.iter().any(|row| {
+                matches!(row.verb, Verb::Create(_)) && self.reaches(row.at, on, row.verb, row.how)
             })
     }
 }

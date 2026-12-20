@@ -25,9 +25,11 @@ jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
+krishiv-platform-compute-kubernetes = { workspace = true }
 krishiv-platform-computes = { workspace = true }
 krishiv-platform-engine-client = { workspace = true }
 krishiv-platform-ext = { workspace = true }
+krishiv-platform-http = { workspace = true }
 krishiv-platform-identity = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
@@ -36,24 +38,30 @@ krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-tenancy = { workspace = true }
 krishiv-platform-types = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 rustix = { workspace = true }
 rustls = { workspace = true }
 sqlx = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml = { workspace = true }
 tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
-uuid = { workspace = true, features = ["v4"] }
+utoipa = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
 axum = { workspace = true }
+jiff = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
 krishiv-platform-ext-tests = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
 krishiv-platform-types = { workspace = true }
 rustls = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
+tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
 tower = { workspace = true, features = ["util"] }
 
 [lints]

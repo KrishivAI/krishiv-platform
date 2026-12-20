@@ -12,7 +12,11 @@
 pub mod address;
 pub mod client;
 pub mod resolve;
+pub mod webhook;
 
-pub use address::{Cidr, Class, Egress, classify};
-pub use client::{Client, Dial, Limits, Request, Response, TcpDial};
+pub use address::{
+    Cidr, CidrError, Class, EGRESS_CELL_RANGES, EGRESS_PRIVATE_HOSTS, Egress, EgressConfigError,
+    classify,
+};
+pub use client::{Client, Dial, DialFuture, Limits, Request, Response, TcpDial};
 pub use resolve::{Checked, OutboundError, Resolve, ResolveFuture, Rules, SystemResolver};

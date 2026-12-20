@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 const LEASE: SignedDuration = SignedDuration::from_secs(1);
 const PERIOD: SignedDuration = SignedDuration::from_mins(10);
+const YEAR: SignedDuration = SignedDuration::from_hours(365 * 24);
 
 /// Work "of another crate": counts its committed steps in the database and its calls in memory.
 #[derive(Debug)]
@@ -292,6 +293,84 @@ async fn a_notification_wakes_the_loop_before_its_tick() -> Result<(), Box<dyn E
     Ok(())
 }
 
+/// A clock that was a year ahead left a finished piece due in a year; with the clock right again it runs at once,
+/// and then once a period.
+#[tokio::test]
+async fn work_finished_on_a_clock_that_was_ahead_runs_again_once_the_clock_is_right()
+-> Result<(), Box<dyn Error>> {
+    let s = setup().await?;
+    let work = Counting::new("test.ahead");
+    let hk = worker(&s, vec![work.clone()], Housekeeping::TICK)?;
+    hk.start().await?;
+
+    s.clock.advance(YEAR);
+    assert_eq!(hk.pass().await?.finished, vec!["test.ahead"]);
+
+    s.clock.advance(-YEAR);
+    assert_eq!(hk.pass().await?.finished, vec!["test.ahead"]);
+    assert!(hk.pass().await?.finished.is_empty());
+    s.clock.advance(PERIOD);
+    assert_eq!(hk.pass().await?.finished, vec!["test.ahead"]);
+    assert_eq!(work.calls(), 3);
+    Ok(())
+}
+
+/// A worker that died on a clock a year ahead left a lease of a year: it counts as lapsed, and the dead worker's
+/// claim is lost.
+#[tokio::test]
+async fn a_lease_from_a_clock_that_was_ahead_counts_as_lapsed() -> Result<(), Box<dyn Error>> {
+    let s = setup().await?;
+    let work = Counting::new("test.ahead_lease");
+    let hk = worker(&s, vec![work.clone()], Housekeeping::TICK)?;
+    hk.start().await?;
+
+    let names = vec!["test.ahead_lease".to_owned()];
+    let mut tx = s.db.store.cross_organization().await?;
+    let dead = queue::claim(&mut tx, &names, Uuid::new_v4(), s.clock.now() + YEAR, LEASE)
+        .await?
+        .ok_or("claimed nothing")?;
+    tx.commit().await?;
+
+    assert_eq!(hk.pass().await?.finished, vec!["test.ahead_lease"]);
+    let mut tx = s.db.store.cross_organization().await?;
+    assert_eq!(
+        queue::fence(&mut tx, &dead, s.clock.now(), LEASE).await?,
+        Fenced::Lost
+    );
+    tx.rollback().await?;
+    Ok(())
+}
+
+/// Two workers' clocks differ a little: up to [`queue::CLOCK_SLACK`] ahead, a due time and a lease are kept, so
+/// the piece is not run twice a period and a live lease is not taken.
+#[tokio::test]
+async fn a_worker_a_little_behind_keeps_the_due_time_and_the_lease_of_another()
+-> Result<(), Box<dyn Error>> {
+    let s = setup().await?;
+    let names = vec!["test.skew".to_owned()];
+    let behind = s.clock.now();
+    let ahead = behind + queue::CLOCK_SLACK;
+    let mut tx = s.db.store.cross_organization().await?;
+    queue::register(&mut tx, "test.skew", PERIOD, behind).await?;
+    let a = queue::claim(&mut tx, &names, Uuid::new_v4(), ahead, LEASE)
+        .await?
+        .ok_or("claimed nothing")?;
+    let b = Uuid::new_v4();
+    // The lease of the worker ahead is live for the one behind.
+    assert_eq!(queue::claim(&mut tx, &names, b, behind, LEASE).await?, None);
+    // So is the due time it left.
+    assert!(queue::finish(&mut tx, &a, ahead).await?);
+    assert_eq!(queue::claim(&mut tx, &names, b, behind, LEASE).await?, None);
+    // One microsecond more is no skew.
+    let before = behind - SignedDuration::from_micros(1);
+    assert!(
+        queue::claim(&mut tx, &names, b, before, LEASE)
+            .await?
+            .is_some()
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_piece_in_steps_and_a_failing_piece() -> Result<(), Box<dyn Error>> {
     let s = setup().await?;
@@ -361,7 +440,8 @@ async fn expired_setup_links_are_removed() -> Result<(), Box<dyn Error>> {
         vec![
             "store.outbox_aged",
             "store.setup_links_expired",
-            "store.sign_in_expired"
+            "store.sign_in_expired",
+            "store.webhook_deliveries_aged"
         ]
     );
     let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT hash FROM setup_links")

@@ -242,13 +242,19 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         };
         let mut tx = db.store.organization(org).await?;
         (&mut *tx).execute(ids(IDENTITY_ORG_ROWS)).await?;
+        (&mut *tx).execute(ids(AGENT_ORG_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_ORG_ROWS)).await?;
         tx.commit().await?;
         let mut tx = db.store.workspace(org, ws).await?;
         (&mut *tx).execute(ids(IDENTITY_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(JOBS_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(WEBHOOK_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
     let workspace_tables = workspace_tables(&db).await?;
@@ -304,6 +310,15 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
 
+/// One row of every workspace table of the sandbox manager.
+const SANDBOX_WORKSPACE_ROWS: &str = "\
+    INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, \
+        memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', {p}, '{}', 1, 1, 1, '{}', now(), now()); \
+    INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, \
+        disk_bytes, started_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', 1, 1, 1, now())";
+
 /// One row of every workspace table of the dashboards module, owned by the principal `{p}`.
 const DASHBOARD_WORKSPACE_ROWS: &str = "\
     INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by) \
@@ -312,6 +327,14 @@ const DASHBOARD_WORKSPACE_ROWS: &str = "\
     VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}); \
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) \
     VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p})";
+
+/// One row of each webhook table, the endpoint owned by the principal `{p}`.
+const WEBHOOK_WORKSPACE_ROWS: &str = "\
+    INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, \
+    position, owner_id) \
+    VALUES ({org}, {ws}, {ws}, 'w', 'w', 'https://w', '{run.finished}', 'env:W', 0, {p}); \
+    INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms) \
+    VALUES ({org}, {ws}, {ws}, gen_random_uuid(), 1, 1)";
 
 /// The catalog's organization table (CT-T1): an old name of the workspace `{ws}`, held 90 days.
 const CATALOG_ORG_ROWS: &str = "\
@@ -385,6 +408,79 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
     SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
 
+/// One row of every workspace table of the jobs module: a job with a version and a trigger, and
+/// a run with an attempt, a task value and an event, owned by `{p}`.
+const JOBS_WORKSPACE_ROWS: &str = "\
+    WITH j AS (INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, \
+                                 created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'nightly', 'nightly', {p}, {p}, {p}) RETURNING id), \
+         v AS (INSERT INTO job_versions (org_id, workspace_id, id, job_id, number, definition, definition_hash, \
+                                         source, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 1, '{}', decode('00', 'hex'), 'api', {p} FROM j \
+               RETURNING id, job_id), \
+         t AS (INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 'cron', '{}', {p} FROM j), \
+         r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                                 run_as_principal) \
+               SELECT {org}, {ws}, gen_random_uuid(), job_id, 'nightly', id, 'queued', 'manual', {p} FROM v \
+               RETURNING id, job_version_id), \
+         a AS (INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                                          task_kind, job_version_id) \
+               SELECT {org}, {ws}, id, 'a', 0, 1, 'pending', 'sql', job_version_id FROM r), \
+         tv AS (INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
+                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r) \
+    INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
+    SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
+
+/// One row of every organization table of the agents module: an agent owned by `{p}`.
+const AGENT_ORG_ROWS: &str = "\
+    WITH p AS (INSERT INTO principals (org_id, id, kind, name, name_key) \
+               VALUES ({org}, gen_random_uuid(), 'agent', 'report', 'report') RETURNING id), \
+         a AS (INSERT INTO agents (org_id, id, name_key, owner_id, purpose, created_by) \
+               SELECT {org}, id, 'report', {p}, 'x', {p} FROM p RETURNING id), \
+         c AS (INSERT INTO agent_credentials (org_id, id, agent_id, client_id, secret_hash, created_by, expires_at) \
+               SELECT {org}, gen_random_uuid(), id, 'c', sha256('s'), {p}, now() + interval '1 day' FROM a) \
+    INSERT INTO agent_suspensions (org_id, id, agent_id, cause, suspended_as, suspended_by, tokens_end_at) \
+    SELECT {org}, gen_random_uuid(), id, 'request', 'owner', {p}, now() FROM a";
+
+/// One row of every workspace table of the agents module, for the organization's agent.
+const AGENT_WORKSPACE_ROWS: &str = "\
+    INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, set_by) \
+    SELECT {org}, {ws}, id, {p} FROM agents WHERE org_id = {org}; \
+    INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target, \
+                           object_type, object_id, verb, payload, payload_sha256, payload_bytes, expires_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'api', {p}, 'report', 'mcp', 'x', 'pause_job', 'job', 'x', 'MANAGE', \
+            '{}', sha256('{}'), 2, now() + interval '1 day'); \
+    INSERT INTO context_items (org_id, workspace_id, id, kind, name, name_key, document, source, created_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'term', 'w', 'w', '{}', 'glossary', {p})";
+
+/// One row of every table of the project deployments, deployed by `{p}`: a shared target with a plan, and a
+/// deployment of one resource.
+const PROJECT_WORKSPACE_ROWS: &str = "\
+    INSERT INTO project_storage (org_id, workspace_id) VALUES ({org}, {ws}); \
+    INSERT INTO project_blobs (org_id, workspace_id, hash, bytes, size) \
+    VALUES ({org}, {ws}, sha256('tar'), 'tar', 3), ({org}, {ws}, sha256('set'), 'set', 3); \
+    INSERT INTO project_suffixes (org_id, workspace_id, person_id, suffix) VALUES ({org}, {ws}, {p}, 'p'); \
+    INSERT INTO project_bundles (org_id, workspace_id, id, project_name, uploaded_by, hash) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'sales', {p}, sha256('tar')); \
+    WITH j AS (INSERT INTO projects (org_id, workspace_id, id, name, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'sales', {p}) RETURNING id), \
+         n AS (INSERT INTO project_target_names (org_id, workspace_id, id, project_id, name, per_person, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 'staging', false, {p} FROM j RETURNING id) \
+    INSERT INTO project_targets (org_id, workspace_id, id, target_name_id, per_person, owner_id) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, false, {p} FROM n; \
+    INSERT INTO project_deployments (org_id, workspace_id, id, target_id, bundle_hash, resolved_hash, deployed_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, sha256('tar'), sha256('set'), {p} FROM project_targets; \
+    INSERT INTO project_plans (org_id, workspace_id, id, target_id, bundle_hash, resolved_hash, changes, drift, \
+                               made_by, expires_at) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, sha256('tar'), sha256('set'), '[]', '[]', {p}, now() \
+    FROM project_targets; \
+    INSERT INTO project_deployment_resources (org_id, workspace_id, deployment_id, address, turn, action, \
+                                              seen_version, drift) \
+    SELECT org_id, workspace_id, id, 'job/load', 0, 'create', '', '[]' FROM project_deployments; \
+    INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, applied) \
+    SELECT org_id, workspace_id, 'job', gen_random_uuid(), id, 'job/load', 'declared', '{}' FROM project_targets";
+
 /// The tables whose `tenancy` policy reads the workspace setting.
 async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let mut admin = db.connect_admin().await?;
@@ -429,12 +525,29 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("compute_wakes", "org_id", "at = now()"),
     ("compute_claims", "org_id", "due_at = now()"),
     ("workspace_agent_settings", "org_id", "set_at = now()"),
+    ("jobs", "org_id", "paused = true"),
+    ("job_versions", "org_id", "source = 'renamed'"),
+    ("job_triggers", "org_id", "enabled = false"),
+    ("runs", "org_id", "wait_holder = 'renamed'"),
+    ("task_attempts", "org_id", "executor_ref = 'renamed'"),
+    ("task_values", "org_id", "value = '2'"),
+    ("job_run_events", "org_id", "kind = 'renamed'"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),
     ("org_operations", "org_id", "kind = 'renamed'"),
     ("operations", "org_id", "kind = 'renamed'"),
     ("principals", "org_id", "name = 'renamed'"),
+    ("agents", "org_id", "software = 'renamed'"),
+    ("agent_credentials", "org_id", "last_used_at = now()"),
+    ("agent_suspensions", "org_id", "reason = 'renamed'"),
+    (
+        "agent_workspace_limits",
+        "org_id",
+        "allow_trigger_run = true",
+    ),
+    ("proposals", "org_id", "error_class = 'renamed'"),
+    ("context_items", "org_id", "state = 'published'"),
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),
@@ -460,6 +573,21 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("saved_queries", "org_id", "version = 2"),
     ("dashboards", "org_id", "version = 2"),
     ("object_versions", "org_id", "note = 'renamed'"),
+    ("sandboxes", "org_id", "version = 2"),
+    ("sandbox_intervals", "org_id", "profile = 'renamed'"),
+    ("project_storage", "org_id", "created_at = now()"),
+    ("project_blobs", "org_id", "stored_at = now()"),
+    ("projects", "org_id", "created_at = now()"),
+    ("project_target_names", "org_id", "created_at = now()"),
+    ("project_targets", "org_id", "owner_gone_told_at = now()"),
+    ("project_suffixes", "org_id", "suffix = 'renamed'"),
+    ("project_bundles", "org_id", "uploaded_at = now()"),
+    ("project_deployments", "org_id", "cancel_asked_at = now()"),
+    ("project_plans", "org_id", "made_at = now()"),
+    ("project_deployment_resources", "org_id", "attempts = 1"),
+    ("managed_objects", "org_id", "applied = '{}'"),
+    ("webhook_endpoints", "org_id", "version = 2"),
+    ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),
@@ -884,6 +1012,14 @@ async fn the_application_role_cannot_get_around_the_policies() -> TestResult {
         "UPDATE schema_compat SET oldest_release = '0.0'",
         "INSERT INTO relay_lease DEFAULT VALUES",
         "SELECT * FROM relay_lease",
+        "SELECT * FROM compute_start_queue",
+        "DELETE FROM compute_start_queue",
+        "UPDATE compute_admission SET slots = 100",
+        "SELECT compute_start_limits(1, 100, 100)",
+        "SELECT compute_start_sample(gen_random_uuid(), true, now(), now())",
+        "SELECT compute_start_restore(gen_random_uuid(), now())",
+        "SELECT * FROM compute_start_counts(now())",
+        "SELECT * FROM compute_start_waited(gen_random_uuid(), now())",
         "SELECT * FROM endpoint_labels",
         "TRUNCATE organizations",
     ] {
