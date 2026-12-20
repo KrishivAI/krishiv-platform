@@ -468,95 +468,6 @@ export interface paths {
         patch: operations["update_organization"];
         trace?: never;
     };
-    "/api/v1/org/agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Agents by name: all of the organization for its admins, and for anyone else those they answer for, as the owner or in the owning team. */
-        get: operations["list_agents"];
-        put?: never;
-        /** Makes an agent with an owner, a person or a team, and a purpose. It has no credential and is in no workspace. The name is fixed. */
-        post: operations["create_agent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/org/agents/{agent}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One agent, for its owner and the organization's admins; `404` for anyone else. */
-        get: operations["get_agent"];
-        put?: never;
-        post?: never;
-        /** Deletes an agent: its tokens and credentials end, and it leaves every workspace. Its name is free at once. */
-        delete: operations["delete_agent"];
-        options?: never;
-        head?: never;
-        /** Changes an agent's purpose or stated software, for its owner and the organization's admins. */
-        patch: operations["update_agent"];
-        trace?: never;
-    };
-    "/api/v1/org/agents/{agent}/credentials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** An agent's live credentials, the oldest first: two at most, so one page. For its owner and the organization's admins. */
-        get: operations["list_agent_credentials"];
-        put?: never;
-        /** Makes a credential for an agent, from a console session of its owner or an organization admin. The secret is in this answer only. A third live one is `409`. */
-        post: operations["create_agent_credential"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/org/agents/{agent}/credentials/{credential}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Ends a credential of an agent, for its owner and the organization's admins. A token made with it before lives on until it expires, within minutes; suspend the agent to end those at once. */
-        delete: operations["delete_agent_credential"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/org/agents/{agent}:transfer": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Gives an agent another owner and ends its credentials and tokens, which the owner before may know. A suspended agent stays suspended; the owner it has already is answered as it is, with nothing ended and no record. */
-        post: operations["transfer_agent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/org/grants": {
         parameters: {
             query?: never;
@@ -1102,41 +1013,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/w/{ws}/agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The agents admitted to the workspace, by name. */
-        get: operations["list_workspace_agents"];
-        put?: never;
-        /** Admits an agent to the workspace, as a viewer. One that is in already keeps its role and is answered as it is, with no record. */
-        post: operations["admit_agent"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/agents/{agent}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Takes an agent out of the workspace: its tokens there end, and its roles and grants there go. */
-        delete: operations["remove_agent"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/w/{ws}/catalogs": {
         parameters: {
             query?: never;
@@ -1358,7 +1234,7 @@ export interface paths {
         /** The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows. */
         get: operations["list_grants"];
         put?: never;
-        /** Adds verbs on an object to a grantee; notifies the members it reaches. */
+        /** Adds verbs on an object to a grantee, with an end if asked; notifies the members it reaches. */
         post: operations["add_grants"];
         /** Removes verbs on an object from a grantee. */
         delete: operations["remove_grants"];
@@ -1396,6 +1272,58 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/me/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The console pages open to the caller in the workspace, the closed ones with a reason, and the kinds the caller may create. */
+        get: operations["get_my_capabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's members, by name; `q` a prefix of the name or address, `kind` one kind. */
+        get: operations["list_members"];
+        put?: never;
+        /** Adds a person, a team or a service principal to the workspace. */
+        post: operations["add_member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/members/{principal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Ends a membership: the row and the member's preferences go; the audit record is the history. */
+        delete: operations["remove_member"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1862,84 +1790,6 @@ export interface components {
             /** @description The `pending` person. */
             person: components["schemas"]["Person"];
         };
-        /** @description `POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold. */
-        AdmitAgent: {
-            /** @description The agent. */
-            agent: components["schemas"]["ServicePrincipalId"];
-        };
-        /** @description An agent. */
-        Agent: {
-            /**
-             * Format: date-time
-             * @description When it was made.
-             */
-            created_at: string;
-            /** @description `sp_...`: an agent is a service principal of kind `agent`. */
-            id: components["schemas"]["ServicePrincipalId"];
-            /** @description Its name. */
-            name: string;
-            /** @description Who answers for it. */
-            owner: components["schemas"]["PrincipalRef"];
-            /** @description What it is for. */
-            purpose: string;
-            /** @description What runs it, as its owner states it. */
-            software?: string;
-            /** @description Where it stands. */
-            state: components["schemas"]["AgentState"];
-            /** @description Of a suspended agent: whose suspension it is. An organization admin's is ended by an organization admin only. */
-            suspended_as?: components["schemas"]["Standing"];
-            /**
-             * Format: date-time
-             * @description Of a suspended agent: when the last token it holds ends. Until then a compute may still take it.
-             */
-            tokens_end_at?: string;
-            /**
-             * Format: int64
-             * @description For `If-Match`.
-             */
-            version: number;
-        };
-        /** @description A credential, without its secret. */
-        AgentCredential: {
-            /** @description The client id the agent signs in with. */
-            client_id: string;
-            /**
-             * Format: date-time
-             * @description When it was made.
-             */
-            created_at: string;
-            /**
-             * Format: date-time
-             * @description When it ends.
-             */
-            expires_at: string;
-            /** @description `agc_...`. */
-            id: components["schemas"]["AgentCredentialId"];
-            /**
-             * Format: date-time
-             * @description When it was last exchanged for a token.
-             */
-            last_used_at?: string;
-        };
-        /**
-         * @description A agent credential id.
-         * @example agc_01jde6x3rgf8xsrbaebxn7q34x
-         */
-        AgentCredentialId: string;
-        /** @description The owner a request names: an agent owns nothing, so only a person or a team. */
-        AgentOwner: {
-            /** @description Its id, with the kind's prefix. */
-            id: string;
-            /** @description Its kind. */
-            kind: components["schemas"]["AgentOwnerKind"];
-        };
-        /**
-         * @description What an agent's owner may be.
-         * @enum {string}
-         */
-        AgentOwnerKind: "person" | "team";
-        /** @description Where an agent stands. */
-        AgentState: ("active" | "suspended") | string;
         /** @description An audit action. */
         AuditActionInfo: {
             /** @description The name a record holds, `<resource>.<verb>`. */
@@ -1990,6 +1840,20 @@ export interface components {
              */
             idle_timeout_min_s?: number | null;
         };
+        /** @description What the caller may do in a workspace. */
+        CapabilityReport: {
+            /** @description The console pages that are not, with the reason. */
+            closed: components["schemas"]["ClosedPage"][];
+            /** @description The console pages that are open to the caller, in menu order. */
+            pages: string[];
+            /**
+             * @description By object kind, the verbs the caller holds on a new object of it in this workspace: `CREATE` today. A kind the
+             *     caller may not create has an empty list. A kind that this release cannot create is absent.
+             */
+            verbs: {
+                [key: string]: string[];
+            };
+        };
         /** @description One column of [`ObjectItem::columns`]. */
         CatalogColumn: {
             /** @description The comment, if any. */
@@ -2036,6 +1900,11 @@ export interface components {
         /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
         ChainLink: {
             /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end or is no grant.
+             */
+            expires_at?: string;
+            /**
              * @description How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),
              *     `organization_admin`; or `missing`.
              */
@@ -2049,13 +1918,15 @@ export interface components {
             /** @description The verb. */
             verb: string;
         };
-        /** @description `PATCH /org/agents/{agent}`, with `If-Match`. */
-        ChangeAgent: {
-            /** @description The new purpose. */
-            purpose?: string;
-            /** @description The new software; an empty string clears it. */
-            software?: string;
+        /** @description A console page that is closed to the caller. */
+        ClosedPage: {
+            /** @description The page. */
+            page: string;
+            /** @description Why it is closed. */
+            reason: components["schemas"]["ClosedReason"];
         };
+        /** @description Why a console page is closed; an open value. */
+        ClosedReason: ("role" | "phase") | string;
         /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
         CommitItem: {
             /** @description When. */
@@ -2335,25 +2206,6 @@ export interface components {
         ComputeSizeList: {
             /** @description In the admin's order. */
             items: components["schemas"]["ComputeSize"][];
-        };
-        /** @description `POST /org/agents`. */
-        CreateAgent: {
-            /** @description Unique among the organization's live agents; fixed. */
-            name: string;
-            /** @description A person or a team. */
-            owner: components["schemas"]["AgentOwner"];
-            /** @description One line: what it is for. */
-            purpose: string;
-            /** @description What runs it, as stated. */
-            software?: string;
-        };
-        /** @description `POST /org/agents/{agent}/credentials`. */
-        CreateCredential: {
-            /**
-             * Format: date-time
-             * @description When it ends; at most the organization's longest life, which is also the default.
-             */
-            expires_at?: string;
         };
         /** @description A token just made: the secret is in this answer once, and never again. */
         CreatedToken: {
@@ -2725,6 +2577,12 @@ export interface components {
         };
         /** @description One row of an object's grants. */
         Grant: {
+            /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end; an inherited row
+             *     shows the parent grant's end, and a role has none.
+             */
+            expires_at?: string;
             /** @description The grantee. */
             grantee: components["schemas"]["PrincipalRef"];
             /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
@@ -2736,9 +2594,17 @@ export interface components {
         };
         /**
          * @description The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-         *     not are no change; a call that changes nothing writes nothing.
+         *     not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+         *     writes nothing.
          */
         GrantChange: {
+            /**
+             * Format: date-time
+             * @description `POST` on an object of a workspace only: when the grants end (RFC 3339 with an offset, in the future).
+             *     Absent, a grant that exists keeps its end and a new one has none; `null` removes the end. `MANAGE` takes no
+             *     end.
+             */
+            expires_at?: string | null;
             /** @description The grantee's id. */
             grantee: string;
             /** @description For `CREATE`, the object kind it creates. */
@@ -2967,11 +2833,6 @@ export interface components {
         Named: {
             /** @description 1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name. */
             name: string;
-        };
-        /** @description The answer to a new credential: the only place its secret is ever shown. */
-        NewCredential: components["schemas"]["AgentCredential"] & {
-            /** @description The secret. */
-            client_secret: components["schemas"]["Secret"];
         };
         /** @description The body that adds a member. */
         NewMember: {
@@ -3792,6 +3653,11 @@ export interface components {
         Shared: {
             /**
              * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end.
+             */
+            expires_at?: string;
+            /**
+             * Format: date-time
              * @description When (RFC 3339).
              */
             granted_at: string;
@@ -3842,8 +3708,6 @@ export interface components {
         };
         /** @description Where a sign-in stands after a call; an open value. */
         SignInState: ("signed_in" | "second_step" | "enrol") | string;
-        /** @description As whom somebody suspends or resumes an agent. An organization admin who also owns it acts as an admin. */
-        Standing: ("owner" | "org_admin") | string;
         /** @description A statement as the routes answer it. */
         StatementBody: {
             /** @description The compute's name. */
@@ -4016,11 +3880,6 @@ export interface components {
         };
         /** @description What a token may do: a cap on its holder's grants, never wider. */
         TokenScope: ("read" | "run" | "write") | string;
-        /** @description `POST /org/agents/{agent}:transfer`. */
-        TransferAgent: {
-            /** @description The new owner. */
-            owner: components["schemas"]["AgentOwner"];
-        };
         /** @description `POST /{catalogs|schemas|objects}/{id}:undrop` answer: what came back. */
         UndropAnswer: {
             /**
@@ -5333,390 +5192,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Organization"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    list_agents: {
-        parameters: {
-            query?: {
-                /** @description Items on the page (default 50). */
-                page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
-                page_token?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description One page. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["Agent"][];
-                        /** @description The token for the next page; absent on the last. */
-                        next_page_token?: components["schemas"]["PageToken"];
-                    };
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    create_agent: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateAgent"];
-            };
-        };
-        responses: {
-            /** @description The agent. */
-            201: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Agent"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    get_agent: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The agent. */
-            200: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Agent"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    delete_agent: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-                "If-Match"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    update_agent: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-                "If-Match"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChangeAgent"];
-            };
-        };
-        responses: {
-            /** @description The agent. */
-            200: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Agent"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    list_agent_credentials: {
-        parameters: {
-            query?: {
-                /** @description Items on the page (default 50). */
-                page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id. */
-                page_token?: string;
-            };
-            header?: never;
-            path: {
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The credentials. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["AgentCredential"][];
-                        /** @description The token for the next page; absent on the last. */
-                        next_page_token?: components["schemas"]["PageToken"];
-                    };
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    create_agent_credential: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateCredential"];
-            };
-        };
-        responses: {
-            /** @description The credential. */
-            201: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NewCredential"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    delete_agent_credential: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                agent: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                credential: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    transfer_agent: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TransferAgent"];
-            };
-        };
-        responses: {
-            /** @description The agent. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Agent"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -7777,136 +7252,6 @@ export interface operations {
             };
         };
     };
-    list_workspace_agents: {
-        parameters: {
-            query?: {
-                /** @description Items on the page (default 50). */
-                page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
-                page_token?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description One page. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["Agent"][];
-                        /** @description The token for the next page; absent on the last. */
-                        next_page_token?: components["schemas"]["PageToken"];
-                    };
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    admit_agent: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdmitAgent"];
-            };
-        };
-        responses: {
-            /** @description The agent. */
-            201: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Agent"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    remove_agent: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                agent: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     list_catalogs: {
         parameters: {
             query?: {
@@ -9172,6 +8517,176 @@ export interface operations {
             };
             /** @description No such securable, or the caller cannot see it. */
             404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_my_capabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the caller may do. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityReport"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_members: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+                /** @description A prefix of the name or the address. */
+                q?: string;
+                /** @description Only members of this kind. */
+                kind?: "person" | "team" | "service_principal";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["Member"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_member: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMember"];
+            };
+        };
+        responses: {
+            /** @description The member. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_member: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;

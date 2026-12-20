@@ -14,7 +14,7 @@ use krishiv_platform_testkit::TestDb;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::common::{Workspace, workspace};
+use crate::common::{Workspace, uncounted, workspace};
 
 pub(crate) const COPY: Uuid = Uuid::from_u128(1);
 pub(crate) const ATTEMPTS: &str = "SELECT concat_ws(' ', task_key, attempt, state, error_class) FROM task_attempts \
@@ -23,7 +23,7 @@ pub(crate) const RUN: &str = "SELECT concat_ws(' ', state, ended_at IS NOT NULL)
 pub(crate) const RUN_EVENTS: &str = "SELECT concat_ws(' ', detail->>'state', detail->>'reason') FROM job_run_events \
                           WHERE kind = 'run.state' ORDER BY seq";
 
-struct OneCompute;
+pub(crate) struct OneCompute;
 
 impl ComputePlacement for OneCompute {
     fn place<'a>(&'a self, _: &'a PlacementRequest) -> PlaceFuture<'a> {
@@ -126,6 +126,7 @@ pub(crate) async fn claim_at(db: &TestDb, now: Timestamp) -> Result<Vec<Claim>, 
         kinds: &[TaskKind::Sql],
         placement: &OneCompute,
         workspace_running: WORKSPACE_RUNNING,
+        metrics: uncounted(),
     }
     .pass(now, 10)
     .await;
@@ -149,6 +150,7 @@ pub(crate) fn executor(db: &TestDb) -> Executor<'_> {
     Executor {
         store: &db.store,
         copy: COPY,
+        metrics: uncounted(),
     }
 }
 

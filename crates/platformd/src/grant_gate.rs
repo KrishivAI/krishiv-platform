@@ -161,7 +161,7 @@ impl View for GrantView {
 #[cfg(test)]
 mod tests {
     use krishiv_platform_access::decision::{Role, State, Subject};
-    use krishiv_platform_access::read::Stamp;
+    use krishiv_platform_access::read::{HeldGrant, Stamp};
     use krishiv_platform_catalog::iceberg::store::{SchemaRow, TableRow};
 
     use super::*;
@@ -226,7 +226,17 @@ mod tests {
                     person: true,
                 },
                 live: true,
-                rows,
+                rows: rows
+                    .into_iter()
+                    .map(|(kind, id, verb, grantee)| HeldGrant {
+                        kind,
+                        id,
+                        verb,
+                        grantee,
+                        expires_at: None,
+                    })
+                    .collect(),
+                holds_for: None,
                 stamp: Stamp {
                     permissions: 7,
                     principal: 0,

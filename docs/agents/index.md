@@ -58,6 +58,9 @@ These are refused when the grant is made and again when it is used, with `KRISHI
 - the operator or admin role, or membership of a team;
 - deletes: `DROP`, `TRUNCATE`, `DELETE`, purge, early snapshot expiry.
 
+An agent's grants can have an end ([a grant with an end](../reference/identity/access.md#a-grant-with-an-end)), so
+a right for one task goes away on its own.
+
 Until the engine tells agents apart from other principals, an agent holds no `WRITE` grant at all. It changes
 things by filing a [proposal](approvals.md) that a person approves or, later, by starting a job run it may run
 ([Tools](tools.md)).

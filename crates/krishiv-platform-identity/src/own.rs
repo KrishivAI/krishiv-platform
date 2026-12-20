@@ -258,6 +258,20 @@ impl Context {
             .end(&self.recorder, entry, &changed(object, details), made)
             .await
     }
+
+    /// Opens the transaction of a change in `workspace`; [`Context::end_in_workspace`] ends it.
+    pub(crate) async fn attempt_in_workspace(
+        &self,
+        api: &AuthApi,
+        workspace: Uuid,
+    ) -> Result<Attempt, HttpError> {
+        let tx = api
+            .store()
+            .workspace(self.signed.org_id, workspace)
+            .await
+            .map_err(|e| store_failure(&e))?;
+        Attempt::begin(tx).await
+    }
 }
 
 /// The [`Signed`] of a route that needs a principal: the access check ran, so the layer found one.
@@ -494,8 +508,8 @@ fn me_refusal(error: profile::MeError) -> HttpError {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ListQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 /// One request's page: its size, the `(created_at, id)` it starts after, and the list's filters.

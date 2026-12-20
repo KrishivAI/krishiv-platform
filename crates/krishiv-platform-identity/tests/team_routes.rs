@@ -192,6 +192,32 @@ impl World {
         Ok(())
     }
 
+    /// A grant on the workspace `ws` that `principal` held until an hour ago, not swept yet.
+    async fn lapsed_grant(&self, ws: Uuid, principal: Uuid) -> TestResult {
+        self.exec(
+            Some(ws),
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+                                 granted_by, granted_at, expires_at) \
+             VALUES ($1, $2, gen_random_uuid(), 'workspace', $2::text, 'USE', '', $3, $4, \
+                     now() - interval '2 hours', now() - interval '1 hour')",
+            &[self.org, ws, principal, self.asha],
+        )
+        .await?;
+        assert_eq!(self.grants_kept(principal).await?, 1);
+        Ok(())
+    }
+
+    /// The rows of `grants` that name `principal`, the lapsed ones too, which only a superuser sees.
+    async fn grants_kept(&self, principal: Uuid) -> Result<i64, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        Ok(
+            sqlx::query_scalar("SELECT count(*) FROM grants WHERE grantee_id = $1")
+                .bind(principal)
+                .fetch_one(&mut admin)
+                .await?,
+        )
+    }
+
     /// The count `sql` (binds `org`, `principal`) answers in the workspace `ws` (`None`: the organization).
     async fn count(
         &self,
@@ -940,6 +966,29 @@ async fn a_delete_takes_the_teams_memberships_grants_and_bindings_with_it() -> T
                 json!({"principal_id": team_id.to_string(), "state": "removed"})
             ),
         ]
+    );
+    Ok(())
+}
+
+/// The foreign key still sees a lapsed grant that the server's role does not: the row must not hold up the delete.
+#[tokio::test]
+async fn a_lapsed_grant_does_not_hold_up_a_teams_delete() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("a").await?;
+    let (team, team_id) = w.team(&t, "Data").await?;
+    w.lapsed_grant(ws, team_id).await?;
+
+    let gone = w
+        .call(&t, "DELETE", &format!("{BASE}/{team}"), Some("\"1\""), None)
+        .await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    assert_eq!(w.grants_kept(team_id).await?, 0);
+    // It was a grant no longer, so the record does not count it.
+    let details = w.details("team.delete").await?;
+    assert_eq!(
+        details.first().and_then(|d| d.get("grants")),
+        Some(&json!("0"))
     );
     Ok(())
 }
