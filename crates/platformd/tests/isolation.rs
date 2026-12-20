@@ -141,6 +141,18 @@ const CLASSES: &[(&str, Class)] = &[
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
         ),
     ),
+    (
+        "/api/v1/w/{ws}/notebook-sessions/{session}",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/notebook-presence/{file}",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/kernels",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),
