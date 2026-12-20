@@ -62,6 +62,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("cancel_statement", [404, 404, 404, 200]),
     ("create_catalog", [403, 403, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
+    ("create_compute_token", [404, 503, 404, 503]),
     ("create_my_token", [201, 201, 201, 201]),
     ("create_oidc_provider", [403, 403, 403, 201]),
     ("create_schema", [404, 403, 404, 201]),
