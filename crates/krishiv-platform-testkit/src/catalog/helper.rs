@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use sqlx::{Connection, Executor, PgConnection, Row};
 
 use super::{
-    APP, CROSS_ORG_QUAL, HELPER, ORG_COND, OWNER_POLICIES, POSITION_SELECT, RELAY_COLUMNS, WS_COND,
-    XORG, XORG_COLUMN_GRANTS, XORG_SELECT, xorg_grants,
+    APP, CROSS_ORG_QUAL, HELPER, ORG_COND, OWNER_POLICIES, POSITION_SELECT, RELAY_COLUMNS,
+    RESTRICTIVE_POLICIES, WS_COND, XORG, XORG_COLUMN_GRANTS, XORG_SELECT, xorg_grants,
 };
 
 /// The helper is compared with itself on every table, so what it writes is pinned here: a helper changed back to
@@ -85,6 +85,7 @@ pub(super) async fn helper_pinned(
         .chain(XORG_COLUMN_GRANTS.iter().map(|g| g.table))
         .chain(XORG_SELECT.iter().map(|(t, _)| *t))
         .chain(OWNER_POLICIES.iter().map(|(t, _)| *t))
+        .chain(RESTRICTIVE_POLICIES.iter().map(|(t, _)| *t))
         .chain(POSITION_SELECT.iter().map(|(t, _)| *t))
         .collect();
     for table in listed {
@@ -98,8 +99,8 @@ pub(super) async fn helper_pinned(
         .await?;
         if !present {
             found.push(format!(
-                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT, OWNER_POLICIES or POSITION_SELECT \
-                 and not a tenant table"
+                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT, OWNER_POLICIES, RESTRICTIVE_POLICIES \
+                 or POSITION_SELECT and not a tenant table"
             ));
         }
     }
