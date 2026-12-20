@@ -309,6 +309,7 @@ impl InstallAuthority {
             return Ok(None);
         }
         certificate.adopt(Arc::clone(authority), now)?;
+        self.renewed.send_modify(|n| *n = n.wrapping_add(1));
         log("install_authority", "the renewed certificates are in use");
         Ok(Some(held.issuing_not_after()))
     }

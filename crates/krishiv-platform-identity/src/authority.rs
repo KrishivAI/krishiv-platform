@@ -71,7 +71,7 @@ mod renew;
 
 pub use programs::{
     LISTENER_NAMES_INVALID, ListenerNames, ListenerNamesError, MEMBER_NAME_REFUSED,
-    PROGRAM_NOT_ISSUABLE, PROGRAMS_SERVER_ROLE, ProgramLeaf,
+    PROGRAM_NOT_ISSUABLE, PROGRAMS_SERVER_ROLE, ProgramLeaf, certificate_not_after,
 };
 pub use renew::{ISSUER_RENEW_LEFT, LOCK_FILE, LOCK_WAIT, RENEW_ACTION};
 

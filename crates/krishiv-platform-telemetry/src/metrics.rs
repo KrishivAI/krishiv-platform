@@ -193,6 +193,16 @@ pub static STARTS_REFUSED: MetricDef = MetricDef {
            install is the cause). A start that was in the queue and lost its place to another one is not in it.",
 };
 
+/// Connections the program TLS listener closed before their handshake because a limit was reached.
+pub static PROGRAMS_TLS_REFUSED: MetricDef = MetricDef {
+    name: "krishiv_platform_programs_tls_refused_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "Connections the program TLS listener closed at once because a limit was reached. `reason` is \
+           `peer_cap` (the connections without a program certificate from that address), `unproven_cap` (all \
+           connections without one) or `cap` (all connections).",
+};
+
 /// Job runs that ended.
 pub static JOBS_RUNS: MetricDef = MetricDef {
     name: "krishiv_platform_jobs_runs_total",
@@ -256,6 +266,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &STARTS_QUEUED,
     &START_WAIT,
     &STARTS_REFUSED,
+    &PROGRAMS_TLS_REFUSED,
     &JOBS_RUNS,
     &JOBS_RUN_DURATION,
     &JOBS_DISPATCH_LATENCY,
@@ -367,6 +378,8 @@ pub struct Metrics {
 struct InstallAuthority {
     failures: BTreeMap<&'static str, u64>,
     not_after: Option<u64>,
+    /// [`PROGRAMS_TLS_REFUSED`], by reason.
+    programs_tls_refused: BTreeMap<&'static str, u64>,
 }
 
 impl Metrics {
@@ -394,6 +407,15 @@ impl Metrics {
     /// Sets when the install authority's certificates end, in seconds since the epoch.
     pub fn install_authority_not_after(&self, unix_seconds: u64) {
         self.authority().not_after = Some(unix_seconds);
+    }
+
+    /// Counts one connection the program TLS listener refused, by the limit it reached.
+    pub fn programs_tls_refused(&self, reason: &'static str) {
+        *self
+            .authority()
+            .programs_tls_refused
+            .entry(reason)
+            .or_default() += 1;
     }
 
     /// Counts one answered request: its route template, method and code, and how long it took.
@@ -510,6 +532,14 @@ impl Metrics {
             for ((class, reason), count) in &starts.refused {
                 let labels = label_text(STARTS_REFUSED.labels, &[class, reason]);
                 line(&mut out, STARTS_REFUSED.name, &labels, &count.to_string());
+            }
+        }
+        if !authority.programs_tls_refused.is_empty() {
+            let def = &PROGRAMS_TLS_REFUSED;
+            header(&mut out, def);
+            for (reason, count) in &authority.programs_tls_refused {
+                let labels = label_text(def.labels, &[reason]);
+                number(&mut out, def.name, &labels, *count);
             }
         }
         let jobs = self.jobs().clone();
@@ -789,6 +819,23 @@ mod tests {
         let unread = metrics.render();
         assert!(!unread.contains("start_slots"), "{unread}");
         assert!(!unread.contains("starts_queued"), "{unread}");
+    }
+
+    #[test]
+    fn program_tls_refusals_count_by_reason() {
+        let metrics = Metrics::new();
+        metrics.programs_tls_refused("peer_cap");
+        metrics.programs_tls_refused("peer_cap");
+        metrics.programs_tls_refused("cap");
+        let text = metrics.render();
+        let name = "krishiv_platform_programs_tls_refused_total";
+        for wanted in [
+            format!("# TYPE {name} counter"),
+            format!("{name}{{reason=\"cap\"}} 1"),
+            format!("{name}{{reason=\"peer_cap\"}} 2"),
+        ] {
+            assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
+        }
     }
 
     #[test]

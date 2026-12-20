@@ -313,6 +313,8 @@ mod tests {
             "the root is kept"
         );
         assert_ne!(renewed.program_ca_pem(), old.program_ca_pem());
+        // The program TLS listener tells a renewal from a new key by this: its connections stay open.
+        assert_eq!(renewed.program_key_sha256()?, old.program_key_sha256()?);
         assert!(renewed.issuers_not_after() > old.issuers_not_after() + 300 * DAY);
         assert!(!renewed.renewal_due(near));
 

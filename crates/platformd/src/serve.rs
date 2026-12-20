@@ -83,7 +83,7 @@ use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
-use krishiv_platform_api::internal::{PeerPrograms, Program};
+use krishiv_platform_api::internal::{CertPrograms, InternalAuth, PeerPrograms, Program};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
@@ -151,6 +151,7 @@ use crate::log_text::log_error;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::ProgramEngine;
+use crate::programs_tls::{ProgramsTls, ProgramsTlsConfig};
 use crate::settings_file::Settings;
 use crate::webhook_routes;
 
@@ -190,6 +191,11 @@ pub const LISTEN_PROGRAMS: &str = "KRISHIV_LISTEN_PROGRAMS";
 /// loopback address only ([`check_compute_internal`]): the listener is plain HTTP until it presents TA4.20's
 /// server certificate.
 pub const LISTEN_COMPUTE_INTERNAL: &str = "KRISHIV_LISTEN_COMPUTE_INTERNAL";
+/// The program-internal TLS listener's address ([`crate::programs_tls`]); unset or empty: no such listener. Any
+/// address but an IPv4-mapped one or one another listener has; needs [`AUTHORITY_DIR`].
+pub const LISTEN_PROGRAMS_TLS: &str = "KRISHIV_LISTEN_PROGRAMS_TLS";
+/// The program TLS listener's server-certificate names: comma-separated DNS names, at least one.
+pub const LISTEN_PROGRAMS_TLS_NAMES: &str = "KRISHIV_LISTEN_PROGRAMS_TLS_NAMES";
 /// The install authority's directory (`computes.md` section 6.8), under `platformd`'s data directory and
 /// readable by its user only; optional (unset or empty: no authority, and no program certificate for the engine
 /// calls). The first start or first use after `init` that finds no authority and no record of one makes it, with
@@ -379,6 +385,8 @@ pub struct ServeConfig {
     pub programs_socket: Option<PathBuf>,
     /// The compute-internal listener's address ([`LISTEN_COMPUTE_INTERNAL`]); `None`: no compute-internal listener.
     pub compute_internal: Option<SocketAddr>,
+    /// The program TLS listener ([`LISTEN_PROGRAMS_TLS`]); `None`: no such listener.
+    pub programs_tls: Option<ProgramsTlsConfig>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
@@ -409,6 +417,7 @@ impl fmt::Debug for ServeConfig {
             .field("console_url", &self.console_url)
             .field("programs_socket", &self.programs_socket)
             .field("compute_internal", &self.compute_internal)
+            .field("programs_tls", &self.programs_tls)
             .field("authority_dir", &self.authority_dir)
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
@@ -450,13 +459,22 @@ impl ServeConfig {
             )));
         }
         let published = published_on_loopback(&var)?;
+        let public = check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?;
+        let ops = check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?;
+        let compute_internal = match var(LISTEN_COMPUTE_INTERNAL).filter(|a| !a.is_empty()) {
+            Some(_) => Some(check_compute_internal(addr(LISTEN_COMPUTE_INTERNAL)?)?),
+            None => None,
+        };
+        let mut others = vec![(LISTEN_PUBLIC, public), (LISTEN_OPS, ops)];
+        others.extend(compute_internal.map(|a| (LISTEN_COMPUTE_INTERNAL, a)));
+        let programs_tls = ProgramsTlsConfig::from_vars(&var, &others, authority_dir.is_some())?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
             position: url(POSITION_URL_FILE)?,
             housekeeping: url(HOUSEKEEPING_URL_FILE)?,
-            public: check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?,
-            ops: check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?,
+            public,
+            ops,
             object_store: ObjectStoreConfig::from_vars(&var)?,
             // An empty value is unset, as a shell's `KRISHIV_CONSOLE_DIR=` means.
             console_dir: var(CONSOLE_DIR)
@@ -467,10 +485,8 @@ impl ServeConfig {
             programs_socket: var(LISTEN_PROGRAMS)
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
-            compute_internal: match var(LISTEN_COMPUTE_INTERNAL).filter(|a| !a.is_empty()) {
-                Some(_) => Some(check_compute_internal(addr(LISTEN_COMPUTE_INTERNAL)?)?),
-                None => None,
-            },
+            compute_internal,
+            programs_tls,
             authority_dir,
             computes,
             storage_root: var(STORAGE_ROOT)
@@ -713,6 +729,8 @@ pub struct Started {
     programs: Option<(UnixListener, Router, PathBuf)>,
     /// The listener, its router and the key set its verifier reads (loaded while the listener serves).
     compute_internal: Option<(TcpListener, Router, PlatformKeys)>,
+    /// The program TLS listener, its router (the socket's routes, callers proven by certificate) and its state.
+    programs_tls: Option<(TcpListener, Router, Arc<ProgramsTls>)>,
     ops_router: Router,
     public_router: Router,
     ready: Arc<Ready>,
@@ -745,6 +763,13 @@ impl fmt::Debug for Started {
                 "compute_internal",
                 &self
                     .compute_internal
+                    .as_ref()
+                    .and_then(|(l, _, _)| l.local_addr().ok()),
+            )
+            .field(
+                "programs_tls",
+                &self
+                    .programs_tls
                     .as_ref()
                     .and_then(|(l, _, _)| l.local_addr().ok()),
             )
@@ -1050,9 +1075,37 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         None => public_router,
     };
 
-    let programs_router = match &config.programs_socket {
-        Some(_) => Some(programs_router(&store, metrics).await?),
-        None => None,
+    let install_id = match (&config.programs_socket, &config.programs_tls) {
+        (None, None) => None,
+        _ => Some(install_id(&store).await?),
+    };
+    let programs_socket_router = match (&config.programs_socket, install_id) {
+        (Some(_), Some(install_id)) => {
+            let own_uid = rustix::process::geteuid().as_raw();
+            let peers = PeerPrograms::new(
+                install_id,
+                [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
+            );
+            Some(programs_router(
+                &store,
+                Arc::clone(&metrics),
+                Arc::new(peers),
+            )?)
+        }
+        _ => None,
+    };
+    let programs_tls_router = match (&config.programs_tls, install_id, &authority) {
+        (Some(_), Some(install_id), Some(_)) => Some(programs_router(
+            &store,
+            Arc::clone(&metrics),
+            Arc::new(CertPrograms::new(install_id)),
+        )?),
+        (Some(_), _, None) => {
+            return Err(ServeError::Config(format!(
+                "{LISTEN_PROGRAMS_TLS} is set but {AUTHORITY_DIR} is not"
+            )));
+        }
+        _ => None,
     };
 
     let compute_internal_router = match config.compute_internal {
@@ -1076,7 +1129,18 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         }
         _ => None,
     };
-    let programs = match (&config.programs_socket, programs_router) {
+    let programs_tls = match (&config.programs_tls, programs_tls_router) {
+        (Some(tls), Some(router)) => {
+            let listener = bind(tls.addr).await?;
+            log(
+                "programs_tls",
+                &listener.local_addr().unwrap_or(tls.addr).to_string(),
+            );
+            Some((listener, router, ProgramsTls::new(tls.names.clone())))
+        }
+        _ => None,
+    };
+    let programs = match (&config.programs_socket, programs_socket_router) {
         (Some(path), Some(router)) => {
             let listener =
                 bind_unix(path, PROGRAMS_SOCKET_MODE).map_err(|source| ServeError::BindSocket {
@@ -1094,6 +1158,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         public,
         programs,
         compute_internal,
+        programs_tls,
         ops_router,
         public_router,
         ready,
@@ -1128,33 +1193,34 @@ fn rp_id(console_url: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-/// The program-internal router: the MCP statement route over the store, its callers proven by their socket peer's
-/// user id, of which only this process's own is a program (`Platformd`, role `platform-mcp`).
-async fn programs_router(store: &Store, metrics: Arc<Metrics>) -> Result<Router, ServeError> {
-    // The install's organization names the install; before `platformd init` there is none, and no token row exists
-    // either, so every statement is refused at the token check. Read once: a `serve` started before `init` keeps
-    // the nil id until a restart. No check of this socket's routes reads it (the statement route's object is
-    // `CheckedByHandler`); read it per request once a route here does.
-    let install_id = step("the install identity read", store.install_identity())
+/// The install's id: its organization's. Before `platformd init` there is none, and no token row exists either, so
+/// every statement is refused at the token check; a program certificate names another install. Read once: a
+/// `serve` started before `init` keeps the nil id until a restart. No check of the program routes reads it (the
+/// statement route's object is `CheckedByHandler`); read it per request once a route there does.
+async fn install_id(store: &Store) -> Result<Uuid, ServeError> {
+    Ok(step("the install identity read", store.install_identity())
         .await?
-        .map_or(Uuid::nil(), |identity| identity.org_id);
-    let own_uid = rustix::process::geteuid().as_raw();
-    let peers = PeerPrograms::new(
-        install_id,
-        [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
-    );
+        .map_or(Uuid::nil(), |identity| identity.org_id))
+}
+
+/// The program-internal router: the MCP statement route over the store, its callers proven by `auth`: on the
+/// socket by their peer's user id, of which only this process's own is a program (`Platformd`, role
+/// `platform-mcp`); on the TLS listener by their client certificate.
+fn programs_router(
+    store: &Store,
+    metrics: Arc<Metrics>,
+    auth: Arc<dyn InternalAuth>,
+) -> Result<Router, ServeError> {
     let table = RouteTable::new(vec![&VERSION, &STATEMENTS]).map_err(ServeError::Table)?;
-    Ok(
-        ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(peers))?
-            .mount(&STATEMENTS, run_statement)?
-            .finish(
-                mcp_statements::backends(store),
-                FrameConfig {
-                    metrics,
-                    ..FrameConfig::default()
-                },
-            )?,
-    )
+    Ok(ApiRouter::internal(table, Listener::ProgramInternal, auth)?
+        .mount(&STATEMENTS, run_statement)?
+        .finish(
+            mcp_statements::backends(store),
+            FrameConfig {
+                metrics,
+                ..FrameConfig::default()
+            },
+        )?)
 }
 
 async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
@@ -1186,6 +1252,17 @@ impl Started {
     /// The socket's error.
     pub fn compute_internal_addr(&self) -> io::Result<Option<SocketAddr>> {
         self.compute_internal
+            .as_ref()
+            .map(|(l, _, _)| l.local_addr())
+            .transpose()
+    }
+
+    /// The program TLS listener's bound address; `None` when it is not served.
+    ///
+    /// # Errors
+    /// The socket's error.
+    pub fn programs_tls_addr(&self) -> io::Result<Option<SocketAddr>> {
+        self.programs_tls
             .as_ref()
             .map(|(l, _, _)| l.local_addr())
             .transpose()
@@ -1284,6 +1361,23 @@ impl Started {
                             }
                         };
                         serve_unix(listener, router, stop).await
+                    }
+                    None => {
+                        stop.await;
+                        Ok(())
+                    }
+                }
+            }
+        });
+        // Drains with the public listener; no listener: a task that waits for the stop, as the socket's.
+        let mut programs_tls = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let served = self.programs_tls.zip(self.authority.clone());
+            let metrics = Arc::clone(&self.ready.metrics);
+            async move {
+                match served {
+                    Some(((listener, router, tls), authority)) => {
+                        tls.serve(listener, router, authority, metrics, stop).await
                     }
                     None => {
                         stop.await;
@@ -1394,6 +1488,7 @@ impl Started {
 
         let mut public_ended = None;
         let mut programs_ended = None;
+        let mut programs_tls_ended = None;
         let mut compute_internal_ended = None;
         let mut ops_ended = None;
         let mut loop_ended = None;
@@ -1401,6 +1496,7 @@ impl Started {
             () = shutdown => log("stopping", "shutdown"),
             ended = &mut public => public_ended = Some(ended),
             ended = &mut programs => programs_ended = Some(ended),
+            ended = &mut programs_tls => programs_tls_ended = Some(ended),
             ended = &mut compute_internal => compute_internal_ended = Some(ended),
             ended = &mut ops => ops_ended = Some(ended),
             ended = &mut housekeeping => loop_ended = Some(ended),
@@ -1409,6 +1505,8 @@ impl Started {
             Some("the public listener")
         } else if programs_ended.is_some() {
             Some("the program-internal listener")
+        } else if programs_tls_ended.is_some() {
+            Some("the program TLS listener")
         } else if compute_internal_ended.is_some() {
             Some("the compute-internal listener")
         } else if ops_ended.is_some() {
@@ -1432,6 +1530,10 @@ impl Started {
         let programs_ended = match programs_ended {
             Some(ended) => ended,
             None => programs.await,
+        };
+        let programs_tls_ended = match programs_tls_ended {
+            Some(ended) => ended,
+            None => programs_tls.await,
         };
         let compute_internal_ended = match compute_internal_ended {
             Some(ended) => ended,
@@ -1460,6 +1562,7 @@ impl Started {
         for ended in [
             public_ended,
             programs_ended,
+            programs_tls_ended,
             compute_internal_ended,
             ops_ended,
         ] {

@@ -124,6 +124,7 @@ impl World {
             console_url: CONSOLE_URL.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            programs_tls: None,
             authority_dir: None,
             computes: None,
             storage_root: None,

@@ -44,7 +44,7 @@ use krishiv_platform_store::records::audit::{
     AuditRecord, Object as AuditObject, Outcome as RecordOutcome, RecordTable,
 };
 use krishiv_platform_telemetry::metrics::Metrics;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, Notify, watch};
 use uuid::Uuid;
 
 use crate::serve::{ServeError, log, step};
@@ -62,6 +62,8 @@ pub struct InstallAuthority {
     metrics: Arc<Metrics>,
     /// Told by the housekeeping work that a renewal is asked for.
     asked: Arc<Notify>,
+    /// Counts the renewed issuing certificates this process adopted: the program TLS listener rebuilds on a change.
+    renewed: watch::Sender<u64>,
 }
 
 /// What the install keeps about its authority.
@@ -97,7 +99,13 @@ impl InstallAuthority {
             certificate: Mutex::new(None),
             metrics,
             asked: Arc::new(Notify::new()),
+            renewed: watch::Sender::new(0),
         }
+    }
+
+    /// Changes each time this process adopts renewed issuing certificates.
+    pub(crate) fn renewals(&self) -> watch::Receiver<u64> {
+        self.renewed.subscribe()
     }
 
     /// The authority's directory.

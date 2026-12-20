@@ -26,6 +26,7 @@ mod mounts;
 pub mod object_store;
 pub mod probe;
 pub mod program_engine;
+pub mod programs_tls;
 pub mod run_as;
 pub mod serve;
 pub mod settings_file;

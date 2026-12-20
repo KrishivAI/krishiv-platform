@@ -18,7 +18,7 @@ use std::time::SystemTime;
 use krishiv_platform_http::internal::Program;
 use x509_cert::spki::SubjectPublicKeyInfoOwned;
 
-use super::{Authority, AuthorityError, Issued, Kind, PROGRAM_LIFE, name, rdn_value};
+use super::{Authority, AuthorityError, Issued, Kind, PROGRAM_LIFE, build_err, name, rdn_value};
 
 /// Code of a `KRISHIV_LISTEN_PROGRAMS_TLS_NAMES` that is empty or holds a name that is not an RFC 1123 DNS name.
 pub const LISTENER_NAMES_INVALID: &str = "programs_tls_names_invalid";
@@ -121,7 +121,36 @@ impl fmt::Debug for ProgramLeaf {
     }
 }
 
+/// The `notAfter` of the DER certificate `der`; `None` when it does not parse.
+#[must_use]
+pub fn certificate_not_after(der: &[u8]) -> Option<SystemTime> {
+    use x509_cert::der::Decode as _;
+    let cert = x509_cert::Certificate::from_der(der).ok()?;
+    Some(super::not_after(&cert))
+}
+
 impl Authority {
+    /// The SHA-256 (lowercase hex) of the program issuing certificate's public key. A renewal of that certificate
+    /// keeps it; only a new issuing key changes it, and then every leaf under the old key is refused.
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the key cannot be encoded.
+    pub fn program_key_sha256(&self) -> Result<String, AuthorityError> {
+        use sha2::Digest as _;
+        use x509_cert::der::Encode as _;
+        let spki = self
+            .program
+            .cert
+            .tbs_certificate()
+            .subject_public_key_info()
+            .to_der()
+            .map_err(build_err)?;
+        Ok(sha2::Sha256::digest(&spki)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect())
+    }
+
     /// The program-internal listener's server certificate for `names`, valid from `now` for [`PROGRAM_LIFE`], with
     /// a key made for it.
     ///
@@ -268,6 +297,11 @@ mod tests {
         )?);
         let life = issued.not_after.duration_since(now)?;
         assert!(life <= PROGRAM_LIFE && life > PROGRAM_LIFE - Duration::from_secs(5));
+        let der = x509_cert::der::Encode::to_der(&cert)?;
+        assert_eq!(super::certificate_not_after(&der), Some(issued.not_after));
+        assert_eq!(super::certificate_not_after(b"not a certificate"), None);
+        let other = Authority::create(INSTALL, now)?;
+        assert_ne!(authority.program_key_sha256()?, other.program_key_sha256()?);
         assert!(matches!(
             authority.issue_programs_server(&ListenerNames::default(), now),
             Err(AuthorityError::Build(_))

@@ -3732,6 +3732,8 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "http",
+ "hyper",
+ "hyper-util",
  "jiff 0.2.46",
  "krishiv-platform-access",
  "krishiv-platform-api",
@@ -3758,6 +3760,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "toml",
  "tonic",
  "tower",
