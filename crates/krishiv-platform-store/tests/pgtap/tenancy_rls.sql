@@ -194,6 +194,16 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started) '
          'SELECT {org}, {ws}, gen_random_uuid(), id, ''192.0.2.1'', true FROM c',
          'at = now()', false, NULL, false, NULL),
+        -- Auto's decisions (RT2-a1) belong to a compute (cascading key), so the own-scope insert makes its compute too.
+        ('compute_auto_decisions', 'org_id', 'workspace',
+         'WITH c AS (INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, '
+         'profile, backend, spark_version, owner_principal, created_by) VALUES ({org}, {ws}, gen_random_uuid(), '
+         '''u'', ''u'', ''uuuuuuuuuuuuuuuuuuuuuuuuuu'', ''shared'', ''small'', ''sql'', ''local'', ''4.1'', '
+         'gen_random_uuid(), gen_random_uuid()) RETURNING id) '
+         'INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, '
+         'to_value, reason) SELECT {org}, {ws}, gen_random_uuid(), id, now(), ''idle_timeout'', 600, 450, '
+         '''idle_unused'' FROM c',
+         'reason = ''install_max''', false, NULL, false, NULL),
         -- The reconcile loop's claim row (CM-T4): one per compute, so the own-scope insert makes its compute too
         -- (the cross-organization role, which may not insert a compute, is refused by that half).
         ('compute_claims', 'org_id', 'workspace',
@@ -728,6 +738,12 @@ BEGIN
     -- A wake of each compute (RT-T2, guard 2).
     INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), '192.0.2.1', true
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- A decision of Auto's for each compute (RT2-a1).
+    INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, to_value,
+                                        reason)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), now(), 'idle_timeout', 600,
+           450, 'idle_unused'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- The jobs module: per workspace a job with a version and a trigger, and a run with an attempt, a task
     -- value and an event.

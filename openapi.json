@@ -380,6 +380,69 @@
         },
         "type": "object"
       },
+      "AutoDecision": {
+        "description": "One change Auto made.",
+        "properties": {
+          "at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          },
+          "from": {
+            "description": "The value in effect before (seconds for `idle_timeout`).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "knob": {
+            "description": "`idle_timeout` or `concurrency`.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "`idle_unused`, `idle_returned`, `install_max`, `queue_wait`, `spill` or `oom`.",
+            "type": "string"
+          },
+          "signals": {
+            "description": "The aggregates the decision read (no query, statement or principal).",
+            "type": "object"
+          },
+          "to": {
+            "description": "Auto's new value.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "knob",
+          "from",
+          "to",
+          "reason",
+          "signals"
+        ],
+        "type": "object"
+      },
+      "AutoDecisionList": {
+        "description": "A page of decisions.",
+        "properties": {
+          "items": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/AutoDecision"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "description": "The next page's token, or null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "CapabilityReport": {
         "description": "What the caller may do in a workspace.",
         "properties": {
@@ -16232,6 +16295,96 @@
           }
         },
         "summary": "Edits a compute (MANAGE): a merge patch of `idle_timeout`, `engine_setting`, `profile`, `limits` and a registered compute's URLs; `If-Match` takes the `generation` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/computes/{compute}/decisions": {
+      "get": {
+        "operationId": "list_compute_auto_decisions",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order decided_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoDecisionList"
+                }
+              }
+            },
+            "description": "A page of decisions.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What Auto changed on the compute (USE; hidden means absent), newest first, kept 30 days.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

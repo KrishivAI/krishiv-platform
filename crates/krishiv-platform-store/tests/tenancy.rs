@@ -441,6 +441,10 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started) \
     SELECT {org}, {ws}, gen_random_uuid(), id, '192.0.2.1', true FROM computes \
     WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, \
+                                        to_value, reason) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, now(), 'idle_timeout', 600, 450, 'idle_unused' FROM computes \
+    WHERE org_id = {org} AND workspace_id = {ws}; \
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
     SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
 
@@ -576,6 +580,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
     ("compute_wakes", "org_id", "at = now()"),
+    ("compute_auto_decisions", "org_id", "reason = 'install_max'"),
     ("compute_claims", "org_id", "due_at = now()"),
     ("workspace_agent_settings", "org_id", "set_at = now()"),
     ("jobs", "org_id", "paused = true"),

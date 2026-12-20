@@ -73,6 +73,8 @@ pub enum Label {
     Class,
     /// Why something was refused, or why a run waits, a word of a closed list.
     Reason,
+    /// A compute field that Auto moves (`idle_timeout`, `concurrency`).
+    Knob,
     /// The state a run ended in.
     State,
     /// The kind of trigger that started a run.
@@ -93,6 +95,7 @@ impl Label {
             Self::Result => "result",
             Self::Class => "class",
             Self::Reason => "reason",
+            Self::Knob => "knob",
             Self::State => "state",
             Self::Trigger => "trigger",
         }
@@ -211,6 +214,37 @@ pub static STARTS_REFUSED: MetricDef = MetricDef {
            install is the cause). A start that was in the queue and lost its place to another one is not in it.",
 };
 
+/// The changes Auto made.
+pub static AUTO_DECISIONS: MetricDef = MetricDef {
+    name: "krishiv_platform_auto_decisions_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Knob, Label::Reason],
+    help: "Changes this process's Auto loop made to a compute's field. `knob` is `idle_timeout` or `concurrency`; \
+           `reason` is `idle_unused` (three idle stops no one came back after: shorter), `idle_returned` (someone came \
+           back soon after one: longer), `install_max` (Auto's value was above a lowered install maximum), \
+           `queue_wait`, `spill` or `oom`. Each is a row of the compute's decisions.",
+};
+
+/// Auto's changes held.
+pub static AUTO_HELD: MetricDef = MetricDef {
+    name: "krishiv_platform_auto_held_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "`concurrency` changes this process's Auto loop held, one per compute and step. `reason` is `pending` (the \
+           limit is not in force yet, so a change would have no effect; counted for every automatic compute, also one \
+           with `concurrency` pinned or no limit set), `spill` or `oom` (the window agreed with a \
+           raise, but a query spilled or was aborted out of memory). A held change writes no decision.",
+};
+
+/// Auto's steps that failed.
+pub static AUTO_STEP_ERRORS: MetricDef = MetricDef {
+    name: "krishiv_platform_auto_step_errors_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Steps of this process's Auto loop that failed for one compute (logged as `auto_step_failed` with the \
+           compute); the other computes' steps go on, and the compute's next step is a minute later.",
+};
+
 /// Job runs that ended.
 pub static JOBS_RUNS: MetricDef = MetricDef {
     name: "krishiv_platform_jobs_runs_total",
@@ -275,6 +309,9 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &STARTS_QUEUED,
     &START_WAIT,
     &STARTS_REFUSED,
+    &AUTO_DECISIONS,
+    &AUTO_HELD,
+    &AUTO_STEP_ERRORS,
     &JOBS_RUNS,
     &JOBS_RUN_DURATION,
     &JOBS_DISPATCH_LATENCY,
@@ -379,6 +416,17 @@ pub struct Metrics {
     authority: Mutex<InstallAuthority>,
     starts: Mutex<Starts>,
     jobs: Mutex<JobSeries>,
+    auto: Mutex<AutoCounts>,
+}
+
+/// What Auto's loop counted.
+#[derive(Debug, Clone, Default)]
+struct AutoCounts {
+    /// By knob and reason.
+    decisions: BTreeMap<(&'static str, &'static str), u64>,
+    /// By reason.
+    held: BTreeMap<&'static str, u64>,
+    failed: u64,
 }
 
 /// The install authority's series.
@@ -449,6 +497,25 @@ impl Metrics {
     /// Counts one start of a compute that the full queue did not take.
     pub fn start_refused(&self, class: &'static str, reason: &'static str) {
         *self.starts().refused.entry((class, reason)).or_default() += 1;
+    }
+
+    fn auto(&self) -> MutexGuard<'_, AutoCounts> {
+        self.auto.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts one change Auto made, by knob and reason.
+    pub fn auto_decision(&self, knob: &'static str, reason: &'static str) {
+        *self.auto().decisions.entry((knob, reason)).or_default() += 1;
+    }
+
+    /// Counts one change Auto held, by reason.
+    pub fn auto_held(&self, reason: &'static str) {
+        *self.auto().held.entry(reason).or_default() += 1;
+    }
+
+    /// Counts one step of Auto's that failed.
+    pub fn auto_step_failed(&self) {
+        self.auto().failed += 1;
     }
 
     fn jobs(&self) -> MutexGuard<'_, JobSeries> {
@@ -537,6 +604,25 @@ impl Metrics {
                 let labels = label_text(STARTS_REFUSED.labels, &[class, reason]);
                 line(&mut out, STARTS_REFUSED.name, &labels, &count.to_string());
             }
+        }
+        let auto = self.auto().clone();
+        if !auto.decisions.is_empty() {
+            header(&mut out, &AUTO_DECISIONS);
+            for ((knob, reason), count) in &auto.decisions {
+                let labels = label_text(AUTO_DECISIONS.labels, &[knob, reason]);
+                line(&mut out, AUTO_DECISIONS.name, &labels, &count.to_string());
+            }
+        }
+        if !auto.held.is_empty() {
+            header(&mut out, &AUTO_HELD);
+            for (reason, count) in &auto.held {
+                let labels = label_text(AUTO_HELD.labels, &[reason]);
+                line(&mut out, AUTO_HELD.name, &labels, &count.to_string());
+            }
+        }
+        if auto.failed > 0 {
+            header(&mut out, &AUTO_STEP_ERRORS);
+            let _ = writeln!(out, "{} {}", AUTO_STEP_ERRORS.name, auto.failed);
         }
         let jobs = self.jobs().clone();
         render_jobs(&mut out, &jobs);
@@ -912,6 +998,26 @@ mod tests {
             "krishiv_platform_install_authority_renewal_failures_total{result=\"io\"} 2",
             "# TYPE krishiv_platform_install_authority_issuers_not_after_seconds gauge",
             "krishiv_platform_install_authority_issuers_not_after_seconds 1800000000",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_auto_series_render() {
+        let metrics = Metrics::new();
+        metrics.auto_decision("idle_timeout", "idle_unused");
+        metrics.auto_decision("idle_timeout", "idle_unused");
+        metrics.auto_step_failed();
+        metrics.auto_held("pending");
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_auto_held_total counter",
+            "krishiv_platform_auto_held_total{reason=\"pending\"} 1",
+            "# TYPE krishiv_platform_auto_decisions_total counter",
+            "krishiv_platform_auto_decisions_total{knob=\"idle_timeout\",reason=\"idle_unused\"} 2",
+            "# TYPE krishiv_platform_auto_step_errors_total counter",
+            "krishiv_platform_auto_step_errors_total 1",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }

@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE computes SET profile = $4, idle_timeout = $5, engine_setting = $6, limits = $7, url = $8, flight_sql_url = $9, trusts_install_root = $10, limits_confirmed = $12, mode = coalesce($13, mode), pinned = $15, auto_bounds = CASE WHEN $17 THEN $14 ELSE (auto_bounds - $18::text[]) || $14 END, auto_values = CASE WHEN $19 THEN '{}'::jsonb ELSE (auto_values - $20::text[]) || $16 END, auto_since = CASE WHEN $21 THEN now() ELSE auto_since END, health_ok = health_ok AND NOT $11, health_checked_at = CASE WHEN $11 THEN NULL ELSE health_checked_at END, health_reason = CASE WHEN $11 THEN NULL ELSE health_reason END, generation = generation + 1, updated_at = now() WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool",
+        "Jsonb",
+        "Text",
+        "Jsonb",
+        "TextArray",
+        "Jsonb",
+        "Bool",
+        "TextArray",
+        "Bool",
+        "TextArray",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "38d631ff825cad3952f20dbef238a2de19f217c8d930f8be920606b5c49c4ea3"
+}
