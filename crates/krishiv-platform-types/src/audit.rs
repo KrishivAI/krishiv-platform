@@ -111,6 +111,16 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
+/// What a change of a feature flag may say.
+const FLAG: &[AuditField] = &[
+    plain("description"),
+    plain("default"),
+    plain("state"),
+    plain("scope"),
+    plain("value"),
+    plain("expires_at"),
+];
+
 /// A field that is no secret.
 const fn plain(name: &'static str) -> AuditField {
     AuditField {
@@ -213,6 +223,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "rename_my_credential",
         ],
     ),
+    changing("flag.delete", &["delete_flag"], FLAG),
+    changing("flag.update", &["update_flag"], FLAG),
+    changing("flag_rule.delete", &["delete_flag_rule"], FLAG),
+    changing("flag_rule.set", &["set_flag_rule"], FLAG),
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),

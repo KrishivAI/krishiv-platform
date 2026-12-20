@@ -51,8 +51,10 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_records::queries::{ManagedComputes, ManagedFuture};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
+use krishiv_platform_types::flags::REGISTRY;
 use uuid::Uuid;
 
+use crate::flag_routes::Flags;
 use crate::grant_gate::GrantGate;
 use crate::statement_access::DecisionStatements;
 use crate::webhook_routes::Webhooks;
@@ -66,6 +68,7 @@ pub(crate) struct PublicState {
     computes: ComputeApi,
     auth: AuthApi,
     webhooks: Webhooks,
+    flags: Flags,
 }
 
 impl PublicState {
@@ -88,6 +91,7 @@ impl PublicState {
         statements.admission = computes.rules.admission;
         statements.metrics = Arc::clone(&computes.metrics);
         Self {
+            flags: Flags::new(store.clone(), REGISTRY),
             store,
             statements,
             computes,
@@ -118,6 +122,12 @@ impl FromRef<PublicState> for StatementApi {
 impl FromRef<PublicState> for Webhooks {
     fn from_ref(state: &PublicState) -> Self {
         state.webhooks.clone()
+    }
+}
+
+impl FromRef<PublicState> for Flags {
+    fn from_ref(state: &PublicState) -> Self {
+        state.flags.clone()
     }
 }
 
