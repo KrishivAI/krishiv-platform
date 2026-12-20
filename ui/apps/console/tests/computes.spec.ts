@@ -8,6 +8,7 @@ import {
   COMPUTES,
   NOW,
   SESSIONS,
+  SETTINGS,
   SIZES,
   stubApi,
   WORKLOAD,
@@ -770,6 +771,31 @@ test("a choice saved in another tab shows in this one without a reload", async (
   await other.getByRole("menuitemradio", { name: /^bi/ }).click();
   await expect(picker).toHaveAccessibleName(/^bi .*Change compute$/);
 });
+
+const DEFAULT_SETTING = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/compute.default";
+
+test("the picker starts on the workspace's default compute until the person chooses one", async ({ page }) => {
+  await open(page, "/w/acme", { [DEFAULT_SETTING]: { json: { ...SETTINGS["compute.default"], value: "cmp-1" } } });
+  const picker = page.getByRole("button", { name: /Change compute$/ });
+  await expect(picker).toHaveAccessibleName("etl-m M, Running. Change compute");
+  await picker.click();
+  await page.getByRole("menuitemradio", { name: /^bi/ }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(/^bi .*Change compute$/);
+});
+
+for (const [what, answer] of [
+  ["names a compute that is gone", { json: { ...SETTINGS["compute.default"], value: "cmp-gone" } }],
+  ["is not set", { json: { ...SETTINGS["compute.default"], value: null } }],
+  ["does not load", { status: 503, json: { error: "unavailable" } }],
+] as const) {
+  test(`a workspace default that ${what} leaves the picker on the compute named default`, async ({ page }) => {
+    await open(page, "/w/acme", { [DEFAULT_SETTING]: answer });
+    await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
+      "default XS, Running. Change compute",
+    );
+  });
+}
 
 test("the picker shows the price an hour on cloud sizes and is absent without a usable compute", async ({ page }) => {
   const cloud = { items: SIZES.items.map((s) => ({ ...s, credits_per_hour: s.name === "M" ? 4 : 1 })) };

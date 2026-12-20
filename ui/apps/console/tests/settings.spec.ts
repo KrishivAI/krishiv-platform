@@ -26,7 +26,7 @@ test("the settings read as they are, and nothing is to save", async ({ page }) =
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
   await expect(field(page, "Workspace name")).toHaveValue("acme");
-  await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue("cmp-1");
+  await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue("cmp-2");
   await expect(field(page, QUOTA)).toHaveValue("100");
   await expect(page.getByRole("textbox")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
@@ -34,21 +34,21 @@ test("the settings read as they are, and nothing is to save", async ({ page }) =
 
 test("an admin changes the default compute and a limit: only those are sent, each on its version", async ({ page }) => {
   const stubs = await open(page);
-  const second = COMPUTES.items[1];
-  await page.getByRole("combobox", { name: "Default compute" }).selectOption(second?.id ?? "");
+  const other = COMPUTES.items[0];
+  await page.getByRole("combobox", { name: "Default compute" }).selectOption(other?.id ?? "");
   await field(page, QUOTA).fill("");
   await expect(page.getByText("Unsaved changes: 2")).toBeVisible();
   await save(page);
   await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
   const puts = sentTo(stubs, "PUT", SETTINGS_PATH);
   expect(puts.map((s) => [s.path.slice(SETTINGS_PATH.length), s.request.postDataJSON()])).toEqual([
-    ["compute.default", { value: second?.id }],
+    ["compute.default", { value: other?.id }],
     ["schema.personal_quota_bytes", { value: null }],
   ]);
   expect(await Promise.all(puts.map((s) => s.request.headerValue("If-Match")))).toEqual(['"2"', '"0"']);
   await expect(page.getByText(/Unsaved changes/)).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
-  await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue(second?.id ?? "");
+  await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue(other?.id ?? "");
 });
 
 test("a rename goes last, on its version, and the address follows it", async ({ page }) => {
@@ -113,13 +113,13 @@ test("what saved stays saved when another change is refused", async ({ page }) =
     "PATCH /api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a": { status: 409, json: ERROR("conflict") },
   });
   await field(page, "Workspace name").fill("beta");
-  await page.getByRole("combobox", { name: "Default compute" }).selectOption(COMPUTES.items[1]?.id ?? "");
+  await page.getByRole("combobox", { name: "Default compute" }).selectOption(COMPUTES.items[0]?.id ?? "");
   await field(page, QUOTA).fill("9000");
   await save(page);
   await expect(page.getByText("Another workspace is called beta.")).toBeVisible();
   await expect(field(page, "Workspace name")).toBeFocused();
   await expect(page.getByText("Unsaved changes: 2")).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue(COMPUTES.items[1]?.id ?? "");
+  await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue(COMPUTES.items[0]?.id ?? "");
   await expect(field(page, QUOTA)).toHaveAttribute("aria-invalid", "true");
   await expect(page).toHaveURL(/\/w\/acme\/settings$/);
 });
@@ -170,13 +170,13 @@ test("a computes list that cannot be read says so with a retry, and the set comp
   await stubApi(page, overrides);
   await page.goto("/w/acme/settings");
   const compute = page.getByRole("combobox", { name: "Default compute" });
-  await expect(compute).toHaveValue("cmp-1");
+  await expect(compute).toHaveValue("cmp-2");
   await expect(page.getByText("The list of computes did not load")).toBeVisible({ timeout: 15_000 });
   await expect(compute.getByRole("option", { name: /not in the list/ })).toHaveCount(0);
   await expect(field(page, QUOTA)).toBeEnabled();
   delete overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes"];
   await page.getByRole("main").getByRole("button", { name: "Try again" }).click();
   await expect(compute.getByRole("option", { name: COMPUTES.items[0]?.name ?? "", exact: true })).toBeAttached();
-  await expect(compute).toHaveValue("cmp-1");
+  await expect(compute).toHaveValue("cmp-2");
   await expect(page.getByText("The list of computes did not load")).toHaveCount(0);
 });
