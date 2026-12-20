@@ -78,12 +78,15 @@ impl PublicState {
         webhooks: Webhooks,
     ) -> Self {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-        let statements = StatementApi::new(
+        let mut statements = StatementApi::new(
             store.clone(),
             Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
             engine,
             clock,
         );
+        // One set of bounds for every path into the queue of starts.
+        statements.admission = computes.rules.admission;
+        statements.metrics = Arc::clone(&computes.metrics);
         Self {
             store,
             statements,

@@ -17,6 +17,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::{Audit, Credential, RouteEntry};
 use krishiv_platform_catalog::Level;
 use krishiv_platform_catalog::trash::STOP_OBJECTS;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
@@ -129,6 +130,7 @@ impl World {
             samples_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
+            admission: Admission::default(),
         })
         .await?;
         let public = started.public_addr()?;

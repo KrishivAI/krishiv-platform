@@ -15,9 +15,11 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, RouteTable};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::ComputeKey;
-use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::start::{self, AskedStart, Outside};
 use krishiv_platform_computes::wake_route::{self, WakeAccess, WakeApi};
+use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -80,6 +82,11 @@ impl InternalAuth for ByName {
             })
             .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "No caller."))
     }
+}
+
+/// The route's state with the default settings and a registry of its own.
+fn wake_api(store: Store, access: Arc<dyn WakeAccess>) -> WakeApi {
+    WakeApi::new(store, access, Admission::default(), Arc::default())
 }
 
 fn router(api: WakeApi) -> Result<Router, Box<dyn Error>> {
@@ -175,7 +182,9 @@ async fn state(
     key: ComputeKey,
 ) -> Result<(String, Vec<(String, Option<String>, String, Value)>), Box<dyn Error>> {
     let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
-    let desired: String = sqlx::query_scalar("SELECT desired_state FROM computes WHERE id = $1")
+    let desired: String = sqlx::query_scalar("SELECT CASE WHEN c.desired_state = 'stopped' AND k.start_cause IS NOT NULL AND k.start_turn IS NOT NULL \
+             THEN 'queued' ELSE c.desired_state END \
+         FROM computes c LEFT JOIN compute_claims k ON k.compute_id = c.id WHERE c.id = $1")
         .bind(key.compute_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -195,7 +204,7 @@ async fn a_wake_starts_the_compute_once_with_its_record_and_repeats_for_30_s() -
     let db = TestDb::new().await?;
     let key = compute(&db, "wsa").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
 
     let (status, answer) = call(
@@ -206,24 +215,27 @@ async fn a_wake_starts_the_compute_once_with_its_record_and_repeats_for_30_s() -
     )
     .await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
-    assert_eq!(answer, json!({"state": "starting"}));
+    assert_eq!(answer, json!({"state": "queued"}));
     // Flight SQL's name, inside the window: the same answer, no second start or record.
-    let (status, _) = call(
+    let (status, answer) = call(
         &router,
         Some("krishiv-router"),
         &id,
         &body(&format!("{COMPUTE_LABEL}-f.WSA.local.krishiv.test.")),
     )
     .await?;
-    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(
+        (status, answer),
+        (StatusCode::ACCEPTED, json!({"state": "queued"}))
+    );
     assert_eq!(causes.asked.load(Ordering::SeqCst), 1);
     assert_eq!(
-        WakeApi::new(db.store.clone(), causes as _).window,
+        wake_api(db.store.clone(), causes as _).window,
         wake_route::IDEMPOTENT_FOR
     );
 
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     assert_eq!(records.len(), 1, "{records:?}");
     let (outcome, reason, ip, details) = &records[0];
     assert_eq!(outcome, "allowed");
@@ -241,7 +253,7 @@ async fn a_refusal_answers_409_with_a_failed_record_and_is_not_remembered() -> T
     let key = compute(&db, "wsb").await?;
     let causes = Arc::new(Causes::default());
     causes.plan.store(true, Ordering::SeqCst);
-    let mut api = WakeApi::new(db.store.clone(), Arc::clone(&causes) as _);
+    let mut api = wake_api(db.store.clone(), Arc::clone(&causes) as _);
     api.window = WINDOW;
     let router = router(api)?;
     let id = key.compute_id.to_string();
@@ -266,7 +278,7 @@ async fn a_refusal_answers_409_with_a_failed_record_and_is_not_remembered() -> T
     let (status, _) = call(&router, Some("krishiv-router"), &id, &body(&name)).await?;
     assert_eq!(status, StatusCode::ACCEPTED);
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     let outcomes: Vec<&str> = records.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(outcomes, ["failed", "failed", "allowed"]);
     assert_eq!(wakes(&db, key).await?, 3);
@@ -280,7 +292,7 @@ async fn another_name_an_unknown_id_or_another_program_changes_nothing() -> Test
     let key = compute(&db, "wsc").await?;
     let other = compute(&db, "wsd").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let good = body(&format!("{COMPUTE_LABEL}.wsc.local.krishiv.test"));
 
@@ -332,7 +344,7 @@ async fn ten_concurrent_wakes_start_once_and_write_one_record() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wse").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wse.local.krishiv.test");
     let calls: Vec<_> = (0..10)
@@ -351,7 +363,7 @@ async fn ten_concurrent_wakes_start_once_and_write_one_record() -> TestResult {
     }
     assert_eq!(causes.asked.load(Ordering::SeqCst), 1);
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     assert_eq!(records.len(), 1);
     Ok(())
 }
@@ -392,6 +404,15 @@ async fn add_wakes(
     Ok(())
 }
 
+/// Takes the compute's place in the queue of starts away, so that the next call is a new wake.
+async fn lose_place(db: &TestDb) -> TestResult {
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("DELETE FROM compute_start_queue")
+        .execute(&mut admin)
+        .await?;
+    Ok(())
+}
+
 fn from(name: &str, source: &str) -> Value {
     json!({"name": name, "source_addr": source, "router_id": "router-a"})
 }
@@ -403,7 +424,7 @@ async fn guard_2_counts_wakes_over_both_copies_per_source_and_per_compute() -> T
     let causes = Arc::new(Causes::default());
     // Two copies of platformd with no repeat window: every call is a wake, counted in Postgres.
     let copies = [(), ()].map(|()| {
-        let mut api = WakeApi::new(db.store.clone(), Arc::clone(&causes) as _);
+        let mut api = wake_api(db.store.clone(), Arc::clone(&causes) as _);
         api.window = Duration::ZERO;
         router(api)
     });
@@ -416,6 +437,7 @@ async fn guard_2_counts_wakes_over_both_copies_per_source_and_per_compute() -> T
 
     // One source: three wakes over the two copies, then 429 from either; nothing started, recorded or counted.
     for router in [&a, &b, &a] {
+        lose_place(&db).await?;
         let (status, answer) = call(
             router,
             Some("krishiv-router"),
@@ -426,6 +448,7 @@ async fn guard_2_counts_wakes_over_both_copies_per_source_and_per_compute() -> T
         assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     }
     assert_eq!(wakes(&db, key).await?, 3);
+    lose_place(&db).await?;
     let (status, answer) = call(&b, Some("krishiv-router"), &id, &from(&name, "192.0.2.1")).await?;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
     assert_eq!(answer["error"]["code"], "rate_limited");
@@ -435,14 +458,17 @@ async fn guard_2_counts_wakes_over_both_copies_per_source_and_per_compute() -> T
     assert_eq!(wakes(&db, key).await?, 3);
 
     // Another source still wakes.
+    lose_place(&db).await?;
     let (status, _) = call(&a, Some("krishiv-router"), &id, &from(&name, "192.0.2.2")).await?;
     assert_eq!(status, StatusCode::ACCEPTED);
 
     // 20 per compute from all sources within the hour: 4 so far, 15 more from elsewhere (older than 10 minutes,
     // newer than the hour), one more source's first wake makes 20, the next source's first is refused.
     add_wakes(&db, key, 15, "198.51.100.1", "30 minutes").await?;
+    lose_place(&db).await?;
     let (status, _) = call(&b, Some("krishiv-router"), &id, &from(&name, "192.0.2.3")).await?;
     assert_eq!(status, StatusCode::ACCEPTED);
+    lose_place(&db).await?;
     let (status, _) = call(&a, Some("krishiv-router"), &id, &from(&name, "192.0.2.4")).await?;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(wakes(&db, key).await?, 20);
@@ -455,12 +481,13 @@ async fn guard_2_forgets_a_source_after_10_minutes() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wsg").await?;
     let causes = Arc::new(Causes::default());
-    let mut api = WakeApi::new(db.store.clone(), Arc::clone(&causes) as _);
+    let mut api = wake_api(db.store.clone(), Arc::clone(&causes) as _);
     api.window = Duration::ZERO;
     let router = router(api)?;
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wsg.local.krishiv.test");
     add_wakes(&db, key, 3, "2001:db8::1", "11 minutes").await?;
+    lose_place(&db).await?;
     let (status, answer) = call(
         &router,
         Some("krishiv-router"),
@@ -470,6 +497,7 @@ async fn guard_2_forgets_a_source_after_10_minutes() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     add_wakes(&db, key, 2, "2001:db8::1", "1 minute").await?;
+    lose_place(&db).await?;
     let (status, _) = call(
         &router,
         Some("krishiv-router"),
@@ -487,7 +515,7 @@ async fn a_sources_limit_is_not_repeated_to_another_source() -> TestResult {
     let key = compute(&db, "wsh").await?;
     let causes = Arc::new(Causes::default());
     // The default window: the in-memory answer and guard 2 together.
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wsh.local.krishiv.test");
     add_wakes(&db, key, 3, "192.0.2.1", "5 minutes").await?;
@@ -534,7 +562,7 @@ async fn a_failed_call_spends_no_wake_so_the_retry_is_the_only_one() -> TestResu
     let key = compute(&db, "wsj").await?;
     let causes = Arc::new(Causes::default());
     causes.fail.store(true, Ordering::SeqCst);
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsj.local.krishiv.test"));
     let (status, _) = call(&router, Some("krishiv-router"), &id, &name).await?;
@@ -552,8 +580,8 @@ async fn two_copies_inside_the_window_are_one_wake() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wsk").await?;
     let causes = Arc::new(Causes::default());
-    let a = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
-    let b = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let a = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
+    let b = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wsk.local.krishiv.test");
     for (router, source) in [(&a, "192.0.2.1"), (&b, "192.0.2.2")] {
@@ -563,7 +591,7 @@ async fn two_copies_inside_the_window_are_one_wake() -> TestResult {
     }
     assert_eq!(wakes(&db, key).await?, 1);
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     assert_eq!(records.len(), 1);
     Ok(())
 }
@@ -575,8 +603,8 @@ async fn a_cause_lifted_after_a_refusal_starts_through_another_copy_counted_and_
     let key = compute(&db, "wsl").await?;
     let causes = Arc::new(Causes::default());
     causes.plan.store(true, Ordering::SeqCst);
-    let a = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
-    let b = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let a = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
+    let b = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsl.local.krishiv.test"));
     assert_eq!(
@@ -588,7 +616,7 @@ async fn a_cause_lifted_after_a_refusal_starts_through_another_copy_counted_and_
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     assert_eq!(wakes(&db, key).await?, 2);
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     let outcomes: Vec<&str> = records.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(outcomes, ["failed", "allowed"]);
     Ok(())
@@ -599,8 +627,8 @@ async fn a_refusal_inside_the_window_of_a_start_is_counted_and_recorded() -> Tes
     let db = TestDb::new().await?;
     let key = compute(&db, "wsq").await?;
     let causes = Arc::new(Causes::default());
-    let a = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
-    let b = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let a = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
+    let b = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsq.local.krishiv.test"));
     let (status, answer) = call(&a, Some("krishiv-router"), &id, &name).await?;
@@ -637,7 +665,7 @@ async fn the_cloud_form_names_the_organizations_host_label() -> TestResult {
         .await?;
     tx.commit().await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let open_form = body(&format!("{COMPUTE_LABEL}.wsm.local.krishiv.test"));
     assert_eq!(
@@ -657,7 +685,7 @@ async fn no_claim_row_or_an_overlong_field_counts_nothing() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wsn").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wsn.local.krishiv.test");
     let long_router =
@@ -728,5 +756,248 @@ async fn housekeeping_removes_wakes_past_the_hour_and_a_deleted_compute_takes_it
         .await?;
     tx.commit().await?;
     assert_eq!(wakes(&db, key).await?, 0);
+    Ok(())
+}
+
+/// Queues the starts of two more computes of the workspace of `key`.
+async fn fill_workspace(admin: &mut sqlx::PgConnection, key: ComputeKey) -> TestResult {
+    sqlx::query(
+        "WITH others AS ( \
+             INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+                                   backend, spark_version, owner_principal, created_by, desired_state) \
+             SELECT c.org_id, c.workspace_id, gen_random_uuid(), 'o' || n, 'o' || n, \
+                    repeat('a', 24) || chr(97 + n % 26) || chr(97 + n / 26), c.kind, c.size, \
+                    c.profile, c.backend, c.spark_version, c.owner_principal, c.created_by, 'stopped' \
+             FROM computes c, generate_series(1, 2) n WHERE c.id = $1 \
+             RETURNING org_id, workspace_id, id) \
+         INSERT INTO compute_start_queue (org_id, workspace_id, compute_id, class, deadline, org_served, \
+                                          workspace_served, queued_at) \
+         SELECT org_id, workspace_id, id, 2, now() + interval '1 hour', 0, 0, now() FROM others",
+    )
+    .bind(key.compute_id)
+    .execute(admin)
+    .await?;
+    Ok(())
+}
+
+/// The start queue's bound for one workspace is the install's answer: no wake is counted, none is recorded, and the
+/// next call is taken as soon as there is room.
+#[tokio::test]
+async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsq").await?;
+    let mut admin = db.connect_admin().await?;
+    fill_workspace(&mut admin, key).await?;
+    let mut api = wake_api(db.store.clone(), Arc::new(Causes::default()) as _);
+    api.admission.queue_max_per_workspace = 2;
+    let metrics = Arc::clone(&api.metrics);
+    let router = router(api)?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wsq.local.krishiv.test"));
+    // One more than guard 2 takes from one source: the install's refusals are not among them.
+    for _ in 0..4 {
+        let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
+        assert!(
+            answer
+                .to_string()
+                .contains("KRISHIV_COMPUTE_START_QUEUE_FULL"),
+            "{answer}"
+        );
+    }
+    assert_eq!(wakes(&db, key).await?, 0);
+    let (desired, records) = state(&db, key).await?;
+    assert_eq!((desired.as_str(), records.len()), ("stopped", 0));
+    assert!(metrics.render().contains(
+        "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 4\n"
+    ));
+
+    sqlx::query("DELETE FROM compute_start_queue")
+        .execute(&mut admin)
+        .await?;
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    assert_eq!(wakes(&db, key).await?, 1);
+    Ok(())
+}
+
+/// The memory of a wake's answer holds only while its start does: one that lost its place is queued again.
+#[tokio::test]
+async fn a_wake_right_after_its_start_was_displaced_is_queued_again() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsd").await?;
+    let causes = Arc::new(Causes::default());
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wsd.local.krishiv.test"));
+    let mut admin = db.connect_admin().await?;
+    for (state, turn) in [("queued", 1_i64), ("displaced", 2)] {
+        sqlx::query("UPDATE compute_start_queue SET state = $2 WHERE compute_id = $1")
+            .bind(key.compute_id)
+            .bind(state)
+            .execute(&mut admin)
+            .await?;
+        let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+        let entry: (String, i64) =
+            sqlx::query_as("SELECT state, turn FROM compute_start_queue WHERE compute_id = $1")
+                .bind(key.compute_id)
+                .fetch_one(&mut admin)
+                .await?;
+        assert_eq!(entry, ("queued".to_owned(), turn));
+    }
+    assert_eq!(wakes(&db, key).await?, 1, "the same wake");
+    assert_eq!(causes.asked.load(Ordering::SeqCst), 2);
+
+    // A compute that runs answers from the memory.
+    sqlx::query("UPDATE computes SET desired_state = 'running' WHERE id = $1")
+        .bind(key.compute_id)
+        .execute(&mut admin)
+        .await?;
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(
+        (status, answer),
+        (StatusCode::ACCEPTED, json!({"state": "starting"}))
+    );
+    assert_eq!(causes.asked.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+/// Displaced, and its share has no room for it now: the wake says so, and the dead entry stays for its pass.
+#[tokio::test]
+async fn a_wake_of_a_displaced_start_is_refused_when_its_share_is_full() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wso").await?;
+    let mut api = wake_api(db.store.clone(), Arc::new(Causes::default()) as _);
+    api.admission.queue_max_per_workspace = 2;
+    let router = router(api)?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wso.local.krishiv.test"));
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("UPDATE compute_start_queue SET state = 'displaced'")
+        .execute(&mut admin)
+        .await?;
+    fill_workspace(&mut admin, key).await?;
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
+    assert_eq!(
+        answer["error"]["details"]["reason"], "over_share",
+        "{answer}"
+    );
+    let entry: (String, i64) =
+        sqlx::query_as("SELECT state, turn FROM compute_start_queue WHERE compute_id = $1")
+            .bind(key.compute_id)
+            .fetch_one(&mut admin)
+            .await?;
+    assert_eq!(entry, ("displaced".to_owned(), 1));
+    Ok(())
+}
+
+/// Connections, a person's `:start` and a statement for one compute, at once: one place in the queue.
+#[tokio::test]
+async fn wakes_a_start_and_a_statement_at_once_make_one_entry() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsm").await?;
+    let causes = Arc::new(Causes::default());
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wsm.local.krishiv.test"));
+    let calls: Vec<_> = (0..10)
+        .map(|_| {
+            let (router, id, name) = (router.clone(), id.clone(), name.clone());
+            tokio::spawn(async move {
+                call(&router, Some("krishiv-router"), &id, &name)
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+        })
+        .collect();
+    let outside = causes.outside(&key).await.map_err(|e| e.to_string())?;
+    let settings = Admission::default();
+    let ask = |asked| start::ask_start(&db.store, &key, asked, &outside, &settings);
+    let (person, statement) = tokio::join!(ask(AskedStart::Start), ask(AskedStart::Statement));
+    person?;
+    statement?;
+    for c in calls {
+        let (status, answer) = c.await??;
+        assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    }
+    let mut admin = db.connect_admin().await?;
+    let turns: Vec<i64> = sqlx::query_scalar("SELECT turn FROM compute_start_queue")
+        .fetch_all(&mut admin)
+        .await?;
+    assert_eq!(turns, [1]);
+    Ok(())
+}
+
+/// The router's hold (100 s) is longer than the window, so a client in a long queue comes back after it: to its own
+/// place, waiting or parked, which guard 2 does not count and which has its record already.
+#[tokio::test]
+async fn a_wake_that_comes_back_to_its_place_in_the_queue_is_the_same_wake() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsp").await?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wsp.local.krishiv.test"));
+    let mut admin = db.connect_admin().await?;
+    // Another copy each time: nothing is remembered.
+    let copy = || router(wake_api(db.store.clone(), Arc::new(Causes::default()) as _));
+    let (status, _) = call(&copy()?, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    add_wakes(&db, key, 2, "192.0.2.7", "2 minutes").await?;
+    sqlx::query("UPDATE compute_wakes SET at = now() - interval '2 minutes'")
+        .execute(&mut admin)
+        .await?;
+    for place in [
+        "UPDATE compute_start_queue SET deadline = now() + interval '10 seconds'",
+        "UPDATE compute_start_queue SET deadline = now() - interval '1 second', \
+             parked_until = now() + interval '20 seconds'",
+    ] {
+        sqlx::query(place).execute(&mut admin).await?;
+        let (status, answer) = call(&copy()?, Some("krishiv-router"), &id, &name).await?;
+        assert_eq!(
+            (status, answer),
+            (StatusCode::ACCEPTED, json!({"state": "queued"}))
+        );
+        assert_eq!(wakes(&db, key).await?, 3);
+        assert_eq!(state(&db, key).await?.1.len(), 1);
+        let (turn, waits): (i64, bool) = sqlx::query_as(
+            "SELECT turn, deadline > now() + interval '30 seconds' FROM compute_start_queue",
+        )
+        .fetch_one(&mut admin)
+        .await?;
+        assert_eq!((turn, waits), (1, true), "its place, with a new deadline");
+    }
+    // Its grace over, the place is gone: a new wake, which is one too many.
+    sqlx::query(
+        "UPDATE compute_start_queue SET deadline = now() - interval '2 seconds', \
+             parked_until = now() - interval '1 second'",
+    )
+    .execute(&mut admin)
+    .await?;
+    let (status, answer) = call(&copy()?, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
+    Ok(())
+}
+
+/// A person's stop takes the start at once, its entry goes with the compute's next pass: a remembered wake does not
+/// call it queued meanwhile.
+#[tokio::test]
+async fn a_remembered_wake_of_a_compute_stopped_since_is_refused() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wss").await?;
+    let router = router(wake_api(db.store.clone(), Arc::new(Causes::default()) as _))?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wss.local.krishiv.test"));
+    let (status, _) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let outside = Causes::default()
+        .outside(&key)
+        .await
+        .map_err(|e| e.to_string())?;
+    start::ask_stop(&db.store, &key, &outside).await?;
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     Ok(())
 }
