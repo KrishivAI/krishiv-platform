@@ -12,7 +12,7 @@
 SET lock_timeout = '5s';
 
 -- What a person sets. `id` is `alr_` and 26 characters of a ULID, lowercase. At most 100 rules a workspace (the
--- records store counts under the workspace row's lock). `destinations` stays empty until notification channels exist
+-- records store counts under a lock for each workspace). `destinations` stays empty until notification channels exist
 -- (the API refuses a value). `version` is the `ETag`; the evaluator never writes this table, so a pass never moves it.
 CREATE TABLE alert_rules (
     org_id uuid NOT NULL,
