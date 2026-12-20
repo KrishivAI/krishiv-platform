@@ -1570,7 +1570,7 @@ impl StatementHousekeeping {
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS address, \
-                 s.owner_principal, s.session_id, s.operation_id, s.engine_handle",
+                 s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
         )
         .bind(holder.org_id)
         .bind(holder.workspace_id)

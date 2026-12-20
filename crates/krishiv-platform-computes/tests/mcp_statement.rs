@@ -643,12 +643,20 @@ async fn a_start_slower_than_the_time_never_submits_the_statement() -> TestResul
         w.db.store
             .workspace(w.key.org_id, w.key.workspace_id)
             .await?;
-    let desired: String = sqlx::query_scalar("SELECT desired_state FROM computes WHERE id = $1")
-        .bind(w.key.compute_id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let (desired, cause): (String, Option<String>) = sqlx::query_as(
+        "SELECT c.desired_state, k.start_cause FROM computes c \
+         JOIN compute_claims k ON (k.org_id, k.workspace_id, k.compute_id) = (c.org_id, c.workspace_id, c.id) \
+         WHERE c.id = $1",
+    )
+    .bind(w.key.compute_id)
+    .fetch_one(&mut *tx)
+    .await?;
     drop(tx);
-    assert_eq!(desired, "running");
+    // The start waits for its slot in the queue: it is asked (the cause is the statement) and the pass admits it.
+    assert_eq!(
+        (desired.as_str(), cause.as_deref()),
+        ("stopped", Some("statement"))
+    );
     w.member().await?;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(w.engine.script().submitted.is_empty());

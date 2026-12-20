@@ -883,11 +883,7 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
     ] {
         assert!(metrics.contains(line), "{line} in {metrics}");
     }
-    for (code, count) in [
-        ("not_found", 1),
-        ("invalid_request", 1),
-        ("permission_denied", 1),
-    ] {
+    for (code, count) in [("not_found", 2), ("invalid_request", 1)] {
         let series = format!(
             "krishiv_platform_http_requests_total{{route=\"/internal/v1/mcp/statements\",method=\"POST\",code=\"{code}\"}} {count}\n"
         );
