@@ -615,8 +615,11 @@ async fn finish<B: StorageBackend>(
             // The staged object can never commit, or would park bytes the quota does not admit: end the handle
             // (a no-op when another call ended it) and delete the object. Best-effort: an ended handle's staging object is housekeeping's to remove when
             // this fails.
-            end_handle(store, at).await?;
-            let _: Result<(), StorageError> = backend.delete(&key).await;
+            // Only the call that ended the handle deletes the object: when another call ended it first, that
+            // call (or housekeeping) owns the object's removal.
+            if end_handle(store, at).await? {
+                let _: Result<(), StorageError> = backend.delete(&key).await;
+            }
             Err(refused.into())
         }
         Err(e) => Err(e.into()),

@@ -32,7 +32,7 @@ use crate::iceberg::commit::stats::{CommitStats, Moved};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::store::Writer;
 use crate::iceberg::trace::{self, Act, By, Subject};
-use crate::quota::{ByteSource, add_bytes};
+use crate::quota::{ByteSource, add_bytes, of_schema};
 
 /// Step 7 begins within this of the metadata write's start.
 pub const BEGIN_WITHIN: Duration = Duration::from_secs(30);
@@ -232,6 +232,19 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
         *total = total.saturating_add(table.added_bytes);
     }
     for (schema, bytes) in added {
+        // The schemas are locked since `lock`: a volume upload that took the room this commit saw before the lock
+        // has committed by now, so the room is read again here, before any byte or delta row is written.
+        if let Some(room) = of_schema(&mut tx, schema).await?
+            && let Err(over) = room.admit(bytes)
+        {
+            let refusal = HookRefusal::QuotaExceeded {
+                scope: "schema",
+                limit: u64::try_from(over.limit).unwrap_or(0),
+                room: u64::try_from(over.room).unwrap_or(0),
+                adding: u64::try_from(over.adding).unwrap_or(0),
+            };
+            return Err(IcebergError::from(refusal).into());
+        }
         add_bytes(&mut tx, schema, bytes, ByteSource::Commit).await?;
     }
     if commit.write_started.elapsed() >= COMMIT_WITHIN {

@@ -367,6 +367,60 @@ fn delete_blocking(root: &PathBuf, key: &Prefix) -> Result<(), StorageError> {
     }
 }
 
+/// Removes `key` only while it is the object whose `ETag` is `etag`: the name is renamed to a temporary one (one
+/// step, so no write lands between the check and the removal), the object there is hashed, and it is unlinked when
+/// it is the named one, else renamed back without replacing anything. When a newer object took the name in
+/// between, the other one stays under the temporary name (the sweep takes it after a day), never removed.
+fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+    let (parts, name) = split(key);
+    if name.starts_with(TEMP_PREFIX) {
+        return Ok(false);
+    }
+    let Some(dir) = open_folder(root, &parts, false).map_err(errno(key.as_str()))? else {
+        return Ok(false);
+    };
+    let tomb = temp_name();
+    match rustix::fs::renameat_with(&dir, name, &dir, tomb.as_str(), RenameFlags::NOREPLACE) {
+        Ok(()) => {}
+        Err(Errno::NOENT) => return Ok(false),
+        Err(e) => return Err(errno(key.as_str())(e)),
+    }
+    let matches = match rustix::fs::openat(
+        &dir,
+        tomb.as_str(),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => {
+            let mut f = File::from(fd);
+            f.metadata().and_then(|m| {
+                if m.is_file() {
+                    hash_into(&mut f, std::io::sink()).map(|h| h.etag() == etag)
+                } else {
+                    Ok(false)
+                }
+            })
+        }
+        Err(Errno::LOOP) => Ok(false),
+        Err(e) => Err(e.into()),
+    };
+    let removed = matches!(matches, Ok(true));
+    if removed {
+        match rustix::fs::unlinkat(&dir, tomb.as_str(), AtFlags::empty()) {
+            Ok(()) | Err(Errno::NOENT) => {}
+            Err(e) => return Err(errno(key.as_str())(e)),
+        }
+        rustix::fs::fsync(&dir).map_err(errno(key.as_str()))?;
+    } else {
+        // Back under its own name unless another object took it: then it stays under the temporary one.
+        match rustix::fs::renameat_with(&dir, tomb.as_str(), &dir, name, RenameFlags::NOREPLACE) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(e) => return Err(errno(key.as_str())(e)),
+        }
+    }
+    matches.map_err(io(key.as_str()))
+}
+
 /// Removes the copies' temporary files under `under` (the whole root when `None`) last modified before
 /// `cutoff` (seconds since the epoch). A link with a temporary name is not a file and is left alone.
 fn sweep_blocking(
@@ -946,6 +1000,18 @@ impl StorageBackend for FolderBackend {
         blocking(key.as_str(), move || delete_blocking(&root, &k)).await
     }
 
+    /// Removes the file only while it still holds `etag`: see [`delete_match_blocking`]; a replacement stays.
+    async fn delete_match(&self, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+        exact(key)?;
+        let root = self.root.clone();
+        let k = key.clone();
+        let etag = etag.to_owned();
+        blocking(key.as_str(), move || {
+            delete_match_blocking(&root, &k, &etag)
+        })
+        .await
+    }
+
     /// A folder has no store versions and no object metadata: a request naming a source version is
     /// [`StorageError::Unsupported`], and [`CopyRequest::metadata`] is not kept. The `ETag`s are the folder's own
     /// (the quoted hex SHA-256, as in `stat`): a source `ETag` is checked against the bytes copied, a target
@@ -1107,6 +1173,31 @@ mod tests {
             "{got:?}"
         );
         assert!(settled("t/k", Ok(())).is_ok());
+    }
+
+    /// A conditional delete removes the file it names, and leaves a different file where it was.
+    #[tokio::test]
+    async fn delete_match_removes_only_the_file_with_that_etag() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700); no security decision reads it.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-data-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.clone());
+        let key = Prefix::key("o/a/w/b/c/c1/t/t1/data/part-1.parquet")?;
+        store.put_new_data(&key, b"one".to_vec()).await?;
+        let one = store.stat(&key).await?.map(|s| s.etag).unwrap_or_default();
+        store.delete(&key).await?;
+        store.put_new_data(&key, b"two".to_vec()).await?;
+        assert!(!store.delete_match(&key, &one).await?);
+        assert_eq!(store.read(&key, 16).await?, b"two");
+        let two = store.stat(&key).await?.map(|s| s.etag).unwrap_or_default();
+        assert!(store.delete_match(&key, &two).await?);
+        assert!(store.stat(&key).await?.is_none());
+        assert!(!store.delete_match(&key, &two).await?);
+        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
+        Ok(())
     }
 
     /// The sample install's data write: one create-only file under a catalog table's `data/`, nothing else, and
