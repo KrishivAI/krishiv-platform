@@ -260,7 +260,6 @@ impl World {
     /// The path of `entry` in the first workspace, `last` for its other parameter; `a/b` for a path with two others.
     fn path(&self, entry: &RouteEntry, last: &str) -> String {
         let mut out = String::new();
-        let mut words = last.split(' ');
         let mut rest = entry.path;
         let mut others = last.split('/');
         while let Some((before, after)) = rest.split_once('{') {
