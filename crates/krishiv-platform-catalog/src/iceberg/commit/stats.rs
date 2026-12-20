@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use krishiv_platform_types::log::Cause;
 use serde_json::Value;
 
 use crate::iceberg::commit::metadata::TableMetadata;
@@ -152,12 +153,15 @@ fn parse(snapshot: &Value, key: &str) -> Option<i64> {
 }
 
 /// A count of the new head's summary; one that is there and does not read is counted and logged.
-fn number(snapshot: &Value, key: &str) -> Option<i64> {
+fn number(snapshot: &Value, key: &'static str) -> Option<i64> {
     summary(snapshot, key)?;
     let parsed = parse(snapshot, key);
     if parsed.is_none() {
         krishiv_platform_telemetry::metrics::snapshot_count_unreadable();
-        tracing::warn!(field = key, "a snapshot summary's count does not read");
+        tracing::warn!(
+            cause = %Cause::new("summary count ").words(key),
+            "a snapshot summary's count does not read"
+        );
     }
     parsed
 }
