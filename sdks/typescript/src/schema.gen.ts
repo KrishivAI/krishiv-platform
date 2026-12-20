@@ -520,6 +520,40 @@ export interface paths {
         patch: operations["update_organization"];
         trace?: never;
     };
+    "/api/v1/org/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's own audit records, newest first, for its admins; a workspace's records are in that workspace's list. A read of other people's records leaves an audit record itself, one for each page. */
+        get: operations["search_org_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/audit/{record}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the organization's own audit records, for its admins. A read of another person's record leaves an audit record itself. */
+        get: operations["get_org_audit_record"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/flags": {
         parameters: {
             query?: never;
@@ -1136,37 +1170,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/w/{ws}/branches": {
+    "/api/v1/w/{ws}/audit": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The live and the discarding branches, oldest first; a table branch only when the caller sees its table. */
-        get: operations["list_branches"];
+        /** A workspace's audit records, newest first: every record for an admin, else the caller's own. A read of other people's records leaves an audit record itself, one for each page. */
+        get: operations["search_audit"];
         put?: never;
-        /** Creates a zero-copy branch, metadata only. A workspace branch needs `CREATE BRANCH` on the workspace, a table branch `READ` on its table. */
-        post: operations["create_branch"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/w/{ws}/branches/{branch}": {
+    "/api/v1/w/{ws}/audit/{record}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** One branch, by id or by the name of a live one. */
-        get: operations["get_branch"];
+        /** One audit record of a workspace. A read of another person's record leaves an audit record itself. */
+        get: operations["get_audit_record"];
         put?: never;
         post?: never;
-        /** Discards a branch, by id or by the name of a live one. Its creator or a workspace admin. */
-        delete: operations["discard_branch"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2108,12 +2140,86 @@ export interface components {
             /** @description The actions, in order of the name. */
             actions: components["schemas"]["AuditActionInfo"][];
         };
+        /** @description One field that changed. */
+        AuditChange: {
+            /** @description The field. */
+            field: string;
+            /** @description Its value before; `<changed>` for a secret, null when it had none. */
+            from?: string | null;
+            /** @description Its value after; `<changed>` for a secret, null when it has none. */
+            to?: string | null;
+        };
+        /** @description One audit record. */
+        AuditEntry: {
+            /** @description The action, one of `GET /api/v1/audit/actions`. */
+            action: string;
+            actor?: components["schemas"]["AuditParty"] | null;
+            /** @description When it was written (RFC 3339). */
+            at: string;
+            /** @description How a refusal was decided, for an admin; else null. */
+            chain?: unknown;
+            /** @description The fields that changed. */
+            changes: components["schemas"]["AuditChange"][];
+            /** @description `console`, `cli`, `api`, `mcp` or `engine`. */
+            client?: string | null;
+            /** @description The client's address, for an admin and for the record's principal; else null. */
+            client_ip?: string | null;
+            /** @description The compute, when the action is one of a compute or ran on one. */
+            compute_id?: string | null;
+            /** @description Other facts, by name. */
+            details: unknown;
+            /** @description The record's id (`aud_`). */
+            id: string;
+            object?: components["schemas"]["AuditObject"] | null;
+            /** @description The id of the principal the actor acted for. */
+            on_behalf_of?: string | null;
+            /** @description `allowed`, `denied` or `failed`. */
+            outcome: string;
+            principal?: components["schemas"]["AuditParty"] | null;
+            /** @description The privilege that was checked. */
+            privilege?: string | null;
+            /** @description The query. */
+            query_id?: string | null;
+            /** @description Why it was denied or failed, as an error class or code. */
+            reason_class?: string | null;
+            /**
+             * Format: int64
+             * @description How many equal refusals this record stands for, when it stands for more than one.
+             */
+            repeat_count?: number | null;
+            /** @description `platform` or `engine`. */
+            source: string;
+            /** @description The request's support id. */
+            support_id?: string | null;
+            /** @description The token's id, never its value. */
+            token_id?: string | null;
+            /** @description The client's user agent, as `client_ip`. */
+            user_agent?: string | null;
+        };
         /** @description A field of an audit action's `changes`. */
         AuditFieldInfo: {
             /** @description The field's name. */
             name: string;
             /** @description Whether it is a secret: the record says it changed, never from what to what. */
             secret: boolean;
+        };
+        /** @description What was acted on. */
+        AuditObject: {
+            /** @description Its id, when it has one. */
+            id?: string | null;
+            /** @description Its kind, such as `workspace`. */
+            kind: string;
+            /** @description Its name at the time, when the record holds it. */
+            name?: string | null;
+        };
+        /** @description Who acted, or for whom. */
+        AuditParty: {
+            /** @description Its id (`usr_` or `sp_`). */
+            id: string;
+            /** @description `person`, `service` or `agent`. */
+            kind?: string | null;
+            /** @description Its name when the record was written, else its name now; null when it has none. */
+            name?: string | null;
         };
         /** @description `auto`: the bounds of Auto's values. Also the schema of a create's and a patch's `auto`. */
         AutoBounds: {
@@ -2138,53 +2244,6 @@ export interface components {
              */
             idle_timeout_min_s?: number | null;
         };
-        /** @description `POST /branches` body. */
-        BranchCreate: {
-            /**
-             * Format: date-time
-             * @description When it is discarded by itself: 14 days from now when absent, at most 90.
-             */
-            expires_at?: string | null;
-            /** @description 1 to 63 ASCII letters, digits, `-` and `_`, starting with a letter. */
-            name: string;
-            /**
-             * @description What it covers.
-             * @enum {string}
-             */
-            scope: "workspace" | "table";
-            /** @description The table's id or dotted name, for the scope `table` only. */
-            table?: string | null;
-        };
-        /** @description `GET /branches` item: a copy-on-write view of the workspace's managed Iceberg tables, or of one table. */
-        BranchItem: {
-            /** @description When it was created. */
-            created_at: string;
-            /** @description The principal that created it. */
-            created_by: string;
-            /** @description When it is discarded by itself. */
-            expires_at: string;
-            /** @description The branch's id (`br_...`). */
-            id: string;
-            /** @description Its name, unique among the live branches of the workspace in any case. */
-            name: string;
-            /** @description What it covers. */
-            scope: components["schemas"]["BranchScopeWord"];
-            /** @description Its life. A branch past its `expires_at` is `live` until it is discarded, within minutes. */
-            state: components["schemas"]["BranchStateWord"];
-            /** @description The one table, `null` for a workspace branch. */
-            table_id?: string | null;
-            /** @description That table's dotted name now, quoted as the module doc says; `null` for a workspace branch. */
-            table_name?: string | null;
-            /**
-             * @description The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`: the table's catalog, or for a
-             *     workspace branch `workspace`, the workspace's default one. Another catalog's name in its place reads that.
-             */
-            warehouse: string;
-        };
-        /** @description What a branch covers. */
-        BranchScopeWord: ("workspace" | "table") | string;
-        /** @description A branch's life. */
-        BranchStateWord: ("live" | "discarding") | string;
         /** @description What the caller may do in a workspace. */
         CapabilityReport: {
             /** @description The console pages that are not, with the reason. */
@@ -2333,13 +2392,8 @@ export interface components {
         CommitItem: {
             /** @description When. */
             committed_at: string;
-            /** @description Who (principal id); `null` for a commit of the platform's own work. */
-            committed_by?: string | null;
-            /**
-             * @description The platform's work that committed (`catalog.branch_cleanup`); `null` for a principal's commit. Exactly one of
-             *     the two is set.
-             */
-            committed_by_work?: string | null;
+            /** @description Who (principal id; the platform's service principal for maintenance). */
+            committed_by: string;
             /**
              * Format: int64
              * @description The commit's sequence number on the table (`commit_log.seq`): the list's order.
@@ -3551,8 +3605,7 @@ export interface components {
          * @description `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
          *     `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
          *     `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
-         *     `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id
-         *     in `details` is a string.
+         *     `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string.
          */
         ObjectItem: {
             /**
@@ -4074,7 +4127,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan" | "branch") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan") | string;
         };
         /** @description One result column. */
         ResultColumn: {
@@ -6074,6 +6127,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Organization"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    search_org_audit: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
+                page_token?: string;
+                /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves. */
+                principal?: string;
+                /** @description The id (`sp_`) of the agent or service that acted for someone else. */
+                actor?: string;
+                /** @description An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`. */
+                action?: string;
+                /** @description The kind of the object acted on, such as `workspace`. */
+                object_kind?: string;
+                /** @description The id of the object acted on. */
+                object_id?: string;
+                /** @description How it ended: `allowed`, `denied` or `failed`. */
+                outcome?: "allowed" | "denied" | "failed";
+                /** @description Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`. */
+                from?: string;
+                /** @description Records before this time; absent, up to now. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of records. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["AuditEntry"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_org_audit_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                record: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The record. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEntry"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -8416,15 +8564,29 @@ export interface operations {
             };
         };
     };
-    list_branches: {
+    search_audit: {
         parameters: {
             query?: {
                 /** @description Items on the page (default 50). */
                 page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
                 page_token?: string;
-                /** @description Only the branches that hold this table, by its id or dotted name: its own and the workspace branches made while it was there. */
-                table?: string;
+                /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves. */
+                principal?: string;
+                /** @description The id (`sp_`) of the agent or service that acted for someone else. */
+                actor?: string;
+                /** @description An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`. */
+                action?: string;
+                /** @description The kind of the object acted on, such as `workspace`. */
+                object_kind?: string;
+                /** @description The id of the object acted on. */
+                object_id?: string;
+                /** @description How it ended: `allowed`, `denied` or `failed`. */
+                outcome?: "allowed" | "denied" | "failed";
+                /** @description Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`. */
+                from?: string;
+                /** @description Records before this time; absent, up to now. */
+                to?: string;
             };
             header?: never;
             path: {
@@ -8435,7 +8597,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of branches. */
+            /** @description One page of records. */
             200: {
                 headers: {
                     /** @description The request's support id. */
@@ -8445,21 +8607,12 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["BranchItem"][];
+                        items: components["schemas"]["AuditEntry"][];
                         /** @description The token for the next page; absent on the last. */
                         next_page_token?: components["schemas"]["PageToken"];
                     };
                 };
             };
-            /** @description `table`: no such table, or the caller cannot see it. */
-            404: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
             /** @description An error: `code` is what a program branches on. */
             default: {
                 headers: {
@@ -8473,88 +8626,7 @@ export interface operations {
             };
         };
     };
-    create_branch: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BranchCreate"];
-            };
-        };
-        responses: {
-            /** @description The branch. */
-            201: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BranchItem"];
-                };
-            };
-            /** @description A name that is not one (`KRISHIV_NAME_RESERVED`: a reserved one), a `table` that does not go with the scope or is not a managed Iceberg table, or an `expires_at` that is not in the next 90 days. */
-            400: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The caller has no `CREATE BRANCH` on the workspace, or sees the table but has no `READ` on it. */
-            403: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No such table, or the caller cannot see it. */
-            404: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description `KRISHIV_BRANCH_EXISTS`: a live branch has the name. `KRISHIV_TOO_MANY_BRANCHES`: the workspace has 50 live branches. */
-            409: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    get_branch: {
+    get_audit_record: {
         parameters: {
             query?: never;
             header?: never;
@@ -8562,13 +8634,13 @@ export interface operations {
                 /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                branch: string;
+                record: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The branch. */
+            /** @description The record. */
             200: {
                 headers: {
                     /** @description The request's support id. */
@@ -8576,76 +8648,8 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BranchItem"];
+                    "application/json": components["schemas"]["AuditEntry"];
                 };
-            };
-            /** @description No such branch, or the caller cannot see its table. */
-            404: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    discard_branch: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                branch: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Refused for reads and writes at once; the operation ends when its refs are removed. Sent again by id: the same operation while it is open. */
-            202: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Operation"];
-                };
-            };
-            /** @description The caller sees the branch but neither created it nor is a workspace admin. */
-            403: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No such branch, or the caller cannot see its table. */
-            404: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
