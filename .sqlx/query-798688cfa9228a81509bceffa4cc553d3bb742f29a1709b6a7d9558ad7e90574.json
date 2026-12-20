@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT member_id, (extract(epoch FROM started_at) * 1000000)::bigint AS \"started_us!\", (extract(epoch FROM stopped_at) * 1000000)::bigint AS stopped_us, stop_reason IS NOT DISTINCT FROM 'IdleStop' AS \"idle_stop!\", start_kind IS NOT DISTINCT FROM 'person' AS \"person_start!\", bill_reason = 'replace_overlap' AS \"replace_overlap!\" FROM compute_intervals WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND (stopped_at IS NULL OR stopped_at >= to_timestamp($4::bigint / 1000000.0)) ORDER BY started_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "member_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_intervals",
+            "name": "member_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "started_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "stopped_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "idle_stop!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "person_start!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "replace_overlap!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "798688cfa9228a81509bceffa4cc553d3bb742f29a1709b6a7d9558ad7e90574"
+}

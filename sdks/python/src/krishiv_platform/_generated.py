@@ -14,6 +14,33 @@ class AddedPerson(TypedDict):
     person: Required["Person"]
 
 
+class AlertRule(TypedDict):
+    """An alert rule as the API answers it."""
+
+    created_by: Required[str]
+    destinations: Required[list[dict[str, Any]]]
+    enabled: Required[bool]
+    for_seconds: Required[int]
+    id: Required[str]
+    kind: Required[str]
+    last_fired_at: NotRequired[Union[str, None]]
+    name: Required[str]
+    params: Required[dict[str, Any]]
+    params_hidden: NotRequired[list[str]]
+    state: Required[str]
+    version: Required[int]
+
+
+class AlertRuleChange(TypedDict):
+    """The body of a change; a field left out is kept. The kind cannot change."""
+
+    destinations: NotRequired[Union[list[dict[str, Any]], None]]
+    enabled: NotRequired[Union[bool, None]]
+    for_seconds: NotRequired[Union[int, None]]
+    name: NotRequired[Union[str, None]]
+    params: NotRequired[Union[dict[str, Any], None]]
+
+
 class AuditActionInfo(TypedDict):
     """An audit action."""
 
@@ -31,11 +58,64 @@ class AuditActions(TypedDict):
     actions: Required[list["AuditActionInfo"]]
 
 
+AuditChange = TypedDict(
+    "AuditChange",
+    {
+        "field": "Required[str]",
+        "from": "NotRequired[Union[str, None]]",
+        "to": "NotRequired[Union[str, None]]",
+    },
+)
+
+
+class AuditEntry(TypedDict):
+    """One audit record."""
+
+    action: Required[str]
+    actor: NotRequired[Union["AuditParty", None]]
+    at: Required[str]
+    chain: NotRequired[Any]
+    changes: Required[list["AuditChange"]]
+    client: NotRequired[Union[str, None]]
+    client_ip: NotRequired[Union[str, None]]
+    compute_id: NotRequired[Union[str, None]]
+    details: Required[Any]
+    id: Required[str]
+    object: NotRequired[Union["AuditObject", None]]
+    on_behalf_of: NotRequired[Union[str, None]]
+    outcome: Required[str]
+    principal: NotRequired[Union["AuditParty", None]]
+    privilege: NotRequired[Union[str, None]]
+    query_id: NotRequired[Union[str, None]]
+    reason_class: NotRequired[Union[str, None]]
+    repeat_count: NotRequired[Union[int, None]]
+    source: Required[str]
+    support_id: NotRequired[Union[str, None]]
+    token_id: NotRequired[Union[str, None]]
+    user_agent: NotRequired[Union[str, None]]
+
+
 class AuditFieldInfo(TypedDict):
     """A field of an audit action's `changes`."""
 
     name: Required[str]
     secret: Required[bool]
+
+
+class AuditObject(TypedDict):
+    """What was acted on."""
+
+    id: NotRequired[Union[str, None]]
+    kind: Required[str]
+    name: NotRequired[Union[str, None]]
+
+
+class AuditParty(TypedDict):
+    """Who acted, or for whom."""
+
+    id: Required[str]
+    kind: NotRequired[Union[str, None]]
+    name: NotRequired[Union[str, None]]
 
 
 class AutoBounds(TypedDict):
@@ -45,6 +125,26 @@ class AutoBounds(TypedDict):
     concurrency_min: NotRequired[Union[int, None]]
     idle_timeout_max_s: NotRequired[Union[int, None]]
     idle_timeout_min_s: NotRequired[Union[int, None]]
+
+
+AutoDecision = TypedDict(
+    "AutoDecision",
+    {
+        "at": "Required[str]",
+        "from": "Required[int]",
+        "knob": "Required[str]",
+        "reason": "Required[str]",
+        "signals": "Required[dict[str, Any]]",
+        "to": "Required[int]",
+    },
+)
+
+
+class AutoDecisionList(TypedDict):
+    """A page of decisions."""
+
+    items: Required[list["AutoDecision"]]
+    next_page_token: NotRequired[Union[str, None]]
 
 
 class CapabilityReport(TypedDict):
@@ -470,6 +570,13 @@ class Explanation(TypedDict):
     state: NotRequired[str]
 
 
+class FailureCount(TypedDict):
+    """An error class and how many failed queries had it."""
+
+    count: Required[int]
+    error_class: Required[str]
+
+
 class FieldProblem(TypedDict):
     """One problem with one request field, for `invalid_request`."""
 
@@ -588,6 +695,14 @@ class Group(Figures):
     person: NotRequired[Union[str, None]]
     person_kind: NotRequired[Union[str, None]]
     person_name: NotRequired[Union[str, None]]
+
+
+class HealthBody(TypedDict):
+    """The answer of `GET /api/v1/w/{ws}/health`."""
+
+    checked_at: Required[str]
+    parts: Required[list["PartReport"]]
+    state: Required["HealthState"]
 
 
 class HomeBody(TypedDict):
@@ -735,6 +850,17 @@ class Named(TypedDict):
     """The body that makes or renames a team or a service principal (a merge patch for a rename)."""
 
     name: Required[str]
+
+
+class NewAlertRule(TypedDict):
+    """The body of a create."""
+
+    destinations: NotRequired[list[dict[str, Any]]]
+    enabled: NotRequired[bool]
+    for_seconds: NotRequired[int]
+    kind: Required[str]
+    name: Required[str]
+    params: NotRequired[dict[str, Any]]
 
 
 class NewFlagRule(TypedDict):
@@ -961,6 +1087,19 @@ class OwnedObject(TypedDict):
     kind: Required[str]
     name: Required[str]
     workspace: Required["WorkspaceId"]
+
+
+class PartReport(TypedDict):
+    """One part of the page."""
+
+    counts: NotRequired[dict[str, int]]
+    fix: NotRequired[Union[str, None]]
+    part: Required[str]
+    queue_wait_p95_ms: NotRequired[Union[int, None]]
+    reason: NotRequired[Union["PartReason", None]]
+    state: Required["HealthState"]
+    top_failures: NotRequired[list["FailureCount"]]
+    window: NotRequired[Union[str, None]]
 
 
 class PasskeyChallenge(TypedDict):
@@ -1337,6 +1476,15 @@ class SwitchNotebookCompute(TypedDict):
     compute: Required[str]
 
 
+class SystemHealthBody(TypedDict):
+    """The answer of `GET /api/v1/org/system/health`."""
+
+    checked_at: Required[str]
+    parts: Required[list["PartReport"]]
+    state: Required["HealthState"]
+    version: Required["VersionFacts"]
+
+
 class Team(TypedDict):
     """A team."""
 
@@ -1413,6 +1561,15 @@ UsageBody = TypedDict(
         "workspace_id": "Required[str]",
     },
 )
+
+
+class VersionFacts(TypedDict):
+    """The install's version: facts, no state (the open edition has no update check)."""
+
+    oldest_release: NotRequired[Union[str, None]]
+    platform: Required[str]
+    release: Required[str]
+    schema_release: NotRequired[Union[str, None]]
 
 
 class VersionInfo(TypedDict):
@@ -1504,6 +1661,8 @@ GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inher
 
 HandoverState: TypeAlias = Union[Literal["handing_over"], str]
 
+HealthState: TypeAlias = Union[Literal["ok", "attention", "failing", "unavailable"], str]
+
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
 KernelStage: TypeAlias = Union[Literal["queued", "sandbox", "environment", "kernel", "session"], str]
@@ -1525,6 +1684,8 @@ OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "fa
 OrgId: TypeAlias = str
 
 PageToken: TypeAlias = str
+
+PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low"], str]
 
 PersonId: TypeAlias = str
 
@@ -1588,10 +1749,18 @@ WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
 __all__ = [
     "OPERATIONS",
     "AddedPerson",
+    "AlertRule",
+    "AlertRuleChange",
     "AuditActionInfo",
     "AuditActions",
+    "AuditChange",
+    "AuditEntry",
     "AuditFieldInfo",
+    "AuditObject",
+    "AuditParty",
     "AutoBounds",
+    "AutoDecision",
+    "AutoDecisionList",
     "CapabilityReport",
     "CatalogColumn",
     "CatalogCreate",
@@ -1639,6 +1808,7 @@ __all__ = [
     "ErrorEnvelope",
     "ExplainRequest",
     "Explanation",
+    "FailureCount",
     "FieldProblem",
     "Figures",
     "FirstStep",
@@ -1658,6 +1828,8 @@ __all__ = [
     "GrantWarningCode",
     "Group",
     "HandoverState",
+    "HealthBody",
+    "HealthState",
     "HomeBody",
     "HomeCompute",
     "Invitation",
@@ -1680,6 +1852,7 @@ __all__ = [
     "MePatch",
     "Member",
     "Named",
+    "NewAlertRule",
     "NewFlagRule",
     "NewMember",
     "NewOidcProvider",
@@ -1710,6 +1883,8 @@ __all__ = [
     "Organization",
     "OwnedObject",
     "PageToken",
+    "PartReason",
+    "PartReport",
     "PasskeyChallenge",
     "PasskeyResponse",
     "PasswordSignIn",
@@ -1766,6 +1941,7 @@ __all__ = [
     "StatementsUnavailable",
     "SupportId",
     "SwitchNotebookCompute",
+    "SystemHealthBody",
     "Team",
     "TeamId",
     "TeamRef",
@@ -1782,6 +1958,7 @@ __all__ = [
     "UsageBasis",
     "UsageBody",
     "UsageScope",
+    "VersionFacts",
     "VersionInfo",
     "Webhook",
     "WebhookChange",
@@ -1809,6 +1986,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
@@ -1824,6 +2002,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
+    "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
@@ -1842,6 +2021,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
+    "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
@@ -1856,6 +2037,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
+    "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
@@ -1866,17 +2048,21 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_sign_in_methods": ("GET", "/api/v1/auth/methods"),
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
+    "get_system_health": ("GET", "/api/v1/org/system/health"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
     "get_workspace_flags": ("GET", "/api/v1/w/{ws}/flags"),
+    "get_workspace_health": ("GET", "/api/v1/w/{ws}/health"),
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
+    "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
@@ -1928,6 +2114,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
+    "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
+    "search_org_audit": ("GET", "/api/v1/org/audit"),
     "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
@@ -1948,6 +2136,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
+    "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),
     "update_me": ("PATCH", "/api/v1/me"),
