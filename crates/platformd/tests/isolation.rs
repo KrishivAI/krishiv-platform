@@ -218,6 +218,18 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),
+    (
+        "/api/v1/w/{ws}/webhooks",
+        Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/webhooks/{webhook}",
+        Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/webhooks/{webhook}/deliveries",
+        Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
     ("/api/v1/auth/setup/{code}", Class::PreAuth),
     ("/api/v1/auth/oidc/{provider}/callback", Class::PreAuth),
     ("/api/v1/auth/methods", Class::PreAuth),

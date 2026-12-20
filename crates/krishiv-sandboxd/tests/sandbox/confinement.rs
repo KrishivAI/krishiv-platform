@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 use std::os::unix::process::ExitStatusExt as _;
+use std::process::Command;
 
 use krishiv_sandbox_protocol::{End, RefusalCode};
 
-use crate::support::{Sandbox, exec, kernel_scopes_signals};
+use crate::support::{ONE_MORE_DESCRIPTOR, Sandbox, exec, kernel_scopes_signals};
 
 /// Defines `errno_of(f)`: 0 when `f` worked.
 const PRELUDE: &str = "
@@ -273,4 +274,25 @@ fn limits_that_cannot_be_applied_run_nothing() {
     let mut control = sandbox.first_control();
     let reply = control.ask(&crate::support::identity(&[("token", "t")], &[]));
     crate::support::refused_control(&reply, RefusalCode::HelperLost);
+}
+
+/// The agent closes what it inherits, so this starts the step before a program by itself.
+#[test]
+fn a_descriptor_the_program_would_keep_stops_it() {
+    let policy = serde_json::json!({
+        "user": null,
+        "cwd": "/",
+        "limits": { "inet": false, "read": [], "write": [], "landlock": "best_effort" },
+    });
+    let output = Command::new("sh")
+        .args(["-c", ONE_MORE_DESCRIPTOR, "sh"])
+        .arg(env!("CARGO_BIN_EXE_krishiv-sandboxd"))
+        .args(["enter", &policy.to_string(), "--"])
+        .args(["/bin/echo", "started"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(125), "{error}");
+    assert!(error.contains("would stay open"), "{error}");
+    assert!(output.stdout.is_empty());
 }

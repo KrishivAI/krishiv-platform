@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_claims SET queued_cause = NULL, start_cause = CASE WHEN start_cause IS DISTINCT FROM $4 THEN start_cause END WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6a90f069274045d6d1a074612be32cc797107f116886b703b5a54cd55990f5d2"
+}

@@ -27,11 +27,15 @@ pub mod probe;
 pub mod program_engine;
 pub mod run_as;
 pub mod serve;
+pub mod settings_file;
 pub mod setup;
 mod statement_access;
 pub mod status;
 pub mod trash;
 mod trash_gate;
+pub mod upgrade_check;
+pub mod webhook_routes;
+pub mod webhook_sender;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 
@@ -50,6 +54,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::planned::entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
+    entries.extend(webhook_routes::entries());
     entries
 }
 

@@ -62,6 +62,10 @@ use helper::{
     policies_of,
 };
 
+mod webhooks;
+mod xorg_grants;
+pub use xorg_grants::{XORG_GRANTS, XorgGrant};
+
 /// One install-wide table: its row-security state and the exact privileges each role has (table-level privileges
 /// as `SELECT`, column-level as `SELECT (col)`). The migration owner owns every table and is not listed.
 #[derive(Debug, Clone, Copy)]
@@ -164,6 +168,18 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         table: "queue_tasks",
         row_security: false,
         grants: &[(XORG, "SELECT"), (XORG, "INSERT"), (XORG, "UPDATE")],
+    },
+    // The starts of every tenant's computes share one queue and one admission row (T8 RT-2, K2.2): no role reads or
+    // writes either, only the `compute_start_*` definer functions.
+    InstallWide {
+        table: "compute_admission",
+        row_security: false,
+        grants: &[],
+    },
+    InstallWide {
+        table: "compute_start_queue",
+        row_security: false,
+        grants: &[],
     },
     InstallWide {
         table: "endpoint_labels",
@@ -300,365 +316,10 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("org_audit_records", "at"),
 ];
 
-/// A write grant of the cross-organization role on a tenant table beyond the helper's defaults (`tenancy.md`
-/// sections 5 and 6). Each names its loop and spec row.
-#[derive(Debug, Clone, Copy)]
-pub struct XorgGrant {
-    /// The tenant table.
-    pub table: &'static str,
-    /// The privilege as [`check`] prints it: `DELETE`, `UPDATE (col)` for a column grant, or
-    /// `INSERT (<content>)` for a positioned table's content columns (folded as for the application role).
-    pub privilege: &'static str,
-    /// The loop and the spec row that need it.
-    pub why: &'static str,
+/// [`XORG_GRANTS`] and the lists kept in files of their own.
+fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
+    XORG_GRANTS.iter().chain(webhooks::GRANTS)
 }
-
-/// The cross-organization role's named writes on tenant tables, exactly.
-pub const XORG_GRANTS: &[XorgGrant] = &[
-    XorgGrant {
-        table: "workspaces",
-        privilege: "UPDATE (state)",
-        why: "workspace create, creating to active (tenancy.md section 6 Create)",
-    },
-    XorgGrant {
-        table: "workspaces",
-        privilege: "UPDATE (version)",
-        why: "workspace create, creating to active (tenancy.md section 6 Create)",
-    },
-    XorgGrant {
-        table: "workspaces",
-        privilege: "DELETE",
-        why: "a failed create's removal, the purge's last row (tenancy.md section 6 Create, Delete)",
-    },
-    XorgGrant {
-        table: "objects",
-        privilege: "UPDATE (updated_at)",
-        why: "the trash purge's row lock before it deletes a row, its files and its grants, FOR UPDATE (catalog.md \
-              section 10)",
-    },
-    XorgGrant {
-        table: "schemas",
-        privilege: "UPDATE (updated_at)",
-        why: "the trash purge's row lock before it deletes a row and its grants, FOR UPDATE (catalog.md section 10)",
-    },
-    XorgGrant {
-        table: "catalogs",
-        privilege: "UPDATE (updated_at)",
-        why: "the trash purge's row lock before it deletes a row and its grants, FOR UPDATE (catalog.md section 10)",
-    },
-    XorgGrant {
-        table: "outbox",
-        privilege: "DELETE",
-        why: "housekeeping's aged-row removal, per organization (api.md section 3; design note item 3)",
-    },
-    XorgGrant {
-        table: "outbox",
-        privilege: "INSERT (<content>)",
-        why: "query.state in the transaction that changes a query_live row's state, through outbox::append_holder \
-              (AU-T2)",
-    },
-    XorgGrant {
-        table: "sign_in_steps",
-        privilege: "DELETE",
-        why: "housekeeping's sweep of ended steps, per organization",
-    },
-    XorgGrant {
-        table: "passkey_ceremonies",
-        privilege: "DELETE",
-        why: "housekeeping's sweep of ended ceremonies, per organization",
-    },
-    // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
-    XorgGrant {
-        table: "idempotency_keys",
-        privilege: "DELETE",
-        why: "housekeeping's removal of keys past 24 hours (api.md section 3; API1-1)",
-    },
-    XorgGrant {
-        table: "org_operations",
-        privilege: "DELETE",
-        why: "housekeeping's removal of operations finished 7 days ago (TA4.8; API1-1)",
-    },
-    // Records (REC-A, `tenancy.md` section 5 "Who deletes rows" (a) and (d)): the cross-organization role writes
-    // these under one holder's settings.
-    XorgGrant {
-        table: "query_history",
-        privilege: "INSERT (<content>)",
-        why: "the ingest loop's rows and its replace of a row",
-    },
-    XorgGrant {
-        table: "ingest_positions",
-        privilege: "INSERT",
-        why: "the ingest loop's first position of a member's stream (AU-T2)",
-    },
-    XorgGrant {
-        table: "audit_records",
-        privilege: "INSERT (<content>)",
-        why: "retention.apply records and the denial sweep's summaries (audit section 10.2 step 4, section 5.4)",
-    },
-    XorgGrant {
-        table: "org_audit_records",
-        privilege: "INSERT (<content>)",
-        why: "retention.apply, organization.update (plan) and the denial sweep's summaries (audit 10.2, 5.4)",
-    },
-    XorgGrant {
-        table: "org_audit_records",
-        privilege: "DELETE",
-        why: "the hourly retention delete (tenancy.md section 5 Who deletes rows (a); audit section 10.2 step 2)",
-    },
-    XorgGrant {
-        table: "org_audit_denial_counts",
-        privilege: "DELETE",
-        why: "the denial sweep's delete of a past minute's counters (audit section 5.4)",
-    }, // The computes' reconcile loop (CM-T4, `computes.md` section 6.1): it writes one compute at a time under
-    // that compute's settings.
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (due_at)",
-        why: "the reconcile loop's claim and lease (computes.md section 6.1)",
-    },
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (lease_epoch)",
-        why: "the reconcile loop's claim and lease (computes.md section 6.1)",
-    },
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (lease_owner)",
-        why: "the reconcile loop's claim and lease (computes.md section 6.1)",
-    },
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (lease_until)",
-        why: "the reconcile loop's claim and lease (computes.md section 6.1)",
-    },
-    XorgGrant {
-        table: "compute_claims",
-        privilege: "UPDATE (start_cause)",
-        why: "the pass that inserts the asked member clears the asked cause (computes.md sections 6.1, 6.2)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "INSERT",
-        why: "the reconcile loop's new member, pending before the backend call (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (accepts_new)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (address)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (backend_ref)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (client_endpoints)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (engine_version)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (generation)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (idle_since)",
-        why: "the reconcile loop's idle window, written with its observations (computes.md section 6.3)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (last_seen_at)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (local_uid)",
-        why: "the reconcile loop's allocation of a member's compute.local_users user (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (local_uid_freed_at)",
-        why: "the reconcile loop frees a final member's compute.local_users user (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (local_uid_held_back)",
-        why: "the reconcile loop holds back an orphaned member's compute.local_users user (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (ready_at)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (started_at)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (state)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (state_reason)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (token_minted_at)",
-        why: "the reconcile loop's renewal of a member's token (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (trust_version)",
-        why: "the start's and the reconcile loop's stamp of a member's trust material (computes.md section 6.8)",
-    },
-    XorgGrant {
-        table: "compute_members",
-        privilege: "UPDATE (updated_at)",
-        why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
-    },
-    XorgGrant {
-        table: "compute_intervals",
-        privilege: "INSERT",
-        why: "the billing record opened in the member's fenced transaction (computes.md sections 6.1, 9)",
-    },
-    XorgGrant {
-        table: "compute_intervals",
-        privilege: "UPDATE (stop_reason)",
-        why: "the billing record closed in the member's fenced transaction (computes.md sections 6.1, 9)",
-    },
-    XorgGrant {
-        table: "compute_intervals",
-        privilege: "UPDATE (stopped_at)",
-        why: "the billing record closed in the member's fenced transaction (computes.md sections 6.1, 9)",
-    },
-    XorgGrant {
-        table: "compute_intervals",
-        privilege: "UPDATE (updated_at)",
-        why: "the billing record closed in the member's fenced transaction (computes.md sections 6.1, 9)",
-    },
-    XorgGrant {
-        table: "compute_events",
-        privilege: "INSERT",
-        why: "the reconcile loop's compute events (computes.md section 13)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (desired_state)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (generation)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (start_refusal)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (stop_reason)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    XorgGrant {
-        table: "computes",
-        privilege: "UPDATE (updated_at)",
-        why: "a crash loop's or a certificate's stop and its start_refusal (computes.md sections 3.1, 6.5)",
-    },
-    // The router table (`router.md` section 4.2).
-    XorgGrant {
-        table: "router_rows",
-        privilege: "INSERT",
-        why: "the reconcile loop's router rows and their changes, one version each (router.md section 4.2)",
-    },
-    XorgGrant {
-        table: "router_rows",
-        privilege: "UPDATE (content)",
-        why: "the reconcile loop's router rows and their changes, one version each (router.md section 4.2)",
-    },
-    XorgGrant {
-        table: "router_rows",
-        privilege: "UPDATE (version)",
-        why: "the reconcile loop's router rows and their changes, one version each (router.md section 4.2)",
-    },
-    XorgGrant {
-        table: "router_changes",
-        privilege: "INSERT",
-        why: "the reconcile loop's router rows and their changes, one version each (router.md section 4.2)",
-    },
-    // The temporary statement routes' housekeeping loop (HQ1-1, `computes.md` section 10).
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (expires_at)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (member_id)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (submitted_at)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (engine_handle)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (error)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (error_class)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (finished_at)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (state)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "console_statements",
-        privilege: "UPDATE (updated_at)",
-        why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
-    },
-    XorgGrant {
-        table: "sandbox_intervals",
-        privilege: "INSERT",
-        why: "the sandbox meter opened in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
-    },
-    XorgGrant {
-        table: "sandbox_intervals",
-        privilege: "UPDATE (ended_at)",
-        why: "the sandbox meter closed in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
-    },
-];
 
 /// Column grants of the cross-organization role on a tenant table beyond the helper's defaults, one entry per
 /// table and command: each column is checked as `<privilege> (<col>)`, exactly as an entry of [`XORG_GRANTS`].
@@ -676,6 +337,43 @@ pub struct XorgColumnGrant {
 
 /// The cross-organization role's column writes on tenant tables, exactly (with [`XORG_GRANTS`]).
 pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
+    XorgColumnGrant {
+        table: "runs",
+        privilege: "UPDATE",
+        columns: &[
+            "cancel_requested_at",
+            "overlap_outcome",
+            "state",
+            "wait_reason",
+            "wait_holder",
+            "ended_at",
+            "compute_id",
+            "compute_rule",
+            "started_at",
+        ],
+        why: "the Trigger loop: overlap replace; Dispatch: the run starts or waits",
+    },
+    XorgColumnGrant {
+        table: "task_attempts",
+        privilege: "UPDATE",
+        columns: &[
+            "state",
+            "wait_reason",
+            "ended_at",
+            "lease_owner",
+            "lease_epoch",
+            "lease_expires_at",
+            "compute_id",
+            "engine_session_id",
+            "started_at",
+            "error_class",
+            "error_message",
+            "session_closed_at",
+        ],
+        why: "the Trigger loop: overlap replace ends a waiting run's attempts; Dispatch: the claim; the Reaper: the \
+          take-over, a lost attempt's end and the close of its session \
+",
+    },
     XorgColumnGrant {
         table: "query_live",
         privilege: "INSERT",
@@ -894,6 +592,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "expires_at",
             "owner_principal",
             "updated_at",
+            "writes",
         ],
     ),
 ];
@@ -975,6 +674,25 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
     ("query_history_end(uuid,uuid,text,text,text,jsonb)", XORG),
     (
         "query_history_platform_end(uuid,uuid,text,text,text,timestamp with time zone)",
+        XORG,
+    ),
+    (
+        "compute_start_enqueue(uuid,smallint,timestamp with time zone,timestamp with time zone,\
+         timestamp with time zone,integer,integer,integer)",
+        APP,
+    ),
+    ("compute_start_waits(uuid,timestamp with time zone)", APP),
+    ("compute_start_woken(uuid,timestamp with time zone)", APP),
+    ("compute_start_restore(uuid,timestamp with time zone)", XORG),
+    ("compute_start_admit(uuid,timestamp with time zone)", XORG),
+    ("compute_start_release(uuid,bigint)", XORG),
+    ("compute_start_counts(timestamp with time zone)", XORG),
+    ("compute_start_waited(uuid,timestamp with time zone)", XORG),
+    ("compute_start_next(timestamp with time zone)", XORG),
+    ("compute_start_limits(integer,integer,integer)", XORG),
+    ("compute_start_recover(timestamp with time zone)", XORG),
+    (
+        "compute_start_sample(uuid,boolean,timestamp with time zone,timestamp with time zone)",
         XORG,
     ),
 ];
@@ -1748,8 +1466,7 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             .map(|(_, c)| (POSITION.to_owned(), format!("SELECT ({c})"))),
     );
     out.extend(
-        XORG_GRANTS
-            .iter()
+        xorg_grants()
             .filter(|g| g.table == table)
             .map(|g| (XORG.to_owned(), g.privilege.to_owned())),
     );
