@@ -57,6 +57,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.push(&krishiv_platform_records::history::OBJECT_HISTORY);
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::planned::entries());
+    entries.extend(krishiv_platform_records::alert_routes::alert_rule_entries());
     entries.extend(krishiv_platform_records::audit::audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_mcp::internal::entries());

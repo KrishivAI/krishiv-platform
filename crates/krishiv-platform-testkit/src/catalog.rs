@@ -615,6 +615,11 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "query_diagnoses_first_pass",
         &["org_id", "workspace_id", "done_at"],
     ),
+    // The alert evaluator's search for workspaces with enabled rules (OP-1 piece 5); the purge's `WHERE` on the
+    // other two.
+    ("alert_rules", &["org_id", "workspace_id", "enabled"]),
+    ("alert_rule_state", &["org_id", "workspace_id"]),
+    ("alert_events", &["org_id", "workspace_id"]),
     (
         "audit_records",
         &["org_id", "workspace_id", "at", "position"],
