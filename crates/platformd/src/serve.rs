@@ -69,12 +69,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use jiff::Timestamp;
+use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
@@ -125,6 +127,7 @@ use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
+use crate::capability_lists::{CREATES, PAGES};
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
@@ -634,6 +637,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
     entries.extend(krishiv_platform_identity::team_routes::entries());
+    entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_access::entries());
@@ -870,6 +874,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
+    .with_workspace_admin(Arc::new(
+        krishiv_platform_access::workspace_admin::LockedManage,
+    ))
     .with_origin(config.console_url.as_str())
     // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
     .with_owned_kinds(
@@ -895,12 +902,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         metrics: Arc::clone(&metrics),
         ..FrameConfig::default()
     };
+    // One check for the gate and for `/me/capabilities`, so the console's menu cannot differ from the routes.
+    let access: Arc<dyn AccessCheck> = Arc::new(RoleCheck::new(store.clone()));
     let router = ApiRouter::new(public_table, Listener::Public)
         .authenticate(axum::middleware::from_fn_with_state(
             auth.clone(),
             authenticate,
         ))
-        .access(Arc::new(RoleCheck::new(store.clone())))
+        .access(Arc::clone(&access))
         .denials(
             Denials::new(store.clone(), Arc::clone(&clock)).settings(
                 krishiv_platform_tenancy::settings::KEYS
@@ -916,6 +925,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
     let router = krishiv_platform_identity::team_routes::mount(router)?;
+    let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
@@ -926,6 +936,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
+    let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     let router = krishiv_platform_tenancy::mount(router, &workspace_names())?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
@@ -1225,6 +1236,7 @@ impl Started {
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
             .chain(krishiv_platform_api::housekeeping::api_work())
+            .chain(krishiv_platform_access::expiry::access_work(&self.store))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(runner) as _])

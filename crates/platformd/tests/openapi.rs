@@ -143,6 +143,7 @@ fn the_specs_routes_are_documented() -> Result<(), String> {
 /// CORE-F's fix), `/api/v1/org/operations/{op}` (the frame's, API1-1), and `POST
 /// /internal/compute/v1/access:check` (needs SES-E1a and the internal listeners, API1-5).
 const SPEC_ROUTES: &[(&str, &str)] = &[
+    ("get", "/api/v1/w/{ws}/me/capabilities"),
     ("post", "/api/v1/auth/setup"),
     ("post", "/api/v1/auth/password"),
     ("post", "/api/v1/auth/passkey:begin"),
@@ -541,4 +542,19 @@ fn a_workspace_name_schema_leaves_out_the_reserved_names() -> Result<(), String>
         }
     }
     Ok(())
+}
+
+/// A module joins two lists, the served one and the documented one: none may be in the first only.
+#[test]
+fn every_served_route_is_documented() {
+    let documented: Vec<String> = platformd::entries()
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .collect();
+    let missing: Vec<String> = platformd::serve::public_entries()
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .filter(|e| !documented.contains(e))
+        .collect();
+    assert!(missing.is_empty(), "{missing:#?}");
 }

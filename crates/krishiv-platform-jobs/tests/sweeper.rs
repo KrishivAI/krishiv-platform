@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The Sweeper on a real Postgres (the jobs specification, section 3; `KRISHIV_PLATFORM_TEST_DATABASE_URL`): the run's
+//! timeout, and the engine sessions whose close is still owed.
+
+use std::error::Error;
+
+use krishiv_platform_jobs::executor::{Ended, Lease};
+use krishiv_platform_jobs::model::TaskKind;
+use krishiv_platform_jobs::outcome::End;
+use krishiv_platform_jobs::reaper::{Gone, Reaper};
+use krishiv_platform_jobs::sweeper::{Pass, Sweeper};
+use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_testkit::TestDb;
+use serde_json::json;
+
+mod common;
+#[path = "common/run.rs"]
+mod run;
+
+use common::{TestResult, Workspace, assert_counted, exec, texts, uncounted};
+use run::{ATTEMPTS, COPY, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure, run, sql};
+
+fn sweeper(db: &TestDb) -> Sweeper<'_> {
+    Sweeper {
+        store: &db.store,
+        kinds: &[TaskKind::Sql],
+        metrics: uncounted(),
+    }
+}
+
+fn ended(pass: Pass) -> Result<usize, Box<dyn Error>> {
+    if pass.search_failed.is_some() || !pass.failed.is_empty() {
+        return Err(format!("{pass:?}").into());
+    }
+    Ok(pass.timed_out.len())
+}
+
+/// The job's timeout is a minute.
+async fn one_minute(db: &TestDb, w: Workspace) -> TestResult {
+    exec(
+        db,
+        w,
+        "UPDATE job_versions SET definition = definition || '{\"timeout_seconds\": 60}'",
+    )
+    .await
+}
+
+async fn started_an_hour_ago(db: &TestDb, w: Workspace) -> TestResult {
+    exec(
+        db,
+        w,
+        "UPDATE runs SET started_at = now() - interval '1 hour'",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_run_past_its_timeout_ends_with_its_attempts_and_no_task_follows() -> TestResult {
+    let (db, w) = run(json!([sql("a"), sql("b"), after("c", &["a"])])).await?;
+    one_minute(&db, w).await?;
+    let claims = claim(&db).await?;
+    let [a, _] = claims.as_slice() else {
+        return Err(format!("{claims:?}").into());
+    };
+    // `b` waits again, as a retry does.
+    exec(
+        &db,
+        w,
+        "UPDATE task_attempts SET state = 'pending', lease_owner = NULL, lease_expires_at = NULL, \
+                                  engine_session_id = NULL WHERE task_key = 'b'",
+    )
+    .await?;
+    assert_eq!(ended(sweeper(&db).time_out().await)?, 0, "not yet");
+    started_an_hour_ago(&db, w).await?;
+    let metrics = Metrics::new();
+    let counting = Sweeper {
+        metrics: &metrics,
+        ..sweeper(&db)
+    };
+    assert_eq!(ended(counting.time_out().await)?, 1);
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 timed_out KRISHIV_JOB_RUN_TIMEOUT", "b 1 cancelled"]
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["timed_out t"]);
+    assert_eq!(texts(&db, w, RUN_EVENTS).await?, ["running", "timed_out"]);
+    assert_counted(
+        &metrics,
+        &["krishiv_platform_jobs_runs_total{state=\"timed_out\",trigger=\"manual\"} 1"],
+    );
+    // The copy that ran it stops at its next write.
+    assert_eq!(executor(&db).renew(a).await?, Lease::TakenOver);
+    assert_eq!(
+        executor(&db).end(a, &End::Succeeded).await?,
+        Ended::TakenOver
+    );
+    assert_eq!(ended(sweeper(&db).time_out().await)?, 0, "once");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_without_a_timeout_or_being_cancelled_is_left_alone() -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    claim_one(&db).await?;
+    started_an_hour_ago(&db, w).await?;
+    assert_eq!(ended(sweeper(&db).time_out().await)?, 0, "no timeout");
+    one_minute(&db, w).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE runs SET state = 'cancelling', cancel_requested_at = now()",
+    )
+    .await?;
+    assert_eq!(ended(sweeper(&db).time_out().await)?, 0, "cancelling");
+    // The mark alone, as a cancel that commits between the search and the end leaves it.
+    exec(&db, w, "UPDATE runs SET state = 'running'").await?;
+    assert_eq!(ended(sweeper(&db).time_out().await)?, 0, "cancel asked");
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 running"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_copies_end_a_run_once() -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    claim_one(&db).await?;
+    one_minute(&db, w).await?;
+    started_an_hour_ago(&db, w).await?;
+    let (one, two) = (sweeper(&db), sweeper(&db));
+    let (one, two) = tokio::join!(one.time_out(), two.time_out());
+    assert_eq!(ended(one)? + ended(two)?, 1);
+    assert_eq!(texts(&db, w, RUN_EVENTS).await?, ["running", "timed_out"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ended_attempts_session_is_owed_until_its_close_is_recorded() -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    let a = claim_one(&db).await?;
+    assert!(sweeper(&db).owed().await?.is_empty(), "it still runs");
+    executor(&db).end(&a, &End::Succeeded).await?;
+    let other_kind = Sweeper {
+        kinds: &[TaskKind::Python],
+        ..sweeper(&db)
+    };
+    assert!(other_kind.owed().await?.is_empty());
+    let owed = sweeper(&db).owed().await?;
+    let [one] = owed.as_slice() else {
+        return Err(format!("{owed:?}").into());
+    };
+    assert_eq!(one.holder, a.holder);
+    assert_eq!(one.work.attempt, a.attempt);
+    assert_eq!(one.work.open_session, a.engine_session_id);
+    assert_eq!(one.work.compute_id, Some(a.compute_id));
+    sweeper(&db).closed(one).await?;
+    let closed_at = "SELECT session_closed_at::text FROM task_attempts";
+    let first = texts(&db, w, closed_at).await?;
+    sweeper(&db).closed(one).await?;
+    assert_eq!(texts(&db, w, closed_at).await?, first, "a repeat");
+    assert!(sweeper(&db).owed().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retry_is_claimed_only_after_the_sweeper_recorded_the_close() -> TestResult {
+    let mut task = sql("a");
+    task["retries"] = json!(1);
+    let (db, _) = run(json!([task])).await?;
+    let a = claim_one(&db).await?;
+    executor(&db).end(&a, &End::Failed(failure("X"))).await?;
+    assert!(claim(&db).await?.is_empty(), "the close is owed");
+    for owed in sweeper(&db).owed().await? {
+        sweeper(&db).closed(&owed).await?;
+    }
+    assert_eq!(claim_one(&db).await?.attempt.attempt, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_session_of_a_held_back_retry_is_the_reapers_until_the_run_times_out() -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    let a = claim_one(&db).await?;
+    let reaper = Reaper {
+        store: &db.store,
+        copy: COPY,
+        kinds: &[TaskKind::Sql],
+        metrics: uncounted(),
+    };
+    let gone = reaper.work_gone(&a, failure("GONE")).await?;
+    assert!(matches!(gone, Gone::Retry(_)), "{gone:?}");
+    assert!(sweeper(&db).owed().await?.is_empty());
+    one_minute(&db, w).await?;
+    started_an_hour_ago(&db, w).await?;
+    assert_eq!(ended(sweeper(&db).time_out().await)?, 1);
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 lost GONE", "a 2 cancelled"]
+    );
+    let owed = sweeper(&db).owed().await?;
+    assert_eq!(owed.len(), 1, "{owed:?}");
+    Ok(())
+}
