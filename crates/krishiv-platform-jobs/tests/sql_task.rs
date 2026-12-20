@@ -33,8 +33,7 @@ use run::{ATTEMPTS, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure,
 const OTHER: Uuid = Uuid::from_u128(2);
 const STATEMENTS: &str = "SELECT concat_ws(' ', detail->>'statement_index', detail->>'state', detail->>'error_class') \
                           FROM job_run_events WHERE kind = 'task_attempt.statement' ORDER BY seq";
-const CLOSED: &str =
-    "SELECT (session_closed_at IS NOT NULL)::text FROM task_attempts WHERE attempt = 1";
+const CLOSED: &str = "SELECT (session_closed_at IS NOT NULL)::text FROM task_attempts WHERE attempt = 1 ORDER BY task_key";
 
 /// The text of a statement picks what the engine does: `HANG` runs until it is closed, `FAIL`, `FORGET` (ran, its end is
 /// not known) and `RESTART` (the engine loses its sessions); anything else succeeds.

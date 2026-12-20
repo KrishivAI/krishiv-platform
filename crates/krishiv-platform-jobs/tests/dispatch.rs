@@ -529,12 +529,12 @@ async fn the_wait_of_an_attempt_is_counted_from_when_it_was_due() -> TestResult 
     let w = workspace(&db, None, "a").await?;
     let of = job(&db, w, "auto").await?;
     run(&db, w, of, 0, None, &["after", "root"]).await?;
-    // The run was written a minute ago for a fire of two hours ago; `after` became due 20 seconds ago.
+    // The run was written a minute ago for a fire of two hours ago; `after` became due 30 seconds ago: the 60 s bucket holds it unless this test stalls for 30 s.
     for sql in [
         "UPDATE runs SET queued_at = clock_timestamp() - interval '1 minute', \
                          fire_time = clock_timestamp() - interval '2 hours'",
         "UPDATE task_attempts SET not_before = (SELECT queued_at FROM runs) WHERE task_key = 'root'",
-        "UPDATE task_attempts SET not_before = clock_timestamp() - interval '20 seconds' WHERE task_key = 'after'",
+        "UPDATE task_attempts SET not_before = clock_timestamp() - interval '30 seconds' WHERE task_key = 'after'",
     ] {
         exec(&db, w, sql).await?;
     }

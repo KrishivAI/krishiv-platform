@@ -1094,7 +1094,7 @@ async fn a_job_with_an_active_run_is_deleted_only_with_its_runs_cancelled()
     Ok(())
 }
 
-/// Puts the database's clock five days ahead of this process's: `clock_timestamp()` is found in a schema before
+/// Puts the database's clock five days ahead of this process's, and stops it there: `clock_timestamp()` is found in a schema before
 /// `pg_catalog`, on every connection made from now on; those already open are ended, and the pool makes new ones.
 /// Five, as the audit's partitions end eight days ahead.
 async fn database_five_days_ahead(f: &Fixture) -> Result<(), Box<dyn Error>> {
@@ -1103,11 +1103,19 @@ async fn database_five_days_ahead(f: &Fixture) -> Result<(), Box<dyn Error>> {
         "ALTER DATABASE {} SET search_path = ahead, pg_catalog, public",
         f.db.name
     );
+    // One instant, so creation, resume and the assertions all see the same time.
+    let frozen: String =
+        sqlx::query_scalar("SELECT (pg_catalog.clock_timestamp() + interval '5 days')::text")
+            .fetch_one(&mut admin)
+            .await?;
+    let function = format!(
+        "CREATE FUNCTION ahead.clock_timestamp() RETURNS timestamptz LANGUAGE sql \
+         AS $$ SELECT '{frozen}'::timestamptz $$"
+    );
     for text in [
         "CREATE SCHEMA ahead",
         "GRANT USAGE ON SCHEMA ahead TO PUBLIC",
-        "CREATE FUNCTION ahead.clock_timestamp() RETURNS timestamptz LANGUAGE sql \
-         AS $$ SELECT pg_catalog.clock_timestamp() + interval '5 days' $$",
+        &function,
         &path,
         "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity \
          WHERE datname = current_database() AND pid <> pg_backend_pid()",

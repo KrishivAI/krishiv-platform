@@ -250,6 +250,7 @@ impl Attempt<'_> {
     async fn try_statements(&mut self) -> Result<std::convert::Infallible, Stop> {
         let executor = self.task.executor;
         let claim = self.claim;
+        let read_at = now();
         let started = self.stored(|| executor.started(claim)).await?;
         // Known before the fence is asked: an earlier holder may have left both in the engine, and a cancel stops them.
         self.session = claim
@@ -264,7 +265,7 @@ impl Attempt<'_> {
             .timeout
             .unwrap_or(DEFAULT_TIMEOUT)
             .saturating_sub(started.running_for);
-        self.deadline = Some(now() + left);
+        self.deadline = Some(read_at + left);
         let Some(session) = self.session.clone() else {
             return Err(lost(started.ended).into());
         };

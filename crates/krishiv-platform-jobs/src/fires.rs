@@ -198,10 +198,12 @@ impl Range {
         now: Timestamp,
         first_from: Option<Timestamp>,
     ) -> Result<Self, ApiError> {
-        // A page token holds whole microseconds: the range does too, so a later page checks the same one.
+        // A page token holds whole microseconds: the range does too, so a later page checks the same one. A bound
+        // rounds up: a fire is a whole microsecond, so `fire >= from` and `fire < to` hold for the rounded bound
+        // exactly when they hold for the given one.
         let whole = |t: Timestamp| {
-            Timestamp::from_microsecond(t.as_microsecond())
-                .map_err(|_| internal("a time is out of range"))
+            let micros = t.as_microsecond() + i64::from(t.subsec_nanosecond().rem_euclid(1000) > 0);
+            Timestamp::from_microsecond(micros).map_err(|_| internal("a time is out of range"))
         };
         let from_used = whole(first_from.unwrap_or_else(|| from.max(now)))?;
         let to = whole(to)?;
@@ -455,10 +457,12 @@ impl Jobs {
             "SELECT t.id, t.spec, j.id AS job_id, j.name, j.paused FROM job_triggers t \
              JOIN jobs j ON j.org_id = t.org_id AND j.workspace_id = t.workspace_id AND j.id = t.job_id \
              WHERE t.kind = 'cron' AND ($1::uuid IS NULL OR j.owner_principal = $1) \
-               AND ($2::uuid IS NULL OR j.id = $2)",
+               AND ($2::uuid IS NULL OR j.id = $2) AND t.org_id = $3 AND t.workspace_id = $4",
         )
         .bind(only)
         .bind(job)
+        .bind(caller.org_id)
+        .bind(ws)
         .fetch_all(&mut *tx)
         .await
         .map_err(sql_error)?;
