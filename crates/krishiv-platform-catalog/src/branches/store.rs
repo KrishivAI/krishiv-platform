@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The branch rows a create cuts and a commit reads (store tables `branches` and `branch_tables`).
 //!
 //! **A create against a commit.** The create reads each table's metadata file and the swap of a commit moves
@@ -75,9 +75,12 @@ pub async fn cut(
     let tables: Vec<Uuid> = sqlx::query_scalar(
         "SELECT t.object_id FROM tables t \
          JOIN objects o ON o.org_id = t.org_id AND o.workspace_id = t.workspace_id AND o.id = t.object_id \
+         JOIN schemas s ON s.org_id = o.org_id AND s.workspace_id = o.workspace_id AND s.id = o.schema_id \
+         JOIN catalogs c ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.catalog_id \
          JOIN branches b ON b.org_id = t.org_id AND b.workspace_id = t.workspace_id AND b.id = $1 \
          WHERE t.managed AND t.format = 'iceberg' AND t.metadata_location IS NOT NULL \
-           AND o.state = 'live' AND o.deleted_at IS NULL AND ($2::uuid IS NULL OR t.object_id = $2) \
+           AND o.state = 'live' AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND c.deleted_at IS NULL \
+           AND ($2::uuid IS NULL OR t.object_id = $2) \
          ORDER BY t.object_id FOR SHARE OF t",
     )
     .bind(branch_id)
@@ -357,8 +360,10 @@ pub async fn add(
         let found: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM tables t \
              JOIN objects o ON o.org_id = t.org_id AND o.workspace_id = t.workspace_id AND o.id = t.object_id \
+             JOIN schemas s ON s.org_id = o.org_id AND s.workspace_id = o.workspace_id AND s.id = o.schema_id \
+             JOIN catalogs c ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.catalog_id \
              WHERE t.object_id = $1 AND t.managed AND t.format = 'iceberg' AND t.metadata_location IS NOT NULL \
-               AND o.state = 'live' AND o.deleted_at IS NULL)",
+               AND o.state = 'live' AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND c.deleted_at IS NULL)",
         )
         .bind(table)
         .fetch_one(&mut *conn)

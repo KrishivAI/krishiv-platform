@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What a client sees through a branch's warehouse, and what its commit becomes on the table.
 //!
 //! - [`as_main`]: the table's stored metadata with the branch's head as `main` (and `current-snapshot-id`), and no
@@ -36,6 +36,12 @@ pub enum BranchCommitError {
     /// branch.
     #[error("through a branch only `main` (the branch itself) can be named, not `{0}`")]
     OtherRef(String),
+    /// The commit removes `main`, or sets it as a tag (`400`, `KRISHIV_BRANCH_OTHER_REF`): through a branch `main` is
+    /// the branch, which can only be moved.
+    #[error(
+        "`{0}` of `main` is not one a branch takes: through a branch `main` can only be moved as a branch"
+    )]
+    MainRef(&'static str),
     /// The commit was made on another head than the branch has (`409 CommitFailedException`: reload and retry).
     #[error(
         "Requirement failed: branch main has changed: expected id {} != {}",
@@ -264,6 +270,12 @@ pub fn translate(
             } if name == "main" && kind == "branch" => {
                 out_updates.push(set_ref(*snapshot_id));
                 continue;
+            }
+            Update::SetSnapshotRef { name, .. } if name == "main" => {
+                return Err(BranchCommitError::MainRef("set-snapshot-ref"));
+            }
+            Update::RemoveSnapshotRef { name } if name == "main" => {
+                return Err(BranchCommitError::MainRef("remove-snapshot-ref"));
             }
             Update::SetSnapshotRef { name, .. } | Update::RemoveSnapshotRef { name } => {
                 return Err(BranchCommitError::OtherRef(name.clone()));
@@ -574,11 +586,15 @@ mod tests {
             ),
             (
                 json!({"action": "set-snapshot-ref", "ref-name": "main", "type": "tag", "snapshot-id": 9}),
-                BranchCommitError::OtherRef("main".to_owned()),
+                BranchCommitError::MainRef("set-snapshot-ref"),
             ),
             (
                 json!({"action": "remove-snapshot-ref", "ref-name": "main"}),
-                BranchCommitError::OtherRef("main".to_owned()),
+                BranchCommitError::MainRef("remove-snapshot-ref"),
+            ),
+            (
+                json!({"action": "remove-snapshot-ref", "ref-name": "t1"}),
+                BranchCommitError::OtherRef("t1".to_owned()),
             ),
         ] {
             let updates = parse(json!([update]));

@@ -1080,6 +1080,40 @@ async fn a_table_branch_needs_a_live_managed_iceberg_table() -> TestResult {
     Ok(())
 }
 
+/// A table whose schema or catalog is in the trash is not live: no branch cuts it, and after an undrop it was never in one.
+#[tokio::test]
+async fn a_table_under_a_dropped_schema_or_catalog_is_not_cut() -> TestResult {
+    let w = Ws::new().await?;
+    let table = w.table("a", false).await?;
+    let drops = [
+        (
+            "UPDATE schemas SET deleted_at = now(), purge_after = now() + interval '1 day' WHERE id = $1",
+            "UPDATE schemas SET deleted_at = NULL, purge_after = NULL WHERE id = $1",
+            w.schema,
+        ),
+        (
+            "UPDATE catalogs SET deleted_at = now(), purge_after = now() + interval '1 day' WHERE workspace_id = $1",
+            "UPDATE catalogs SET deleted_at = NULL, purge_after = NULL WHERE workspace_id = $1",
+            w.ws,
+        ),
+    ];
+    for (n, (drop, undrop, id)) in drops.into_iter().enumerate() {
+        w.exec(drop, id).await?;
+        let all = new_branch(&format!("all{n}"), BranchScope::Workspace)?;
+        assert_eq!(w.make(&all).await?, 0);
+        let one = new_branch(&format!("one{n}"), BranchScope::Table { table_id: table })?;
+        assert!(matches!(w.make(&one).await, Err(AddError::NoSuchTable)));
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let held = pins(&mut tx, table).await?;
+        assert!(held.iter().all(|p| p.name != format!("all{n}")));
+        tx.rollback().await?;
+        w.exec(undrop, id).await?;
+        let back = new_branch(&format!("back{n}"), BranchScope::Workspace)?;
+        assert_eq!(w.make(&back).await?, 1);
+    }
+    Ok(())
+}
+
 /// Two creates at once, with one place left: one is made, the other refused.
 #[tokio::test]
 async fn the_number_of_live_branches_is_exact_under_a_race() -> TestResult {

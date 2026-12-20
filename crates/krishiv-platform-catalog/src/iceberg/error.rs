@@ -223,7 +223,9 @@ impl IcebergError {
             Self::Branch(
                 BranchCommitError::TableChange(_) | BranchCommitError::ForeignStatistics { .. },
             ) => Some("KRISHIV_BRANCH_TABLE_CHANGE"),
-            Self::Branch(BranchCommitError::OtherRef(_)) => Some("KRISHIV_BRANCH_OTHER_REF"),
+            Self::Branch(BranchCommitError::OtherRef(_) | BranchCommitError::MainRef(_)) => {
+                Some("KRISHIV_BRANCH_OTHER_REF")
+            }
             Self::CommitDeadline => Some("KRISHIV_COMMIT_DEADLINE"),
             Self::PrincipalRequired(_) => Some(PRINCIPAL_REQUIRED),
             _ => None,
