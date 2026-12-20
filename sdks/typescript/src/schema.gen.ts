@@ -23,6 +23,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where an MCP client sends the browser (RFC 6749, with PKCE `S256` and one workspace's MCP address as `resource`). */
+        get: operations["authorize_mcp_client"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** An MCP client registers itself (RFC 7591), with addresses on the person's own machine only. One that nobody allows within a day is removed. */
+        post: operations["register_mcp_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/device": {
         parameters: {
             query?: never;
@@ -243,6 +277,24 @@ export interface paths {
         head?: never;
         /** Changes the caller's own name, theme or time zone. */
         patch: operations["update_me"];
+        trace?: never;
+    };
+    "/api/v1/me/client-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What an MCP client asks for: its request is the query, as `/auth/authorize` takes it. A workspace the caller is no member of is `404`. */
+        get: operations["get_client_consent"];
+        put?: never;
+        /** Allows or denies the MCP client. A console session only: a token is `403 session_required`. */
+        post: operations["decide_client_consent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/me/credentials/passkey:begin": {
@@ -1207,111 +1259,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/w/{ws}/dashboards": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The workspace's dashboard objects the caller may read, by name, without their documents. */
-        get: operations["list_dashboards"];
-        put?: never;
-        /** Creates a dashboard and its version 1. A name in use is `409`. */
-        post: operations["create_dashboard"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/dashboards/{dashboard}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One dashboard with its current document. `ETag` is the `version`. */
-        get: operations["get_dashboard"];
-        put?: never;
-        post?: never;
-        /** Deletes a dashboard; its name is free at once. `If-Match` takes the `version`. */
-        delete: operations["delete_dashboard"];
-        options?: never;
-        head?: never;
-        /** Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). */
-        patch: operations["update_dashboard"];
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/dashboards/{dashboard}/diff": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What changed from one kept version to another, by path; a text of several lines also line by line. */
-        get: operations["diff_dashboard_versions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/dashboards/{dashboard}/versions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The kept versions, newest first, without their documents. */
-        get: operations["list_dashboard_versions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One kept version with its document. */
-        get: operations["get_dashboard_version"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/dashboards/{dashboard}:restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Saves a kept version's document as the current one. It always adds a version, so every kept version stays. `If-Match` takes the `version` (stale: `412`). */
-        post: operations["restore_dashboard"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/w/{ws}/dropped": {
         parameters: {
             query?: never;
@@ -1357,6 +1304,23 @@ export interface paths {
         };
         /** The workspace's home: the caller's recent items and failed runs, the first steps, the `default` compute. */
         get: operations["get_home"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/kernels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's live kernels, newest first; with `MANAGE` on the workspace, everyone's. The notebook is named only where the caller may read it. */
+        get: operations["list_kernels"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1429,6 +1393,94 @@ export interface paths {
         post?: never;
         /** Ends a membership: the row and the member's preferences go; the audit record is the history. */
         delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-presence/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who is editing the notebook and since when; no content. 404 without read access to the file. */
+        get: operations["get_notebook_presence"];
+        put?: never;
+        post?: never;
+        /** Gives up the caller's own editing row. */
+        delete: operations["release_notebook_presence"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The caller's session for one notebook: the workspace, the file, the person and the compute its kernels use. Idempotent per person and file: a second call answers the same session. */
+        post: operations["create_notebook_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404. */
+        get: operations["get_notebook_session"];
+        put?: never;
+        post?: never;
+        /** Ends the session and stops its kernels. */
+        delete: operations["delete_notebook_session"];
+        options?: never;
+        head?: never;
+        /** Moves the session to another compute: temporary views and settings are gone. */
+        patch: operations["switch_notebook_compute"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stops one kernel of the session now; its outputs and the file stay. Another person's kernel needs `MANAGE` on the workspace. */
+        post: operations["stop_kernel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. */
+        post: operations["create_notebook_ticket"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1617,111 +1669,6 @@ export interface paths {
         put?: never;
         /** Installs the bundled sample data (TPC-H at scale 0.1) as catalog `samples`, schema `tpch`. */
         post: operations["install_samples"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/saved-queries": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The workspace's saved query objects the caller may read, by name, without their documents. */
-        get: operations["list_saved_queries"];
-        put?: never;
-        /** Creates a saved query and its version 1. A name in use is `409`. */
-        post: operations["create_saved_query"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/saved-queries/{saved_query}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One saved query with its current document. `ETag` is the `version`. */
-        get: operations["get_saved_query"];
-        put?: never;
-        post?: never;
-        /** Deletes a saved query; its name is free at once. `If-Match` takes the `version`. */
-        delete: operations["delete_saved_query"];
-        options?: never;
-        head?: never;
-        /** Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). */
-        patch: operations["update_saved_query"];
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/saved-queries/{saved_query}/diff": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** What changed from one kept version to another, by path; a text of several lines also line by line. */
-        get: operations["diff_saved_query_versions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/saved-queries/{saved_query}/versions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The kept versions, newest first, without their documents. */
-        get: operations["list_saved_query_versions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One kept version with its document. */
-        get: operations["get_saved_query_version"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/saved-queries/{saved_query}:restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Saves a kept version's document as the current one. It always adds a version, so every kept version stays. `If-Match` takes the `version` (stale: `412`). */
-        post: operations["restore_saved_query"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2128,27 +2075,63 @@ export interface components {
             /** @description The verb. */
             verb: string;
         };
-        /** @description One change between two versions. */
-        Change: {
-            /** @description The value in the version compared to; absent as `before` is. */
-            after?: unknown;
-            /**
-             * @description The value in the version compared from; absent where there was none, and for a text whose `lines` tell the whole
-             *     change. They do not when the two texts end their lines in different ways: then both values are here too.
-             */
-            before?: unknown;
-            /** @description What happened there. */
-            kind: components["schemas"]["ChangeKind"];
-            /** @description The line diff of a text of several lines; empty when only the ends of its lines changed. */
-            lines?: components["schemas"]["DiffLine"][];
-            /**
-             * @description Where: the field names from the document's root, each after a `/`; an item of a list by its `id` or `name`,
-             *     else by its position from 0 (`/panels/revenue/source/sql`).
-             */
-            path: string;
+        /** @description What the consent page shows before the person answers. */
+        ClientConsent: {
+            /** @description The client's name, as it states it: nobody verified it. */
+            client_name: string;
+            /** @description The address the answer goes to. */
+            redirect_uri: string;
+            /** @description The workspace the client would use as the person. */
+            workspace_id: components["schemas"]["WorkspaceId"];
+            /** @description Its name. */
+            workspace_name: string;
         };
-        /** @description What a change did. */
-        ChangeKind: ("added" | "removed" | "changed" | "moved") | string;
+        /** @description Where the browser goes after the answer. */
+        ClientDecided: {
+            /** @description The client's address with the one-use code, or with `error=access_denied`. */
+            redirect_to: components["schemas"]["Secret"];
+        };
+        /** @description The person's answer on the consent page. */
+        ClientDecision: {
+            /** @description Whether the client may use the workspace as the person. */
+            allow: boolean;
+            /** @description The request, as the page's address holds it. */
+            request: components["schemas"]["ClientRequest"];
+        };
+        /**
+         * @description `POST /api/v1/auth/clients`: an MCP client registers itself (RFC 7591 section 2). Client libraries send more than
+         *     this reads (`scope`, `grant_types`, `logo_uri`); the RFC has a server ignore what it does not use.
+         */
+        ClientRegistration: {
+            /** @description The client's name, shown on the page where the person allows it: 1 to 200 characters, no control character. */
+            client_name: string;
+            /**
+             * @description Where the client is answered: 1 to 8 `http` addresses on the person's own machine (`127.0.0.1`, `[::1]` or
+             *     `localhost`). The port may differ at each sign-in.
+             */
+            redirect_uris: string[];
+        };
+        /**
+         * @description An MCP client's request to sign a person in (RFC 6749 section 4.1.1, RFC 7636, RFC 8707): the query of
+         *     `GET /api/v1/auth/authorize`, which the consent page passes on unchanged. A missing field is answered as the
+         *     RFCs say, and a field not named here is ignored.
+         */
+        ClientRequest: {
+            /** @description The client's id. */
+            client_id?: string | null;
+            /** @description The `S256` challenge. */
+            code_challenge?: string | null;
+            /** @description `S256`. */
+            code_challenge_method?: string | null;
+            /** @description One of the client's registered addresses, with any port. */
+            redirect_uri?: string | null;
+            /** @description The MCP address of one workspace. */
+            resource?: string | null;
+            /** @description `code`. */
+            response_type?: string | null;
+            /** @description Sent back unchanged; at most 2,048 bytes. */
+            state?: string | null;
+        };
         /** @description A console page that is closed to the caller. */
         ClosedPage: {
             /** @description The page. */
@@ -2438,27 +2421,12 @@ export interface components {
             /** @description In the admin's order. */
             items: components["schemas"]["ComputeSize"][];
         };
-        CreateDashboard: {
-            /** @description The document of version 1. */
-            document: components["schemas"]["Dashboard"];
-            /**
-             * @description `[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's objects of the kind. It does
-             *     not change: other documents and `krishiv.yaml` name the object by it.
-             */
-            name: string;
-            /** @description A note for the version, at most 500 characters. */
-            note?: string | null;
-        };
-        CreateSavedQuery: {
-            /** @description The document of version 1. */
-            document: components["schemas"]["SavedQuery"];
-            /**
-             * @description `[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's objects of the kind. It does
-             *     not change: other documents and `krishiv.yaml` name the object by it.
-             */
-            name: string;
-            /** @description A note for the version, at most 500 characters. */
-            note?: string | null;
+        /** @description Asks for the caller's session of a notebook. */
+        CreateNotebookSession: {
+            /** @description A compute the caller may use; absent, the last one used for this file, else the workspace's default. */
+            compute?: string | null;
+            /** @description The notebook's catalog file id: a rename or move keeps it. */
+            file_id: string;
         };
         /** @description A token just made: the secret is in this answer once, and never again. */
         CreatedToken: {
@@ -2504,69 +2472,6 @@ export interface components {
         CredentialId: string;
         /** @description The kinds of credential (`credentials.kind`). */
         CredentialKind: ("password" | "passkey" | "totp" | "recovery") | string;
-        /** @description A dashboard definition. */
-        Dashboard: {
-            /** @description The compute the panels run on, by name; `None` means the workspace's default compute. */
-            compute?: string | null;
-            /** @description The panels. */
-            panels?: components["schemas"]["Panel"][];
-            /** @description How often an open dashboard re-runs its panels. */
-            refresh?: components["schemas"]["Refresh"];
-            /** @description The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range. */
-            time_range?: string | null;
-            /** @description The title shown at the top. */
-            title: string;
-            /** @description The dashboard variables, in the order the filter bar shows them. */
-            variables?: components["schemas"]["Variable"][];
-            /**
-             * Format: int32
-             * @description The document version ([`DOCUMENT_VERSION`] when written by this crate).
-             */
-            version: number;
-        };
-        DashboardObject: {
-            /** @description When it was created (RFC 3339). */
-            created_at: string;
-            /** @description Who made it. */
-            created_by: components["schemas"]["ObjectAuthor"];
-            /**
-             * @description The current document, in the form a create takes. A later release may hold kinds this one does not
-             *     know.
-             */
-            document: {
-                [key: string]: unknown;
-            };
-            /** @description The id. */
-            id: string;
-            /** @description The name. */
-            name: string;
-            /** @description When it last changed. */
-            updated_at: string;
-            /**
-             * Format: int64
-             * @description The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
-             */
-            version: number;
-        };
-        DashboardVersion: {
-            /** @description Who saved it. */
-            author: components["schemas"]["ObjectAuthor"];
-            /** @description The document of this version. */
-            document: {
-                [key: string]: unknown;
-            };
-            /** @description The number as text. */
-            id: string;
-            /** @description The note given with the save. */
-            note?: string | null;
-            /**
-             * Format: int64
-             * @description From 1, without gaps.
-             */
-            number: number;
-            /** @description When (RFC 3339). */
-            saved_at: string;
-        };
         /**
          * @description `POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
          *     `reassign_to`).
@@ -2634,25 +2539,8 @@ export interface components {
         };
         /** @description `POST /api/v1/auth/device`: the CLI asks for a device code (RFC 8628 section 3.1). */
         DeviceStart: {
-            /** @description The client's name, shown on the device page: 1 to 200 characters, no control character. */
+            /** @description The client's name, shown on the page where the person allows it: 1 to 200 characters, no control character. */
             client_name: string;
-        };
-        /** @description One line of a text's diff. Lines far from a change are left out: the numbers show the gap. */
-        DiffLine: {
-            /**
-             * Format: int32
-             * @description Its number in the version compared to, from 1.
-             */
-            after?: number | null;
-            /**
-             * Format: int32
-             * @description Its number in the version compared from, from 1.
-             */
-            before?: number | null;
-            /** @description What happened to it. */
-            kind: components["schemas"]["LineKind"];
-            /** @description The line. */
-            text: string;
         };
         /** @description `DELETE /{catalogs|schemas|objects}/{id}` answer: what was dropped. */
         DropAnswer: {
@@ -2974,29 +2862,6 @@ export interface components {
         };
         /** @description A warning the server attaches to an object's grants; an open value. */
         GrantWarningCode: ("parent_not_visible" | "already_inherited") | string;
-        /** @description A panel's place on the grid, in grid columns and rows. */
-        GridPos: {
-            /**
-             * Format: int32
-             * @description Height in rows, at least 1.
-             */
-            h: number;
-            /**
-             * Format: int32
-             * @description Width in columns, at least 1.
-             */
-            w: number;
-            /**
-             * Format: int32
-             * @description Left column, from 0.
-             */
-            x: number;
-            /**
-             * Format: int32
-             * @description Top row, from 0.
-             */
-            y: number;
-        };
         /** @description One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job). */
         Group: components["schemas"]["Figures"] & {
             /** @description The agent's id: the actor when it is an agent, else the principal when it is one. */
@@ -3018,6 +2883,8 @@ export interface components {
             /** @description The principal's name. */
             person_name?: string | null;
         };
+        /** @description Where a take over is. */
+        HandoverState: "handing_over" | string;
         /** @description The answer of `GET /api/v1/w/{ws}/home`. */
         HomeBody: {
             compute?: components["schemas"]["HomeCompute"] | null;
@@ -3088,6 +2955,45 @@ export interface components {
             /** @description `Bearer`. */
             token_type: string;
         };
+        /** @description A kernel of a session. */
+        Kernel: {
+            /** @description Its id. */
+            id: string;
+            /**
+             * Format: int32
+             * @description A label for the session's kernels, never an order: the page tells a restarted kernel from the one it knew.
+             */
+            kernel_no: number;
+            /** @description Its language: `python`. */
+            language: string;
+            /** @description While `stopped`: some output never reached the store. */
+            outputs_lost?: boolean | null;
+            reason?: components["schemas"]["KernelStopped"] | null;
+            /** @description Since when it is in this state. */
+            since: string;
+            stage?: components["schemas"]["KernelStage"] | null;
+            /** @description Its state. */
+            state: components["schemas"]["KernelState"];
+            stop_reason?: components["schemas"]["KernelStopReason"] | null;
+            /**
+             * @description Set from 10 minutes before an idle stop, and from an hour before the lifetime ends: the earlier of the two.
+             *     While a cell runs only the lifetime applies. True at the read; a later cell moves it.
+             */
+            stops_at?: string | null;
+        };
+        /** @description The kernels that run in the workspace. */
+        KernelList: {
+            /** @description The kernels that are not stopped, the newest state first; at most 1,000. */
+            kernels: components["schemas"]["ListedKernel"][];
+        };
+        /** @description How far a starting kernel is. */
+        KernelStage: ("queued" | "sandbox" | "environment" | "kernel" | "session") | string;
+        /** @description The state of a kernel. */
+        KernelState: ("starting" | "ready" | "restarting" | "stopped") | string;
+        /** @description Which stop is coming. */
+        KernelStopReason: ("idle" | "lifetime") | string;
+        /** @description Why a kernel stopped. */
+        KernelStopped: ("user" | "idle" | "lifetime" | "admin" | "crash") | string;
         /** @description `last_failure`: the newest member's end, as the compute's event says it. */
         LastFailure: {
             /** @description When (RFC 3339). */
@@ -3104,8 +3010,19 @@ export interface components {
             memory_per_query_bytes?: components["schemas"]["Enforcement"] | null;
             time_limit_seconds?: components["schemas"]["Enforcement"] | null;
         };
-        /** @description What happened to a line. */
-        LineKind: ("same" | "added" | "removed") | string;
+        /** @description A kernel of the workspace's list. */
+        ListedKernel: components["schemas"]["Kernel"] & {
+            /** @description The compute's name. Absent when the compute no longer exists. */
+            compute?: string | null;
+            /** @description The notebook's file id. Absent when the caller may not read the file. */
+            file_id?: string | null;
+            /** @description The notebook's path. Absent when the caller may not read the file. */
+            path?: string | null;
+            /** @description Whose it is. */
+            person: components["schemas"]["NotebookPerson"];
+            /** @description Its session. */
+            session_id: string;
+        };
         /**
          * @description `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
          *     space) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
@@ -3124,6 +3041,11 @@ export interface components {
             /** @description Its kind. */
             kind: components["schemas"]["SecurableKind"];
         };
+        /**
+         * @description A MCP client id.
+         * @example mcpc_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        McpClientId: string;
         /** @description The caller, as `GET /api/v1/me` answers. */
         Me: {
             /** @description The address; a person's only. */
@@ -3270,27 +3192,77 @@ export interface components {
             /** @description An `https` address. */
             url: string;
         };
-        /** @description Who made an object or saved a version. */
-        ObjectAuthor: {
-            /** @description `usr_…`, or `sp_…` for a service principal. */
-            id: string;
-            /** @description `person`, `service` or `agent`. */
-            kind: string;
+        /** @description Editing is being handed over to the caller. */
+        NotebookHandover: {
+            /** @description Who is still editing. */
+            holder: components["schemas"]["NotebookPerson"];
+            /**
+             * Format: int32
+             * @description Ask again after this many milliseconds (500 today).
+             */
+            retry_after_ms: number;
+            /** @description Where the take over is. */
+            state: components["schemas"]["HandoverState"];
         };
-        /** @description What changed between two kept versions. */
-        ObjectDiff: {
-            /** @description The changes; empty when the documents are equal. */
-            changes: components["schemas"]["Change"][];
+        /** @description A person, as others see them. */
+        NotebookPerson: {
+            /** @description Their id. */
+            id: string;
+            /** @description Their name. */
+            name: string;
+        };
+        /** @description Who is editing a notebook. */
+        NotebookPresence: {
+            /** @description The notebook's catalog file id. */
+            file_id: string;
+            holder?: components["schemas"]["NotebookPerson"] | null;
+            /** @description Since when they are editing. Absent when nobody is. */
+            since?: string | null;
+        };
+        /** @description A person's session for one notebook. */
+        NotebookSession: {
+            /** @description The compute's name. Absent when the compute no longer exists. */
+            compute?: string | null;
+            /** @description When it was made. */
+            created_at: string;
+            /** @description The notebook's catalog file id. */
+            file_id: string;
+            /** @description Its id. */
+            id: string;
+            /** @description Its kernels, one for each language: the live one, else the last one stopped. */
+            kernels: components["schemas"]["Kernel"][];
+        };
+        /** @description A ticket for the notebook paths of the data plane. */
+        NotebookTicket: {
+            /** @description When it ends: 60 seconds after it was made. */
+            expires_at: string;
             /**
              * Format: int64
-             * @description The number of the version compared from.
+             * @description With `edit`: the editing row's generation, to read only. A save after a take over is refused with
+             *     `KRISHIV_NOTEBOOK_BEING_EDITED`; a stale `If-Match` with `KRISHIV_NOTEBOOK_CHANGED`.
              */
-            from: number;
+            generation?: number | null;
+            /** @description What it allows. */
+            right: components["schemas"]["TicketRight"];
             /**
-             * Format: int64
-             * @description The number of the version compared to; it may be the older one.
+             * @description Sent as `Authorization: Bearer` on the notebook paths of the data plane, and as the first message on a kernel
+             *     socket; never with the cookie.
              */
-            to: number;
+            ticket: string;
+        };
+        /** @description Asks for a ticket. */
+        NotebookTicketRequest: {
+            /** @description The notebook's catalog file id: a rename or move keeps it. */
+            file_id: string;
+            /** @description With `run`: the kernel the socket is for (the caller's own). */
+            kernel_id?: string | null;
+            /**
+             * @description What the ticket is to allow.
+             * @enum {string}
+             */
+            right: "read" | "edit" | "run";
+            /** @description With `edit`: take editing over from the person holding it. */
+            take_over?: boolean | null;
         };
         /** @description The grants of one object (`GET …/grants?object=<kind>/<id>`). */
         ObjectGrants: {
@@ -3347,45 +3319,6 @@ export interface components {
         ObjectPatch: {
             /** @description The new comment; `null` removes it; left out, it stays. */
             comment?: string | null;
-        };
-        /** @description One object in a list, without its document. */
-        ObjectSummary: {
-            /** @description When it was created (RFC 3339). */
-            created_at: string;
-            /** @description Who made it. */
-            created_by: components["schemas"]["ObjectAuthor"];
-            /** @description The object's id. */
-            id: string;
-            /** @description The name, unique among the workspace's objects of the kind. */
-            name: string;
-            /** @description The document's title. */
-            title: string;
-            /** @description When it last changed. */
-            updated_at: string;
-            /**
-             * Format: int64
-             * @description The current version, also the object's `ETag`.
-             */
-            version: number;
-        };
-        /**
-         * @description One kept version. A save takes the place of the newest version when the same person made that one and it was
-         *     first written less than a minute ago; any other save, and every restore, adds one. So `number` counts the kept versions, not the saves, and is not the object's `version`.
-         */
-        ObjectVersion: {
-            /** @description Who saved it. */
-            author: components["schemas"]["ObjectAuthor"];
-            /** @description The number as text: a version is named by it within its object. */
-            id: string;
-            /** @description The note given with the save. */
-            note?: string | null;
-            /**
-             * Format: int64
-             * @description From 1, without gaps.
-             */
-            number: number;
-            /** @description When (RFC 3339). */
-            saved_at: string;
         };
         /**
          * @description `POST /api/v1/auth/oidc/{provider}:begin`: an optional body (a `POST` with no `Content-Type` and no content
@@ -3548,51 +3481,6 @@ export interface components {
         };
         /** @description An opaque page token, as the server wrote it. */
         PageToken: string;
-        /** @description One panel: one query and one visualisation, at a place on the grid. */
-        Panel: {
-            /** @description The place and size on the grid. */
-            grid: components["schemas"]["GridPos"];
-            /** @description Unique in the dashboard, `[a-z][a-z0-9_]*`; history diffs and alerts name a panel by it. */
-            id: string;
-            /** @description Where the rows come from. */
-            source: components["schemas"]["PanelSource"];
-            /** @description The panel title. */
-            title: string;
-            /** @description How the rows are drawn. */
-            viz: components["schemas"]["Viz"];
-        };
-        /** @description Where a panel's rows come from. */
-        PanelSource: {
-            /** @description The saved query's name. */
-            name: string;
-            /** @enum {string} */
-            type: "saved_query";
-        } | {
-            /** @description The statement; parameters are `:name`. */
-            sql: string;
-            /** @enum {string} */
-            type: "sql";
-        } | {
-            /** @enum {string} */
-            type: "none";
-        };
-        /** @description A named, typed parameter of a saved query. */
-        Parameter: {
-            /** @description The value used when none is given, as text in the type's literal form; `None` makes the parameter required. */
-            default?: string | null;
-            /**
-             * @description The name, `[a-z][a-z0-9_]*`; the statement reads it as `:name` and a dashboard variable of the same name
-             *     fills it.
-             */
-            name: string;
-            /** @description The Spark type the value binds as. */
-            type: components["schemas"]["ParameterType"];
-        };
-        /**
-         * @description The Spark type a parameter binds as.
-         * @enum {string}
-         */
-        ParameterType: "string" | "long" | "double" | "boolean" | "date" | "timestamp";
         /** @description A WebAuthn ceremony's first half: the options for the browser's authenticator call. */
         PasskeyChallenge: {
             /** @description Names this ceremony in its `:finish`. */
@@ -3858,11 +3746,21 @@ export interface components {
             /** @description The provider's authorization address, with `state` and the nonce. */
             authorization_url: string;
         };
-        /**
-         * @description How often an open dashboard re-runs its panels.
-         * @enum {string}
-         */
-        Refresh: "off" | "one_minute" | "five_minutes" | "fifteen_minutes" | "one_hour";
+        /** @description A registered client (RFC 7591 section 3.2.1). It has no secret: PKCE proves it at each sign-in. */
+        RegisteredClient: {
+            /** @description Its id. */
+            client_id: components["schemas"]["McpClientId"];
+            /** @description Its name, as it stated it. */
+            client_name: string;
+            /** @description `authorization_code` and `refresh_token`. */
+            grant_types: string[];
+            /** @description Where it is answered. */
+            redirect_uris: string[];
+            /** @description `code`. */
+            response_types: string[];
+            /** @description `none`. */
+            token_endpoint_auth_method: string;
+        };
         /** @description `POST /objects/{id}:rename` body: the object's new name, in its schema or another of the same catalog. */
         RenameRequest: {
             /** @description The new last name part. */
@@ -3873,17 +3771,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "project plan") | string;
-        };
-        /** @description `POST …:restore`. */
-        RestoreVersion: {
-            /** @description A note for the new version, at most 500 characters. */
-            note?: string | null;
-            /**
-             * Format: int64
-             * @description The number of the kept version to go back to.
-             */
-            number: number;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan") | string;
         };
         /** @description One result column. */
         ResultColumn: {
@@ -3971,67 +3859,6 @@ export interface components {
              * @description Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
              */
             wait_timeout?: number | null;
-        };
-        /** @description A saved query definition. */
-        SavedQuery: {
-            /** @description The compute it runs on, by name; `None` uses the workspace's default. */
-            compute?: string | null;
-            /** @description What the query answers, in Markdown; may be empty. */
-            description?: string;
-            /** @description The parameters the statement reads, in the order the console shows them. */
-            parameters?: components["schemas"]["Parameter"][];
-            /** @description The statement; parameters are `:name`. */
-            sql: string;
-            /** @description The title the console lists. */
-            title: string;
-            /**
-             * Format: int32
-             * @description The document version, [`DOCUMENT_VERSION`] when written by this crate.
-             */
-            version: number;
-        };
-        SavedQueryObject: {
-            /** @description When it was created (RFC 3339). */
-            created_at: string;
-            /** @description Who made it. */
-            created_by: components["schemas"]["ObjectAuthor"];
-            /**
-             * @description The current document, in the form a create takes. A later release may hold kinds this one does not
-             *     know.
-             */
-            document: {
-                [key: string]: unknown;
-            };
-            /** @description The id. */
-            id: string;
-            /** @description The name. */
-            name: string;
-            /** @description When it last changed. */
-            updated_at: string;
-            /**
-             * Format: int64
-             * @description The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
-             */
-            version: number;
-        };
-        SavedQueryVersion: {
-            /** @description Who saved it. */
-            author: components["schemas"]["ObjectAuthor"];
-            /** @description The document of this version. */
-            document: {
-                [key: string]: unknown;
-            };
-            /** @description The number as text. */
-            id: string;
-            /** @description The note given with the save. */
-            note?: string | null;
-            /**
-             * Format: int64
-             * @description From 1, without gaps.
-             */
-            number: number;
-            /** @description When (RFC 3339). */
-            saved_at: string;
         };
         /** @description `POST /catalogs/{cat}/schemas` body: a new schema. */
         SchemaCreate: {
@@ -4322,6 +4149,11 @@ export interface components {
         StatementsUnavailable: ("no_member" | "engine_has_no_statements" | "engine_lacks_compute_audience" | "job_compute" | "registered") | string;
         /** @description The request's support id: its W3C trace id, also in the `X-Request-Id` header. */
         SupportId: string;
+        /** @description Moves a session to another compute. */
+        SwitchNotebookCompute: {
+            /** @description The name of a compute the caller may use. */
+            compute: string;
+        };
         /** @description A team. */
         Team: {
             /**
@@ -4364,6 +4196,8 @@ export interface components {
         };
         /** @description The console's theme (`principals.theme`). */
         Theme: ("system" | "light" | "dark") | string;
+        /** @description What a ticket allows. */
+        TicketRight: ("read" | "edit" | "run") | string;
         /** @description `endpoints.tls_root`. */
         TlsRoot: ("public" | "platform" | "admin") | string;
         /** @description A token as a list shows it: never its secret. */
@@ -4454,18 +4288,6 @@ export interface components {
             /** @description The new last name part, after a `409` for a reused name (`UNDROP ... AS new_name`); `null` keeps the name. */
             as_name?: string | null;
         };
-        UpdateDashboard: {
-            /** @description The new document, whole. */
-            document: components["schemas"]["Dashboard"];
-            /** @description A note for the version, at most 500 characters. */
-            note?: string | null;
-        };
-        UpdateSavedQuery: {
-            /** @description The new document, whole. */
-            document: components["schemas"]["SavedQuery"];
-            /** @description A note for the version, at most 500 characters. */
-            note?: string | null;
-        };
         /** @description What the figures are counted from. */
         UsageBasis: "queries" | string;
         /** @description The answer of `GET /api/v1/w/{ws}/usage`. */
@@ -4502,35 +4324,6 @@ export interface components {
         };
         /** @description Whose queries the answer holds. */
         UsageScope: ("workspace" | "own") | string;
-        /** @description A dashboard variable: a named value the panels' queries take as a parameter. */
-        Variable: {
-            /** @description The value a viewer sees first, as text; `None` means "all" for a list and empty otherwise. */
-            default?: string | null;
-            /** @description What values it takes. */
-            kind: components["schemas"]["VariableKind"];
-            /** @description The label in the filter bar. */
-            label: string;
-            /** @description The parameter name, `[a-z][a-z0-9_]*`; a query reads it as `:name`. */
-            name: string;
-        };
-        /**
-         * @description The values a variable takes. A variant without fields has braces here and in the enums below: serde ignores
-         *     unknown fields of a unit variant, and a typo must be refused.
-         */
-        VariableKind: {
-            /** @enum {string} */
-            type: "text";
-        } | {
-            /** @enum {string} */
-            type: "list";
-            /** @description The values, in order. */
-            values: string[];
-        } | {
-            /** @description The saved query, by name. */
-            saved_query: string;
-            /** @enum {string} */
-            type: "query";
-        };
         /** @description The body of `GET /api/v1/version`. */
         VersionInfo: {
             /** @description The API's major version: `v1`. */
@@ -4539,35 +4332,6 @@ export interface components {
             deprecated: components["schemas"]["Deprecated"][];
             /** @description The platform release. */
             platform: string;
-        };
-        /** @description How a panel draws its rows. */
-        Viz: {
-            /** @enum {string} */
-            type: "number";
-            /** @description The column with the value. */
-            value: string;
-        } | {
-            /** @enum {string} */
-            type: "line";
-            /** @description The time column. */
-            x: string;
-            /** @description The value columns. */
-            y: string[];
-        } | {
-            /** @enum {string} */
-            type: "bar";
-            /** @description The category column. */
-            x: string;
-            /** @description The value columns. */
-            y: string[];
-        } | {
-            /** @enum {string} */
-            type: "table";
-        } | {
-            /** @description The Markdown. */
-            markdown: string;
-            /** @enum {string} */
-            type: "text";
         };
         /** @description An endpoint as the API answers it. */
         Webhook: {
@@ -4714,6 +4478,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditActions"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    authorize_mcp_client: {
+        parameters: {
+            query?: {
+                /** @description `code`. */
+                response_type?: string;
+                /** @description The client's id. */
+                client_id?: string;
+                /** @description One of the client's registered addresses, with any port. */
+                redirect_uri?: string;
+                /** @description The PKCE challenge. */
+                code_challenge?: string;
+                /** @description `S256`. */
+                code_challenge_method?: string;
+                /** @description The MCP address of one workspace. */
+                resource?: string;
+                /** @description Sent back as it is, up to 2048 bytes. */
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the console's consent page, or to the client's redirect address with `error`. An unknown client or redirect address is a `400` and is never sent on. */
+            303: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    register_mcp_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientRegistration"];
+            };
+        };
+        responses: {
+            /** @description Registered. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredClient"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -5219,6 +5066,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_client_consent: {
+        parameters: {
+            query?: {
+                /** @description `code`. */
+                response_type?: string;
+                /** @description The client's id. */
+                client_id?: string;
+                /** @description One of the client's registered addresses, with any port. */
+                redirect_uri?: string;
+                /** @description The PKCE challenge. */
+                code_challenge?: string;
+                /** @description `S256`. */
+                code_challenge_method?: string;
+                /** @description The MCP address of one workspace. */
+                resource?: string;
+                /** @description Sent back as it is, up to 2048 bytes. */
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientConsent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    decide_client_consent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientDecision"];
+            };
+        };
+        responses: {
+            /** @description Where the browser goes. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientDecided"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -6193,7 +6130,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The id, not a name. */
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 op: string;
             };
             cookie?: never;
@@ -6234,7 +6171,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The id, not a name. */
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 op: string;
             };
             cookie?: never;
@@ -7827,7 +7764,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -7872,7 +7809,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -7918,7 +7855,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -7985,7 +7922,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 cat: string;
@@ -8040,7 +7977,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 cat: string;
@@ -8121,7 +8058,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 cat: string;
@@ -8206,7 +8143,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 cat: string;
@@ -8263,7 +8200,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 cat: string;
@@ -8346,7 +8283,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 cat: string;
@@ -8416,7 +8353,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 cat: string;
@@ -8494,7 +8431,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -8541,7 +8478,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -8582,7 +8519,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -8622,7 +8559,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 compute: string;
@@ -8667,7 +8604,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 compute: string;
@@ -8708,7 +8645,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 compute: string;
@@ -8757,7 +8694,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 compute: string;
@@ -8800,7 +8737,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 compute: string;
@@ -8843,7 +8780,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 compute: string;
@@ -8861,415 +8798,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Operation"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    list_dashboards: {
-        parameters: {
-            query?: {
-                /** @description Items on the page (default 50). */
-                page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
-                page_token?: string;
-                /** @description `me`: only the caller's own. */
-                created_by?: "me";
-                /** @description Only the one of this name. */
-                name?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description One page. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["ObjectSummary"][];
-                        /** @description The token for the next page; absent on the last. */
-                        next_page_token?: components["schemas"]["PageToken"];
-                    };
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    create_dashboard: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateDashboard"];
-            };
-        };
-        responses: {
-            /** @description The dashboard. */
-            201: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DashboardObject"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    get_dashboard: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                dashboard: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The dashboard. */
-            200: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DashboardObject"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    delete_dashboard: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-                "If-Match"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                dashboard: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    update_dashboard: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-                "If-Match"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                dashboard: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateDashboard"];
-            };
-        };
-        responses: {
-            /** @description The dashboard. */
-            200: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DashboardObject"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    diff_dashboard_versions: {
-        parameters: {
-            query: {
-                /** @description The number of the version to start from. */
-                from: string;
-                /** @description The number of the version to compare with; the newest when absent. */
-                to?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                dashboard: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The changes. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ObjectDiff"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    list_dashboard_versions: {
-        parameters: {
-            query?: {
-                /** @description Items on the page (default 50). */
-                page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order number, newest first, id. */
-                page_token?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                dashboard: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description One page of versions. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["ObjectVersion"][];
-                        /** @description The token for the next page; absent on the last. */
-                        next_page_token?: components["schemas"]["PageToken"];
-                    };
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    get_dashboard_version: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                dashboard: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                number: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The version. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DashboardVersion"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    restore_dashboard: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-                "If-Match"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                dashboard: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RestoreVersion"];
-            };
-        };
-        responses: {
-            /** @description The dashboard. */
-            200: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DashboardObject"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -9303,7 +8831,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9344,7 +8872,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9385,7 +8913,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9428,7 +8956,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9466,7 +8994,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9497,6 +9025,42 @@ export interface operations {
             };
         };
     };
+    list_kernels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The kernels. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KernelList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     lookup_name: {
         parameters: {
             query: {
@@ -9507,7 +9071,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9561,7 +9125,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9606,7 +9170,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9652,7 +9216,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9695,7 +9259,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 principal: string;
@@ -9726,12 +9290,357 @@ export interface operations {
             };
         };
     };
+    get_notebook_presence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The presence. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookPresence"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    release_notebook_presence: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Given up. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_notebook_session: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNotebookSession"];
+            };
+        };
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookSession"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_notebook_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookSession"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_notebook_session: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    switch_notebook_compute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchNotebookCompute"];
+            };
+        };
+        responses: {
+            /** @description The session on its new compute. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookSession"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    stop_kernel: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                kernel: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The kernel as it stops. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Kernel"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_notebook_ticket: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotebookTicketRequest"];
+            };
+        };
+        responses: {
+            /** @description The ticket. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookTicket"];
+                };
+            };
+            /** @description Handing over: ask again after `retry_after_ms`. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookHandover"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_object: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 id: string;
@@ -9783,7 +9692,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 id: string;
@@ -9855,7 +9764,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 id: string;
@@ -9940,7 +9849,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 id: string;
@@ -10010,7 +9919,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 id: string;
@@ -10104,7 +10013,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 id: string;
@@ -10185,9 +10094,9 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
-                /** @description The id, not a name. */
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 op: string;
             };
             cookie?: never;
@@ -10228,9 +10137,9 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
-                /** @description The id, not a name. */
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 op: string;
             };
             cookie?: never;
@@ -10283,7 +10192,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -10329,7 +10238,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 query_id: string;
@@ -10372,7 +10281,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -10416,7 +10325,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 principal: string;
@@ -10463,7 +10372,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -10503,421 +10412,12 @@ export interface operations {
             };
         };
     };
-    list_saved_queries: {
-        parameters: {
-            query?: {
-                /** @description Items on the page (default 50). */
-                page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
-                page_token?: string;
-                /** @description `me`: only the caller's own. */
-                created_by?: "me";
-                /** @description Only the one of this name. */
-                name?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description One page. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["ObjectSummary"][];
-                        /** @description The token for the next page; absent on the last. */
-                        next_page_token?: components["schemas"]["PageToken"];
-                    };
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    create_saved_query: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateSavedQuery"];
-            };
-        };
-        responses: {
-            /** @description The saved query. */
-            201: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SavedQueryObject"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    get_saved_query: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                saved_query: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The saved query. */
-            200: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SavedQueryObject"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    delete_saved_query: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-                "If-Match"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                saved_query: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    update_saved_query: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-                "If-Match"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                saved_query: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateSavedQuery"];
-            };
-        };
-        responses: {
-            /** @description The saved query. */
-            200: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SavedQueryObject"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    diff_saved_query_versions: {
-        parameters: {
-            query: {
-                /** @description The number of the version to start from. */
-                from: string;
-                /** @description The number of the version to compare with; the newest when absent. */
-                to?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                saved_query: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The changes. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ObjectDiff"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    list_saved_query_versions: {
-        parameters: {
-            query?: {
-                /** @description Items on the page (default 50). */
-                page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order number, newest first, id. */
-                page_token?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                saved_query: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description One page of versions. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The items, in the list's stated total order. */
-                        items: components["schemas"]["ObjectVersion"][];
-                        /** @description The token for the next page; absent on the last. */
-                        next_page_token?: components["schemas"]["PageToken"];
-                    };
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    get_saved_query_version: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                saved_query: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                number: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The version. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SavedQueryVersion"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    restore_saved_query: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-                "If-Match"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id, not its name. */
-                ws: string;
-                /** @description The id, not a name. */
-                saved_query: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RestoreVersion"];
-            };
-        };
-        responses: {
-            /** @description The saved query. */
-            200: {
-                headers: {
-                    /** @description The resource's `version`. */
-                    ETag?: string;
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SavedQueryObject"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
     get_schema: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 sch: string;
@@ -10972,7 +10472,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 sch: string;
@@ -11053,7 +10553,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 sch: string;
@@ -11140,7 +10640,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 sch: string;
@@ -11197,7 +10697,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 sch: string;
@@ -11267,7 +10767,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 sch: string;
@@ -11345,7 +10845,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 key: string;
@@ -11390,7 +10890,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 key: string;
@@ -11443,7 +10943,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -11484,7 +10984,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -11527,7 +11027,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 statement: string;
@@ -11568,7 +11068,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 statement: string;
@@ -11611,7 +11111,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 statement: string;
@@ -11654,7 +11154,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 id: string;
@@ -11722,7 +11222,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -11763,7 +11263,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -11809,7 +11309,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
             };
             cookie?: never;
@@ -11849,7 +11349,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 webhook: string;
@@ -11890,7 +11390,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 webhook: string;
@@ -11929,7 +11429,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 webhook: string;
@@ -11976,7 +11476,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id, not its name. */
+                /** @description The workspace's id or its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 webhook: string;
