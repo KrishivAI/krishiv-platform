@@ -38,6 +38,15 @@ class AuditFieldInfo(TypedDict):
     secret: Required[bool]
 
 
+class AutoBounds(TypedDict):
+    """`auto`: the bounds of Auto's values. Also the schema of a create's and a patch's `auto`."""
+
+    concurrency_max: NotRequired[Union[int, None]]
+    concurrency_min: NotRequired[Union[int, None]]
+    idle_timeout_max_s: NotRequired[Union[int, None]]
+    idle_timeout_min_s: NotRequired[Union[int, None]]
+
+
 class BudgetAlert(TypedDict):
     """An alert that a month has used up: it does not come again in that month, also when the spending falls."""
 
@@ -123,6 +132,14 @@ class BudgetStatus(TypedDict):
     state: Required["BudgetState"]
 
 
+class CapabilityReport(TypedDict):
+    """What the caller may do in a workspace."""
+
+    closed: Required[list["ClosedPage"]]
+    pages: Required[list[str]]
+    verbs: Required[dict[str, list[str]]]
+
+
 class CatalogColumn(TypedDict):
     """One column of [`ObjectItem::columns`]."""
 
@@ -131,6 +148,13 @@ class CatalogColumn(TypedDict):
     name: Required[str]
     nullable: Required[bool]
     type: Required[str]
+
+
+class CatalogCreate(TypedDict):
+    """`POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root."""
+
+    comment: NotRequired[Union[str, None]]
+    name: Required[str]
 
 
 class CatalogItem(TypedDict):
@@ -148,11 +172,19 @@ class CatalogItem(TypedDict):
 class ChainLink(TypedDict):
     """One link of a decision's chain: the grant, where it sits and how the principal holds it."""
 
+    expires_at: NotRequired[str]
     held_by: Required[str]
     object: Required[str]
     role: NotRequired[str]
     through: NotRequired[str]
     verb: Required[str]
+
+
+class ClosedPage(TypedDict):
+    """A console page that is closed to the caller."""
+
+    page: Required[str]
+    reason: Required["ClosedReason"]
 
 
 class CommitItem(TypedDict):
@@ -169,10 +201,13 @@ class CommitItem(TypedDict):
 class Compute(TypedDict):
     """A compute (`GET /computes/{compute}`, each item of `GET /computes`)."""
 
+    auto: Required["AutoBounds"]
     backend: Required[str]
     created_at: Required[str]
+    effective: Required["Effective"]
     endpoints: NotRequired[Union["Endpoints", None]]
     endpoints_note: NotRequired[Union["EndpointsNote", None]]
+    enforcement: Required["LimitEnforcement"]
     engine_setting: Required[str]
     engine_version: NotRequired[Union[str, None]]
     floor_replace: NotRequired[Union["FloorReplace", None]]
@@ -184,8 +219,10 @@ class Compute(TypedDict):
     kind: Required[str]
     last_failure: NotRequired[Union["LastFailure", None]]
     limits: Required["ComputeLimits"]
+    mode: Required["ComputeMode"]
     name: Required[str]
     owner_principal: Required["ComputePrincipal"]
+    pinned: Required[list["PinnedField"]]
     privileges: Required[list["Privilege"]]
     profile: Required[str]
     queued_queries: NotRequired[Union[int, None]]
@@ -205,12 +242,14 @@ class Compute(TypedDict):
 class ComputeCreate(TypedDict):
     """The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields)."""
 
+    auto: NotRequired[Union["AutoBounds", None]]
     backend: NotRequired[Union[str, None]]
     engine_setting: NotRequired[Union[str, None]]
     flight_sql_url: NotRequired[Union[str, None]]
     idle_timeout: NotRequired[Union[int, None]]
     kind: NotRequired[Union[str, None]]
     limits: NotRequired[Union["ComputeLimits", None]]
+    mode: NotRequired[Union[Literal["auto", "fixed"], None]]
     name: Required[str]
     profile: NotRequired[Union[str, None]]
     size: Required[str]
@@ -223,6 +262,8 @@ class ComputeLimits(TypedDict):
     `limits`, which [`crate::settings::Limits`] reads with unknown fields refused, so the schema says so too."""
 
     concurrency: NotRequired[Union[int, None]]
+    max_queued: NotRequired[Union[int, None]]
+    max_queued_time_s: NotRequired[Union[int, None]]
     memory_per_query_bytes: NotRequired[Union[int, None]]
     result_bytes: NotRequired[Union[int, None]]
     scan_bytes: NotRequired[Union[int, None]]
@@ -242,10 +283,13 @@ class ComputePatch(TypedDict):
     every limit; `null` is refused for the others. `limits` entries are merged; `{}` changes nothing. Any other
     field is refused."""
 
+    auto: NotRequired[Union["AutoBounds", None]]
     engine_setting: NotRequired[str]
     flight_sql_url: NotRequired[Union[str, None]]
     idle_timeout: NotRequired[Union[int, None]]
     limits: NotRequired[Union["ComputeLimits", None]]
+    mode: NotRequired[Literal["auto", "fixed"]]
+    pinned: NotRequired[list[Literal["idle_timeout", "concurrency"]]]
     profile: NotRequired[str]
     trusts_install_root: NotRequired[bool]
     url: NotRequired[str]
@@ -305,6 +349,27 @@ class CreatedToken(TypedDict):
     token: Required["Token"]
 
 
+class Webhook(TypedDict):
+    """An endpoint as the API answers it."""
+
+    created_at: Required[str]
+    events: Required[list[str]]
+    id: Required[str]
+    name: Required[str]
+    owner: Required[str]
+    state: Required[str]
+    state_reason: NotRequired[Union[str, None]]
+    updated_at: Required[str]
+    url: Required[str]
+    version: Required[int]
+
+
+class CreatedWebhook(Webhook):
+    """The answer of a create: the endpoint and its signing secret, which no later answer carries."""
+
+    signing_secret: Required[str]
+
+
 class Credential(TypedDict):
     """A credential as the security page lists it: never its secret or its key."""
 
@@ -359,6 +424,15 @@ class DeviceStart(TypedDict):
     client_name: Required[str]
 
 
+class DropAnswer(TypedDict):
+    """`DELETE /{catalogs|schemas|objects}/{id}` answer: what was dropped."""
+
+    full_name: Required[str]
+    id: Required[str]
+    in_trash: Required[bool]
+    kind: Required["SecurableKind"]
+
+
 class DroppedList(TypedDict):
     """`GET /dropped` answer: a TA4.3 page, newest drop first, and the workspace's period."""
 
@@ -387,6 +461,13 @@ class DroppedObject(TypedDict):
     purge_bytes: Required[int]
     purge_rows: Required[int]
     within: NotRequired[Union[str, None]]
+
+
+class Effective(TypedDict):
+    """`effective`: the value that a person set, or else Auto's within its bounds, or else the default."""
+
+    concurrency: NotRequired[Union[int, None]]
+    idle_timeout: NotRequired[Union[int, None]]
 
 
 class Endpoints(TypedDict):
@@ -488,6 +569,7 @@ class FloorReplace(TypedDict):
 class Grant(TypedDict):
     """One row of an object's grants."""
 
+    expires_at: NotRequired[str]
     grantee: Required["PrincipalRef"]
     kind: Required[str]
     source: Required["GrantSource"]
@@ -496,8 +578,10 @@ class Grant(TypedDict):
 
 class GrantChange(TypedDict):
     """The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-    not are no change; a call that changes nothing writes nothing."""
+    not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+    writes nothing."""
 
+    expires_at: NotRequired[Union[str, None]]
     grantee: Required[str]
     kind: NotRequired[str]
     object: Required[str]
@@ -589,6 +673,15 @@ class LastFailure(TypedDict):
     reason: Required[str]
 
 
+class LimitEnforcement(TypedDict):
+    """`enforcement`: one entry per limit, null where the limit is not set."""
+
+    concurrency: NotRequired[Union["Enforcement", None]]
+    max_queued: NotRequired[Union["Enforcement", None]]
+    memory_per_query_bytes: NotRequired[Union["Enforcement", None]]
+    time_limit_seconds: NotRequired[Union["Enforcement", None]]
+
+
 class LookupAnswer(TypedDict):
     """`GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
     space) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
@@ -637,7 +730,7 @@ class Member(TypedDict):
 
 
 class Named(TypedDict):
-    """The body that makes or renames a team, a service principal or an organization (a merge patch for a rename)."""
+    """The body that makes or renames a team or a service principal (a merge patch for a rename)."""
 
     name: Required[str]
 
@@ -680,6 +773,14 @@ class NewToken(TypedDict):
     name: Required[str]
     scope: NotRequired[Literal["read", "run", "write"]]
     workspaces: NotRequired[list["WorkspaceId"]]
+
+
+class NewWebhook(TypedDict):
+    """The body of a create."""
+
+    events: Required[list[str]]
+    name: Required[str]
+    url: Required[str]
 
 
 class NotMetered(TypedDict):
@@ -945,11 +1046,18 @@ class Redirect(TypedDict):
     authorization_url: Required[str]
 
 
+class RenameRequest(TypedDict):
+    """`POST /objects/{id}:rename` body: the object's new name, in its schema or another of the same catalog."""
+
+    name: Required[str]
+    schema_id: NotRequired[Union[str, None]]
+
+
 class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "budget", "sandbox", "project deployment", "project plan"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "budget", "sandbox", "project deployment", "project plan"], str]]
 
 
 class ResultColumn(TypedDict):
@@ -1002,6 +1110,13 @@ class RunRequest(TypedDict):
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
+
+
+class SchemaCreate(TypedDict):
+    """`POST /catalogs/{cat}/schemas` body: a new schema."""
+
+    comment: NotRequired[Union[str, None]]
+    name: Required[str]
 
 
 class SchemaItem(TypedDict):
@@ -1078,6 +1193,7 @@ class SetupLink(TypedDict):
 class Shared(TypedDict):
     """One row of the shared lists."""
 
+    expires_at: NotRequired[str]
     granted_at: Required[str]
     granted_by: Required["PrincipalRef"]
     grantee: Required["PrincipalRef"]
@@ -1247,6 +1363,26 @@ class VersionInfo(TypedDict):
     platform: Required[str]
 
 
+class WebhookChange(TypedDict):
+    """The body of a change; a field left out is kept."""
+
+    events: NotRequired[Union[list[str], None]]
+    name: NotRequired[Union[str, None]]
+    owner: NotRequired[Union[str, None]]
+    state: NotRequired[Union[str, None]]
+    url: NotRequired[Union[str, None]]
+
+
+class WebhookDelivery(TypedDict):
+    """One attempt to send an event."""
+
+    at: Required[str]
+    attempt: Required[int]
+    duration_ms: Required[int]
+    event_id: Required[str]
+    status: NotRequired[Union[int, None]]
+
+
 class Workspace(TypedDict):
     """A workspace."""
 
@@ -1284,11 +1420,17 @@ BudgetState: TypeAlias = Union[Literal["ok", "incomplete"], str]
 
 BudgetUnit: TypeAlias = Union[Literal["core_hours", "cost"], str]
 
+ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
+
+ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
 
 EndpointsNote: TypeAlias = Union[Literal["not_published", "loopback_only", "no_client_address", "not_registered"], str]
+
+Enforcement: TypeAlias = Union[Literal["locked", "session_default", "pending", "not_applicable"], str]
 
 ErrorCode: TypeAlias = Union[Literal["invalid_request", "unauthenticated", "permission_denied", "quota_exceeded", "not_found", "conflict", "idempotency_mismatch", "rate_limited", "not_ready", "unavailable", "internal"], str]
 
@@ -1321,6 +1463,8 @@ PageToken: TypeAlias = str
 PersonId: TypeAlias = str
 
 PersonState: TypeAlias = Union[Literal["pending", "active", "deactivated"], str]
+
+PinnedField: TypeAlias = Union[Literal["idle_timeout", "concurrency"], str]
 
 PrincipalKind: TypeAlias = Union[Literal["person", "team", "service_principal", "agent"], str]
 
@@ -1382,6 +1526,7 @@ __all__ = [
     "AuditActionInfo",
     "AuditActions",
     "AuditFieldInfo",
+    "AutoBounds",
     "BudgetAlert",
     "BudgetBody",
     "BudgetCreate",
@@ -1393,14 +1538,19 @@ __all__ = [
     "BudgetState",
     "BudgetStatus",
     "BudgetUnit",
+    "CapabilityReport",
     "CatalogColumn",
+    "CatalogCreate",
     "CatalogItem",
     "ChainLink",
+    "ClosedPage",
+    "ClosedReason",
     "CommitItem",
     "Compute",
     "ComputeCreate",
     "ComputeLimits",
     "ComputeList",
+    "ComputeMode",
     "ComputePatch",
     "ComputePrincipal",
     "ComputeSize",
@@ -1409,6 +1559,7 @@ __all__ = [
     "CostTagKeys",
     "CostTags",
     "CreatedToken",
+    "CreatedWebhook",
     "Credential",
     "CredentialId",
     "CredentialKind",
@@ -1417,10 +1568,13 @@ __all__ = [
     "DeviceCode",
     "DeviceRequest",
     "DeviceStart",
+    "DropAnswer",
     "DroppedList",
     "DroppedObject",
+    "Effective",
     "Endpoints",
     "EndpointsNote",
+    "Enforcement",
     "Enrolled",
     "ErrorBody",
     "ErrorCode",
@@ -1451,6 +1605,7 @@ __all__ = [
     "JobAttribution",
     "Kind",
     "LastFailure",
+    "LimitEnforcement",
     "LookupAnswer",
     "LookupItem",
     "Me",
@@ -1462,6 +1617,7 @@ __all__ = [
     "NewPasskey",
     "NewPerson",
     "NewToken",
+    "NewWebhook",
     "NotMetered",
     "ObjectGrants",
     "ObjectItem",
@@ -1487,6 +1643,7 @@ __all__ = [
     "PersonId",
     "PersonPatch",
     "PersonState",
+    "PinnedField",
     "PrincipalKind",
     "PrincipalRef",
     "Privilege",
@@ -1499,6 +1656,7 @@ __all__ = [
     "RecentKind",
     "RecoveryCodes",
     "Redirect",
+    "RenameRequest",
     "ResourceRef",
     "ResultColumn",
     "ResultLimits",
@@ -1507,6 +1665,7 @@ __all__ = [
     "RoleBinding",
     "Roles",
     "RunRequest",
+    "SchemaCreate",
     "SchemaItem",
     "ScopeState",
     "SecondStepKind",
@@ -1548,6 +1707,9 @@ __all__ = [
     "UsageBody",
     "UsageScope",
     "VersionInfo",
+    "Webhook",
+    "WebhookChange",
+    "WebhookDelivery",
     "WireState",
     "Workspace",
     "WorkspaceId",
@@ -1559,6 +1721,7 @@ __all__ = [
 
 OPERATIONS: dict[str, tuple[str, str]] = {
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
+    "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
     "add_passkey_begin": ("POST", "/api/v1/me/credentials/passkey:begin"),
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
@@ -1569,12 +1732,15 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
+    "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
+    "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_team": ("POST", "/api/v1/org/teams"),
+    "create_webhook": ("POST", "/api/v1/w/{ws}/webhooks"),
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
@@ -1588,8 +1754,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
+    "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
+    "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
+    "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
     "get_budget": ("GET", "/api/v1/w/{ws}/budgets/{budget}"),
     "get_budget_status": ("GET", "/api/v1/w/{ws}/budgets/{budget}/status"),
@@ -1600,6 +1770,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_me": ("GET", "/api/v1/me"),
+    "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
@@ -1616,6 +1787,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
+    "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
@@ -1627,6 +1799,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
+    "list_members": ("GET", "/api/v1/w/{ws}/members"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
@@ -1644,9 +1817,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_table_commits": ("GET", "/api/v1/w/{ws}/tables/{id}/commits"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
+    "list_webhook_deliveries": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}/deliveries"),
+    "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
+    "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
     "purge_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:purge"),
     "purge_object": ("POST", "/api/v1/w/{ws}/objects/{id}:purge"),
     "purge_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:purge"),
@@ -1655,8 +1832,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
+    "remove_member": ("DELETE", "/api/v1/w/{ws}/members/{principal}"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
+    "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
@@ -1688,5 +1867,6 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_person": ("PATCH", "/api/v1/org/people/{person}"),
     "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
+    "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
 }

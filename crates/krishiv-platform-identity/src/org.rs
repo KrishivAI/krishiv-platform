@@ -162,11 +162,12 @@ pub struct Team {
     pub created_at: String,
 }
 
-/// The body that makes or renames a team, a service principal or an organization (a merge patch for a rename).
+/// The body that makes or renames a team or a service principal (a merge patch for a rename).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Named {
     /// The name.
+    #[schema(schema_with = crate::field_schema::resource_name)]
     pub name: String,
 }
 

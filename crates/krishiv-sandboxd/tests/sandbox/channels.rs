@@ -55,7 +55,9 @@ fn another_sandboxs_name_is_refused() {
 #[test]
 fn a_user_who_is_no_peer_is_not_answered() {
     let sandbox = Sandbox::start(|c| {
-        let krishiv_sandbox_protocol::Endpoint::Unix { peers, .. } = &mut c.endpoint;
+        let krishiv_sandbox_protocol::Endpoint::Unix { peers, .. } = &mut c.endpoint else {
+            panic!();
+        };
         *peers = vec![4_000_000];
     });
     let mut connection = sandbox.connect();

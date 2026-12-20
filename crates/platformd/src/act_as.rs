@@ -11,7 +11,9 @@
 //! On success the layer puts the principal in the request as its [`Caller`] (the routes then decide on the
 //! principal's grants through the same gate as a person's token) beside a [`TokenCap`] limited to the token's
 //! workspace, so an owner who sees other workspaces is never read there through a member. The cap's scope is
-//! `write`: a statement may write what its owner may (the grants decide).
+//! `write` while one of the owner's open statements on the member may write (the grants decide what), else `read`:
+//! code in a statement that only reads cannot change the catalog with the member's token. The catalog cannot tell
+//! two open statements of one owner on one member apart, so then the one that writes decides for both.
 //!
 //! The header is read **only** here: the public listener's authenticator never looks at it.
 //!
@@ -79,9 +81,10 @@ async fn acting(
     }
     let principal = principal(headers)?;
     let mut tx = store.workspace(token.org_id, token.workspace_id).await?;
-    let open: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM console_statements WHERE member_id = $1 AND owner_principal = $2 \
-         AND workspace_id = $3 AND state IN ('pending', 'running'))",
+    // No row: no open statement. Else whether one of them may write (a row's member and mode are written together).
+    let writes: Option<bool> = sqlx::query_scalar(
+        "SELECT bool_or(writes) FROM console_statements WHERE member_id = $1 AND owner_principal = $2 \
+         AND workspace_id = $3 AND state IN ('pending', 'running')",
     )
     .bind(token.holder_id)
     .bind(principal)
@@ -89,18 +92,22 @@ async fn acting(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    if !open {
+    let Some(writes) = writes else {
         return Err(IcebergError::PrincipalRequired(
             "the principal runs no open statement on this member",
         ));
-    }
+    };
     Ok((
         Caller {
             org_id: token.org_id,
             principal_id: principal,
         },
         TokenCap {
-            scope: CapScope::Write,
+            scope: if writes {
+                CapScope::Write
+            } else {
+                CapScope::Read
+            },
             workspaces: Arc::from([token.workspace_id]),
         },
     ))
@@ -312,6 +319,52 @@ mod tests {
             assert_eq!(acting.principal_id, w.asha);
             assert_eq!(acting.org_id, w.org);
             assert_eq!(&*cap.workspaces, &[w.ws]);
+        }
+        Ok(())
+    }
+
+    /// Only an open statement that may write, on this member, gives the catalog calls the `write` scope.
+    #[tokio::test]
+    async fn the_cap_writes_only_while_an_open_statement_on_the_member_may_write()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        // The rows, in order (the first one's member asks), and which of them may write.
+        for (rows, writing, scope) in [
+            (vec![("running", a)], vec![], CapScope::Read),
+            (vec![("running", a)], vec![0], CapScope::Write),
+            (
+                vec![("pending", a), ("running", a)],
+                vec![1],
+                CapScope::Write,
+            ),
+            (
+                vec![("running", a), ("succeeded", a)],
+                vec![1],
+                CapScope::Read,
+            ),
+            (
+                vec![("running", a), ("running", b)],
+                vec![1],
+                CapScope::Read,
+            ),
+        ] {
+            let w = world(&rows).await?;
+            let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+            for n in &writing {
+                let done = sqlx::query(
+                    "UPDATE console_statements SET writes = true WHERE idempotency_key = $1",
+                )
+                .bind(format!("k{n}"))
+                .execute(&mut *tx)
+                .await?;
+                assert_eq!(done.rows_affected(), 1);
+            }
+            tx.commit().await?;
+            let caller = token(&w, TokenKind::Compute, w.member);
+            let (_, cap) = acting(&w.db.store, Some(&caller), &headers(&[&w.asha.to_string()]))
+                .await
+                .map_err(|e| format!("{rows:?}: {e}"))?;
+            assert_eq!(cap.scope, scope, "{rows:?}, writing {writing:?}");
         }
         Ok(())
     }
