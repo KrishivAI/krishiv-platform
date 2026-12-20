@@ -245,6 +245,13 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
              due_at) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), now())",
             "INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ($1, $2)",
+            "INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) \
+             VALUES ($1, $2, 'alr_00000000000000000000000001', 'r', 'query_long', '{\"seconds\": 600}', 'p-1')",
+            "INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) \
+             VALUES ($1, $2, 'alr_00000000000000000000000001')",
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+             subject_id, figures) VALUES ($1, $2, 'alr_00000000000000000000000001', 'r', 'query_long', now(), \
+             'query', 'cmp-1/ses-1/q-1', '{}')",
         ] {
             sqlx::query(statement)
                 .bind(org)
@@ -694,6 +701,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("query_diagnoses", "org_id", "rule = 'renamed'"),
     ("query_diagnoses_due", "org_id", "tries = 1"),
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
+    ("alert_rules", "org_id", "version = 2"),
+    ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
+    ("alert_events", "org_id", "notified_at = now()"),
     ("audit_records", "org_id", "object_name = 'renamed'"),
     ("org_audit_records", "org_id", "object_name = 'renamed'"),
     ("audit_denial_counts", "org_id", "name = 'renamed'"),

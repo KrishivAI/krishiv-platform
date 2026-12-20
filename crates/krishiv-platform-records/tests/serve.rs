@@ -308,7 +308,7 @@ async fn the_window_starts_at_the_oldest_partition() -> TestResult {
 #[test]
 fn module_entries_join_the_frame() -> Result<(), Box<dyn Error>> {
     let entries = krishiv_platform_records::entries();
-    assert_eq!(entries.len(), 7);
+    assert_eq!(entries.len(), 12);
     assert!(entries.iter().any(|e| std::ptr::eq(*e, &INGEST)));
     let mut all = krishiv_platform_api::frame_entries();
     all.extend(entries);
