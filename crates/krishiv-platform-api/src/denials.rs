@@ -35,9 +35,9 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    ApiError, ComputeId, CredentialId, ErrorCode, HiddenObject, KernelId, NotebookSessionId,
-    OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, SessionId,
-    StatementId, TeamId, TokenId, WorkspaceId,
+    ApiError, AuditRecordId, ComputeId, CredentialId, ErrorCode, HiddenObject, KernelId,
+    NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
+    ServicePrincipalId, SessionId, StatementId, TeamId, TokenId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -53,6 +53,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),
+    ("flag", "flag"),
     ("id", "object"),
     ("kernel", "kernel"),
     ("key", "workspace_setting"),
@@ -60,7 +61,11 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("person", "person"),
     ("principal", "principal"),
     ("provider", "oidc_provider"),
+    ("record", "audit_record"),
+    ("rule", "alert_rule"),
     ("sch", "schema"),
+    ("scope", "flag_scope"),
+    ("scope_id", "flag_scope"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
@@ -333,6 +338,12 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "credential" => id::<CredentialId>(text),
+        // A key as the table takes it; a flag's scope is not named.
+        "flag" => ((3..=64).contains(&text.len())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.".contains(&b)))
+        .then(|| text.to_owned()),
         "kernel" => id::<KernelId>(text),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
@@ -340,6 +351,17 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
+        // An alert rule's id: `alr_` and 26 lower case Crockford base32 characters.
+        "rule" => text
+            .strip_prefix("alr_")
+            .filter(|rest| {
+                rest.len() == 26
+                    && rest
+                        .bytes()
+                        .all(|b| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&b))
+            })
+            .map(|_| text.to_owned()),
+        "record" => text.parse::<AuditRecordId>().ok().map(|id| id.to_string()),
         "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),

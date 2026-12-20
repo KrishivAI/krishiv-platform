@@ -4,7 +4,16 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
-import { CAPABILITIES_CREATE_COMPUTE, NOW, setupLink, stubApi, type Overrides } from "./stubs";
+import {
+  CAPABILITIES_CREATE_COMPUTE,
+  DROPPED_PAGE,
+  lookedUp,
+  NOW,
+  setupLink,
+  stubApi,
+  type Overrides,
+  VOLUME_PAGE,
+} from "./stubs";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
@@ -108,6 +117,36 @@ const PAGES: Screen[] = [
   },
   { name: "sign-in", path: "/org/sign-in", ready: "Sign-in", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
+  { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
+  {
+    name: "catalog-schema",
+    path: "/w/acme/catalog/main/sales",
+    ready: "main.sales",
+    at: NOW,
+    overrides: lookedUp("sch_sales", "schema", "main.sales"),
+  },
+  {
+    name: "catalog-table",
+    path: "/w/acme/catalog/main/sales/order",
+    ready: "main.sales.order",
+    at: NOW,
+    overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    name: "catalog-files",
+    path: "/w/acme/catalog/main/raw/landing",
+    ready: "main.raw.landing",
+    at: NOW,
+    part: "[role=tabpanel] input[type=file]",
+    overrides: VOLUME_PAGE,
+  },
+  {
+    name: "catalog-deleted",
+    path: "/w/acme/catalog/~deleted",
+    ready: "Recently deleted",
+    at: NOW,
+    overrides: DROPPED_PAGE,
+  },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },

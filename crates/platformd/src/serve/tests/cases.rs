@@ -36,6 +36,22 @@ fn rp_id_is_the_lower_case_host_without_port_or_path() {
     }
 }
 
+#[test]
+fn a_store_host_the_policy_cannot_name_does_not_stop_the_start() {
+    for (endpoint, origin) in [
+        ("http://minio:9000", Some("http://minio:9000")),
+        ("http://krishiv_minio:9000", None),
+        ("http://minio;script-src", None),
+    ] {
+        let found = browser_origin(endpoint);
+        assert_eq!(found, origin, "{endpoint}");
+        assert!(
+            Console::missing().connect_to(found.as_slice()).is_ok(),
+            "{endpoint}"
+        );
+    }
+}
+
 fn rule(vars: &[(&str, &str)]) -> Result<Option<Forwarded>, ServeError> {
     forwarded(&|name: &str| {
         vars.iter()

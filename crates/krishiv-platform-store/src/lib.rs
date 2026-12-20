@@ -4,6 +4,7 @@
 //!
 //! - [`Store`]: the four pools and the entry points: a workspace's or an organization's transaction, with the
 //!   tenancy settings already set, and the two named cross-organization entry points.
+//! - [`flags`]: feature flags' rows and a workspace's evaluation.
 //! - [`clock`]: the one clock of decisions, which a test can move.
 //! - [`install`]: the install's identity (organization id, region, cell), written once by `platformd init`.
 //! - [`roles`]: the five database roles and the SQL that makes them.
@@ -19,6 +20,7 @@
 
 pub mod clock;
 mod error;
+pub mod flags;
 pub mod install;
 pub mod listen;
 pub mod migrate;
@@ -35,5 +37,6 @@ pub mod webhooks;
 pub use error::StoreError;
 pub use listen::{OnPayload, Wakes};
 pub use store::{
-    AUTHORITY_FINGERPRINT_KEY, CrossOrgTx, HousekeepingTx, PositionTx, Store, StoreConfig, TenantTx,
+    AUTHORITY_FINGERPRINT_KEY, CrossOrgTx, HousekeepingTx, PoolFigures, PositionTx, Store,
+    StoreConfig, TenantTx,
 };

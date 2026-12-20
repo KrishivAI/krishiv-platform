@@ -19,7 +19,7 @@
   import * as m from "#lib/i18n/gen/frame.ts";
   import * as st from "#lib/i18n/gen/states.ts";
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";

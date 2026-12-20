@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, dataPlane, ifMatch, makeClient, retryAfterSeconds } from "./client";
+import { ApiError, ifMatch, makeClient, retryAfterSeconds } from "./client";
+import { dataPlane } from "./data-plane";
 
 function fake(
   status: number,

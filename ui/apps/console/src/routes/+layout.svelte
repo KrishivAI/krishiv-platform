@@ -10,7 +10,7 @@
   import { QueryClientProvider } from "@tanstack/svelte-query";
   import { enrolHref, loginHref, setOpening } from "#lib/nav.ts";
   import { chunkLoaded, forgetSetupRedirects } from "#lib/prefs.ts";
-  import { makeQueryClient } from "#lib/query.ts";
+  import { makeQueryClient } from "#lib/frame-query.ts";
 
   let { children } = $props();
 

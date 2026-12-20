@@ -85,12 +85,16 @@ use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
+use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
+};
+use krishiv_platform_api::system_health::{
+    SystemHealth, mount_system_health, system_health_entries,
 };
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
@@ -106,6 +110,7 @@ use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
 use krishiv_platform_computes::sizes::SizeList;
@@ -119,11 +124,14 @@ use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::{AuthApi, McpSigner};
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
-use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
+use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
+use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
+use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -155,6 +163,7 @@ use uuid::Uuid;
 
 use crate::compute_loop::{self, Computes};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
+use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::mcp_reads::StoreReads;
@@ -163,6 +172,9 @@ use crate::mounts::{self, PublicState};
 use crate::notebooks_mount::{self, SignerSlot};
 use crate::program_engine::ProgramEngine;
 use crate::settings_file::Settings;
+use crate::system_health::{
+    CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
+};
 use crate::webhook_routes;
 
 /// The file holding the application role's database URL.
@@ -658,8 +670,13 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(alert_rule_entries());
+    entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
+    entries.extend(flag_routes::entries());
+    // Self-hosted only: the open edition's binary is the one that mounts it.
+    entries.extend(system_health_entries());
     entries
 }
 
@@ -879,6 +896,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         .map_or(local::KIND, Computes::backend);
     let rules = computes_mount::install_rules(backend, config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
+    // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
+    // policy's start timeout as the cold-start allowance.
+    let auto_work = krishiv_platform_computes::auto_loop::auto_work(
+        &store,
+        rules.idle,
+        krishiv_platform_computes::reconcile::Policy::default().start_timeout,
+        Some(Arc::clone(&metrics)),
+    );
     let mut computes = ComputeApi::new(
         store.clone(),
         Arc::new(RoleComputes::new(store.clone())),
@@ -966,6 +991,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
     let router = mount_home(router, &home)?;
+    // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
+    let health = Health::new(store.clone())
+        .part(Arc::new(ComputesHealth))
+        .part(Arc::new(QueriesHealth));
+    let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -977,6 +1007,15 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         queries,
         Arc::new(RoleCheck::new(store.clone())),
     ));
+    // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
+    let alert_rules = AlertRules::new(
+        store.clone(),
+        Arc::new(mounts::AdminManaged::new(store.clone())),
+    );
+    let router = mount_alert_rules(router, &alert_rules)?;
+    // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
+    let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
+    let router = mount_audit(router, &trail)?;
     // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
     // answers the admin question.
     let usage = Usage::new(
@@ -993,12 +1032,18 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
+    let mut kept_root = None;
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
         match (&config.storage_root, &config.samples_dir) {
             (Some(root), samples_dir) => {
                 root.prepare()
                     .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
                 log("storage", &format!("managed root {root:?}"));
+                // The system health's storage part checks later that the root is still this folder.
+                kept_root = Some(
+                    KeptRoot::at_start(root.folder())
+                        .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
+                );
                 let commits = ManagedCommits::new(root);
                 let bundle: Arc<dyn SampleData> = match samples_dir {
                     Some(dir) => {
@@ -1044,6 +1089,19 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let router = mount_samples(router, &samples)?;
+    // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
+    let disk_folders = kept_root
+        .as_ref()
+        .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
+        .into_iter()
+        .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
+    let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
+        .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
+        .part(Arc::new(StoragePart::new(kept_root.clone())))
+        .part(Arc::new(SigningKeyPart::new(authority.clone())))
+        .part(Arc::new(CollectorPart))
+        .part(Arc::new(DiskPart::new(disk_folders)));
+    let router = mount_system_health(router, &system_health)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
     let iceberg = Protocol::new(
@@ -1055,6 +1113,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     .body_limit(ICEBERG_BODY_LIMIT);
     // The webhook routes (`api.md` section 8a). No secrets store yet, so a create answers `503`.
     let router = webhook_routes::mount(router)?;
+    let router = flag_routes::mount(router)?;
     let webhooks = webhook_routes::Webhooks::new(
         store.clone(),
         Rules {
@@ -1087,6 +1146,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Some(dir) => Console::dir(dir)?,
         None => Console::compiled(CONSOLE_FILES)?,
     };
+    // Upload part URLs go to the object store's address, so its origin joins `connect-src`.
+    // TODO(uploads, #25): `public_endpoint` (`KRISHIV_OBJECT_STORE_PUBLIC_URL`, the same as `endpoint` unless set).
+    let store_origin = config
+        .object_store
+        .as_ref()
+        .and_then(|store| browser_origin(&store.endpoint));
+    let console = console.connect_to(store_origin.as_slice())?;
     log("console", &format!("{console:?}"));
     let public_router = console.serve(public_router);
     // Outermost, so the console's answers see the same caller address as the API's.
@@ -1137,7 +1203,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         ops_router,
         public_router,
         ready,
-        extra_work: Vec::new(),
+        extra_work: auto_work,
         authority,
         engine,
         computes: config.computes.clone(),
@@ -1604,6 +1670,22 @@ pub fn check_plain_listener(
         "{PUBLIC_BIND_NEEDS_TLS}: {name}: `{addr}` is not a loopback address (127.0.0.0/8, ::1), and this listener \
          speaks plain HTTP: no TLS certificate and key are configured"
     )))
+}
+
+/// The object store's address for the console's `connect-src`, or `None` with a log line when the policy header cannot
+/// name its host: the store works for the server, so `serve` starts, and only uploads from the browser do not.
+fn browser_origin(endpoint: &str) -> Option<&str> {
+    let known = Console::can_connect_to(endpoint);
+    if !known {
+        log(
+            "console",
+            &format!(
+                "{}: the browser cannot upload to `{endpoint}`: a host there is letters, digits, `-` and `.` only",
+                crate::object_store::URL
+            ),
+        );
+    }
+    known.then_some(endpoint)
 }
 
 /// One JSON line on standard error (the frame's error lines go there too, until observability's logger). `detail` is
