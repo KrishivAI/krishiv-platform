@@ -8,6 +8,8 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { alertPages, LATE_PAGE } from "./alerts-stubs";
+import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
@@ -235,6 +237,33 @@ const PAGES: {
     controls: 49,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 36 },
+  { path: "/w/acme/dashboards", ready: "Dashboards", controls: 21, overrides: salesPage() },
+  { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 37, overrides: salesPage() },
+  {
+    path: HISTORY_PAGE,
+    ready: "Sales",
+    longReady: "Sales",
+    controls: 47,
+    part: "#db-history .k-diff >> nth=0",
+    overrides: historyPage(),
+  },
+  { path: `${SALES_PAGE}/edit`, ready: "Edit Sales", longReady: /Sales/, controls: 50, overrides: editPage() },
+  { path: "/w/acme/alerts", ready: "Alerts", controls: 25, overrides: alertPages() },
+  { path: "/w/acme/alerts/new", ready: "New alert", controls: 30, overrides: alertPages() },
+  {
+    path: LATE_PAGE,
+    ready: "Late orders",
+    longReady: /Late orders/,
+    controls: 44,
+    overrides: alertPages({ query_changed: true }, 3),
+  },
+  {
+    path: `${LATE_PAGE}/edit`,
+    ready: "Edit Late orders",
+    longReady: /Late orders/,
+    controls: 33,
+    overrides: alertPages(),
+  },
   { path: "/w/acme/projects", ready: "Projects", controls: 19 },
   {
     path: "/w/acme/projects/sales/targets/prod",

@@ -8,7 +8,10 @@ import * as m from "#lib/i18n/gen/sql.ts";
 // The Queries pages share these without loading the editor's messages.
 import { dataBytes, durationText } from "#lib/format.ts";
 
+import { cellText, isNumeric, type Cell } from "./cells.ts";
+
 export { dataBytes, durationText };
+export { cellText, isNumeric, type Cell };
 export { isTerminal } from "./statement.ts";
 
 export type Statement = components["schemas"]["Statement"];
@@ -16,7 +19,6 @@ type ErrorObject = components["schemas"]["ErrorObject"];
 export type StatementState = components["schemas"]["StatementState"];
 export type ResultColumn = components["schemas"]["ResultColumn"];
 export type ResultPage = components["schemas"]["ResultPage"];
-export type Cell = unknown;
 
 /**
  * The most rows the console holds for one result (pages of at most 10,000 rows or 16 MiB each): past it the grid
@@ -37,8 +39,6 @@ export function runText(doc: string, selection: string): { text: string; selecti
 export function canRun(text: string, compute: string | null, busy: boolean): boolean {
   return compute !== null && !busy && text.trim() !== "";
 }
-
-const NUMERIC = /^(tinyint|smallint|int|integer|bigint|long|short|byte|float|double|real|decimal|numeric)\b/i;
 
 /** The files a whole result downloads as (Parquet). */
 export const DOWNLOAD_FORMATS = ["csv", "parquet"] as const;
@@ -63,23 +63,6 @@ export function downloadHref(
 export function downloadName(file: string | undefined, format: DownloadFormat): string {
   const name = file ? file.slice(file.lastIndexOf("/") + 1).replace(/\.sql$/i, "") : "";
   return `${name.trim() === "" ? "result" : name}.${format}`;
-}
-
-/** Numbers are right-aligned in the grid (wireframe sql-editor.html, `.num`). */
-export function isNumeric(type: string): boolean {
-  return NUMERIC.test(type.trim());
-}
-
-/**
- * A value as the grid shows it. Values arrive as JSON (HQ8): 64-bit integers, decimals, dates and times already
- * as the engine's strings, so nothing is re-rounded or shifted to the browser's zone; nested values as JSON text.
- * `null` is returned for SQL NULL so the grid can mark it apart from the string "null".
- */
-export function cellText(value: Cell): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
-  return JSON.stringify(value);
 }
 
 /** A column's width in px: its name and type, or a typical value, whichever is wider, within 72 to 360. */
