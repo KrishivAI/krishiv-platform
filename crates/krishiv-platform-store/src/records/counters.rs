@@ -37,6 +37,9 @@ pub struct RecordsCounts {
     /// `krishiv_platform_records_late_total{kind="usage_expired"}`: ended queries that came when no hour of theirs was kept
     /// any more, and got none.
     pub late_expired: u64,
+    /// `krishiv_platform_diagnoses_total{cause}` (OP-1 piece 6): diagnoses stored for a query that had none, by
+    /// cause, counted once their transaction committed. The task that stores them is the records crate's.
+    pub diagnoses_stored: BTreeMap<&'static str, u64>,
 }
 
 /// The counts, shared by the records work and the process's metrics.
@@ -60,6 +63,18 @@ impl RecordsCounters {
     /// Counts a late query that came when its hours were gone.
     pub fn late_expired(&self) {
         self.with(|c| c.late_expired += 1);
+    }
+
+    /// Counts one stored diagnosis per cause in `causes` (each a word of the closed `cause` list).
+    pub fn add_diagnoses_stored(&self, causes: &[&'static str]) {
+        if causes.is_empty() {
+            return;
+        }
+        self.with(|c| {
+            for cause in causes {
+                add(&mut c.diagnoses_stored, cause, 1);
+            }
+        });
     }
 
     /// Runs `f` on the counts; a panic elsewhere while they were held leaves them as they were, never lost.

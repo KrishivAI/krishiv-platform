@@ -311,6 +311,11 @@ pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
         "usage_late_records",
         &[("owner_insert", "a", OWNER, "", WS_COND)],
     ),
+    // `query_history_end()` and `query_history_rewrite()` queue a diagnosis as the owner (OP-1 piece 6).
+    (
+        "query_diagnoses_due",
+        &[("owner_insert", "a", OWNER, "", WS_COND)],
+    ),
 ];
 
 /// The restrictive policies on a tenant table, exactly: each narrows `tenancy` for the application role. `grants`: a
@@ -576,6 +581,19 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     (
         "budget_alerts",
         &["org_id", "workspace_id", "budget_id", "month"],
+    ),
+    // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
+    ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
+    // The diagnosis task's search for workspaces with due rows; `tries` puts a workspace whose rows keep failing
+    // behind the others.
+    (
+        "query_diagnoses_due",
+        &["org_id", "workspace_id", "due_at", "tries"],
+    ),
+    // The diagnosis task's search for workspaces whose first pass is not done.
+    (
+        "query_diagnoses_first_pass",
+        &["org_id", "workspace_id", "done_at"],
     ),
     (
         "audit_records",

@@ -239,6 +239,12 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
              VALUES ($1, $2, 'history', 30, 'p-1')",
             "INSERT INTO system_exports (org_id, workspace_id, table_name, position) \
              VALUES ($1, $2, 'query_history', 1)",
+            "INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             history_order, cause, rule, rules_version, facts) \
+             VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}')",
+            "INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             due_at) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), now())",
+            "INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ($1, $2)",
         ] {
             sqlx::query(statement)
                 .bind(org)
@@ -401,6 +407,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     FROM volume_files; \
     INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) \
     SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
+    SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
@@ -555,6 +563,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("file_write_handles", "org_id", "replace_head = true"),
     ("file_versions", "org_id", "checksum = 'renamed'"),
     ("commit_log", "org_id", "support_id = 'renamed'"),
+    ("table_commit_stats", "org_id", "operation = 'renamed'"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
     ("computes", "org_id", "kind = 'job'"),
@@ -647,6 +656,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("usage_late_records", "org_id", "session_id = 'renamed'"),
     ("budgets", "org_id", "amount = 2"),
     ("budget_alerts", "org_id", "created_at = now()"),
+    ("query_diagnoses", "org_id", "rule = 'renamed'"),
+    ("query_diagnoses_due", "org_id", "tries = 1"),
+    ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
     ("audit_records", "org_id", "object_name = 'renamed'"),
     ("org_audit_records", "org_id", "object_name = 'renamed'"),
     ("audit_denial_counts", "org_id", "name = 'renamed'"),

@@ -449,6 +449,7 @@ async fn expired_setup_links_are_removed() -> Result<(), Box<dyn Error>> {
             "store.outbox_aged",
             "store.setup_links_expired",
             "store.sign_in_expired",
+            "store.table_commit_stats_aged",
             "store.webhook_deliveries_aged"
         ]
     );

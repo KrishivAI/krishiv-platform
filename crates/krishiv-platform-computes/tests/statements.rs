@@ -1196,6 +1196,23 @@ async fn history_of(
     Ok((rows, live))
 }
 
+/// The `query_diagnoses_due` rows of a statement's query key (OP-1 piece 6): each one's `ended_at` is the history
+/// row's.
+async fn due_of(db: &TestDb, k: &ComputeKey, s: &NewStatement) -> Result<i64, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    let due: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM query_diagnoses_due d WHERE d.org_id = $1 AND d.workspace_id = $2            AND d.compute_id = $3 AND d.session_id = $4 AND d.query_id = $5            AND d.due_at >= d.ended_at + interval '2 minutes'            AND EXISTS (SELECT 1 FROM query_history h WHERE h.org_id = d.org_id                        AND h.workspace_id = d.workspace_id AND h.compute_id = d.compute_id                        AND h.session_id = d.session_id AND h.query_id = d.query_id AND h.ended_at = d.ended_at)",
+    )
+    .bind(k.org_id)
+    .bind(k.workspace_id)
+    .bind(k.compute_id.to_string())
+    .bind(s.session_id.to_string())
+    .bind(s.operation_id.to_string())
+    .fetch_one(&mut admin)
+    .await?;
+    Ok(due)
+}
+
 /// J6-D: a statement's end writes its query's platform end (audit section 4): one `query_history` row with
 /// `ended_by = platform` and no `seq`, and the `query_live` row `ended` at `seq` 0, keyed by the ids `platformd`
 /// sent the engine; once, whatever else ends the row.
@@ -1239,6 +1256,11 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
     housekeeping(&db, &StatementHousekeeping::new(Arc::new(NoReattach)), t1).await?;
     let (again, _) = history_of(&db, &k, &s).await?;
     assert_eq!(again, rows);
+    assert_eq!(
+        due_of(&db, &k, &s).await?,
+        0,
+        "a finished end queues no diagnosis"
+    );
     Ok(())
 }
 
@@ -1270,6 +1292,11 @@ async fn each_end_writes_its_state_and_an_unsubmitted_row_writes_none() -> TestR
             .collect::<Vec<_>>(),
         [("failed", Some("DIVIDE_BY_ZERO"), None)],
         "a principal that is not in the directory has no id"
+    );
+    assert_eq!(
+        due_of(&db, &k, &failed).await?,
+        1,
+        "a failed end from a route queues its diagnosis"
     );
 
     let mcp = NewStatement {
@@ -1380,8 +1407,14 @@ async fn a_lost_statements_query_is_ended_by_the_housekeeping() -> TestResult {
         live,
         Some(("ended".to_owned(), Some("platform".to_owned()), 0))
     );
+    assert_eq!(
+        due_of(&db, &k, &s).await?,
+        1,
+        "the housekeeping's end queues its diagnosis"
+    );
     housekeeping(&db, &work, t0).await?;
     assert_eq!(history_of(&db, &k, &s).await?.0.len(), 1);
+    assert_eq!(due_of(&db, &k, &s).await?, 1, "a repeat queues nothing");
     Ok(())
 }
 
