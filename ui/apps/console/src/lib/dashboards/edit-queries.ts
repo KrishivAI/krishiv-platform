@@ -58,7 +58,7 @@ export const savedQueriesQuery = (ws: string) => ({
 /** One saved query by its name, which is what a document holds. The server reads one by its id, so the id is asked
  * for first. */
 export const savedQueryQuery = (ws: string, name: string) => ({
-  queryKey: ["w", ws, "saved-query", name] as const,
+  queryKey: ["w", ws, "saved-query", "one", name] as const,
   queryFn: async (): Promise<Schemas["SavedQueryObject"]> => {
     const { items } = body(
       await api.GET("/api/v1/w/{ws}/saved-queries", { params: { path: { ws }, query: { name, page_size: 1 } } }),

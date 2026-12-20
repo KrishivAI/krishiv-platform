@@ -8,6 +8,7 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   CAPABILITIES,
@@ -221,6 +222,22 @@ const PAGES: {
     overrides: historyPage(),
   },
   { path: `${SALES_PAGE}/edit`, ready: "Edit Sales", longReady: /Sales/, controls: 51, overrides: editPage() },
+  { path: "/w/acme/alerts", ready: "Alerts", controls: 26, overrides: alertPages() },
+  { path: "/w/acme/alerts/new", ready: "New alert", controls: 31, overrides: alertPages() },
+  {
+    path: LATE_PAGE,
+    ready: "Late orders",
+    longReady: /Late orders/,
+    controls: 45,
+    overrides: alertPages({ query_changed: true }, 3),
+  },
+  {
+    path: `${LATE_PAGE}/edit`,
+    ready: "Edit Late orders",
+    longReady: /Late orders/,
+    controls: 34,
+    overrides: alertPages(),
+  },
   { path: "/w/acme/projects", ready: "Projects", controls: 20 },
   {
     path: "/w/acme/projects/sales/targets/prod",

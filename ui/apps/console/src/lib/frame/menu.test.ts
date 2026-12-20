@@ -58,6 +58,7 @@ describe("entries without a page in this build", () => {
       "catalog",
       "sql",
       "dashboards",
+      "alerts",
       "jobs",
       "computes",
       "queries",
