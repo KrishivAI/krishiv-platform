@@ -2455,7 +2455,6 @@ export interface components {
             /** @description In the admin's order. */
             items: components["schemas"]["ComputeSize"][];
         };
-<<<<<<< HEAD
         /** @description A compute token for the caller (X10). */
         ComputeToken: {
             /**
@@ -2465,14 +2464,13 @@ export interface components {
             expires_at: string;
             /** @description The token, for the compute's Spark Connect or Flight SQL endpoint. */
             token: components["schemas"]["Secret"];
-=======
+        };
         /** @description Asks for the caller's session of a notebook. */
         CreateNotebookSession: {
             /** @description A compute the caller may use; absent, the last one used for this file, else the workspace's default. */
             compute?: string | null;
             /** @description The notebook's catalog file id: a rename or move keeps it. */
             file_id: string;
->>>>>>> public/main
         };
         /** @description A token just made: the secret is in this answer once, and never again. */
         CreatedToken: {
@@ -3001,13 +2999,6 @@ export interface components {
             /** @description `Bearer`. */
             token_type: string;
         };
-<<<<<<< HEAD
-        /** @description The `platform` key set: a JWKS (RFC 7517 section 5). */
-        KeySet: {
-            /** @description The public keys, current and still verifying. */
-            keys: unknown[];
-        };
-=======
         /** @description A kernel of a session. */
         Kernel: {
             /** @description Its id. */
@@ -3047,7 +3038,11 @@ export interface components {
         KernelStopReason: ("idle" | "lifetime") | string;
         /** @description Why a kernel stopped. */
         KernelStopped: ("user" | "idle" | "lifetime" | "admin" | "crash") | string;
->>>>>>> public/main
+        /** @description The `platform` key set: a JWKS (RFC 7517 section 5). */
+        KeySet: {
+            /** @description The public keys, current and still verifying. */
+            keys: unknown[];
+        };
         /** @description `last_failure`: the newest member's end, as the compute's event says it. */
         LastFailure: {
             /** @description When (RFC 3339). */
