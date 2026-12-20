@@ -12,9 +12,14 @@
 //! AU-T2 so far: [`ingest`], a collector batch checked before its transaction, and [`collect`], the one-machine
 //! collector task that drives a member's collector.
 //! [`write`](mod@write) is the batch's transaction, [`serve`] the route's handler and the in-process post that call it.
+//!
+//! OP-1 piece 6 so far: [`diagnosis`], the rules that answer why a failed or cancelled query ended, and
+//! [`diagnoses`], the housekeeping task that applies them to the queued ends and stores the answers.
 
 pub mod audit;
 pub mod collect;
+pub mod diagnoses;
+pub mod diagnosis;
 pub mod ingest;
 pub mod queries;
 pub mod serve;

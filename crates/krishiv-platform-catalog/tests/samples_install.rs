@@ -246,6 +246,9 @@ fn json(files: &Stored, path: &str) -> Result<Value, Box<dyn Error>> {
     Ok(serde_json::from_slice(bytes)?)
 }
 
+/// `(operation, added records, total records, inconsistent)`.
+type StatsRow = (Option<String>, Option<i64>, Option<i64>, bool);
+
 #[tokio::test]
 async fn an_install_makes_the_catalog_the_schema_and_eight_tables_with_their_data() -> TestResult {
     let w = Ws::new().await?;
@@ -299,6 +302,16 @@ async fn an_install_makes_the_catalog_the_schema_and_eight_tables_with_their_dat
     }
 
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    // Each table's one append left its numbers.
+    let stats: Vec<StatsRow> = sqlx::query_as(
+        "SELECT operation, added_records, total_records, inconsistent FROM table_commit_stats",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    assert_eq!(
+        stats,
+        vec![(Some("append".to_owned()), Some(3), Some(3), false); tpch::TABLES.len()]
+    );
     let (catalog, schema): (String, String) = sqlx::query_as(
         "SELECT c.name, s.name FROM schemas s JOIN catalogs c ON c.id = s.catalog_id WHERE s.id = $1 \
          AND c.id = $2",
