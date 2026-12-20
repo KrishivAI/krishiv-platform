@@ -14,6 +14,8 @@
 //! `.update`, `.deactivate`, `.reactivate`, `.delete`; object `service_principal` with its id and name, no
 //! details), so the row and the record commit together. A rename to the same name, a deactivate of a deactivated
 //! one and a reactivate of an active one write nothing: the row is answered as it is, with no record.
+//! A change that is allowed and then refused or fails leaves one record with the outcome `failed`
+//! (`krishiv_platform_api::audited::Attempt`); an unknown service principal leaves none.
 //!
 //! **The answers.** A service principal with its `ETag` (the version; `If-Match` on `PATCH` and `DELETE`, `412`
 //! on another); `201` with `Location` for an add, `204` for a delete. An add honours `Idempotency-Key`: its
@@ -58,8 +60,8 @@ use crate::authn::Signed;
 use crate::common::{NewToken, Token, TokenKind, TokenScope};
 use crate::org::{self, Named, ServicePrincipal};
 use crate::own::{
-    Context, ListQuery, Paging, credential_failure, may_change, next_token, open, paging, signed,
-    token_refusal,
+    Context, ListQuery, Paging, asked_name, credential_failure, may_change, next_token, open,
+    paging, signed, token_refusal,
 };
 use crate::routes::{AuthApi, commit, internal, store_failure};
 use crate::service_principal::{self, Refused};
@@ -301,22 +303,35 @@ async fn create(
     let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let made = service_principal::create(&mut tx, org_id, &body)
-        .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    record(&context, &mut tx, &org::SERVICE_PRINCIPAL_CREATE, &made).await?;
-    let tag = tag(&made)?;
-    let location = location(&made);
-    let body = serde_json::to_value(&made)
-        .map_err(|_| internal("the service principal cannot be written as JSON"))?;
-    let stored = StoredAnswer::new(StatusCode::CREATED, body)
-        .location(location)
-        .etag(tag.text());
-    idempotency::commit(tx, reservation.as_ref(), &stored)
-        .await
-        .map_err(HttpError)?;
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let made = service_principal::create(tx, org_id, &body)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        record(&context, tx, &org::SERVICE_PRINCIPAL_CREATE, &made).await?;
+        let tag = tag(&made)?;
+        let location = location(&made);
+        let body = serde_json::to_value(&made)
+            .map_err(|_| internal("the service principal cannot be written as JSON"))?;
+        let stored = StoredAnswer::new(StatusCode::CREATED, body)
+            .location(location)
+            .etag(tag.text());
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok(stored)
+    }
+    .await;
+    let object = Object {
+        kind: "service_principal",
+        id: None,
+        name: asked_name(&body.name),
+    };
+    let stored = context
+        .end(attempt, &org::SERVICE_PRINCIPAL_CREATE, object, &[], made)
+        .await?;
     Ok(stored.into_response())
 }
 
@@ -336,15 +351,28 @@ async fn update(
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let id = principal_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let (changed, wrote) = service_principal::rename(&mut tx, org_id, id, &if_match, &patch)
-        .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    if wrote {
-        record(&context, &mut tx, &org::SERVICE_PRINCIPAL_UPDATE, &changed).await?;
+    let sp = id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let (changed, wrote) = service_principal::rename(tx, org_id, id, &if_match, &patch)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        if wrote {
+            record(&context, tx, &org::SERVICE_PRINCIPAL_UPDATE, &changed).await?;
+        }
+        Ok(changed)
     }
-    commit(tx).await?;
+    .await;
+    let object = Object {
+        kind: "service_principal",
+        id: Some(&sp),
+        name: None,
+    };
+    let changed = context
+        .end(attempt, &org::SERVICE_PRINCIPAL_UPDATE, object, &[], made)
+        .await?;
     answer(StatusCode::OK, changed)
 }
 
@@ -367,22 +395,33 @@ async fn turn(
     may_change(&context.signed)?;
     let id = principal_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let (entry, outcome) = match turn {
-        Turn::Off => (
-            &org::SERVICE_PRINCIPAL_DEACTIVATE,
-            service_principal::deactivate(&mut tx, org_id, id, context.signed.principal_id).await,
-        ),
-        Turn::On => (
-            &org::SERVICE_PRINCIPAL_REACTIVATE,
-            service_principal::reactivate(&mut tx, org_id, id, context.signed.principal_id).await,
-        ),
+    let sp = id.to_string();
+    let entry = match turn {
+        Turn::Off => &org::SERVICE_PRINCIPAL_DEACTIVATE,
+        Turn::On => &org::SERVICE_PRINCIPAL_REACTIVATE,
     };
-    let (principal, wrote) = outcome.map_err(|e| store_failure(&e))?.map_err(refusal)?;
-    if wrote {
-        record(&context, &mut tx, entry, &principal).await?;
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let actor = context.signed.principal_id;
+        let (principal, wrote) = match turn {
+            Turn::Off => service_principal::deactivate(tx, org_id, id, actor).await,
+            Turn::On => service_principal::reactivate(tx, org_id, id, actor).await,
+        }
+        .map_err(|e| store_failure(&e))?
+        .map_err(refusal)?;
+        if wrote {
+            record(&context, tx, entry, &principal).await?;
+        }
+        Ok(principal)
     }
-    commit(tx).await?;
+    .await;
+    let object = Object {
+        kind: "service_principal",
+        id: Some(&sp),
+        name: None,
+    };
+    let principal = context.end(attempt, entry, object, &[], made).await?;
     answer(StatusCode::OK, principal)
 }
 
@@ -428,20 +467,33 @@ async fn delete(
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let id = principal_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let gone = service_principal::delete(
-        &mut tx,
-        org_id,
-        id,
-        &if_match,
-        context.signed.principal_id,
-        api.owned_kinds(),
-    )
-    .await
-    .map_err(|e| store_failure(&e))?
-    .map_err(refusal)?;
-    record(&context, &mut tx, &org::SERVICE_PRINCIPAL_DELETE, &gone).await?;
-    commit(tx).await?;
+    let sp = id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let gone = service_principal::delete(
+            tx,
+            org_id,
+            id,
+            &if_match,
+            context.signed.principal_id,
+            api.owned_kinds(),
+        )
+        .await
+        .map_err(|e| store_failure(&e))?
+        .map_err(refusal)?;
+        record(&context, tx, &org::SERVICE_PRINCIPAL_DELETE, &gone).await?;
+        Ok(())
+    }
+    .await;
+    let object = Object {
+        kind: "service_principal",
+        id: Some(&sp),
+        name: None,
+    };
+    context
+        .end(attempt, &org::SERVICE_PRINCIPAL_DELETE, object, &[], made)
+        .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -493,56 +545,74 @@ async fn create_token(
     let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     let id = principal_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let principal = service_principal::held(&mut tx, org_id, id)
-        .await
-        .map_err(db)?
-        .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    if principal.deactivated {
-        return Err(HttpError(
-            ApiError::new(
-                ErrorCode::Conflict,
-                "The service principal is deactivated, so it cannot get a token.",
-            )
-            .with_class(PRINCIPAL_DEACTIVATED, None)
-            .with_hint("Reactivate it first."),
-        ));
-    }
-    let created = token::create_of_kind(
-        &mut tx,
-        org_id,
-        id.as_uuid(),
-        TokenKind::Service,
-        context.signed.presented,
-        &body,
-    )
-    .await
-    .map_err(credential_failure)?
-    .map_err(token_refusal)?;
-    let token_id = created.token.id.to_string();
-    let scope = match created.token.scope {
-        TokenScope::Read => "read",
-        TokenScope::Run => "run",
-        TokenScope::Write => "write",
-    };
     let sp = id.to_string();
-    context
-        .record(
-            &mut tx,
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let principal = service_principal::held(tx, org_id, id)
+            .await
+            .map_err(db)?
+            .ok_or_else(|| HttpError(ApiError::not_found()))?;
+        if principal.deactivated {
+            return Err(HttpError(
+                ApiError::new(
+                    ErrorCode::Conflict,
+                    "The service principal is deactivated, so it cannot get a token.",
+                )
+                .with_class(PRINCIPAL_DEACTIVATED, None)
+                .with_hint("Reactivate it first."),
+            ));
+        }
+        let created = token::create_of_kind(
+            tx,
+            org_id,
+            id.as_uuid(),
+            TokenKind::Service,
+            context.signed.presented,
+            &body,
+        )
+        .await
+        .map_err(credential_failure)?
+        .map_err(token_refusal)?;
+        let token_id = created.token.id.to_string();
+        let scope = match created.token.scope {
+            TokenScope::Read => "read",
+            TokenScope::Run => "run",
+            TokenScope::Write => "write",
+        };
+        context
+            .record(
+                tx,
+                &org::SERVICE_TOKEN_CREATE,
+                Object {
+                    kind: "token",
+                    id: Some(&token_id),
+                    name: Some(&created.token.name),
+                },
+                &[
+                    ("kind", "service"),
+                    ("scope", scope),
+                    ("service_principal", sp.as_str()),
+                ],
+            )
+            .await?;
+        Ok(created)
+    }
+    .await;
+    let object = Object {
+        kind: "token",
+        id: None,
+        name: asked_name(&body.name),
+    };
+    let created = context
+        .end(
+            attempt,
             &org::SERVICE_TOKEN_CREATE,
-            Object {
-                kind: "token",
-                id: Some(&token_id),
-                name: Some(&created.token.name),
-            },
-            &[
-                ("kind", "service"),
-                ("scope", scope),
-                ("service_principal", sp.as_str()),
-            ],
+            object,
+            &[("service_principal", sp.as_str())],
+            made,
         )
         .await?;
-    commit(tx).await?;
     Ok((StatusCode::CREATED, ApiJson(created)).into_response())
 }
 
@@ -559,35 +629,53 @@ async fn delete_token(
     may_change(&context.signed)?;
     let (id, token_id) = token_path(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    if service_principal::get(&mut tx, org_id, id)
-        .await
-        .map_err(db)?
-        .is_none()
-    {
-        return Err(HttpError(ApiError::not_found()));
-    }
-    let Some(name) = token::delete(&mut tx, org_id, id.as_uuid(), token_id)
-        .await
-        .map_err(credential_failure)?
-    else {
-        // Another principal's token and no token answer alike (hidden means absent).
-        return Err(HttpError(ApiError::not_found()));
-    };
-    let token_text = token_id.to_string();
     let sp = id.to_string();
+    let token_text = token_id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        if service_principal::get(tx, org_id, id)
+            .await
+            .map_err(db)?
+            .is_none()
+        {
+            return Err(HttpError(ApiError::not_found()));
+        }
+        let Some(name) = token::delete(tx, org_id, id.as_uuid(), token_id)
+            .await
+            .map_err(credential_failure)?
+        else {
+            // Another principal's token and no token answer alike (hidden means absent).
+            return Err(HttpError(ApiError::not_found()));
+        };
+        context
+            .record(
+                tx,
+                &org::SERVICE_TOKEN_DELETE,
+                Object {
+                    kind: "token",
+                    id: Some(&token_text),
+                    name: Some(&name),
+                },
+                &[("service_principal", sp.as_str())],
+            )
+            .await?;
+        Ok(())
+    }
+    .await;
+    let object = Object {
+        kind: "token",
+        id: Some(&token_text),
+        name: None,
+    };
     context
-        .record(
-            &mut tx,
+        .end(
+            attempt,
             &org::SERVICE_TOKEN_DELETE,
-            Object {
-                kind: "token",
-                id: Some(&token_text),
-                name: Some(&name),
-            },
+            object,
             &[("service_principal", sp.as_str())],
+            made,
         )
         .await?;
-    commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }
