@@ -1303,7 +1303,7 @@ export interface paths {
         /** The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows. */
         get: operations["list_grants"];
         put?: never;
-        /** Adds verbs on an object to a grantee; notifies the members it reaches. */
+        /** Adds verbs on an object to a grantee, with an end if asked; notifies the members it reaches. */
         post: operations["add_grants"];
         /** Removes verbs on an object from a grantee. */
         delete: operations["remove_grants"];
@@ -1329,6 +1329,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/kernels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's live kernels, newest first; with `MANAGE` on the workspace, everyone's. The notebook is named only where the caller may read it. */
+        get: operations["list_kernels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/lookup": {
         parameters: {
             query?: never;
@@ -1340,6 +1357,146 @@ export interface paths {
         get: operations["lookup_name"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/me/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The console pages open to the caller in the workspace, the closed ones with a reason, and the kinds the caller may create. */
+        get: operations["get_my_capabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's members, by name; `q` a prefix of the name or address, `kind` one kind. */
+        get: operations["list_members"];
+        put?: never;
+        /** Adds a person, a team or a service principal to the workspace. */
+        post: operations["add_member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/members/{principal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Ends a membership: the row and the member's preferences go; the audit record is the history. */
+        delete: operations["remove_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-presence/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who is editing the notebook and since when; no content. 404 without read access to the file. */
+        get: operations["get_notebook_presence"];
+        put?: never;
+        post?: never;
+        /** Gives up the caller's own editing row. */
+        delete: operations["release_notebook_presence"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The caller's session for one notebook: the workspace, the file, the person and the compute its kernels use. Idempotent per person and file: a second call answers the same session. */
+        post: operations["create_notebook_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404. */
+        get: operations["get_notebook_session"];
+        put?: never;
+        post?: never;
+        /** Ends the session and stops its kernels. */
+        delete: operations["delete_notebook_session"];
+        options?: never;
+        head?: never;
+        /** Moves the session to another compute: temporary views and settings are gone. */
+        patch: operations["switch_notebook_compute"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stops one kernel of the session now; its outputs and the file stay. Another person's kernel needs `MANAGE` on the workspace. */
+        post: operations["stop_kernel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/notebook-tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. */
+        post: operations["create_notebook_ticket"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1857,6 +2014,20 @@ export interface components {
              */
             idle_timeout_min_s?: number | null;
         };
+        /** @description What the caller may do in a workspace. */
+        CapabilityReport: {
+            /** @description The console pages that are not, with the reason. */
+            closed: components["schemas"]["ClosedPage"][];
+            /** @description The console pages that are open to the caller, in menu order. */
+            pages: string[];
+            /**
+             * @description By object kind, the verbs the caller holds on a new object of it in this workspace: `CREATE` today. A kind the
+             *     caller may not create has an empty list. A kind that this release cannot create is absent.
+             */
+            verbs: {
+                [key: string]: string[];
+            };
+        };
         /** @description One column of [`ObjectItem::columns`]. */
         CatalogColumn: {
             /** @description The comment, if any. */
@@ -1902,6 +2073,11 @@ export interface components {
         };
         /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
         ChainLink: {
+            /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end or is no grant.
+             */
+            expires_at?: string;
             /**
              * @description How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),
              *     `organization_admin`; or `missing`.
@@ -1973,6 +2149,15 @@ export interface components {
             /** @description Sent back unchanged; at most 2,048 bytes. */
             state?: string | null;
         };
+        /** @description A console page that is closed to the caller. */
+        ClosedPage: {
+            /** @description The page. */
+            page: string;
+            /** @description Why it is closed. */
+            reason: components["schemas"]["ClosedReason"];
+        };
+        /** @description Why a console page is closed; an open value. */
+        ClosedReason: ("role" | "phase") | string;
         /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
         CommitItem: {
             /** @description When. */
@@ -2252,6 +2437,13 @@ export interface components {
         ComputeSizeList: {
             /** @description In the admin's order. */
             items: components["schemas"]["ComputeSize"][];
+        };
+        /** @description Asks for the caller's session of a notebook. */
+        CreateNotebookSession: {
+            /** @description A compute the caller may use; absent, the last one used for this file, else the workspace's default. */
+            compute?: string | null;
+            /** @description The notebook's catalog file id: a rename or move keeps it. */
+            file_id: string;
         };
         /** @description A token just made: the secret is in this answer once, and never again. */
         CreatedToken: {
@@ -2623,6 +2815,12 @@ export interface components {
         };
         /** @description One row of an object's grants. */
         Grant: {
+            /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end; an inherited row
+             *     shows the parent grant's end, and a role has none.
+             */
+            expires_at?: string;
             /** @description The grantee. */
             grantee: components["schemas"]["PrincipalRef"];
             /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
@@ -2634,9 +2832,17 @@ export interface components {
         };
         /**
          * @description The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-         *     not are no change; a call that changes nothing writes nothing.
+         *     not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+         *     writes nothing.
          */
         GrantChange: {
+            /**
+             * Format: date-time
+             * @description `POST` on an object of a workspace only: when the grants end (RFC 3339 with an offset, in the future).
+             *     Absent, a grant that exists keeps its end and a new one has none; `null` removes the end. `MANAGE` takes no
+             *     end.
+             */
+            expires_at?: string | null;
             /** @description The grantee's id. */
             grantee: string;
             /** @description For `CREATE`, the object kind it creates. */
@@ -2694,6 +2900,8 @@ export interface components {
             /** @description The principal's name. */
             person_name?: string | null;
         };
+        /** @description Where a take over is. */
+        HandoverState: "handing_over" | string;
         /** @description The answer of `GET /api/v1/w/{ws}/home`. */
         HomeBody: {
             compute?: components["schemas"]["HomeCompute"] | null;
@@ -2764,6 +2972,45 @@ export interface components {
             /** @description `Bearer`. */
             token_type: string;
         };
+        /** @description A kernel of a session. */
+        Kernel: {
+            /** @description Its id. */
+            id: string;
+            /**
+             * Format: int32
+             * @description A label for the session's kernels, never an order: the page tells a restarted kernel from the one it knew.
+             */
+            kernel_no: number;
+            /** @description Its language: `python`. */
+            language: string;
+            /** @description While `stopped`: some output never reached the store. */
+            outputs_lost?: boolean | null;
+            reason?: components["schemas"]["KernelStopped"] | null;
+            /** @description Since when it is in this state. */
+            since: string;
+            stage?: components["schemas"]["KernelStage"] | null;
+            /** @description Its state. */
+            state: components["schemas"]["KernelState"];
+            stop_reason?: components["schemas"]["KernelStopReason"] | null;
+            /**
+             * @description Set from 10 minutes before an idle stop, and from an hour before the lifetime ends: the earlier of the two.
+             *     While a cell runs only the lifetime applies. True at the read; a later cell moves it.
+             */
+            stops_at?: string | null;
+        };
+        /** @description The kernels that run in the workspace. */
+        KernelList: {
+            /** @description The kernels that are not stopped, the newest state first; at most 1,000. */
+            kernels: components["schemas"]["ListedKernel"][];
+        };
+        /** @description How far a starting kernel is. */
+        KernelStage: ("queued" | "sandbox" | "environment" | "kernel" | "session") | string;
+        /** @description The state of a kernel. */
+        KernelState: ("starting" | "ready" | "restarting" | "stopped") | string;
+        /** @description Which stop is coming. */
+        KernelStopReason: ("idle" | "lifetime") | string;
+        /** @description Why a kernel stopped. */
+        KernelStopped: ("user" | "idle" | "lifetime" | "admin" | "crash") | string;
         /** @description `last_failure`: the newest member's end, as the compute's event says it. */
         LastFailure: {
             /** @description When (RFC 3339). */
@@ -2779,6 +3026,19 @@ export interface components {
             max_queued?: components["schemas"]["Enforcement"] | null;
             memory_per_query_bytes?: components["schemas"]["Enforcement"] | null;
             time_limit_seconds?: components["schemas"]["Enforcement"] | null;
+        };
+        /** @description A kernel of the workspace's list. */
+        ListedKernel: components["schemas"]["Kernel"] & {
+            /** @description The compute's name. Absent when the compute no longer exists. */
+            compute?: string | null;
+            /** @description The notebook's file id. Absent when the caller may not read the file. */
+            file_id?: string | null;
+            /** @description The notebook's path. Absent when the caller may not read the file. */
+            path?: string | null;
+            /** @description Whose it is. */
+            person: components["schemas"]["NotebookPerson"];
+            /** @description Its session. */
+            session_id: string;
         };
         /**
          * @description `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
@@ -2992,6 +3252,78 @@ export interface components {
             name: string;
             /** @description An `https` address. */
             url: string;
+        };
+        /** @description Editing is being handed over to the caller. */
+        NotebookHandover: {
+            /** @description Who is still editing. */
+            holder: components["schemas"]["NotebookPerson"];
+            /**
+             * Format: int32
+             * @description Ask again after this many milliseconds (500 today).
+             */
+            retry_after_ms: number;
+            /** @description Where the take over is. */
+            state: components["schemas"]["HandoverState"];
+        };
+        /** @description A person, as others see them. */
+        NotebookPerson: {
+            /** @description Their id. */
+            id: string;
+            /** @description Their name. */
+            name: string;
+        };
+        /** @description Who is editing a notebook. */
+        NotebookPresence: {
+            /** @description The notebook's catalog file id. */
+            file_id: string;
+            holder?: components["schemas"]["NotebookPerson"] | null;
+            /** @description Since when they are editing. Absent when nobody is. */
+            since?: string | null;
+        };
+        /** @description A person's session for one notebook. */
+        NotebookSession: {
+            /** @description The compute's name. Absent when the compute no longer exists. */
+            compute?: string | null;
+            /** @description When it was made. */
+            created_at: string;
+            /** @description The notebook's catalog file id. */
+            file_id: string;
+            /** @description Its id. */
+            id: string;
+            /** @description Its kernels, one for each language: the live one, else the last one stopped. */
+            kernels: components["schemas"]["Kernel"][];
+        };
+        /** @description A ticket for the notebook paths of the data plane. */
+        NotebookTicket: {
+            /** @description When it ends: 60 seconds after it was made. */
+            expires_at: string;
+            /**
+             * Format: int64
+             * @description With `edit`: the editing row's generation, to read only. A save after a take over is refused with
+             *     `KRISHIV_NOTEBOOK_BEING_EDITED`; a stale `If-Match` with `KRISHIV_NOTEBOOK_CHANGED`.
+             */
+            generation?: number | null;
+            /** @description What it allows. */
+            right: components["schemas"]["TicketRight"];
+            /**
+             * @description Sent as `Authorization: Bearer` on the notebook paths of the data plane, and as the first message on a kernel
+             *     socket; never with the cookie.
+             */
+            ticket: string;
+        };
+        /** @description Asks for a ticket. */
+        NotebookTicketRequest: {
+            /** @description The notebook's catalog file id: a rename or move keeps it. */
+            file_id: string;
+            /** @description With `run`: the kernel the socket is for (the caller's own). */
+            kernel_id?: string | null;
+            /**
+             * @description What the ticket is to allow.
+             * @enum {string}
+             */
+            right: "read" | "edit" | "run";
+            /** @description With `edit`: take editing over from the person holding it. */
+            take_over?: boolean | null;
         };
         /** @description The grants of one object (`GET …/grants?object=<kind>/<id>`). */
         ObjectGrants: {
@@ -3500,7 +3832,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan") | string;
         };
         /** @description One result column. */
         ResultColumn: {
@@ -3749,6 +4081,11 @@ export interface components {
         Shared: {
             /**
              * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end.
+             */
+            expires_at?: string;
+            /**
+             * Format: date-time
              * @description When (RFC 3339).
              */
             granted_at: string;
@@ -3873,6 +4210,11 @@ export interface components {
         StatementsUnavailable: ("no_member" | "engine_has_no_statements" | "engine_lacks_compute_audience" | "job_compute" | "registered") | string;
         /** @description The request's support id: its W3C trace id, also in the `X-Request-Id` header. */
         SupportId: string;
+        /** @description Moves a session to another compute. */
+        SwitchNotebookCompute: {
+            /** @description The name of a compute the caller may use. */
+            compute: string;
+        };
         /** @description A team. */
         Team: {
             /**
@@ -3915,6 +4257,8 @@ export interface components {
         };
         /** @description The console's theme (`principals.theme`). */
         Theme: ("system" | "light" | "dark") | string;
+        /** @description What a ticket allows. */
+        TicketRight: ("read" | "edit" | "run") | string;
         /** @description `endpoints.tls_root`. */
         TlsRoot: ("public" | "platform" | "admin") | string;
         /** @description A token as a list shows it: never its secret. */
@@ -8779,6 +9123,42 @@ export interface operations {
             };
         };
     };
+    list_kernels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The kernels. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KernelList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     lookup_name: {
         parameters: {
             query: {
@@ -8824,6 +9204,521 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_my_capabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the caller may do. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityReport"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_members: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+                /** @description A prefix of the name or the address. */
+                q?: string;
+                /** @description Only members of this kind. */
+                kind?: "person" | "team" | "service_principal";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["Member"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_member: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMember"];
+            };
+        };
+        responses: {
+            /** @description The member. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_member: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_notebook_presence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The presence. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookPresence"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    release_notebook_presence: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Given up. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_notebook_session: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateNotebookSession"];
+            };
+        };
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookSession"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_notebook_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookSession"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_notebook_session: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    switch_notebook_compute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchNotebookCompute"];
+            };
+        };
+        responses: {
+            /** @description The session on its new compute. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookSession"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    stop_kernel: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                kernel: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The kernel as it stops. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Kernel"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_notebook_ticket: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotebookTicketRequest"];
+            };
+        };
+        responses: {
+            /** @description The ticket. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookTicket"];
+                };
+            };
+            /** @description Handing over: ask again after `retry_after_ms`. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookHandover"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

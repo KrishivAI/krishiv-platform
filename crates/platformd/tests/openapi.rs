@@ -143,6 +143,7 @@ fn the_specs_routes_are_documented() -> Result<(), String> {
 /// CORE-F's fix), `/api/v1/org/operations/{op}` (the frame's, API1-1), and `POST
 /// /internal/compute/v1/access:check` (needs SES-E1a and the internal listeners, API1-5).
 const SPEC_ROUTES: &[(&str, &str)] = &[
+    ("get", "/api/v1/w/{ws}/me/capabilities"),
     ("post", "/api/v1/auth/setup"),
     ("post", "/api/v1/auth/password"),
     ("post", "/api/v1/auth/passkey:begin"),

@@ -32,11 +32,12 @@ pub use error::{
     ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem, Hidden, HiddenObject,
 };
 pub use id::{
-    AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, GrantId, ID_ALPHABET,
-    ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, McpClientId, OidcProviderId,
-    OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, ProjectPlanId, ProposalId,
-    RunId, SandboxId, ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId,
-    TriggerId, VolumeId, WebhookId, WorkspaceId, has_id_form,
+    AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, FileId, GrantId,
+    ID_ALPHABET, ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, KernelId,
+    McpClientId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
+    ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId, ServicePrincipalId,
+    SessionId, StatementId, TableId, TeamId, TokenId, TriggerId, VolumeId, WebhookId, WorkspaceId,
+    has_id_form,
 };
 pub use money::{
     CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,

@@ -41,6 +41,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+mod notebook_calls;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE_URL: &str = "https://console.krishiv.test";
@@ -295,7 +297,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 77;
+const OPERATIONS: usize = 83;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -448,7 +450,7 @@ const WITHOUT_ALLOWED: [&str; 7] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 15] = [
+const WITHOUT_FAILED: [&str; 18] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
@@ -460,6 +462,8 @@ const WITHOUT_FAILED: [&str; 15] = [
     // `404` for a session or a token that is not the caller's; else only an error of ours.
     "delete_my_session",
     "delete_my_token",
+    // `404` for a session that is not the caller's; else only an error of ours.
+    "delete_notebook_session",
     // `404` for a token that is not the service principal's; else only an error of ours.
     "delete_service_token",
     // As `approve_device_request`.
@@ -471,12 +475,16 @@ const WITHOUT_FAILED: [&str; 15] = [
     "purge_object",
     // As `deactivate_service_principal`.
     "reactivate_service_principal",
+    // `404` for one who is not a member; else only an error of ours.
+    "remove_member",
     // `404` for a principal that is no member; else only an error of ours.
     "remove_team_member",
     // Fails only of an error of ours.
     "revoke_my_sessions",
     // `404` for a person who is not there; else only an error of ours.
     "revoke_person_sessions",
+    // `404` for a kernel that the caller may not stop; else only an error of ours.
+    "stop_kernel",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
 ];
@@ -915,6 +923,8 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.fails("delete_compute", stale("etl", Value::Null))
         .await?;
     run.made("delete_compute", to("etl")).await?;
+    notebook_calls::run(&mut run, "bi").await?;
+
     // Another catalog has the name of the samples'.
     sqlx::query(
         "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
@@ -977,6 +987,11 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
             json!({"object": object, "grantee": grantee, "verbs": [verb]}),
         )
     };
+    // A member for a moment: the grants below need no membership, and the refused role needs its absence.
+    let member = || with("", json!({"principal": person}));
+    run.made("add_member", member()).await?;
+    run.fails("add_member", member()).await?;
+    run.made("remove_member", to(&person)).await?;
     let here = format!("workspace/{home}");
     run.made("add_grants", grant(&here, &person, "USE")).await?;
     run.fails("add_grants", grant(&here, &nobody, "USE"))

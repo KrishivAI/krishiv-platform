@@ -51,9 +51,11 @@
   const steps = $derived(ob.data ? knownSteps(ob.data) : []);
   const doneCount = $derived(steps.filter((s) => s.done).length);
   // The connection form's entry shows only with the right to create a connection, as "+ New" does (menu.ts). Until
-  // the capability report is in (or when it failed) neither the entry nor the who-can line shows.
+  // the capability report is in (or when it failed) neither the entry nor the who-can line shows; nor while the
+  // release has no connections at all, since no admin could help then.
   const caps = createQuery(() => capabilitiesQuery(ws));
-  const canConnect = $derived(caps.data ? caps.data.create.includes("connection") : undefined);
+  const canConnect = $derived(caps.data?.create.includes("connection") ?? false);
+  const askToConnect = $derived(caps.data?.refused.includes("connection") ?? false);
   const base = $derived(consolePath(`/w/${encodeURIComponent(ws)}`));
 
   const reread = () => client.invalidateQueries({ queryKey: keys.onboarding(ws) });
@@ -211,7 +213,7 @@
                   <a class="k-btn" href={`${base}/catalog?new=connection`}>{m.ownData()}</a>
                 </div>
                 <p class="help">{m.ownDataNote()}</p>
-              {:else if canConnect === false}
+              {:else if askToConnect}
                 <p class="help">{m.ownDataNoRight()}</p>
               {/if}
             </div>

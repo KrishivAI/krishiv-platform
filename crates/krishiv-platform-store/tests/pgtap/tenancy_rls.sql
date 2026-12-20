@@ -17,8 +17,9 @@
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
 -- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
--- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression), and
--- the position role reads
+-- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression; on
+-- `grants` the application role's restrictive `unexpired` and the owner's `owner_select` and `owner_delete`, which reach
+-- lapsed rows only, for `grants_lapse()` and the two triggers, ID1-e), and the position role reads
 -- nothing, unless it is `positioned` (`position_apply`, the testkit's `POSITIONED`): then it also has the position
 -- role's `position_read` and `position_stamp`, the application role inserts content columns only and updates or
 -- deletes nothing, and the position role reads the positions of every organization (never the content) and stamps
@@ -471,6 +472,25 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'address, hold, applied) VALUES ({org}, {ws}, ''job'', gen_random_uuid(), '
          '''00000000-0000-4000-8000-0000000010a1'', ''job/x'', ''declared'', ''{}'')',
          'applied = ''{}''', false, NULL, false, NULL),
+        ('notebook_sessions', 'org_id', 'workspace',
+         'INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', '
+         'gen_random_uuid(), gen_random_uuid())',
+         'last_used_at = now()', false, NULL, false, NULL),
+        ('notebook_kernels', 'org_id', 'workspace',
+         'INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000000c1'', ''python'', 1)',
+         'outputs_lost = true', false, NULL, false, NULL),
+        ('notebook_presence', 'org_id', 'workspace',
+         'INSERT INTO notebook_presence (org_id, workspace_id, file_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid())',
+         'generation = 1', false, NULL, false, NULL),
+        ('notebook_snapshots', 'org_id', 'workspace',
+         'INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''o'', gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000000c1'')',
+         'object = ''renamed''', false, NULL, false, NULL),
         ('outbox', 'org_id', 'organization',
          'INSERT INTO outbox (org_id, id, type, subject_type, subject_id, seq, actor, data, schema) '
          'VALUES ({org}, gen_random_uuid(), ''x.made'', ''x'', gen_random_uuid(), 1, ''{}'', ''{}'', 1)',
@@ -886,6 +906,19 @@ BEGIN
     INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, applied)
     SELECT tap_tests.id(o), tap_tests.id(w), 'job', gen_random_uuid(), tap_tests.id('pt_' || w), 'job/load', 'declared', '{}'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), gen_random_uuid(), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), tap_tests.id('p' || o),
+           'python', 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_presence (org_id, workspace_id, file_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'o', gen_random_uuid(), tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id(w), 'x.made', 'x', gen_random_uuid(), 1, '{}', '{}', 1
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
@@ -1046,6 +1079,28 @@ BEGIN
         RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_select'),
                        (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
                        tbl || ': owner_select reaches the holder''s rows only, tenancy''s expression');
+    ELSIF tbl = 'grants' THEN
+        -- A grant with an end (ID1-e; the testkit's `RESTRICTIVE_POLICIES` and `OWNER_POLICIES`).
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'unexpired', 'owner_select',
+                                                      'owner_delete'],
+                                 tbl || ': exactly the two policies, the end''s and the owner''s two');
+        RETURN NEXT policy_roles_are('public', tbl, 'unexpired', ARRAY['krishiv_platform_app'],
+                                     tbl || ': unexpired binds the application role');
+        RETURN NEXT policy_cmd_is('public', tbl, 'unexpired', 'SELECT', tbl || ': unexpired covers reads');
+        RETURN NEXT is((SELECT permissive || ' ' || qual FROM pg_policies
+                        WHERE tablename = tbl AND policyname = 'unexpired'),
+                       'RESTRICTIVE ((expires_at IS NULL) OR (expires_at > statement_timestamp()))',
+                       tbl || ': unexpired only narrows, to the rows without an end or before it');
+        FOREACH p IN ARRAY ARRAY['owner_select', 'owner_delete'] LOOP
+            RETURN NEXT policy_roles_are('public', tbl, p, ARRAY['krishiv_platform_owner'],
+                                         tbl || ': ' || p || ' is the migration owner''s only');
+            RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = p),
+                           '((org_id = (NULLIF(current_setting(''krishiv.org_id''::text, true), ''''::text))::uuid) '
+                           'AND (expires_at <= statement_timestamp()))',
+                           tbl || ': ' || p || ' reaches lapsed rows of the holder''s organization only');
+        END LOOP;
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_select', 'SELECT', tbl || ': owner_select only reads');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_delete', 'DELETE', tbl || ': owner_delete only deletes');
     ELSE
         RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org'], tbl || ': exactly the two policies');
     END IF;
