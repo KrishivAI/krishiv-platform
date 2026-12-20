@@ -2128,7 +2128,6 @@ export interface components {
             /** @description The verb. */
             verb: string;
         };
-<<<<<<< HEAD
         /** @description One change between two versions. */
         Change: {
             /** @description The value in the version compared to; absent as `before` is. */
@@ -2150,7 +2149,6 @@ export interface components {
         };
         /** @description What a change did. */
         ChangeKind: ("added" | "removed" | "changed" | "moved") | string;
-=======
         /** @description A console page that is closed to the caller. */
         ClosedPage: {
             /** @description The page. */
@@ -2160,7 +2158,6 @@ export interface components {
         };
         /** @description Why a console page is closed; an open value. */
         ClosedReason: ("role" | "phase") | string;
->>>>>>> public/main
         /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
         CommitItem: {
             /** @description When. */
@@ -9564,7 +9561,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The workspace's id or its name. */
+                /** @description The workspace's id, not its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9609,7 +9606,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The workspace's id or its name. */
+                /** @description The workspace's id, not its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9655,7 +9652,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id or its name. */
+                /** @description The workspace's id, not its name. */
                 ws: string;
             };
             cookie?: never;
@@ -9698,7 +9695,7 @@ export interface operations {
                 "X-Krishiv-Csrf"?: string;
             };
             path: {
-                /** @description The workspace's id or its name. */
+                /** @description The workspace's id, not its name. */
                 ws: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 principal: string;
