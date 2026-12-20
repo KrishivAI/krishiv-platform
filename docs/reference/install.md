@@ -108,6 +108,4 @@ password. If the passkey was stolen and not just lost, stop the install (`./kris
   using more. Where the machine or the container has less memory than that, the compute uses 80% of what there is.
   Computes also add up: two that run at once can together need more than the machine has, and the system then ends one
   of the processes. Run only as many as fit. A memory limit on the `platformd` service keeps that inside its container.
-- **A compute that fails at start does not show its last lines.** Its `last_failure` names how it ended (for example
-  `exited with status 1`), but not what the engine wrote before: that output is in its log files only.
 - **Computes stop with `platformd`.** A restart of the container ends every compute and its running queries.

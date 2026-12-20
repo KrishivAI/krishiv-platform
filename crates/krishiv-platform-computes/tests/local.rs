@@ -481,6 +481,40 @@ async fn a_member_that_ends_before_it_is_ready_reports_its_last_output() -> Test
     Ok(())
 }
 
+/// With a log writer, the same: the last lines come from the member's log ring, read once the writer drained it.
+#[tokio::test]
+async fn a_member_that_ends_before_it_is_ready_reports_its_last_output_from_its_log_ring()
+-> TestResult {
+    let scratch = Scratch::new()?;
+    let refuses = engine(
+        &scratch.0,
+        "#!/bin/sh\necho 'starting'\necho 'krishiv server: no such config' >&2\nexit 1\n",
+    )?;
+    let config = LocalConfig {
+        ports: 19_980..=19_989,
+        ..writer_config(&scratch.0, 0)
+    };
+    let b = LocalBackend::new(config, InstallId(fresh()), Probe::default())?;
+    let r = b.create(&spec(&refuses)).await?;
+    b.start(&r).await?;
+    let mut seen = b.observe(&r).await?;
+    for _ in 0..100 {
+        if !seen.state.is_alive() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        seen = b.observe(&r).await?;
+    }
+    assert_eq!(seen.state, ObservedState::Exited { code: Some(1) });
+    // The first observation of the end already has them: that is the one a failure keeps.
+    assert_eq!(
+        seen.last_output.as_deref(),
+        Some("starting; krishiv server: no such config")
+    );
+    b.delete(&r).await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn signal_stop_delivers_term_and_does_not_wait_for_the_end() -> TestResult {
     let scratch = Scratch::new()?;
