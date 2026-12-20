@@ -23,6 +23,11 @@ pub const BUCKETS: &[f64] = &[
     0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
 ];
 
+/// The upper bounds of how long a job's run took, in seconds: a run may take hours.
+pub const RUN_BUCKETS: &[f64] = &[
+    1.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1800.0, 3600.0, 7200.0, 14400.0, 43200.0, 86400.0,
+];
+
 /// What a metric measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetricKind {
@@ -30,7 +35,7 @@ pub enum MetricKind {
     Counter,
     /// A value as it is at the scrape.
     Gauge,
-    /// A distribution over [`BUCKETS`].
+    /// A distribution over [`BUCKETS`] or [`RUN_BUCKETS`].
     Histogram,
 }
 
@@ -65,8 +70,12 @@ pub enum Label {
     Result,
     /// The class of a compute's start in the queue of starts.
     Class,
-    /// Why something was refused, a word of a closed list.
+    /// Why something was refused, or why a run waits, a word of a closed list.
     Reason,
+    /// The state a run ended in.
+    State,
+    /// The kind of trigger that started a run.
+    Trigger,
 }
 
 impl Label {
@@ -83,6 +92,8 @@ impl Label {
             Self::Result => "result",
             Self::Class => "class",
             Self::Reason => "reason",
+            Self::State => "state",
+            Self::Trigger => "trigger",
         }
     }
 }
@@ -182,6 +193,59 @@ pub static STARTS_REFUSED: MetricDef = MetricDef {
            install is the cause). A start that was in the queue and lost its place to another one is not in it.",
 };
 
+/// Job runs that ended.
+pub static JOBS_RUNS: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_runs_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::State, Label::Trigger],
+    help: "Job runs that ended, by their last `state` (`succeeded`, `failed`, `cancelled`, `timed_out`, or \
+           `skipped` for a fire that started nothing) and the kind of `trigger` that started them. Counted by the copy \
+           that wrote the end.",
+};
+
+/// How long job runs took.
+pub static JOBS_RUN_DURATION: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_run_duration_seconds",
+    kind: MetricKind::Histogram,
+    labels: &[],
+    help: "Seconds from the start of a job run's first attempt to the run's end. A run that never started is not in it.",
+};
+
+/// How long attempts waited for their start.
+pub static JOBS_DISPATCH_LATENCY: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_dispatch_latency_seconds",
+    kind: MetricKind::Histogram,
+    labels: &[],
+    help: "Seconds from the time a task attempt was due (a schedule's fire time, the end of the tasks before it, or \
+           the end of a retry's backoff) to its start. Every wait is in it: the overlap policy's, a cap's, a machine's.",
+};
+
+/// Runs that wait.
+pub static JOBS_WAITING: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_waiting_runs",
+    kind: MetricKind::Gauge,
+    labels: &[Label::Reason],
+    help: "Job runs that have not started and wait, by `reason`. Every copy that runs the scheduler reports the \
+           whole install's number: take one copy's, not the sum.",
+};
+
+/// Leases a copy lost.
+pub static JOBS_LEASES_LOST: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_leases_lost_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Task attempts this copy had to let go: it could not renew the lease in time, or found the attempt ended \
+           or held by another copy.",
+};
+
+/// Leases a copy took over.
+pub static JOBS_LEASES_TAKEN_OVER: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_leases_taken_over_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Task attempts this copy took over after their lease lapsed, those a stopped copy gave back among them.",
+};
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
@@ -192,6 +256,12 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &STARTS_QUEUED,
     &START_WAIT,
     &STARTS_REFUSED,
+    &JOBS_RUNS,
+    &JOBS_RUN_DURATION,
+    &JOBS_DISPATCH_LATENCY,
+    &JOBS_WAITING,
+    &JOBS_LEASES_LOST,
+    &JOBS_LEASES_TAKEN_OVER,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -199,18 +269,36 @@ pub static CATALOGUE: &[&MetricDef] = &[
 type MethodCode = (&'static str, &'static str);
 
 /// One series of a histogram.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct Distribution {
-    /// `buckets[i]` counts the observations in `(BUCKETS[i-1], BUCKETS[i]]`.
-    buckets: [u64; BUCKETS.len()],
+    /// The upper bounds of `buckets`.
+    bounds: &'static [f64],
+    /// `buckets[i]` counts the observations in `(bounds[i-1], bounds[i]]`.
+    buckets: Vec<u64>,
     count: u64,
     sum: f64,
 }
 
+impl Default for Distribution {
+    fn default() -> Self {
+        Self::new(BUCKETS)
+    }
+}
+
 impl Distribution {
+    fn new(bounds: &'static [f64]) -> Self {
+        Self {
+            bounds,
+            buckets: vec![0; bounds.len()],
+            count: 0,
+            sum: 0.0,
+        }
+    }
+
     fn observe(&mut self, seconds: f64) {
-        if let Some(bucket) = BUCKETS.iter().position(|bound| seconds <= *bound) {
-            self.buckets[bucket] += 1;
+        let bucket = self.bounds.iter().position(|bound| seconds <= *bound);
+        if let Some(count) = bucket.and_then(|i| self.buckets.get_mut(i)) {
+            *count += 1;
         }
         self.count += 1;
         self.sum += seconds;
@@ -239,12 +327,39 @@ struct Starts {
     refused: BTreeMap<(&'static str, &'static str), u64>,
 }
 
+/// The series of the jobs metrics.
+#[derive(Debug, Clone)]
+struct JobSeries {
+    /// By state and trigger.
+    runs: BTreeMap<(&'static str, &'static str), u64>,
+    run_duration: Distribution,
+    dispatch_latency: Distribution,
+    /// By reason; empty until the scheduler runs here.
+    waiting: BTreeMap<&'static str, u64>,
+    leases_lost: u64,
+    leases_taken_over: u64,
+}
+
+impl Default for JobSeries {
+    fn default() -> Self {
+        Self {
+            runs: BTreeMap::new(),
+            run_duration: Distribution::new(RUN_BUCKETS),
+            dispatch_latency: Distribution::new(BUCKETS),
+            waiting: BTreeMap::new(),
+            leases_lost: 0,
+            leases_taken_over: 0,
+        }
+    }
+}
+
 /// A program's metrics.
 #[derive(Debug, Default)]
 pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
     starts: Mutex<Starts>,
+    jobs: Mutex<JobSeries>,
 }
 
 /// The install authority's series.
@@ -317,6 +432,40 @@ impl Metrics {
         *self.starts().refused.entry((class, reason)).or_default() += 1;
     }
 
+    fn jobs(&self) -> MutexGuard<'_, JobSeries> {
+        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts a job run that ended in `state`, with the time since its start when it had started.
+    pub fn job_run_ended(&self, state: &'static str, trigger: &'static str, ran: Option<Duration>) {
+        let mut jobs = self.jobs();
+        *jobs.runs.entry((state, trigger)).or_default() += 1;
+        if let Some(ran) = ran {
+            jobs.run_duration.observe(ran.as_secs_f64());
+        }
+    }
+
+    /// Counts a task attempt that started `waited` after it was due.
+    pub fn job_attempt_started(&self, waited: Duration) {
+        self.jobs().dispatch_latency.observe(waited.as_secs_f64());
+    }
+
+    /// Sets how many job runs wait for each reason; a reason not in `by_reason` has no number any more.
+    pub fn job_runs_waiting(&self, by_reason: impl IntoIterator<Item = (&'static str, u64)>) {
+        let waiting = by_reason.into_iter().collect();
+        self.jobs().waiting = waiting;
+    }
+
+    /// Counts a task attempt this program had to let go.
+    pub fn job_lease_lost(&self) {
+        self.jobs().leases_lost += 1;
+    }
+
+    /// Counts `n` task attempts this program took over.
+    pub fn job_leases_taken_over(&self, n: usize) {
+        self.jobs().leases_taken_over += u64::try_from(n).unwrap_or(u64::MAX);
+    }
+
     /// The Prometheus text of every metric that has a series.
     #[must_use]
     pub fn render(&self) -> String {
@@ -363,6 +512,8 @@ impl Metrics {
                 line(&mut out, STARTS_REFUSED.name, &labels, &count.to_string());
             }
         }
+        let jobs = self.jobs().clone();
+        render_jobs(&mut out, &jobs);
         out
     }
 
@@ -399,13 +550,14 @@ fn histogram<'a, const N: usize>(
     for (key, series) in all_series {
         let labels = label_text(def.labels, &key);
         let mut below = 0;
-        for (bound, count) in BUCKETS.iter().zip(series.buckets) {
+        let comma = if labels.is_empty() { "" } else { "," };
+        for (bound, count) in series.bounds.iter().zip(&series.buckets) {
             below += count;
-            let with_bound = format!("{labels},le=\"{bound}\"");
+            let with_bound = format!("{labels}{comma}le=\"{bound}\"");
             line(out, &bucket, &with_bound, &below.to_string());
         }
         let count = series.count.to_string();
-        line(out, &bucket, &format!("{labels},le=\"+Inf\""), &count);
+        line(out, &bucket, &format!("{labels}{comma}le=\"+Inf\""), &count);
         line(
             out,
             &format!("{name}_sum"),
@@ -413,6 +565,41 @@ fn histogram<'a, const N: usize>(
             &series.sum.to_string(),
         );
         line(out, &format!("{name}_count"), &labels, &count);
+    }
+}
+
+fn render_jobs(out: &mut String, jobs: &JobSeries) {
+    if !jobs.runs.is_empty() {
+        header(out, &JOBS_RUNS);
+        for ((state, trigger), count) in &jobs.runs {
+            let labels = label_text(JOBS_RUNS.labels, &[state, trigger]);
+            number(out, JOBS_RUNS.name, &labels, *count);
+        }
+    }
+    for (def, series) in [
+        (&JOBS_RUN_DURATION, &jobs.run_duration),
+        (&JOBS_DISPATCH_LATENCY, &jobs.dispatch_latency),
+    ] {
+        if series.count > 0 {
+            histogram(out, def, std::iter::once(([], series)));
+        }
+    }
+    if !jobs.waiting.is_empty() {
+        header(out, &JOBS_WAITING);
+        for (reason, count) in &jobs.waiting {
+            let labels = label_text(JOBS_WAITING.labels, &[reason]);
+            number(out, JOBS_WAITING.name, &labels, *count);
+        }
+    }
+    for (def, count) in [
+        (&JOBS_LEASES_LOST, jobs.leases_lost),
+        (&JOBS_LEASES_TAKEN_OVER, jobs.leases_taken_over),
+    ] {
+        // From 0 where the scheduler runs, so the first one shows as an increase.
+        if count > 0 || !jobs.waiting.is_empty() {
+            header(out, def);
+            number(out, def.name, "", count);
+        }
     }
 }
 
@@ -444,7 +631,16 @@ fn escaped(value: &str) -> String {
 
 /// One sample line.
 fn line(out: &mut String, name: &str, labels: &str, value: &str) {
-    let _ = writeln!(out, "{name}{{{labels}}} {value}");
+    let _ = if labels.is_empty() {
+        writeln!(out, "{name} {value}")
+    } else {
+        writeln!(out, "{name}{{{labels}}} {value}")
+    };
+}
+
+/// One sample line of a whole number.
+fn number(out: &mut String, name: &str, labels: &str, value: u64) {
+    line(out, name, labels, &value.to_string());
 }
 
 /// The metrics reference (`docs/reference/platform-metrics.md`), written from [`CATALOGUE`].
@@ -540,6 +736,8 @@ mod tests {
             Label::Result,
             Label::Class,
             Label::Reason,
+            Label::State,
+            Label::Trigger,
         ]
         .map(Label::name);
         assert_eq!(
@@ -553,7 +751,9 @@ mod tests {
                 "backend",
                 "result",
                 "class",
-                "reason"
+                "reason",
+                "state",
+                "trigger"
             ]
         );
     }
@@ -621,6 +821,45 @@ mod tests {
             assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
         }
         assert_eq!(text.matches("# HELP ").count(), 2, "{text}");
+    }
+
+    #[test]
+    fn the_jobs_metrics_are_in_the_text() {
+        let metrics = Metrics::new();
+        metrics.job_run_ended("succeeded", "cron", Some(Duration::from_secs(7200)));
+        metrics.job_run_ended("succeeded", "cron", Some(Duration::from_secs(2)));
+        metrics.job_run_ended("skipped", "cron", None);
+        metrics.job_attempt_started(Duration::from_millis(500));
+        metrics.job_runs_waiting([("overlap", 4), ("quota", 1)]);
+        metrics.job_runs_waiting([("overlap", 3), ("quota", 0)]);
+        metrics.job_leases_taken_over(2);
+        let text = metrics.render();
+        for wanted in [
+            "krishiv_platform_jobs_runs_total{state=\"succeeded\",trigger=\"cron\"} 2",
+            "krishiv_platform_jobs_runs_total{state=\"skipped\",trigger=\"cron\"} 1",
+            "krishiv_platform_jobs_run_duration_seconds_bucket{le=\"5\"} 1",
+            "krishiv_platform_jobs_run_duration_seconds_bucket{le=\"7200\"} 2",
+            "krishiv_platform_jobs_run_duration_seconds_bucket{le=\"+Inf\"} 2",
+            "krishiv_platform_jobs_run_duration_seconds_sum 7202",
+            "krishiv_platform_jobs_run_duration_seconds_count 2",
+            "krishiv_platform_jobs_dispatch_latency_seconds_bucket{le=\"0.5\"} 1",
+            "# TYPE krishiv_platform_jobs_waiting_runs gauge",
+            "krishiv_platform_jobs_waiting_runs{reason=\"overlap\"} 3",
+            "krishiv_platform_jobs_waiting_runs{reason=\"quota\"} 0",
+            "krishiv_platform_jobs_leases_lost_total 0",
+            "krishiv_platform_jobs_leases_taken_over_total 2",
+        ] {
+            assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
+        }
+        assert!(!text.contains("krishiv_platform_http"), "{text}");
+        for name in text.lines().filter_map(|l| l.strip_prefix("# TYPE ")) {
+            let name = name.split(' ').next().unwrap_or_default();
+            let types = text
+                .lines()
+                .filter(|l| l.starts_with(&format!("# TYPE {name} ")))
+                .count();
+            assert_eq!(types, 1, "{name} has {types} TYPE lines\n{text}");
+        }
     }
 
     #[test]

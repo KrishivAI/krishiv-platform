@@ -3,12 +3,28 @@
 //! What the loops' tests share: a workspace and plain SQL in it.
 
 use std::error::Error;
+use std::sync::LazyLock;
 
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use sqlx::Row as _;
 use uuid::Uuid;
 
 pub(crate) type TestResult = Result<(), Box<dyn Error>>;
+
+/// Metrics no test reads.
+pub(crate) fn uncounted() -> &'static Metrics {
+    static METRICS: LazyLock<Metrics> = LazyLock::new(Metrics::new);
+    &METRICS
+}
+
+/// Asserts that `metrics` has each of the sample lines `want`.
+pub(crate) fn assert_counted(metrics: &Metrics, want: &[&str]) {
+    let text = metrics.render();
+    for line in want {
+        assert!(text.lines().any(|l| l == *line), "{line}\n{text}");
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Workspace {
@@ -89,10 +105,4 @@ pub(crate) async fn exec_with(db: &TestDb, w: Workspace, sql: &str, binds: &[&st
     query.execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
-}
-
-/// The database's time as text: taken before a write, it bounds what the write stored.
-pub(crate) async fn db_now(db: &TestDb, w: Workspace) -> Result<String, Box<dyn Error>> {
-    let now = texts(db, w, "SELECT clock_timestamp()::text").await?;
-    Ok(now.into_iter().next().ok_or("no time")?)
 }
