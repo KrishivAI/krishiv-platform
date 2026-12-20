@@ -123,6 +123,7 @@ use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
 use krishiv_platform_records::health::QueriesHealth;
@@ -662,6 +663,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(alert_rule_entries());
     entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
@@ -882,6 +884,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         .map_or(local::KIND, Computes::backend);
     let rules = computes_mount::install_rules(backend, config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
+    // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
+    // policy's start timeout as the cold-start allowance.
+    let auto_work = krishiv_platform_computes::auto_loop::auto_work(
+        &store,
+        rules.idle,
+        krishiv_platform_computes::reconcile::Policy::default().start_timeout,
+        Some(Arc::clone(&metrics)),
+    );
     let mut computes = ComputeApi::new(
         store.clone(),
         Arc::new(RoleComputes::new(store.clone())),
@@ -978,6 +988,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
     let router = mount_queries(router, &queries)?;
+    // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
+    let alert_rules = AlertRules::new(
+        store.clone(),
+        Arc::new(mounts::AdminManaged::new(store.clone())),
+    );
+    let router = mount_alert_rules(router, &alert_rules)?;
     // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
     let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
     let router = mount_audit(router, &trail)?;
@@ -1160,7 +1176,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         ops_router,
         public_router,
         ready,
-        extra_work: Vec::new(),
+        extra_work: auto_work,
         authority,
         engine,
         computes: config.computes.clone(),
