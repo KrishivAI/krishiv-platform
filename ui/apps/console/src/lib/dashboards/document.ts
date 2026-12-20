@@ -87,6 +87,10 @@ function readVariable(v: unknown): Variable[] {
   return name === "" || !known ? [] : [{ name, label: text(f.label) || name, kind: known, default: orNull(f.default) }];
 }
 
+/** Where each variable `readDashboard` keeps sits in the stored `variables`: shown filter `i` is stored at `[i]`. */
+export const variablePlaces = (document: unknown): number[] =>
+  list(fields(document).variables).flatMap((v, at) => (readVariable(v).length > 0 ? [at] : []));
+
 /** The document, with its panels in reading order (top to bottom, left to right). */
 export function readDashboard(document: unknown): Dashboard {
   const d = fields(document);

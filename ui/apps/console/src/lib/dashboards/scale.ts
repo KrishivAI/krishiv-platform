@@ -35,9 +35,15 @@ export function valueScale(values: readonly number[], count: number, zero = fals
   const step = roundStep(max - min, count);
   const first = Math.floor(min / step + 1e-9);
   const last = Math.ceil(max / step - 1e-9);
+  // Rounded to the step's own decimals, not to a count of digits, which would merge ticks of large values.
+  const digits = Math.min(100, Math.max(0, -Math.floor(Math.log10(step))));
   const ticks: number[] = [];
-  // Multiples of the step, never a running sum, so that 0.1 + 0.2 does not become a tick.
-  for (let i = first; i <= last; i++) ticks.push(Number((i * step).toPrecision(12)));
+  // Multiples of the step, never a running sum, so that 0.1 + 0.2 does not become a tick. The counter is small and
+  // bounded: past 2^53 an index plus one is the same index, and a tick repeats where the step is below the spacing.
+  for (let k = 0; k <= Math.min(last - first, 1_000); k++) {
+    const tick = Number(((first + k) * step).toFixed(digits));
+    if (tick !== ticks.at(-1)) ticks.push(tick);
+  }
   return { min: ticks[0] ?? min, max: ticks.at(-1) ?? max, ticks };
 }
 

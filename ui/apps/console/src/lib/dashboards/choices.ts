@@ -54,7 +54,8 @@ export function choiceSearch(c: Choices, d: Dashboard): string {
   const params = new URLSearchParams();
   if (c.range !== null && c.range !== d.time_range) params.set("range", c.range);
   for (const v of d.variables) {
-    const value = c.variables[v.name];
+    // Its own value only: a name such as `constructor` would read one from Object.prototype.
+    const value = Object.hasOwn(c.variables, v.name) ? c.variables[v.name] : undefined;
     if (value === undefined || value === v.default) continue;
     // An empty text is a value of its own; for a list or a query it means "all", which is sent by leaving it out.
     if (value === "" && (v.kind.type !== "text" || v.default === null)) continue;

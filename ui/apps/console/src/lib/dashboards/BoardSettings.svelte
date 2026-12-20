@@ -6,7 +6,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import { PRESETS } from "./choices.ts";
-  import type { Dashboard, Refresh, Variable } from "./document.ts";
+  import { variablePlaces, type Dashboard, type Refresh, type Variable } from "./document.ts";
   import type { SavedQuerySummary } from "./edit-queries.ts";
   import { addVariable, MAX_PANELS, MAX_VARIABLES, patchVariable, removeVariable, type Raw } from "./edit.ts";
   import { rangeText } from "./text.ts";
@@ -48,6 +48,9 @@
     ["query", e.kindQuery, { type: "query", saved_query: "" }],
   ];
   const kindOf = (type: string): Raw => KINDS.find(([k]) => k === type)?.[2] ?? { type: "text" };
+  // A filter this console cannot offer is not shown but stays stored, so a row edits the stored entry it shows.
+  const places = $derived(variablePlaces(doc));
+  const at = (i: number): number => places[i] ?? -1;
   const lines = (text: string) => [...new Set(text.split("\n").map((s) => s.trim()))].filter((s) => s !== "");
 </script>
 
@@ -126,7 +129,7 @@
             aria-describedby="{uid}-name-{i}"
             value={v.name}
             spellcheck="false"
-            oninput={(event) => change(patchVariable(doc, i, { name: event.currentTarget.value }), `name ${i}`)}
+            oninput={(event) => change(patchVariable(doc, at(i), { name: event.currentTarget.value }), `name ${i}`)}
           />
           <span class="help" id="{uid}-name-{i}">{e.filterNameHelp({ name })}</span>
         </div>
@@ -136,7 +139,7 @@
             class="k-input"
             id="{uid}-label-{i}"
             value={v.label}
-            oninput={(event) => change(patchVariable(doc, i, { label: event.currentTarget.value }), `label ${i}`)}
+            oninput={(event) => change(patchVariable(doc, at(i), { label: event.currentTarget.value }), `label ${i}`)}
           />
         </div>
         {@render choice(
@@ -144,7 +147,7 @@
           `kind-${i}`,
           v.kind.type,
           KINDS.map(([type, text]) => [type, text()] as const),
-          (type) => change(patchVariable(doc, i, { kind: kindOf(type) })),
+          (type) => change(patchVariable(doc, at(i), { kind: kindOf(type) })),
         )}
         {#if v.kind.type === "list"}
           <div class="k-field">
@@ -156,7 +159,7 @@
               aria-describedby="{uid}-values-help-{i}"
               value={v.kind.values.join("\n")}
               onchange={(event) =>
-                change(patchVariable(doc, i, { kind: { type: "list", values: lines(event.currentTarget.value) } }))}
+                change(patchVariable(doc, at(i), { kind: { type: "list", values: lines(event.currentTarget.value) } }))}
             ></textarea>
             <span class="help" id="{uid}-values-help-{i}">{e.valuesHelp()}</span>
           </div>
@@ -171,7 +174,7 @@
               ...(now !== "" && !queries?.some((q) => q.name === now) ? [[now, now] as const] : []),
               ...(queries ?? []).map((q) => [q.name, q.title || q.name] as const),
             ],
-            (saved_query) => change(patchVariable(doc, i, { kind: { type: "query", saved_query } })),
+            (saved_query) => change(patchVariable(doc, at(i), { kind: { type: "query", saved_query } })),
           )}
         {/if}
         <div class="k-field">
@@ -182,12 +185,12 @@
             aria-describedby="{uid}-default-help-{i}"
             value={v.default ?? ""}
             oninput={(event) =>
-              change(patchVariable(doc, i, { default: event.currentTarget.value || null }), `default ${i}`)}
+              change(patchVariable(doc, at(i), { default: event.currentTarget.value || null }), `default ${i}`)}
           />
           <span class="help" id="{uid}-default-help-{i}">{e.defaultHelp()}</span>
         </div>
         <div>
-          <button type="button" class="k-btn k-btn--sm" onclick={() => change(removeVariable(doc, i))}>
+          <button type="button" class="k-btn k-btn--sm" onclick={() => change(removeVariable(doc, at(i)))}>
             {e.removeFilter()}
           </button>
         </div>

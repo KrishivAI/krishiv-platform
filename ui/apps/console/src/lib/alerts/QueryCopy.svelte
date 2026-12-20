@@ -5,6 +5,7 @@
   import "#lib/alerts/alerts.css";
   import "#lib/queries/queries.css";
   import { createQuery } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import { savedQueryQuery } from "#lib/dashboards/edit-queries.ts";
   import * as m from "#lib/i18n/gen/alerts-detail.ts";
@@ -27,6 +28,10 @@
     ...queryVersionQuery(ws, query.data?.id ?? "", version),
     enabled: query.data !== undefined,
   }));
+  // The alert says the query changed: read the query again, or the diff may compare with a cached older text.
+  $effect(() => {
+    if (changed) untrack(() => void query.refetch());
+  });
   const gone = (e: unknown): boolean => e instanceof ApiError && (e.status === 404 || e.status === 403);
   const title = $derived(readQuery(query.data?.document).title || name);
   const text = $derived(copy.data ? readQuery(copy.data.document) : undefined);

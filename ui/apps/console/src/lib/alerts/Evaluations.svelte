@@ -20,9 +20,9 @@
   let { ws, alert, live, every }: { ws: string; alert: string; live: boolean; every: number } = $props();
   const list = createInfiniteQuery(() => evaluationsQuery(ws, alert, live));
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
-  const now = Date.now();
   const STRIP = 60;
-  const at = (iso: string): string => startedText(iso, now, locale());
+  // The time of each reading, not of the page's load: a page left open past midnight dates yesterday's evaluations.
+  const at = (iso: string): string => startedText(iso, Date.now(), locale());
 </script>
 
 <section class="al-stack" aria-labelledby="al-history">

@@ -63,6 +63,11 @@ describe("choices in the address", () => {
     expect(choiceSearch({ range: "last_7d", variables: { note: "x" } }, d)).toBe("");
   });
 
+  it("reads a variable's own choice only, never one from Object.prototype", () => {
+    const named = { ...d, variables: [{ ...d.variables[0], name: "constructor", default: null }] };
+    expect(choiceSearch({ range: null, variables: {} }, named as typeof d)).toBe("");
+  });
+
   it("offers no range to a dashboard without one", () => {
     const without = { ...d, time_range: null };
     expect(readChoices(new URLSearchParams("range=last_24h"), without).range).toBeNull();

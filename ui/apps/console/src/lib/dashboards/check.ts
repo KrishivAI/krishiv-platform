@@ -3,7 +3,7 @@
 // What the server would refuse in a dashboard's document, found before the save so that it is named beside its
 // field. The rules are those of the server's own check; it stays the one that decides.
 import { GRID_COLUMNS, readGrid, readSource, readViz } from "./document.ts";
-import { MAX_PANELS, MAX_ROWS, MAX_VARIABLES, panelsOf, variablesOf, type Raw } from "./edit.ts";
+import { MAX_PANELS, MAX_ROWS, MAX_VARIABLES, overlap, panelsOf, variablesOf, type Raw } from "./edit.ts";
 import { readRange } from "./choices.ts";
 
 export type Problem = {
@@ -36,7 +36,7 @@ const MAX_SQL = 1024 * 1024;
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const empty = (v: string): boolean => v.trim() === "";
 
-function panelProblems(p: Raw): Problem["what"][] {
+function panelProblems(p: Raw, i: number, all: readonly Raw[]): Problem["what"][] {
   const found: Problem["what"][] = [];
   const source = readSource(p.source);
   const viz = readViz(p.viz);
@@ -48,7 +48,8 @@ function panelProblems(p: Raw): Problem["what"][] {
     if (viz.y.length === 0 || viz.y.some(empty)) found.push("series");
   }
   const g = readGrid(p.grid);
-  if (g.x + g.w > GRID_COLUMNS || g.y + g.h > MAX_ROWS) found.push("place");
+  const over = all.slice(0, i).some((o) => overlap(readGrid(o.grid), g));
+  if (g.x + g.w > GRID_COLUMNS || g.y + g.h > MAX_ROWS || over) found.push("place");
   return found;
 }
 
@@ -76,7 +77,7 @@ export function problems(doc: Raw): Problem[] {
     ...(typeof doc.time_range === "string" && !readRange(doc.time_range) ? [{ what: "range" } as const] : []),
     ...(panels.length > MAX_PANELS ? [{ what: "panels" } as const] : []),
     ...(variables.length > MAX_VARIABLES ? [{ what: "variables" } as const] : []),
-    ...panels.flatMap((p) => panelProblems(p).map((what) => ({ what, panel: text(p.id) }))),
+    ...panels.flatMap((p, i) => panelProblems(p, i, panels).map((what) => ({ what, panel: text(p.id) }))),
     ...variables.flatMap((v, variable) => variableProblems(v, variable, variables).map((what) => ({ what, variable }))),
   ];
 }

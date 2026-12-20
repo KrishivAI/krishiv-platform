@@ -38,8 +38,10 @@ export function wallTime(cell: Cell): number | null {
       : null;
   if (!m) return null;
   const n = (i: number) => Number(m[i] ?? 0);
-  const at = Date.UTC(n(1), n(2) - 1, n(3), n(4), n(5), n(6), Math.trunc(n(7) * 1_000));
-  return Number.isFinite(at) ? at : null;
+  // setUTCFullYear, not Date.UTC, which reads the years 0 to 99 as 1900 to 1999.
+  const at = new Date(0).setUTCFullYear(n(1), n(2) - 1, n(3));
+  const time = Date.UTC(1970, 0, 1, n(4), n(5), n(6), Math.trunc(n(7) * 1_000));
+  return Number.isFinite(at) ? at + time : null;
 }
 
 export type NumberData = { value: number | null; text: string | null; before: number | null };

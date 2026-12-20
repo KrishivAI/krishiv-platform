@@ -52,7 +52,15 @@ export function valueText(n: number, locale?: string): string {
 
 /** A value in a tooltip: in full. */
 export const fullText = (n: number | null, locale?: string): string =>
-  n === null ? m.noValue() : new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(n);
+  n === null
+    ? m.noValue()
+    : new Intl.NumberFormat(
+        locale,
+        // Six decimals would read a small value that is not zero as 0.
+        n !== 0 && Math.abs(n) < 1e-6
+          ? { notation: "scientific", maximumFractionDigits: 6 }
+          : { maximumFractionDigits: 6 },
+      ).format(n);
 
 /** An axis' tick: compact from ten thousand up. */
 export function tickText(n: number, locale?: string): string {

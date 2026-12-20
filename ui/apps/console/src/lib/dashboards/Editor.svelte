@@ -120,14 +120,17 @@
     if (!hasRows(p)) return {};
     if (!named(p)) return { hint: e.hintChoose() };
     const draft = compute ? drafts.of(p.source, compute) : undefined;
-    if (draft?.state !== "ran" && inSaved(p)) {
+    // A panel the saved dashboard runs shows that run; a draft run from before the save only until it comes.
+    if (inSaved(p)) {
       const part = parts.get(p.id);
       if (part) return { run: part };
-      if (run.isError)
-        return {
-          hint: noCompute(run.error) ? e.hintNoCompute() : e.hintFailed(),
-        };
-      return {};
+      if (draft?.state !== "ran") {
+        if (run.isError)
+          return {
+            hint: noCompute(run.error) ? e.hintNoCompute() : e.hintFailed(),
+          };
+        return {};
+      }
     }
     if (!compute) return usable.isPending ? {} : { hint: e.hintNoCompute() };
     if (!draft) return p.source.type === "sql" ? { hint: e.hintRun() } : {};
@@ -136,7 +139,7 @@
     return { run: { panel: p.id, ...draft.run } };
   }
   function again(p: Panel) {
-    if (inSaved(p) && (!compute || !drafts.of(p.source, compute))) void run.refetch();
+    if (inSaved(p)) void run.refetch();
     else if (compute) void drafts.start(p.source, compute);
   }
 

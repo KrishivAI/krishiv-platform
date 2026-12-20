@@ -32,6 +32,11 @@
   $effect(() => {
     if (canEdit) opened = `${ws}/${id}`;
   });
+  // An editor once shown stays mounted, hidden, on a phone: narrowing the window does not drop what is not saved.
+  let shown = $state("");
+  $effect(() => {
+    if (canEdit && !phone.current) shown = `${ws}/${id}`;
+  });
   const title = $derived(object.data ? readDashboard(object.data.document).title || object.data.name : undefined);
 </script>
 
@@ -53,10 +58,15 @@
   {:else if !canEdit}
     <div class="k-page-head"><h1>{title ?? m.title()}</h1></div>
     <Empty title={e.readerTitle()} body={e.readerBody()} icon="lock" actions={toRead} />
-  {:else if phone.current}
-    <div class="k-page-head"><h1>{title ? e.editTitle({ title }) : m.title()}</h1></div>
-    <Empty title={e.narrowTitle()} body={e.narrowBody()} icon="dash" actions={toRead} />
   {:else}
-    {#key `${ws}/${id}`}<Editor {ws} object={object.data} />{/key}
+    {#if phone.current}
+      <div class="k-page-head"><h1>{title ? e.editTitle({ title }) : m.title()}</h1></div>
+      <Empty title={e.narrowTitle()} body={e.narrowBody()} icon="dash" actions={toRead} />
+    {/if}
+    {#if shown === `${ws}/${id}`}
+      <div class="de-kept" hidden={phone.current}>
+        {#key `${ws}/${id}`}<Editor {ws} object={object.data} />{/key}
+      </div>
+    {/if}
   {/if}
 </div>

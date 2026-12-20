@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { hasRows, phoneOrder, readDashboard } from "./document.ts";
+import { hasRows, phoneOrder, readDashboard, variablePlaces } from "./document.ts";
 
 const panel = (id: string, x: number, y: number, type: string) => ({
   id,
@@ -36,5 +36,16 @@ describe("readDashboard", () => {
   it("knows which panels have rows", () => {
     const [text, bar] = readDashboard({ panels: [panel("t", 0, 0, "text"), panel("b", 4, 0, "bar")] }).panels;
     expect([text && hasRows(text), bar && hasRows(bar)]).toEqual([false, true]);
+  });
+
+  it("places each shown filter at its stored entry, past the ones it cannot offer", () => {
+    const doc = {
+      variables: [
+        { name: "team", kind: { type: "range" } },
+        { name: "region", kind: { type: "list", values: ["north"] } },
+      ],
+    };
+    expect(readDashboard(doc).variables.map((v) => v.name)).toEqual(["region"]);
+    expect(variablePlaces(doc)).toEqual([1]);
   });
 });

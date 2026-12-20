@@ -25,19 +25,27 @@
   const name = $derived(typed ?? nameOf(title));
   const bad = $derived(name !== "" && !NAME.test(name));
 
+  /** Counts the times the dialog opened: a creation sent before it was closed and opened again does not close it. */
+  let opened = 0;
   const create = createMutation(() => ({
-    mutationFn: () => createDashboard(ws, name, blankDocument(title.trim())),
-    onSuccess: async (made) => {
+    mutationFn: (o: { name: string; title: string; opened: number }) =>
+      createDashboard(ws, o.name, blankDocument(o.title)),
+    onSuccess: async (made, o) => {
       client.setQueryData(dashboardQuery(ws, made.id).queryKey, made);
       void client.invalidateQueries({ queryKey: dashboardsKey(ws), refetchType: "none" });
+      if (o.opened !== opened) return;
       open = false;
       await goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws, dashboard: made.id }));
     },
   }));
-  const taken = $derived(create.error instanceof ApiError && create.error.status === 409);
+  // Only while the name shown is the one refused.
+  const taken = $derived(
+    create.error instanceof ApiError && create.error.status === 409 && create.variables?.name === name,
+  );
 
   $effect(() => {
     if (open && !dialog?.open) {
+      opened += 1;
       title = "";
       typed = null;
       create.reset();
@@ -59,7 +67,7 @@
     method="dialog"
     onsubmit={(event) => {
       event.preventDefault();
-      if (title.trim() && NAME.test(name) && !create.isPending) create.mutate();
+      if (title.trim() && NAME.test(name) && !create.isPending) create.mutate({ name, title: title.trim(), opened });
     }}
   >
     <header><h2 id="{uid}-h">{m.newDashboard()}</h2></header>

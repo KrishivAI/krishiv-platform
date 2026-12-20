@@ -27,6 +27,7 @@ describe("rows", () => {
     expect(wallTime("2026-11-01T08:30:00+05:30")).toBe(Date.UTC(2026, 10, 1, 8, 30));
     expect(wallTime("2026-11-01")).toBe(Date.UTC(2026, 10, 1));
     expect(wallTime("soon")).toBeNull();
+    expect(new Date(wallTime("0001-01-01T12:00:00") ?? 0).getUTCFullYear()).toBe(1);
   });
 
   it("compares a number with the second row only when there are two", () => {
@@ -79,6 +80,16 @@ describe("scales", () => {
       expect(f.max).toBeGreaterThan(f.min);
       expect(f.ticks.length).toBeGreaterThan(1);
     }
+  });
+
+  it("ends on values past 2^53 and keeps the ticks of near large values apart", () => {
+    const huge = valueScale([1e20, 1e20 + 16384], 4);
+    expect(huge.ticks.length).toBeLessThan(10);
+    expect(huge.max).toBeGreaterThan(huge.min);
+    const near = valueScale([1_000_000_000_001, 1_000_000_000_002], 4);
+    expect(new Set(near.ticks).size).toBe(near.ticks.length);
+    expect(near.max).toBeGreaterThan(near.min);
+    expect(valueScale([0.1, 0.3], 2, true).ticks).toContain(0.2);
   });
 
   it("puts time ticks on whole days", () => {

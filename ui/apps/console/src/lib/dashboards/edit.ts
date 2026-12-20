@@ -55,7 +55,8 @@ export const nameOf = (title: string): string =>
     .slice(0, 64)
     .replace(/_+$/, "");
 
-const overlap = (a: Grid, b: Grid): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+export const overlap = (a: Grid, b: Grid): boolean =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** The cells as they can be: at least one, inside the 12 columns. */
 export function clamp(g: Grid): Grid {
@@ -86,9 +87,14 @@ function settle(panels: readonly Raw[], first: string | null): Raw[] | null {
     held.push(g);
     at.set(panel, g);
   }
-  return panels.map((p) => (same(p.grid, at.get(p)) ? p : { ...p, grid: at.get(p) }));
+  // Into the grid as stored, so that a field this console does not know stays.
+  return panels.map((p) => {
+    const grid = { ...(isRaw(p.grid) ? p.grid : {}), ...at.get(p) };
+    return same(p.grid, grid) ? p : { ...p, grid };
+  });
 }
 
+/** Panels that cannot all fit stay where they are, over each other: `check.ts` names them, and the save waits. */
 export const settled = (doc: Raw): Raw => ({ ...doc, panels: settle(panelsOf(doc), null) ?? panelsOf(doc) });
 
 /** The document with a panel put at `grid` and the panels under it pushed down; the same document when it cannot be. */

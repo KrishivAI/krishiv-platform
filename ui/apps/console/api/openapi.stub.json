@@ -14822,12 +14822,10 @@
         "description": "One change between two versions.",
         "properties": {
           "after": {
-            "description": "The newer version's value; absent where there is none, and for a text with `lines`.",
-            "type": ["object", "null"]
+            "description": "The newer version's value, any JSON value; absent where there is none, and for a text with `lines`."
           },
           "before": {
-            "description": "The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in\nhow their lines end have no `lines`, and both values.",
-            "type": ["object", "null"]
+            "description": "The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in\nhow their lines end have no `lines`, and both values. Any JSON value."
           },
           "kind": {
             "$ref": "#/components/schemas/ChangeKind",
@@ -20999,7 +20997,7 @@
         "description": "The body of an error answer, `{\"error\": {...}}`.",
         "properties": {
           "error": {
-            "$ref": "#/components/schemas/ErrorBody",
+            "$ref": "#/components/schemas/ErrorObject",
             "description": "The error."
           }
         },

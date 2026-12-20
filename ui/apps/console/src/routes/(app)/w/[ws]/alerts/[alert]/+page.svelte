@@ -47,8 +47,7 @@
   const runsAsMe = $derived(a?.run_as.kind === "person" && a.run_as.id === me.data?.id);
   const runAs = $derived(runsAsMe ? list.you() : (a?.run_as.id ?? ""));
   const missing = $derived(alert.error instanceof ApiError && alert.error.status === 404);
-  const now = Date.now();
-  const at = (iso: string): string => startedText(iso, now, locale());
+  const at = (iso: string): string => startedText(iso, Date.now(), locale());
 
   /** Somebody else changed the alert first: it is read again, and the page says so instead of an error. */
   let moved = $state(false);
@@ -64,8 +63,9 @@
   const turn = createMutation(() => ({
     mutationFn: (o: { at: AlertObject; on: boolean }) => setEnabled(ws, o.at, o.on),
     onMutate: () => (moved = false),
-    onSuccess: (saved) => {
-      client.setQueryData(alertKey(ws, id), saved);
+    // Cached under the alert that was turned, which is not the page's once the route moved on.
+    onSuccess: (saved, o) => {
+      client.setQueryData(alertKey(ws, o.at.id), saved);
       void client.invalidateQueries({ queryKey: [...alertsKey(ws), "list"] });
     },
     onError: stale,
@@ -82,7 +82,9 @@
       await stale(err);
     },
   }));
-  const evaluate = createMutation(() => ({ mutationFn: () => evaluateAlert(ws, id) }));
+  // The alert evaluated travels with the result, which is shown on that alert's page only.
+  const evaluate = createMutation(() => ({ mutationFn: (alert: string) => evaluateAlert(ws, alert) }));
+  const evaluated = $derived(evaluate.variables === id);
   const busy = $derived(turn.isPending || remove.isPending);
 </script>
 
@@ -104,7 +106,9 @@
         <span class={badgeClass(view.tone)}>{view.word}</span>
       </div>
       <div class="actions">
-        <button class="k-btn" disabled={evaluate.isPending} onclick={() => evaluate.mutate()}>{m.evaluateNow()}</button>
+        <button class="k-btn" disabled={evaluate.isPending} onclick={() => evaluate.mutate(id)}>
+          {m.evaluateNow()}
+        </button>
         {#if a.enabled}
           <button class="k-btn" disabled={busy} onclick={() => turn.mutate({ at: a, on: false })}>{m.turnOff()}</button>
         {:else if runsAsMe}
@@ -119,8 +123,8 @@
       {#if moved}<p class="k-callout k-callout--warn" role="alert">{m.movedOn()}</p>{/if}
       {#if refused(turn.error)}<ErrorState error={turn.error} />{/if}
       {#if refused(remove.error)}<ErrorState error={remove.error} />{/if}
-      {#if evaluate.isError}<ErrorState error={evaluate.error} />{/if}
-      {#if evaluate.data}
+      {#if evaluated && evaluate.isError}<ErrorState error={evaluate.error} />{/if}
+      {#if evaluated && evaluate.data}
         {@const e = evaluate.data}
         <div class="k-callout al-text" role="status">
           <p><strong>{m.nowTitle({ state: stateView(e.state).word })}</strong></p>

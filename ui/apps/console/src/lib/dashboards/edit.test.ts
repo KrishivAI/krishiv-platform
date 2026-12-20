@@ -74,6 +74,14 @@ describe("places", () => {
     expect(place(d, "a", { x: 0, y: 994, w: 4, h: 4 })).toBe(d);
   });
 
+  it("keeps a grid field it does not know, on the panel moved and on those pushed", () => {
+    const d = doc([panel("a", 0, 0), { ...panel("b", 4, 0), grid: { x: 4, y: 0, w: 4, h: 4, pinned: true } }]);
+    const moved = place(d, "a", { x: 4, y: 0, w: 4, h: 4 });
+    expect((moved.panels as Raw[])[1]?.grid).toEqual({ x: 4, y: 4, w: 4, h: 4, pinned: true });
+    const kept = place(d, "a", { x: 0, y: 4, w: 4, h: 4 });
+    expect((kept.panels as Raw[])[1]).toBe((d.panels as Raw[])[1]);
+  });
+
   it("adds a panel at the first free place, with an id of its own", () => {
     const one = addPanel(doc([panel("panel_1", 0, 0, 6, 5)]), {
       title: "",
@@ -139,6 +147,16 @@ describe("problems", () => {
       "query 3",
     ]);
   });
+
+  it("names a panel over another, as a merge that could not fit them leaves it", () => {
+    const tall = (id: string) => panel(id, 8, 0, 4, 600);
+    const d = merge(
+      doc([panel("a", 0, 0, 4, 600), panel("b", 4, 0, 4, 600)]),
+      doc([tall("a"), panel("b", 4, 0, 4, 600)]),
+      doc([panel("a", 0, 0, 4, 600), tall("b")]),
+    ).doc;
+    expect(problems(d).map((p) => `${p.what} ${p.panel ?? ""}`)).toEqual(["place b"]);
+  });
 });
 
 describe("merge", () => {
@@ -189,6 +207,13 @@ describe("merge", () => {
       "panel_2 Mine",
     ]);
     expect(new Set(grids(d).map((g) => g.split(" ")[1])).size).toBe(4);
+  });
+
+  it("keeps my filter and names a clash when both added one under one name, which panel SQL refers to", () => {
+    const add = (label: string) => patchVariable(addVariable(base), 0, { label });
+    const { doc: d, clashes } = merge(base, add("Mine"), add("Theirs"));
+    expect(variablesOf(d).map((v) => `${String(v.name)} ${String(v.label)}`)).toEqual(["filter_1 Mine"]);
+    expect(clashes).toEqual([{ kind: "variable", name: "Mine" }]);
   });
 });
 

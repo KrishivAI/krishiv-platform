@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { changeText, cut, notAllowed, rangeText, tickText, timeTick, valueText } from "./text.ts";
+import { changeText, cut, fullText, notAllowed, rangeText, tickText, timeTick, valueText } from "./text.ts";
 import { DAY } from "./scale.ts";
 
 describe("text", () => {
@@ -14,6 +14,7 @@ describe("text", () => {
       "12.35M",
     ]);
     expect([tickText(5000, "en"), tickText(20_000, "en")]).toEqual(["5,000", "20K"]);
+    expect([fullText(1234.5, "en"), fullText(0.00000001, "en"), fullText(0, "en")]).toEqual(["1,234.5", "1E-8", "0"]);
   });
 
   it("says the direction of a change in words", () => {

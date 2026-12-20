@@ -61,7 +61,8 @@ export const runQuery = (
       }),
     ),
   enabled: o.enabled,
-  staleTime: REFRESH_MS[o.refresh] || Infinity,
+  // Stale at once, so that a cached run of the same choices is shown but not kept: open and a changed choice run again.
+  staleTime: 0,
   gcTime: 5 * 60_000,
   refetchInterval: REFRESH_MS[o.refresh],
   refetchIntervalInBackground: false,

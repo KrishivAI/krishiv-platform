@@ -2,6 +2,14 @@
 /* Copyright 2026 Krishiv AI */
 /* The dashboard editor: the grid with its handles, and the settings beside it (below it under 1280). */
 
+/* The editor's box adds nothing to the layout; on a phone it is hidden, not closed. */
+.de-kept {
+  display: contents;
+}
+.de-kept[hidden] {
+  display: none;
+}
+
 .de-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;

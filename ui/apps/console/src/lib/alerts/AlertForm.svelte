@@ -180,7 +180,8 @@
           </div>
         {/if}
         {#if values.query !== ""}
-          {#if chosen.isError && !query}
+          <!-- After a save refused for a moved query, a failed reload is shown too: the SQL kept is the old one. -->
+          {#if chosen.isError && (!query || queryMoved)}
             <ErrorState read error={chosen.error} onRetry={() => chosen.refetch()} />
           {:else if !query || !shown}
             <Loading lines={3} />
@@ -362,7 +363,7 @@
       <div class="k-callout k-callout--err al-text" role="alert">
         {#each refused as problem, i (i)}<p>{m.otherProblem({ problem })}</p>{/each}
       </div>
-    {:else if error && !queryMoved && !nameTaken}
+    {:else if error && !(queryMoved && !chosen.isError) && !nameTaken}
       <ErrorState {error} />
     {/if}
     <div class="row">

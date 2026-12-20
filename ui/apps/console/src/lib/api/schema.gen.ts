@@ -2933,13 +2933,13 @@ export interface components {
   schemas: {
     /** @description One change between two versions. */
     Change: {
-      /** @description The newer version's value; absent where there is none, and for a text with `lines`. */
-      after?: Record<string, never> | null;
+      /** @description The newer version's value, any JSON value; absent where there is none, and for a text with `lines`. */
+      after?: unknown;
       /**
        * @description The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in
-       *     how their lines end have no `lines`, and both values.
+       *     how their lines end have no `lines`, and both values. Any JSON value.
        */
-      before?: Record<string, never> | null;
+      before?: unknown;
       /** @description What happened there. */
       kind: components["schemas"]["ChangeKind"];
       /** @description The line diff of a text of several lines. */
@@ -5853,7 +5853,7 @@ export interface components {
     /** @description The body of an error answer, `{"error": {...}}`. */
     ErrorEnvelope: {
       /** @description The error. */
-      error: components["schemas"]["ErrorBody"];
+      error: components["schemas"]["ErrorObject"];
     };
     DashboardObject: {
       /** @description When it was created (RFC 3339). */

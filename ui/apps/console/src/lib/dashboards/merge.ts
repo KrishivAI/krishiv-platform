@@ -24,8 +24,11 @@ function mergeFields(base: Raw, mine: Raw, theirs: Raw, skip: readonly string[] 
 
 type Lists = { base: readonly Raw[]; mine: readonly Raw[]; theirs: readonly Raw[] };
 
-/** Item by item, by its key: in my order, then what only they added. */
-function mergeItems(l: Lists, key: string, fresh: (taken: readonly unknown[]) => string) {
+/**
+ * Item by item, by its key: in my order, then what only they added. With no `fresh`, an item both added under one key is
+ * a clash that keeps mine: a filter's name is what panel SQL refers to, so it cannot be renamed here.
+ */
+function mergeItems(l: Lists, key: string, fresh?: (taken: readonly unknown[]) => string) {
   const find = (list: readonly Raw[], k: unknown) => list.find((i) => i[key] === k);
   const out: Raw[] = [];
   const both: Raw[] = [];
@@ -43,8 +46,13 @@ function mergeItems(l: Lists, key: string, fresh: (taken: readonly unknown[]) =>
         out.push(item);
         both.push(item);
       }
-    } else if (other && !same(item, other)) later.push(item);
-    else out.push(item);
+    } else if (other && !same(item, other)) {
+      if (fresh) later.push(item);
+      else {
+        out.push(item);
+        both.push(item);
+      }
+    } else out.push(item);
   }
   for (const item of l.theirs) {
     if (find(out, item[key])) continue;
@@ -53,7 +61,7 @@ function mergeItems(l: Lists, key: string, fresh: (taken: readonly unknown[]) =>
     else if (!find(l.mine, item[key]) && !same(was, item)) both.push(item);
   }
   // Both added one under the same name: theirs is saved and keeps it, mine gets another.
-  for (const item of later) out.push({ ...item, [key]: fresh([...out, ...later].map((i) => i[key])) });
+  if (fresh) for (const item of later) out.push({ ...item, [key]: fresh([...out, ...later].map((i) => i[key])) });
   return { out, both };
 }
 
@@ -65,7 +73,6 @@ export function merge(base: Raw, mine: Raw, theirs: Raw): Merged {
   const variables = mergeItems(
     { base: variablesOf(base), mine: variablesOf(mine), theirs: variablesOf(theirs) },
     "name",
-    (taken) => freeName("filter", taken),
   );
   const name = (v: unknown) => (typeof v === "string" ? v : "");
   return {
