@@ -217,6 +217,17 @@ async fn a_run_goes_to_its_end_with_the_loops_alone() -> TestResult {
     assert_eq!(copy.runner.started(), ["a 1", "b 1"]);
     assert_eq!(texts(&db, w, RUN_EVENTS).await?, ["running", "succeeded"]);
     let metrics = Arc::clone(&copy.runner.metrics);
+    // The row is final before the runner has counted the end: wait for the count, bounded, before the stop aborts it.
+    for _ in 0..1000 {
+        if metrics
+            .render()
+            .lines()
+            .any(|l| l == "krishiv_platform_jobs_run_duration_seconds_count 1")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(copy.stop().await?, NONE);
     assert_counted(
         &metrics,

@@ -194,7 +194,7 @@ pub const STATEMENT_ENDED: &str = "task_attempt.statement";
 /// The notification that wakes Dispatch: a run or a retry became ready.
 pub const RUN_READY: &str = "run_ready";
 
-/// Inserts attempt 1 of each task of `definition` that waits for no other, ready now, and wakes Dispatch when the
+/// Inserts attempt 1 of each task of `definition` that waits for no other, ready when the run was queued (`not_before` is the run's `queued_at`, which the wait metric reads), and wakes Dispatch when the
 /// transaction commits. The transaction that inserts a run calls it; the rest
 /// of the attempts come from the outcome transaction.
 pub(crate) async fn insert_root_attempts(

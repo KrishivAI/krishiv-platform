@@ -581,7 +581,6 @@ fn render_jobs(out: &mut String, jobs: &JobSeries) {
         (&JOBS_DISPATCH_LATENCY, &jobs.dispatch_latency),
     ] {
         if series.count > 0 {
-            header(out, def);
             histogram(out, def, std::iter::once(([], series)));
         }
     }
@@ -853,6 +852,14 @@ mod tests {
             assert!(text.lines().any(|l| l == wanted), "{wanted}\n{text}");
         }
         assert!(!text.contains("krishiv_platform_http"), "{text}");
+        for name in text.lines().filter_map(|l| l.strip_prefix("# TYPE ")) {
+            let name = name.split(' ').next().unwrap_or_default();
+            let types = text
+                .lines()
+                .filter(|l| l.starts_with(&format!("# TYPE {name} ")))
+                .count();
+            assert_eq!(types, 1, "{name} has {types} TYPE lines\n{text}");
+        }
     }
 
     #[test]
