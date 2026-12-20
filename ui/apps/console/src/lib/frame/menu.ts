@@ -48,6 +48,9 @@ export const NEW_MENU: readonly NewEntry[] = [
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
  * an area whose page ships in a later release (files, pipelines, audit): its entry
  * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page.
+ *
+ * "jobs" has its pages but not its entry: the server does not serve the job routes yet, so every request of those
+ * pages fails. Row JB1-5, which mounts the routes, puts "jobs" back here and "job" back in `NEW_PAGES`.
  */
 export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "home",
@@ -55,7 +58,6 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "sql",
   "computes",
   "queries",
-  "jobs",
   "access",
   "usage",
   "settings",
@@ -66,7 +68,7 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
  * page but not its entry: the engine cannot read a volume's file yet, so the page would only lead to an error. Add it
  * here, with the link on a volume's file rows, when the server loads a file into a table through a route of its own.
  */
-export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "job", "compute", "connection"]);
+export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "compute", "connection"]);
 
 /** The entries a capability report allows, in menu order; an id this console does not know is skipped. */
 export function allowed<T>(entries: readonly T[], ids: readonly string[] | undefined, id: (e: T) => string): T[] {

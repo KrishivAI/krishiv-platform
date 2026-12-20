@@ -24,9 +24,14 @@ pub struct RunRequest {
     /// The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.
     #[serde(default)]
     pub schema: Option<String>,
-    /// Named parameter values; not taken yet: a request with any is refused.
+    /// The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a
+    /// value (never spliced into the text). Not with `positional_parameters`.
     #[serde(default)]
     pub parameters: Option<Map<String, Value>>,
+    /// The statement's parameters by position: the `?` markers' values, in order, bound as `parameters` are. Not
+    /// with `parameters`.
+    #[serde(default)]
+    pub positional_parameters: Option<Vec<Value>>,
     /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
     #[serde(default)]
     pub wait_timeout: Option<u32>,
@@ -40,8 +45,48 @@ impl std::fmt::Debug for RunRequest {
             .field("catalog", &self.catalog)
             .field("schema", &self.schema)
             .field("parameters", &self.parameters.as_ref().map(Map::len))
+            .field(
+                "positional_parameters",
+                &self.positional_parameters.as_ref().map(Vec::len),
+            )
             .field("wait_timeout", &self.wait_timeout)
             .finish()
+    }
+}
+
+impl RunRequest {
+    /// The request's parameters, by name or by position; a request with both is refused, the text naming both
+    /// fields.
+    pub(super) fn wire_parameters(&self) -> Result<Option<WireParameters<'_>>, String> {
+        match (&self.parameters, &self.positional_parameters) {
+            (Some(_), Some(_)) => Err(
+                "A statement takes `parameters` (by name) or `positional_parameters` (by position), not both."
+                    .to_owned(),
+            ),
+            (Some(named), None) => Ok(Some(WireParameters::Named(named))),
+            (None, Some(positional)) => Ok(Some(WireParameters::Positional(positional))),
+            (None, None) => Ok(None),
+        }
+    }
+}
+
+/// A request's parameters: `RunRequest.parameters` or `RunRequest.positional_parameters`, never both.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum WireParameters<'a> {
+    /// Each `:name` marker's value under its name (`[A-Za-z_][A-Za-z0-9_]*`).
+    Named(&'a Map<String, Value>),
+    /// The `?` markers' values, in order.
+    Positional(&'a [Value]),
+}
+
+impl WireParameters<'_> {
+    /// How many parameters.
+    #[must_use]
+    pub(super) fn len(self) -> usize {
+        match self {
+            Self::Named(m) => m.len(),
+            Self::Positional(v) => v.len(),
+        }
     }
 }
 

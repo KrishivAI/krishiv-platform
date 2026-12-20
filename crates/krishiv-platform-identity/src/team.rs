@@ -41,6 +41,7 @@
 
 use krishiv_platform_api::IfMatch;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::names::{ResourceNameError, resource_name_key};
 use krishiv_platform_types::{
     PersonId, PlatformId as _, PrincipalKind, PrincipalRef, ServicePrincipalId, TeamId,
 };
@@ -78,6 +79,14 @@ pub enum Refused {
     /// A delete of a team that still holds rows only their own route removes (`409 principal_in_use`).
     #[error("the team still holds {0:?}")]
     InUse(Vec<&'static str>),
+    /// The name is not one a resource takes (`400`): the name as asked and why.
+    #[error("{name:?}: {why}")]
+    Name {
+        /// The name as asked.
+        name: String,
+        /// The rule it breaks.
+        why: ResourceNameError,
+    },
     /// A field is not valid (`400`): the field's name and the problem.
     #[error("{field}: {problem}")]
     Invalid {
@@ -207,11 +216,11 @@ pub async fn row(
     Ok(found.map(team))
 }
 
-/// The name of `asked` as stored, or the refusal of a bad one.
-fn valid(asked: &str) -> Result<String, Refused> {
-    crate::setup::valid_name("name", asked).map_err(|problem| Refused::Invalid {
-        field: "name",
-        problem,
+/// The key of `name`, or the refusal of one no resource takes.
+fn valid(name: &str) -> Result<String, Refused> {
+    resource_name_key(name).map_err(|why| Refused::Name {
+        name: name.to_owned(),
+        why,
     })
 }
 
@@ -254,13 +263,13 @@ pub async fn create(
     org_id: Uuid,
     new: &Named,
 ) -> Result<Result<Team, Refused>, sqlx::Error> {
-    let name = match valid(&new.name) {
-        Ok(name) => name,
+    let name = &new.name;
+    let key = match valid(name) {
+        Ok(key) => key,
         Err(refused) => return Ok(Err(refused)),
     };
-    let key = krishiv_platform_types::names::name_key(&name);
     if name_taken(conn, org_id, &key, None).await? {
-        return Ok(Err(Refused::NameTaken(name)));
+        return Ok(Err(Refused::NameTaken(name.clone())));
     }
     let made: Result<Row, sqlx::Error> = sqlx::query_as(concat!(
         "WITH p AS (INSERT INTO principals (org_id, id, kind, name, name_key) \
@@ -270,18 +279,18 @@ pub async fn create(
     ))
     .bind(org_id)
     .bind(Uuid::new_v4())
-    .bind(&name)
+    .bind(name)
     .bind(&key)
     .fetch_one(&mut *conn)
     .await;
     match made {
         Ok(row) => Ok(Ok(team(row))),
-        Err(e) => raced(e, &name),
+        Err(e) => raced(e, name),
     }
 }
 
-/// Renames a team (a merge patch of [`Named`]) at the `If-Match` version; the same name keeps the version. The
-/// second value is whether a row was written.
+/// Renames a team (a merge patch of [`Named`]) at the `If-Match` version; the same name keeps the version,
+/// also a name older than the naming rules. The second value is whether a row was written.
 ///
 /// # Errors
 /// The database.
@@ -292,20 +301,20 @@ pub async fn rename(
     if_match: &IfMatch,
     patch: &Named,
 ) -> Result<Result<(Team, bool), Refused>, sqlx::Error> {
-    let name = match valid(&patch.name) {
-        Ok(name) => name,
-        Err(refused) => return Ok(Err(refused)),
-    };
+    let name = &patch.name;
     let current = match locked(conn, org_id, id, Some(if_match), Lock::NoKey).await? {
         Ok(current) => current,
         Err(refused) => return Ok(Err(refused)),
     };
-    if current.name == name {
+    if current.name == *name {
         return Ok(Ok((current, false)));
     }
-    let key = krishiv_platform_types::names::name_key(&name);
+    let key = match valid(name) {
+        Ok(key) => key,
+        Err(refused) => return Ok(Err(refused)),
+    };
     if name_taken(conn, org_id, &key, Some(id.as_uuid())).await? {
-        return Ok(Err(Refused::NameTaken(name)));
+        return Ok(Err(Refused::NameTaken(name.clone())));
     }
     let changed: Result<Row, sqlx::Error> = sqlx::query_as(concat!(
         "WITH p AS (UPDATE principals SET name = $3, name_key = $4, version = version + 1 \
@@ -315,13 +324,13 @@ pub async fn rename(
     ))
     .bind(org_id)
     .bind(id.as_uuid())
-    .bind(&name)
+    .bind(name)
     .bind(&key)
     .fetch_one(&mut *conn)
     .await;
     Ok(match changed {
         Ok(row) => Ok((team(row), true)),
-        Err(e) => raced(e, &name)?.map(|t| (t, true)),
+        Err(e) => raced(e, name)?.map(|t| (t, true)),
     })
 }
 

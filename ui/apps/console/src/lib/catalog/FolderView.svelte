@@ -48,7 +48,8 @@
 
   /** Recently deleted, only what was dropped directly in this catalog or schema (`parent`: it is live). */
   const deletedHref = $derived(
-    resolve("/(app)/w/[ws]/catalog/__deleted", { ws }) + droppedSearch({ parent: id, name: addressName(parts) }),
+    resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" }) +
+      droppedSearch({ parent: id, name: addressName(parts) }),
   );
 
   const when = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));

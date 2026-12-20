@@ -63,6 +63,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("statement", "statement"),
     ("team", "team"),
     ("token", "token"),
+    ("webhook", "webhook"),
     ("ws", "workspace"),
 ];
 

@@ -57,7 +57,9 @@
     <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__branches" })}>
       {m.tabBranches()}
     </a>
-    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/__deleted", { ws })}>{m.deletedTitle()}</a>
+    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" })}>
+      {m.deletedTitle()}
+    </a>
   </div>
   <p>{m.explorerIntro({ ws })}</p>
 
