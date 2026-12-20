@@ -19,7 +19,7 @@
 //! its principal is gone or not `active`, or its organization is `suspended`; the workspace is frozen
 //! (`offboarding`) when the organization is `deleting`; a schema is frozen when it is the personal schema of a
 //! principal who is not `active` (offboarding's freeze). `unpaid` is the cloud's (MS6) and never set here. A bearer
-//! caller's token ([`CallerToken`]) is rechecked in the same statement, its row locked `FOR KEY SHARE`, once,
+//! caller's token ([`CallerToken`](krishiv_platform_api::CallerToken)) is rechecked in the same statement, its row locked `FOR KEY SHARE`, once,
 //! before the commit writes: a token revoked or expired by then refuses the commit (`token_revoked`,
 //! `TokenRevoked`), so a revocation that commits first is never followed by a swap under the token. A token that
 //! expires after the check does not stop the commit.
