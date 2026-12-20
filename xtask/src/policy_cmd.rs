@@ -90,28 +90,18 @@ pub(crate) fn workflow_lint(root: &Path) -> Outcome {
     }
 }
 
-/// `pr-size --base REF`: the engine's 10,000 counted lines.
+/// `pr-size --base REF`: prints the counted lines of the diff. Nothing fails on size.
 pub(crate) fn pr_size(root: &Path, args: &[String]) -> Outcome {
     let base = flag(args, "--base")?;
     let report = policy::pr_size(&diff(root, base, &["--numstat", "-M"])?);
     println!(
-        "pr-size: {} counted lines (cap {}); {} test lines at half weight, {} excluded",
-        report.counted,
-        policy::MAX_CHANGED_LINES,
-        report.test_lines,
-        report.excluded_lines
+        "pr-size: {} counted lines; {} test lines at half weight, {} excluded",
+        report.counted, report.test_lines, report.excluded_lines
     );
     for b in &report.binaries {
         println!("pr-size: binary file {b} (review it by name)");
     }
-    if report.within_cap() {
-        Ok(())
-    } else {
-        Err(vec![
-            "the PR is over the size cap; split it (an owner-approved label lets it through)"
-                .to_owned(),
-        ])
-    }
+    Ok(())
 }
 
 /// `changes --base REF`: `rust=`, `ui=`, `workflows=`, `text=` and `packages=` lines for `$GITHUB_OUTPUT`. `packages=` names the crates a

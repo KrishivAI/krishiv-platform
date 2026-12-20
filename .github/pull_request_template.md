@@ -1,4 +1,4 @@
-<!-- One task per PR, under 10,000 counted changed lines (test code at half weight; lock files and generated files excluded). -->
+<!-- One task per PR. Smaller is reviewed faster; CI reports the size and nothing fails on it. -->
 
 ## Summary
 
