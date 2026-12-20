@@ -5,7 +5,7 @@
 // the address, never a cookie) and a fresh one every 45 s; on each socket the page reads the stored outputs first and
 // then asks replay; a dropped socket reconnects on its own. The relay closes with an error code as the reason
 // (`KRISHIV_KERNEL_GONE`). No DOM; the socket and the timers are passed in by tests.
-import { dataPlaneSocket } from "#lib/api/client.ts";
+import { dataPlaneSocket } from "#lib/api/data-plane.ts";
 import {
   decodeMessage,
   encodeMessage,
