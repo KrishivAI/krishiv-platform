@@ -15,6 +15,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use krishiv_platform_api::IfMatch;
+use krishiv_platform_types::{ComputeId, PlatformId};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use sqlx::PgConnection;
@@ -513,6 +514,38 @@ pub struct RuleChange {
     pub enabled: Option<bool>,
     /// New destinations.
     pub destinations: Option<Vec<Value>>,
+    /// The computes the caller manages, when the caller may not see every compute: a `compute` the rule holds that
+    /// is not among them stays when new `params` leave it out, so a caller cannot widen a rule they were shown
+    /// without its compute. `None`: the caller sees every compute, and new `params` replace all of them.
+    pub managed: Option<Vec<String>>,
+}
+
+/// Whether `compute`, as a rule's parameter holds it (`cmp_...` or a UUID), is one of `managed` (UUIDs or ids).
+#[must_use]
+pub fn sees_compute(managed: &[String], compute: &str) -> bool {
+    let uuid = compute
+        .parse::<ComputeId>()
+        .map(|id| id.as_uuid().to_string())
+        .ok();
+    managed
+        .iter()
+        .any(|m| m == compute || uuid.as_deref() == Some(m.as_str()))
+}
+
+/// New `params`, with the rule's `compute` added back when the caller does not see it and `params` leave it out.
+fn kept_compute(
+    params: &Map<String, Value>,
+    before: &Map<String, Value>,
+    managed: Option<&[String]>,
+) -> Map<String, Value> {
+    let mut params = params.clone();
+    if let (Some(managed), Some(compute)) = (managed, before.get("compute"))
+        && !params.contains_key("compute")
+        && compute.as_str().is_none_or(|c| !sees_compute(managed, c))
+    {
+        params.insert("compute".to_owned(), compute.clone());
+    }
+    params
 }
 
 /// Applies `change` to a rule under `If-Match`, the rule's row locked; `None` for an unknown rule. A change that
@@ -534,10 +567,10 @@ pub async fn update(
     let input = RuleInput {
         name: change.name.clone().unwrap_or_else(|| before.name.clone()),
         kind: before.kind.word().to_owned(),
-        params: change
-            .params
-            .clone()
-            .unwrap_or_else(|| before.params.clone()),
+        params: match &change.params {
+            Some(params) => kept_compute(params, &before.params, change.managed.as_deref()),
+            None => before.params.clone(),
+        },
         for_seconds: change.for_seconds.unwrap_or(before.for_seconds),
         enabled: change.enabled.unwrap_or(before.enabled),
         destinations: change

@@ -3,7 +3,8 @@
 //! The alert rule API over HTTP on a real Postgres (OP-1 piece 5; `KRISHIV_PLATFORM_TEST_DATABASE_URL`): create,
 //! read, list across pages, change and delete, each change recorded once with its fields; a change that changes
 //! nothing keeps the version and records nothing; the answer's state follows the open events; a compute the caller
-//! does not manage is hidden; the refusals name their field.
+//! does not manage is hidden, and kept by a change that leaves it out; the refusals name their field; a pool of one
+//! connection serves every route, the managed computes asked before the request's transaction.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -15,9 +16,11 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::openapi::{Surface, document};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
-use krishiv_platform_records::queries::FixedManaged;
+use krishiv_platform_records::queries::{FixedManaged, ManagedComputes, ManagedFuture};
+use krishiv_platform_store::roles::Role;
+use krishiv_platform_store::{Store, StoreConfig};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{ComputeId, PersonId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PersonId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -377,6 +380,107 @@ async fn a_compute_the_caller_does_not_manage_is_hidden_and_kept() -> TestResult
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
     let kept = call(&manager, "GET", &format!("{base}/{id}"), None, None).await?;
     assert_eq!(kept.body["params"]["compute"], wire.as_str());
+
+    // So does a change that sends back the `params` it was shown, with a new threshold: the rule is not widened to
+    // the whole workspace.
+    let raised = call(
+        &other,
+        "PATCH",
+        &format!("{base}/{id}"),
+        None,
+        Some(json!({"params": {"seconds": 90}})),
+    )
+    .await?;
+    assert_eq!(raised.status, StatusCode::OK, "{}", raised.body);
+    assert_eq!(raised.body["params"], json!({"seconds": 90}));
+    assert_eq!(raised.body["params_hidden"], json!(["compute"]));
+    let kept = call(&manager, "GET", &format!("{base}/{id}"), None, None).await?;
+    assert_eq!(kept.body["params"], json!({"seconds": 90, "compute": wire}));
+
+    // A caller who sees the compute may take it out.
+    let widened = call(
+        &manager,
+        "PATCH",
+        &format!("{base}/{id}"),
+        None,
+        Some(json!({"params": {"seconds": 90}})),
+    )
+    .await?;
+    assert_eq!(widened.status, StatusCode::OK, "{}", widened.body);
+    assert_eq!(widened.body["params"], json!({"seconds": 90}));
+    assert!(
+        widened.body.get("params_hidden").is_none(),
+        "{}",
+        widened.body
+    );
+    Ok(())
+}
+
+/// Answers no compute, after a transaction of its own on the store, as `platformd`'s `AdminManaged` does.
+struct OpensItsOwn(Store);
+
+impl ManagedComputes for OpensItsOwn {
+    fn managed<'a>(&'a self, caller: &'a Caller, workspace: Uuid) -> ManagedFuture<'a> {
+        Box::pin(async move {
+            let tx = self
+                .0
+                .workspace(caller.org_id, workspace)
+                .await
+                .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
+            tx.rollback()
+                .await
+                .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
+            Ok(Vec::new())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_pool_of_one_connection_serves_every_route() -> TestResult {
+    let f = fixture().await?;
+    let store = Store::connect_lazy(&StoreConfig {
+        app: f.db.options(Role::App),
+        cross_org: f.db.options(Role::CrossOrg),
+        position: f.db.options(Role::Position),
+        housekeeping: f.db.options(Role::Housekeeping),
+        app_max_connections: 1,
+        cross_org_max_connections: 1,
+        acquire_timeout: std::time::Duration::from_secs(2),
+    });
+    let table = RouteTable::new(alert_rule_entries()).map_err(|p| format!("{p:?}"))?;
+    let router = ApiRouter::new(table, Listener::Public)
+        .access(Arc::new(Allow))
+        .authenticate(Extension(f.caller));
+    let rules = AlertRules::new(store.clone(), Arc::new(OpensItsOwn(store)));
+    let app = mount_alert_rules(router, &rules)?.finish((), FrameConfig::default())?;
+    let base = f.base();
+    let wire = ComputeId::from_uuid(Uuid::new_v4()).to_string();
+    let made = call(
+        &app,
+        "POST",
+        &base,
+        None,
+        Some(
+            json!({"name": "c", "kind": "query_long", "params": {"seconds": 60, "compute": wire}}),
+        ),
+    )
+    .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let one = format!("{base}/{}", made.body["id"].as_str().unwrap_or_default());
+    for (method, uri, body) in [
+        ("GET", base.as_str(), None),
+        ("GET", one.as_str(), None),
+        ("PATCH", one.as_str(), Some(json!({"name": "d"}))),
+        ("DELETE", one.as_str(), None),
+    ] {
+        let answer = call(&app, method, uri, None, body).await?;
+        assert!(
+            answer.status.is_success(),
+            "{method} {uri}: {} {}",
+            answer.status,
+            answer.body
+        );
+    }
     Ok(())
 }
 

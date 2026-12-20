@@ -7,7 +7,11 @@
 //! `disabled`) and `last_fired_at`.
 //!
 //! **A compute in `params`** is shown only to a caller who manages that compute: for anyone else the answer leaves
-//! `params.compute` out and names it in `params_hidden`. A change that sends no `params` keeps the hidden value.
+//! `params.compute` out and names it in `params_hidden`. A change keeps the hidden value, whether it sends no
+//! `params` or `params` without `compute`.
+//!
+//! **Each handler asks which computes the caller manages before it begins its transaction**, so a request never holds
+//! one pool connection while it waits for a second.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,7 +32,7 @@ use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ComputeId, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
+    ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
     ServicePrincipalId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
@@ -55,7 +59,8 @@ pub struct AlertRule {
     pub id: String,
     /// Its name.
     pub name: String,
-    /// What it watches: `query_long`, `query_failures`, `queue_wait`, `compute_stopped` or `access_refused`.
+    /// What it watches: `query_long`, `query_failures`, `queue_wait`, `compute_stopped`, `access_refused`,
+    /// `run_failed` or `run_long`.
     pub kind: String,
     /// The kind's parameters.
     #[schema(value_type = Object)]
@@ -311,23 +316,12 @@ async fn principal_text(tx: &mut TenantTx, caller: &Caller) -> Result<String, Ap
     })
 }
 
-/// Whether `compute`, as a rule's parameter holds it, is one of `managed`.
-fn sees(managed: &[String], compute: &str) -> bool {
-    let uuid = compute
-        .parse::<ComputeId>()
-        .map(|id| id.as_uuid().to_string())
-        .ok();
-    managed
-        .iter()
-        .any(|m| m == compute || uuid.as_deref() == Some(m.as_str()))
-}
-
 /// The answer of `rule`, with what the evaluator wrote and only the computes the caller manages.
 fn answer(rule: Rule, standing: Standing, managed: &[String]) -> Result<AlertRule, ApiError> {
     let mut params = rule.params;
     let mut params_hidden = Vec::new();
     if let Some(compute) = params.get("compute").and_then(Value::as_str)
-        && !sees(managed, compute)
+        && !alerts::sees_compute(managed, compute)
     {
         params.remove("compute");
         params_hidden.push("compute".to_owned());
@@ -407,28 +401,29 @@ impl AlertRules {
             .map_err(failure)
     }
 
-    /// The answers of `rules`, read in `tx`.
+    /// The computes in `ws` that `caller` manages. Asked before a handler begins its transaction: the answer may open
+    /// its own.
+    async fn managed(&self, caller: &Caller, ws: Uuid) -> Result<Vec<String>, HttpError> {
+        self.managed.managed(caller, ws).await.map_err(HttpError)
+    }
+
+    /// The answers of `rules`, read in `tx`, showing only the computes in `managed`.
     async fn answers(
-        &self,
         tx: &mut TenantTx,
         caller: &Caller,
         ws: Uuid,
+        managed: &[String],
         rules: Vec<Rule>,
     ) -> Result<Vec<AlertRule>, ApiError> {
         let ids: Vec<String> = rules.iter().map(|r| r.id.clone()).collect();
         let standing: HashMap<String, Standing> = alerts::standing(tx, (caller.org_id, ws), &ids)
             .await
             .map_err(refused)?;
-        let managed = if rules.iter().any(|r| r.params.contains_key("compute")) {
-            self.managed.managed(caller, ws).await?
-        } else {
-            Vec::new()
-        };
         rules
             .into_iter()
             .map(|rule| {
                 let standing = standing.get(&rule.id).copied().unwrap_or_default();
-                answer(rule, standing, &managed)
+                answer(rule, standing, managed)
             })
             .collect()
     }
@@ -456,6 +451,7 @@ impl AlertRules {
             })
             .transpose()
             .map_err(HttpError)?;
+        let managed = self.managed(&caller, ws).await?;
         let mut tx = self.workspace(&caller, ws).await?;
         let mut rules = alerts::list(&mut tx, (caller.org_id, ws))
             .await
@@ -472,8 +468,7 @@ impl AlertRules {
                 Timestamp::now(),
             )
         });
-        let items = self
-            .answers(&mut tx, &caller, ws, rules)
+        let items = Self::answers(&mut tx, &caller, ws, &managed, rules)
             .await
             .map_err(HttpError)?;
         tx.rollback().await.map_err(failure)?;
@@ -484,25 +479,26 @@ impl AlertRules {
     }
 
     async fn get(&self, caller: Caller, ws: Uuid, id: &str) -> Result<Response, HttpError> {
+        let managed = self.managed(&caller, ws).await?;
         let mut tx = self.workspace(&caller, ws).await?;
         let rule = alerts::get(&mut tx, (caller.org_id, ws), id)
             .await
             .map_err(|e| HttpError(refused(e)))?
             .ok_or_else(|| HttpError(ApiError::not_found()))?;
         let tag = ETag(rule.version);
-        let answer = self.one(&mut tx, &caller, ws, rule).await?;
+        let answer = Self::one(&mut tx, &caller, ws, &managed, rule).await?;
         tx.rollback().await.map_err(failure)?;
         Ok((tag, ApiJson(answer)).into_response())
     }
 
     async fn one(
-        &self,
         tx: &mut TenantTx,
         caller: &Caller,
         ws: Uuid,
+        managed: &[String],
         rule: Rule,
     ) -> Result<AlertRule, HttpError> {
-        self.answers(tx, caller, ws, vec![rule])
+        Self::answers(tx, caller, ws, managed, vec![rule])
             .await
             .map_err(HttpError)?
             .pop()
@@ -547,6 +543,7 @@ impl AlertRules {
             Vec::new()
         };
         let on = changed(&id, checked.then_some(input.name.as_str()), &changes);
+        let managed = self.managed(&caller, ws).await?;
         let mut attempt = Attempt::begin(self.workspace(&caller, ws).await?).await?;
         let made = async {
             let created_by = principal_text(attempt.tx(), &caller)
@@ -559,7 +556,7 @@ impl AlertRules {
             recorder
                 .record(attempt.tx(), &CREATE_ALERT_RULE, &on)
                 .await?;
-            let answer = self.one(attempt.tx(), &caller, ws, rule.clone()).await?;
+            let answer = Self::one(attempt.tx(), &caller, ws, &managed, rule.clone()).await?;
             Ok((rule.version, answer))
         }
         .await;
@@ -590,6 +587,7 @@ impl AlertRules {
         body: AlertRuleChange,
     ) -> Result<Response, HttpError> {
         let key = (caller.org_id, ws);
+        let managed = self.managed(&caller, ws).await?;
         let mut attempt = Attempt::begin(self.workspace(&caller, ws).await?).await?;
         let old = alerts::get(attempt.tx(), key, id)
             .await
@@ -601,6 +599,7 @@ impl AlertRules {
             for_seconds: body.for_seconds,
             enabled: body.enabled,
             destinations: body.destinations,
+            managed: Some(managed.clone()),
         };
         let made = alerts::update(attempt.tx(), key, id, &if_match, &request)
             .await
@@ -630,7 +629,7 @@ impl AlertRules {
             Err(error) => Err(error),
         };
         let made = match made {
-            Ok(rule) => self.one(attempt.tx(), &caller, ws, rule).await,
+            Ok(rule) => Self::one(attempt.tx(), &caller, ws, &managed, rule).await,
             Err(error) => Err(error),
         };
         let answer = attempt
@@ -760,6 +759,7 @@ mod tests {
 
     use super::*;
     use crate::alerts::Kind;
+    use krishiv_platform_types::ComputeId;
 
     fn rule(params: Value, enabled: bool) -> Rule {
         Rule {
