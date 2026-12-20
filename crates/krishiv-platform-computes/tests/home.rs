@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The compute manager's Home section (API1-6) against a migrated Postgres: the `default` compute's page state,
-//! size and idle stop, and the caller's own newest statements.
+//! size and idle stop, and the caller's own newest statements; and the health part's counts by the same page state.
 
 use std::error::Error;
 
 use krishiv_platform_api::Caller;
+use krishiv_platform_api::health::{HealthPart, HealthState, PartReason, PartReport};
 use krishiv_platform_api::home::{FirstSteps, HomeBody, HomeCompute, HomeSection, RecentKind};
+use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::{ComputesHome, RECENT_STATEMENTS};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PlatformId, StatementId};
@@ -359,5 +361,98 @@ async fn recent_holds_the_callers_newest_statements_only() -> TestResult {
     // Bob sees his one statement, not Alice's.
     let body = home(&db, &w, bob).await?;
     assert_eq!(body.recent.len(), 1);
+    Ok(())
+}
+
+/// The health part's report of `w`.
+async fn health(db: &TestDb, w: &Ws) -> Result<PartReport, Box<dyn Error>> {
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let report = ComputesHealth.read(&mut tx, w.org).await?;
+    tx.rollback().await?;
+    Ok(report)
+}
+
+fn counts(r: &PartReport) -> (i64, i64, i64) {
+    (r.counts["running"], r.counts["stopped"], r.counts["failed"])
+}
+
+/// The health part counts the workspace's live computes by the same page state as Home: a running one, a stopped
+/// one, one stopped by its crash loop and a registered one whose health was never answered (failed). A failure
+/// beside a running compute is `attention`; with none running it is `failing`; none failed is `ok`. Another
+/// workspace's computes and a deleted one are not counted.
+#[tokio::test]
+async fn the_health_part_counts_computes_by_their_page_state() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db, "haaaaaaaaaaaaaaaaaaaaaaaaa").await?;
+    let empty = health(&db, &w).await?;
+    assert_eq!(
+        (empty.part.as_str(), empty.state, counts(&empty)),
+        ("computes", HealthState::Ok, (0, 0, 0))
+    );
+
+    let running = compute(&db, &w, "etl", "haaaaaaaaaaaaaaaaaaaaaaaab", false).await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        running,
+    )
+    .await?;
+    member(&db, &w, running, "running", true, 0).await?;
+    compute(&db, &w, "idle", "haaaaaaaaaaaaaaaaaaaaaaaac", false).await?;
+    let looped = compute(&db, &w, "loop", "haaaaaaaaaaaaaaaaaaaaaaaad", false).await?;
+    member(&db, &w, looped, "failed", false, 30).await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE computes SET desired_state = 'stopped', stop_reason = 'CrashLoop', start_refusal = 'crash_loop' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        looped,
+    )
+    .await?;
+    compute(&db, &w, "outside", "haaaaaaaaaaaaaaaaaaaaaaaae", true).await?;
+    let gone = compute(&db, &w, "gone", "haaaaaaaaaaaaaaaaaaaaaaaaf", false).await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        gone,
+    )
+    .await?;
+    let other = workspace_in(&db, w.org, "hbaaaaaaaaaaaaaaaaaaaaaaaa").await?;
+    compute(&db, &other, "theirs", "hbaaaaaaaaaaaaaaaaaaaaaaab", true).await?;
+
+    let r = health(&db, &w).await?;
+    assert_eq!(counts(&r), (1, 1, 2));
+    assert_eq!(
+        (r.state, r.reason),
+        (HealthState::Attention, Some(PartReason::ComputeFailed))
+    );
+
+    // The running compute stops: failures and nothing running.
+    exec(
+        &db,
+        &w,
+        "UPDATE compute_members SET state = 'stopped', accepts_new = false WHERE org_id = $1 AND workspace_id = $2 \
+         AND compute_id = $3",
+        running,
+    )
+    .await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE computes SET desired_state = 'stopped', stop_reason = 'Spec' WHERE org_id = $1 AND workspace_id = $2 \
+         AND id = $3",
+        running,
+    )
+    .await?;
+    let r = health(&db, &w).await?;
+    assert_eq!(counts(&r), (0, 2, 2));
+    assert_eq!(r.state, HealthState::Failing);
+
+    // The other workspace's registered compute alone: failed there, nothing here changes.
+    let theirs = health(&db, &other).await?;
+    assert_eq!(counts(&theirs), (0, 0, 1));
     Ok(())
 }

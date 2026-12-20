@@ -81,12 +81,16 @@ use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
+use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
+};
+use krishiv_platform_api::system_health::{
+    SystemHealth, mount_system_health, system_health_entries,
 };
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
@@ -102,6 +106,7 @@ use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
 use krishiv_platform_computes::sizes::SizeList;
@@ -119,6 +124,7 @@ use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
 use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
+use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -157,6 +163,9 @@ use crate::mounts::{self, PublicState};
 use crate::notebooks_mount::{self, SignerSlot};
 use crate::program_engine::ProgramEngine;
 use crate::settings_file::Settings;
+use crate::system_health::{
+    CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
+};
 use crate::webhook_routes;
 
 /// The file holding the application role's database URL.
@@ -655,6 +664,8 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
+    // Self-hosted only: the open edition's binary is the one that mounts it.
+    entries.extend(system_health_entries());
     entries
 }
 
@@ -954,6 +965,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
     let router = mount_home(router, &home)?;
+    // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
+    let health = Health::new(store.clone())
+        .part(Arc::new(ComputesHealth))
+        .part(Arc::new(QueriesHealth));
+    let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -976,12 +992,18 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
+    let mut kept_root = None;
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
         match (&config.storage_root, &config.samples_dir) {
             (Some(root), samples_dir) => {
                 root.prepare()
                     .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
                 log("storage", &format!("managed root {root:?}"));
+                // The system health's storage part checks later that the root is still this folder.
+                kept_root = Some(
+                    KeptRoot::at_start(root.folder())
+                        .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
+                );
                 let commits = ManagedCommits::new(root);
                 let bundle: Arc<dyn SampleData> = match samples_dir {
                     Some(dir) => {
@@ -1027,6 +1049,19 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let router = mount_samples(router, &samples)?;
+    // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
+    let disk_folders = kept_root
+        .as_ref()
+        .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
+        .into_iter()
+        .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
+    let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
+        .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
+        .part(Arc::new(StoragePart::new(kept_root.clone())))
+        .part(Arc::new(SigningKeyPart::new(authority.clone())))
+        .part(Arc::new(CollectorPart))
+        .part(Arc::new(DiskPart::new(disk_folders)));
+    let router = mount_system_health(router, &system_health)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
     let iceberg = Protocol::new(
