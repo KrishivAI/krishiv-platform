@@ -5,15 +5,19 @@
 import type { Compute } from "./model.ts";
 
 /**
- * The current compute: the stored choice while it is still usable, else the one named `default` (every workspace
- * has one), else the first running one, else the first; null with no usable compute.
+ * The current compute: the stored choice while it is still usable, else the workspace's default (the
+ * `compute.default` setting, a compute id) while it is usable, else the one named `default`
+ * (every workspace has one), else the first running one, else the first; null with no usable compute. A person's
+ * own choice wins over the workspace's: the setting picks for those who have not chosen.
  */
-export function pickCompute<C extends Pick<Compute, "name" | "state">>(
+export function pickCompute<C extends Pick<Compute, "id" | "name" | "state">>(
   usable: readonly C[],
   stored: string | null,
+  workspaceDefault: string | null = null,
 ): C | null {
   return (
     usable.find((c) => c.name === stored) ??
+    (workspaceDefault === null ? undefined : usable.find((c) => c.id === workspaceDefault)) ??
     usable.find((c) => c.name === "default") ??
     usable.find((c) => c.state === "running") ??
     usable[0] ??

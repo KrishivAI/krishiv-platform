@@ -64,6 +64,24 @@ export const computeQuery = (ws: string, compute: string) => ({
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/computes/{compute}", { params: { path: { ws, compute } } })),
 });
 
+/**
+ * The id `compute.default` names, or null when the workspace sets none or the read fails: the pickers then go on
+ * without it (picker.ts), so a failed read never stops a run.
+ */
+export const defaultComputeQuery = (ws: string) => ({
+  queryKey: keys.defaultCompute(ws),
+  queryFn: async (): Promise<string | null> => {
+    try {
+      const s = body(
+        await api.GET("/api/v1/w/{ws}/settings/{key}", { params: { path: { ws, key: "compute.default" } } }),
+      );
+      return typeof s.value === "string" ? s.value : null;
+    } catch {
+      return null;
+    }
+  },
+});
+
 export const computeSizesQuery = (ws: string) => ({
   queryKey: keys.computeSizes(ws),
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/compute-sizes", { params: { path: { ws } } })),

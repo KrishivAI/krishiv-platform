@@ -14,7 +14,7 @@
   import { tick } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { computesQuery } from "#lib/computes/queries.ts";
+  import { computesQuery, defaultComputeQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/settings.ts";
   import * as st from "#lib/i18n/gen/states.ts";
@@ -112,6 +112,8 @@
       }),
     );
     client.setQueryData(settingsQuery(ws).queryKey, (old: typeof settings.data) => (old ? { ...old, [f]: set } : old));
+    // The compute pickers start from the default compute: they read it again (frame-query.ts).
+    if (f === "compute") await client.invalidateQueries({ queryKey: defaultComputeQuery(ws).queryKey });
   }
 
   /** What a refusal leaves at the field; true when there is nothing left to say or save. */
