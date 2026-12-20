@@ -576,6 +576,8 @@ pub async fn list(
 /// Deletes every CLI token of the person (sign out everywhere, section 3 rule 5; personal and service tokens
 /// stay). Answers how many. The person's approved device requests not yet redeemed are denied in the caller's
 /// transaction, so a device polling after the sign-out gets `access_denied`, not a new CLI token.
+/// The person's consents to MCP clients end too, with their tokens ([`crate::mcp_sign_in::end_all`]); they are not
+/// counted.
 ///
 /// # Errors
 /// A database refusal as [`CredentialError::Store`].
@@ -592,6 +594,7 @@ pub async fn end_cli(
     .bind(principal_id)
     .execute(&mut *conn)
     .await?;
+    crate::mcp_sign_in::end_all(conn, org_id, principal_id).await?;
     let ended = sqlx::query(
         "DELETE FROM api_tokens WHERE org_id = $1 AND principal_id = $2 AND kind = 'cli'",
     )
