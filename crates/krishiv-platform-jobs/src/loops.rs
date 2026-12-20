@@ -291,20 +291,37 @@ impl Loops {
         let mut reaping = interval(self.periods.reaper);
         reaping.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut running = Running::default();
+        // Whose tick is polled first when both are due: the other kind of pass than the last one. A pass slower than its
+        // period leaves its next tick ready at once, and polled first every time it would keep the other pass out.
+        let mut reaper_first = false;
         loop {
-            // Stop and the ended tasks come first, then dispatch and the wakes, the Reaper last: after a slow Reaper
-            // pass its next tick is ready at once, and listed first it would keep dispatch from ever being polled.
-            let reap = tokio::select! {
-                biased;
-                () = &mut stop => break,
-                Some(ended) = running.tasks.join_next_with_id() => {
-                    running.ended(ended, &self.observe);
-                    continue;
+            // Stop and the ended tasks come first, whichever pass is.
+            let reap = if reaper_first {
+                tokio::select! {
+                    biased;
+                    () = &mut stop => break,
+                    Some(ended) = running.tasks.join_next_with_id() => {
+                        running.ended(ended, &self.observe);
+                        continue;
+                    }
+                    _ = reaping.tick() => true,
+                    _ = dispatching.tick() => false,
+                    () = wakes.notified() => false,
                 }
-                _ = dispatching.tick() => false,
-                () = wakes.notified() => false,
-                _ = reaping.tick() => true,
+            } else {
+                tokio::select! {
+                    biased;
+                    () = &mut stop => break,
+                    Some(ended) = running.tasks.join_next_with_id() => {
+                        running.ended(ended, &self.observe);
+                        continue;
+                    }
+                    _ = dispatching.tick() => false,
+                    () = wakes.notified() => false,
+                    _ = reaping.tick() => true,
+                }
             };
+            reaper_first = !reap;
             let free = self.slots.saturating_sub(running.tasks.len());
             if reap {
                 let pass = reaper.pass(free).await;

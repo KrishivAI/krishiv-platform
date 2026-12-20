@@ -3,8 +3,8 @@
 //! Ends the engine sessions of suspended agents ([`EndSessions`]) over each member's admin service, as the install's
 //! program certificate.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use krishiv_platform_computes::backend::{BackendRef, MemberId};
@@ -28,16 +28,28 @@ pub struct MemberSessions {
     /// Whose program certificate the members take.
     authority: Arc<InstallAuthority>,
     metrics: Arc<Metrics>,
+    /// Per member, the page token its next sweep starts from: a sweep cut off by `MEMBER_TIMEOUT` leaves the next one
+    /// the pages it did not reach.
+    resume: Mutex<HashMap<Uuid, String>>,
 }
 
 impl MemberSessions {
     /// Over `authority`'s program certificate, counting in `metrics`.
     #[must_use]
     pub fn new(authority: Arc<InstallAuthority>, metrics: Arc<Metrics>) -> Self {
-        Self { authority, metrics }
+        Self {
+            authority,
+            metrics,
+            resume: Mutex::default(),
+        }
     }
 
-    async fn end_on(&self, member: &EngineMember, agents: &HashSet<String>) -> Result<(), String> {
+    async fn end_on(
+        &self,
+        member: &EngineMember,
+        agents: &HashSet<String>,
+        resume: &Mutex<String>,
+    ) -> Result<(), String> {
         let certificate = self
             .authority
             .program_certificate()
@@ -53,33 +65,62 @@ impl MemberSessions {
             .map_err(|e| e.to_string())?;
         let tls = program_tls(&certificate, MemberId(member.id)).map_err(|e| e.to_string())?;
         let client = AdminClient::connect_lazy(&address, Some(&tls)).map_err(|e| e.to_string())?;
-        end_sessions(&client, agents, &self.metrics).await
+        end_sessions(&client, agents, &self.metrics, resume).await
+    }
+
+    /// The page token `member`'s next sweep starts from; empty for the first page.
+    fn resume_of(&self, member: Uuid) -> String {
+        let resume = self.resume.lock().unwrap_or_else(PoisonError::into_inner);
+        resume.get(&member).cloned().unwrap_or_default()
+    }
+
+    /// Keeps `token` for `member`'s next sweep; an empty one, the first page, is not kept.
+    fn keep(&self, member: Uuid, token: String) {
+        let mut resume = self.resume.lock().unwrap_or_else(PoisonError::into_inner);
+        if token.is_empty() {
+            resume.remove(&member);
+        } else {
+            resume.insert(member, token);
+        }
     }
 }
 
 /// The longest one `KillSession` is waited for, so that one stalled kill leaves the member's other sessions their turn.
 const KILL_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Ends every open session that runs as, or for, one of `agents`, page by page, each page's matches before the next
-/// page is asked for, so that kills start however long the whole list is. Each ended one is counted as it ends. One
-/// that cannot be ended, or does not answer within `KILL_TIMEOUT`, does not keep the others; the last such failure is
-/// the answer. A page's matches are taken from a different start each time, so a session that stalls its kill is not
-/// always the one that comes first.
+/// Ends every open session that runs as, or for, one of `agents`, page by page from the token in `resume` to the end
+/// of the list, each page's matches before the next page is asked for, so that kills start however long the whole list
+/// is. `resume` holds the next page's token as soon as a page is read, and the first page's (empty) once the last one
+/// is: a call cut off by its caller's timeout, by stalled kills on one page, leaves the next call the pages after it,
+/// and the list is gone through again from its start after the end. Each ended one is counted as it ends. One that
+/// cannot be ended, or does not answer within `KILL_TIMEOUT`, does not keep the others; the last such failure is the
+/// answer. A page's matches are taken from a different start each time, so a session that stalls its kill is not always
+/// the one that comes first.
 ///
 /// # Errors
-/// The sessions could not be listed, or one could not be ended.
+/// The sessions could not be listed (`resume` is then the first page's, as the token may be one the engine no longer
+/// takes), or one could not be ended.
 pub async fn end_sessions(
     client: &AdminClient,
     agents: &HashSet<String>,
     metrics: &Metrics,
+    resume: &Mutex<String>,
 ) -> Result<(), String> {
     let mut failed = None;
-    let mut page_token = String::new();
+    let mut page_token = resume
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     loop {
-        let (page, next) = client
-            .open_sessions_page(&page_token)
-            .await
-            .map_err(|e| e.to_string())?;
+        let listed = client.open_sessions_page(&page_token).await;
+        let (page, next) = listed.map_err(|e| {
+            resume
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+            e.to_string()
+        })?;
+        next.clone_into(&mut resume.lock().unwrap_or_else(PoisonError::into_inner));
         let mut matching: Vec<_> = page
             .into_iter()
             .filter(|s| agents.contains(&s.principal) || agents.contains(&s.delegated_by))
@@ -114,9 +155,16 @@ impl EndSessions for MemberSessions {
         agents: &'a HashSet<String>,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let outcome = tokio::time::timeout(MEMBER_TIMEOUT, self.end_on(member, agents))
-                .await
-                .unwrap_or_else(|_| Err("no answer in time".to_owned()));
+            // Kept as each page is read, so a sweep cut off by the timeout still leaves the next one where it got to.
+            let resume = Mutex::new(self.resume_of(member.id));
+            let outcome =
+                tokio::time::timeout(MEMBER_TIMEOUT, self.end_on(member, agents, &resume))
+                    .await
+                    .unwrap_or_else(|_| Err("no answer in time".to_owned()));
+            self.keep(
+                member.id,
+                resume.into_inner().unwrap_or_else(PoisonError::into_inner),
+            );
             if let Err(error) = outcome {
                 log(
                     "agent_sessions_not_ended",

@@ -170,6 +170,7 @@ pub static AGENT_SUSPEND: RouteEntry = RouteEntry::new(
     Audit::Action("agent.suspend"),
 )
 .phase(1)
+.optional_body()
 .doc(Doc {
     operation_id: "suspend_agent",
     summary: "Stops an agent, for its owner and the organization's admins: it can no longer sign in, and its tokens \

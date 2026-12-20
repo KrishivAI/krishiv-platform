@@ -112,7 +112,7 @@ impl From<End> for Stop {
 }
 
 /// The time since boot, suspended time included: a paused machine does not stop it.
-fn now() -> Duration {
+pub(crate) fn now() -> Duration {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let clock = ClockId::Boottime;
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -254,14 +254,10 @@ impl Attempt<'_> {
     async fn try_statements(&mut self) -> Result<std::convert::Infallible, Stop> {
         let executor = self.task.executor;
         let claim = self.claim;
-        // Taken when the read returns, on the clock `deadline` is on, and in the call, so a retried one does not count
-        // its wait twice; `running_for` is the read's own, so the read's duration is not taken off `left` as well.
-        let (started, asked) = self
-            .stored(|| async {
-                let started = executor.started(claim).await?;
-                Ok((started, now()))
-            })
-            .await?;
+        // `asked` is on the clock `deadline` is on, read in the call just before `running_for` is, so a retried call
+        // does not count its wait twice and the deadline is never later than the timeout.
+        let started = self.stored(|| executor.started(claim)).await?;
+        let asked = started.asked;
         // Known before the fence is asked: an earlier holder may have left both in the engine, and a cancel stops them.
         self.session = claim
             .engine_session_id

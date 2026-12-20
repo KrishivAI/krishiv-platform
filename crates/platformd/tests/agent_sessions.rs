@@ -3,6 +3,7 @@
 //! What the agent sweeper ends on an engine, over the in-process fake engine.
 
 use std::collections::HashSet;
+use std::sync::Mutex;
 
 use krishiv_platform_engine_client::proto::AdminSession;
 use krishiv_platform_engine_client::{AdminClient, fake};
@@ -31,7 +32,7 @@ async fn the_sessions_of_the_named_agents_end_and_no_other() -> TestResult {
     ];
     let agents = HashSet::from(["agent-1".to_owned(), "agent-2".to_owned()]);
     let metrics = Metrics::default();
-    end_sessions(&client, &agents, &metrics).await?;
+    end_sessions(&client, &agents, &metrics, &Mutex::default()).await?;
     let left: Vec<String> = client
         .open_sessions()
         .await?
@@ -43,7 +44,37 @@ async fn the_sessions_of_the_named_agents_end_and_no_other() -> TestResult {
     assert!(metrics.render().contains(ended), "{}", metrics.render());
 
     // Nothing is left to end: the count stays.
-    end_sessions(&client, &agents, &metrics).await?;
+    end_sessions(&client, &agents, &metrics, &Mutex::default()).await?;
     assert!(metrics.render().contains(ended));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_starts_from_the_page_the_last_one_left_and_then_from_the_first() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let client = AdminClient::connect_lazy(&address.to_string(), None)?;
+    let session = |id: &str| AdminSession {
+        session_id: id.into(),
+        principal: "agent-1".into(),
+        state: "open".into(),
+        ..Default::default()
+    };
+    // Two a page: the last call was cut off after the first page was read, so the next one starts from the second.
+    fake.lock().admin_sessions = vec![session("s-1"), session("s-2"), session("s-3")];
+    let agents = HashSet::from(["agent-1".to_owned()]);
+    let metrics = Metrics::default();
+    let resume = Mutex::new("2".to_owned());
+    end_sessions(&client, &agents, &metrics, &resume).await?;
+    let open = || async {
+        let open = client.open_sessions().await?;
+        Ok::<Vec<String>, Box<dyn std::error::Error>>(
+            open.into_iter().map(|s| s.session_id).collect(),
+        )
+    };
+    assert_eq!(open().await?, ["s-1", "s-2"]);
+    // At the end of the list: the next call starts from its first page.
+    assert_eq!(*resume.lock().map_err(|e| e.to_string())?, "");
+    end_sessions(&client, &agents, &metrics, &resume).await?;
+    assert!(open().await?.is_empty());
     Ok(())
 }
