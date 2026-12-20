@@ -4,7 +4,8 @@
 // plane's small-file path on the console's origin with that ticket and no cookie. A read answers the bytes and the
 // version token in `ETag`; a write sends the token as `If-Match` (or `If-None-Match: *` to create) and the bytes'
 // SHA-256, which the store checks.
-import { api, ApiError, body, dataPlane } from "#lib/api/client.ts";
+import { api, ApiError, body } from "#lib/api/client.ts";
+import { dataPlane } from "#lib/api/data-plane.ts";
 import { FilesNotServed, MY_FILES, type Written } from "./saved.ts";
 
 async function ticket(ws: string, path: string, mode: "read" | "write") {

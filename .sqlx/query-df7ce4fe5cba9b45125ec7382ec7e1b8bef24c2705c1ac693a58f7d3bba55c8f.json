@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO flags (org_id, key, owner_id) VALUES ($1, $2, $3) ON CONFLICT (org_id, key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "df7ce4fe5cba9b45125ec7382ec7e1b8bef24c2705c1ac693a58f7d3bba55c8f"
+}
