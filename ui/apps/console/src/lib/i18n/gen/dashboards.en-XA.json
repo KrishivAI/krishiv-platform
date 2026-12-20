@@ -75,5 +75,12 @@
   "seriesText": "[{name} {value} ····]",
   "noValue": "[Ñö válüé ··]",
   "edit": "[Édît ·]",
+  "history": "[Hîštörý ·]",
+  "changedPanels": "[Páñélš ·]",
+  "changedPanel": "[Páñél “{name}” ····]",
+  "changedPanelField": "[Páñél “{name}”: {field} ········]",
+  "changedFilters": "[Fîltérš ·]",
+  "changedFilter": "[Fîltér “{name}” ····]",
+  "changedFilterField": "[Fîltér “{name}”: {field} ········]",
   "newDashboard": "[Ñéw dášhböárd ····]"
 }

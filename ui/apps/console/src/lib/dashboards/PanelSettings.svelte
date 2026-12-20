@@ -105,7 +105,8 @@
       // Starting from the saved query's text is a help; without it the field is empty.
       sql = await client.fetchQuery(savedQueryQuery(ws, was.name)).then(sqlOf, () => "");
     }
-    if (panel.source === was) patch({ source: { type, sql } });
+    // The person may have left the panel while the text was on its way: there is no panel then.
+    if ((panel as Panel | undefined)?.source === was) patch({ source: { type, sql } });
   }
 
   const listed = (names: readonly string[], now: string) =>

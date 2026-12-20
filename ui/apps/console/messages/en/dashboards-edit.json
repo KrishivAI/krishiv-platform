@@ -86,6 +86,8 @@
   "rangeLabel": "Time range",
   "rangeNone": "None",
   "read": "Open the dashboard",
+  "readerBody": "You can read it. To change it, ask its owner or a workspace admin for the right to edit.",
+  "readerTitle": "You cannot change this dashboard",
   "refresh1": "Every minute",
   "refresh15": "Every 15 minutes",
   "refresh5": "Every 5 minutes",

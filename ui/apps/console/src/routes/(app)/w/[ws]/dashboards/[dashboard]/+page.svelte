@@ -7,13 +7,13 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createQuery } from "@tanstack/svelte-query";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
   import { choiceSearch, readChoices, runBody, type Choices } from "#lib/dashboards/choices.ts";
   import { hasRows, phoneOrder, readDashboard } from "#lib/dashboards/document.ts";
   import Filters from "#lib/dashboards/Filters.svelte";
-  import { dashboardQuery, runQuery } from "#lib/dashboards/queries.ts";
+  import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
   import { isMe, noCompute, refreshText } from "#lib/dashboards/text.ts";
   import Tile from "#lib/dashboards/Tile.svelte";
   import * as m from "#lib/i18n/gen/dashboards.ts";
@@ -21,8 +21,10 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { startedText } from "#lib/queries/model.ts";
   import { meQuery } from "#lib/session.ts";
+  import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
@@ -50,14 +52,30 @@
   const missing = $derived(object.error instanceof ApiError && object.error.status === 404);
   const every = $derived(d ? refreshText(d.refresh) : null);
   let now = $state(Date.now());
+
+  const client = useQueryClient();
+  const history = $derived(page.url.searchParams.has("history"));
+  let historyButton = $state<HTMLButtonElement>();
+  const historyPanel = () => import("#lib/dashboards/History.svelte");
+  /** The dashboard was restored, or somebody else saved it: the panels run again when its version is another. */
+  async function saved() {
+    await object.refetch();
+    void client.invalidateQueries({ queryKey: [...dashboardsKey(ws), "list"] });
+  }
+  function closeHistory() {
+    open(choices, false);
+    historyButton?.focus();
+  }
   $effect(() => {
     const timer = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(timer);
   });
 
-  function choose(c: Choices) {
+  /** The address holds what the page shows: the choices, and whether the History panel is open. */
+  function open(c: Choices, withHistory: boolean) {
     if (!d) return;
-    const search = choiceSearch(c, d);
+    let search = choiceSearch(c, d);
+    if (withHistory) search += `${search ? "&" : "?"}history=1`;
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
     void goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: id }) + search, {
       replace: true,
@@ -97,15 +115,42 @@
             <Icon name="refresh" small />{m.refresh()}
           </button>
         {/if}
+        <button
+          bind:this={historyButton}
+          class="k-btn"
+          aria-expanded={history}
+          aria-controls={history ? "db-history" : undefined}
+          onclick={() => open(choices, !history)}
+        >
+          {m.history()}
+        </button>
         <!-- A phone reads dashboards; it has no room to place panels. -->
-        {#if !phone.current}
+        {#if !phone.current && may(object.data, "WRITE")}
           <a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws, dashboard: id })}>
             {m.edit()}
           </a>
         {/if}
       </div>
     </div>
-    <Filters {d} {choices} {choose} />
+    {#if history}
+      {#key id}
+        <Lazy load={historyPanel}>
+          {#snippet children(History)}
+            <History
+              id="db-history"
+              {ws}
+              dashboard={id}
+              version={object.data?.version ?? 0}
+              mayRestore={object.data !== undefined && may(object.data, "WRITE")}
+              {d}
+              onSaved={saved}
+              onClose={closeHistory}
+            />
+          {/snippet}
+        </Lazy>
+      {/key}
+    {/if}
+    <Filters {d} {choices} choose={(c) => open(c, history)} />
     {#if d.panels.length === 0}
       <Empty title={m.noPanelsTitle()} body={m.noPanelsBody()} icon="dash" />
     {:else if refused}

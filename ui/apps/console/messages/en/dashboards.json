@@ -75,5 +75,12 @@
   "seriesText": "{name} {value}",
   "noValue": "No value",
   "edit": "Edit",
+  "history": "History",
+  "changedPanels": "Panels",
+  "changedPanel": "Panel “{name}”",
+  "changedPanelField": "Panel “{name}”: {field}",
+  "changedFilters": "Filters",
+  "changedFilter": "Filter “{name}”",
+  "changedFilterField": "Filter “{name}”: {field}",
   "newDashboard": "New dashboard"
 }

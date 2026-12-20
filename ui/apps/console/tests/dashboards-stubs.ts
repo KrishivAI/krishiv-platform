@@ -6,7 +6,7 @@ import { CAPABILITIES, ME, type Overrides } from "./stubs";
 export const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 export const SALES = "dsh_01jf0sales";
 export const SALES_PAGE = `/w/acme/dashboards/${SALES}`;
-const MEERA = { kind: "person", id: "usr_01jf0meera", name: "Meera Shah" };
+export const MEERA = { kind: "person", id: "usr_01jf0meera", name: "Meera Shah" };
 /** What the reader may do with an object they manage. */
 export const ALL_RIGHTS = ["READ", "WRITE", "MANAGE"];
 const AT = "2026-11-28T17:40:00Z";
@@ -163,10 +163,53 @@ export function salesPage(change: object = {}): Overrides {
   return out;
 }
 
+/** Five saves of the Sales dashboard: the newest by the caller, the third with a note. */
+export const VERSIONS = [
+  { number: 5, author: { kind: "person", id: ME.id, name: ME.name }, saved_at: AT },
+  { number: 4, author: MEERA, saved_at: "2026-11-27T15:12:00Z" },
+  { number: 3, author: MEERA, saved_at: "2026-11-20T10:03:00Z", note: "Before the new regions" },
+  {
+    number: 2,
+    author: { kind: "service", id: "svc_01jf0deploy", name: "deploy-bot" },
+    saved_at: "2026-11-12T06:00:00Z",
+  },
+  { number: 1, author: MEERA, saved_at: "2026-11-02T09:00:00Z" },
+].map((v) => ({ id: `ver_${v.number}`, ...v }));
+
+const same = (line: number, text: string) => ({ kind: "same", before: line, after: line, text });
+/** One change of each kind, with a statement compared line by line. */
+export const CHANGES = [
+  { path: "/time_range", kind: "changed", before: "last_24h", after: "last_7d" },
+  {
+    path: "/panels/by_day/source/sql",
+    kind: "changed",
+    lines: [
+      same(4, "FROM sales.orders"),
+      { kind: "removed", before: 5, text: "WHERE placed_at > current_date - 1" },
+      { kind: "added", after: 5, text: "WHERE placed_at > current_date - 7" },
+      { kind: "added", after: 6, text: "  AND state = 'paid'" },
+      same(6, "GROUP BY day"),
+    ].map((l, i) => (i === 4 ? { ...l, after: 7 } : l)),
+  },
+  { path: "/panels/margin", kind: "added", after: { id: "margin", title: "Margin", viz: { type: "bar" } } },
+  { path: "/variables/country", kind: "removed", before: { name: "country", label: "Country" } },
+  { path: "/panels", kind: "moved" },
+];
+
+export const HISTORY_PAGE = `${SALES_PAGE}?history=1`;
+/** The Sales dashboard with its History. */
+export function historyPage(change: object = {}): Overrides {
+  return {
+    ...salesPage(change),
+    [`GET ${WS}/dashboards/${SALES}/versions`]: { json: { items: VERSIONS } },
+    [`GET ${WS}/dashboards/${SALES}/diff`]: { json: { from: 4, to: 5, changes: CHANGES } },
+  };
+}
+
 const LATE = "sqry_01jf01ate00000000000000000";
 const QUERIES = [
-  summary(LATE, "Late orders by customer", ASHA, AT),
-  summary("sqry_01jf0sh0ps0000000000000000", "Shops", ASHA, AT),
+  summary(LATE, "Late orders by customer", MEERA, AT),
+  summary("sqry_01jf0sh0ps0000000000000000", "Shops", MEERA, AT),
 ];
 
 /** The Sales dashboard in the editor: two saved queries to choose from, and a run that answers with `late`'s rows. */

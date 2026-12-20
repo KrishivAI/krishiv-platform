@@ -106,6 +106,7 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // A dashboard; a run of its panels starts statements.
   "POST /api/v1/w/{ws}/dashboards",
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:run",
+  "POST /api/v1/w/{ws}/dashboards/{dashboard}:restore",
 ]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
