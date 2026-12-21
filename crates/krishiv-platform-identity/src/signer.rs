@@ -350,6 +350,8 @@ fn internal_claims(
         profile: None,
         workload: None,
         person_id: None,
+        statement_id: None,
+        principal_id: None,
         other: registered
             .map(|(name, value)| (name.to_owned(), value))
             .into(),

@@ -20,8 +20,8 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use krishiv_platform_api::internal::{
     BearerTokens, COMPUTE_INTERNAL_AUDIENCE, CallerKind, InternalAuth, InternalCaller,
-    InternalClaims, Object, PeerPrograms, Profile, Program, TokenKind, VerifyToken, Workload,
-    every_caller,
+    InternalClaims, Object, PeerPrograms, Profile, Program, StatementClaim, TokenKind, VerifyToken,
+    Workload, every_caller,
 };
 use krishiv_platform_api::serve::{
     LIVEZ, METRICS, OpsProbe, ProbeFuture, READYZ, bind_unix, ops_entries, ops_router, serve_tcp,
@@ -197,6 +197,7 @@ fn label(caller: &InternalCaller) -> String {
                 TokenKind::Compute => "compute".to_owned(),
                 TokenKind::Collector => "collector".to_owned(),
                 TokenKind::Sandbox(p) => format!("sandbox:{}", p.as_str()),
+                TokenKind::Statement => "statement".to_owned(),
             };
             match t.workload {
                 Some(w) => format!("{kind}:{}", w.as_str()),
@@ -424,8 +425,8 @@ async fn only_the_listed_kinds_pass_every_internal_route() -> TestResult {
 fn every_kind_is_in_the_generated_list_and_each_entry_admits_someone() -> TestResult {
     let all = callers();
     // 4 programs x 3 roles; compute, compute:storage-meter, collector, sandbox:session, sandbox:exec,
-    // sandbox:service, sandbox:service:sarathi-worker, sandbox:service:oauth-refresher, sandbox:task.
-    assert_eq!(all.len(), 12 + 9);
+    // sandbox:service, sandbox:service:sarathi-worker, sandbox:service:oauth-refresher, sandbox:task, statement.
+    assert_eq!(all.len(), 12 + 10);
     for entry in INTERNAL {
         for kind in entry.callers {
             assert!(
@@ -444,6 +445,19 @@ fn every_kind_is_in_the_generated_list_and_each_entry_admits_someone() -> TestRe
         assert!(
             !entry.callers.iter().any(|kind| kind.admits(task)),
             "{} admits a task sandbox",
+            entry.path
+        );
+    }
+    // A `statement` token is good at the Iceberg act-as check only, which reads it itself: no table route
+    // admits it.
+    let statement = all
+        .iter()
+        .find(|c| matches!(c, InternalCaller::Token(t) if t.kind == TokenKind::Statement))
+        .ok_or("no statement token")?;
+    for entry in INTERNAL {
+        assert!(
+            !entry.callers.iter().any(|kind| kind.admits(statement)),
+            "{} admits a statement token",
             entry.path
         );
     }
@@ -636,6 +650,20 @@ fn internal_token_claims_are_read_against_the_closed_lists() -> TestResult {
         "aud": [COMPUTE_INTERNAL_AUDIENCE], "kind": "collector", "member_id": HOLDER,
     })));
     assert_eq!(list.map(|c| c.kind), Ok(TokenKind::Collector));
+    let statement = token_caller(&claims(json!({
+        "kind": "statement", "member_id": HOLDER, "statement_id": OTHER, "principal_id": OTHER,
+    })));
+    assert_eq!(
+        statement.map(|c| (c.kind, c.holder_id, c.statement)),
+        Ok((
+            TokenKind::Statement,
+            HOLDER,
+            Some(StatementClaim {
+                statement_id: OTHER,
+                principal_id: OTHER
+            })
+        ))
+    );
 
     let refused = [
         // A person's workspace token, which notebook code and a UDF can hold.
@@ -702,6 +730,34 @@ fn internal_token_claims_are_read_against_the_closed_lists() -> TestResult {
         (
             json!({"kind": "compute", "member_id": HOLDER, "endpoints": ["x"]}),
             "is not an internal token's",
+        ),
+        (
+            json!({"kind": "statement", "member_id": HOLDER, "statement_id": OTHER}),
+            "names its statement and principal",
+        ),
+        (
+            json!({"kind": "statement", "member_id": HOLDER, "principal_id": OTHER}),
+            "names its statement and principal",
+        ),
+        (
+            json!({"kind": "compute", "member_id": HOLDER, "statement_id": OTHER, "principal_id": OTHER}),
+            "names its statement and principal",
+        ),
+        (
+            json!({"kind": "collector", "member_id": HOLDER, "principal_id": OTHER}),
+            "names its statement and principal",
+        ),
+        (
+            json!({"kind": "statement", "sandbox_id": HOLDER, "statement_id": OTHER, "principal_id": OTHER}),
+            "never both",
+        ),
+        (
+            json!({"kind": "statement", "member_id": HOLDER, "profile": "task", "statement_id": OTHER, "principal_id": OTHER}),
+            "only a sandbox",
+        ),
+        (
+            json!({"kind": "statement", "member_id": HOLDER, "workload": "storage-meter", "statement_id": OTHER, "principal_id": OTHER}),
+            "never carries",
         ),
     ];
     for (extra, why) in refused {

@@ -303,6 +303,7 @@ mod tests {
             org_id: w.org,
             workload: None,
             person_id: None,
+            statement: None,
         })
     }
 
