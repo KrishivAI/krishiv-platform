@@ -447,6 +447,26 @@ impl Specs for PlatformSpecs {
         }
     }
 
+    async fn wanted_engine_version(
+        &self,
+        _key: &ComputeKey,
+        _compute: &ComputeRow,
+    ) -> Option<String> {
+        Some(self.engine.version.clone())
+    }
+
+    /// The reach of the member's admin endpoint (the same call the idle poll makes). A stand-in: the test query
+    /// the replace design names (`SELECT 1` and a catalog list over the statement API) comes with the router's
+    /// statement path; until then a member that does not answer its admin endpoint is not switched to.
+    async fn probe(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> Result<(), BackendError> {
+        self.activity(key, compute, member).await.map(|_| ())
+    }
+
     async fn member_token(
         &self,
         key: &ComputeKey,
