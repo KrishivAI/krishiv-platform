@@ -34,6 +34,7 @@ pub mod object_store;
 pub mod probe;
 pub mod program_engine;
 pub mod run_as;
+pub mod s3_transport;
 pub mod serve;
 pub mod settings_file;
 pub mod setup;
@@ -44,6 +45,8 @@ pub mod system_health;
 pub mod trash;
 mod trash_gate;
 pub mod upgrade_check;
+pub mod volume_access;
+pub mod volume_files;
 pub mod webhook_routes;
 pub mod webhook_sender;
 
@@ -72,6 +75,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
+    entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
     entries.extend(krishiv_platform_catalog::proposals::routes::entries());

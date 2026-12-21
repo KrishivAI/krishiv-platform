@@ -66,6 +66,12 @@ async fn folder_uploads_have_no_part_url_and_leave_nothing() -> Result<(), Error
         size: 1,
         checksum_sha256: "x".to_owned(),
     };
+    let read = staging_request(AccessMode::Read, staging)?;
+    let url = backend.read_url(&read, &key, "a", 60).await;
+    ensure(
+        matches!(url, Err(StorageError::Unsupported { .. })),
+        format!("a folder's read URL: {url:?}"),
+    )?;
     let url = backend.part_url(&write, &key, &id, &spec, 60).await;
     ensure(
         matches!(url, Err(StorageError::Unsupported { .. })),
