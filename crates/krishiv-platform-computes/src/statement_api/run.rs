@@ -190,6 +190,10 @@ pub(super) async fn begin(
                 "This Idempotency-Key was used with another request.",
             )));
         }
+        // Only an MCP statement is counted.
+        Err(StatementError::TooManyAtOnce) => {
+            return Err(internal("a console statement met the MCP limit"));
+        }
         Err(StatementError::Store(e)) => return Err(store_internal(e)),
     };
 
@@ -349,7 +353,7 @@ fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
 }
 
 /// The answer to a start the gate refused: its class, `409 not_ready`; the projection's word as a fact.
-fn gate_error(refusal: GateRefusal) -> ApiError {
+pub(super) fn gate_error(refusal: GateRefusal) -> ApiError {
     let message = match refusal {
         GateRefusal::Stopped(word) => format!("The compute does not start now ({word})."),
         GateRefusal::WorkloadNotAllowed => {
@@ -363,7 +367,7 @@ fn gate_error(refusal: GateRefusal) -> ApiError {
 }
 
 /// The row's fixed text of a gate refusal: the statement never reached the compute.
-const fn refusal_message(refusal: GateRefusal) -> &'static str {
+pub(super) const fn refusal_message(refusal: GateRefusal) -> &'static str {
     match refusal {
         GateRefusal::Stopped(_) => {
             "the compute did not start for the statement: it did not run and is safe to run again"

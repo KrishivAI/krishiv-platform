@@ -518,7 +518,17 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             .map_request(split_action)
             .service(routes);
         let mut inner = Router::new();
-        let mut roots = Vec::with_capacity(self.protocols.len());
+        // A route with its own error body or deadline is a root of one path.
+        let mut roots: Vec<ProtocolRoot> = self
+            .mounted
+            .iter()
+            .filter(|entry| entry.errors.is_some() || entry.deadline.is_some())
+            .map(|entry| ProtocolRoot {
+                root: entry.path,
+                errors: entry.errors.map(|own| own.write),
+                deadline: entry.deadline,
+            })
+            .collect();
         for protocol in self.protocols {
             // A path under the root that the protocol router does not route falls through to the fallback's
             // `404`, which the frame writes in the protocol's body. A routed request tells the frame its template
@@ -540,7 +550,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             );
             roots.push(ProtocolRoot {
                 root: protocol.root,
-                errors: protocol.errors,
+                errors: Some(protocol.errors),
                 deadline: protocol.deadline,
             });
         }
@@ -566,6 +576,35 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             frame_protocols,
         )))
     }
+}
+
+/// A router of another protocol with absolute paths (the MCP endpoint's), in a frame of its own: it is merged beside
+/// the API's router, so a path it does not route stays that router's. `roots` are the literal path prefixes whose
+/// errors are written by `errors`, each with its request deadline (`None`: the frame's).
+pub fn protocol_app(
+    router: Router,
+    roots: &[(&'static str, Option<Duration>)],
+    errors: ProtocolErrors,
+    config: FrameConfig,
+) -> Router {
+    let protocols: Vec<ProtocolRoot> = roots
+        .iter()
+        .map(|&(root, deadline)| ProtocolRoot {
+            root,
+            errors: Some(errors),
+            deadline,
+        })
+        .collect();
+    router
+        .route_layer(axum::middleware::from_fn(record_protocol_route))
+        .layer(axum::middleware::map_response(mark_protocol))
+        .layer(axum::middleware::from_fn_with_state(
+            Framed {
+                config,
+                protocols: protocols.into(),
+            },
+            frame_protocols,
+        ))
 }
 
 /// A layer of the router (inside the frame): tells the request's [`RouteSlot`] which route template matched, in
@@ -851,7 +890,55 @@ mod tests {
     use axum::body::Body;
     use axum::extract::Request;
 
-    use super::{REFUSED_PATH, split_action};
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse;
+    use axum::routing::{get, post};
+    use krishiv_platform_types::{ApiError, SupportId};
+    use tower::ServiceExt as _;
+
+    use super::{FrameConfig, REFUSED_PATH, Response, Router, protocol_app, split_action};
+
+    fn plain(error: &ApiError, _support_id: SupportId) -> Response {
+        (
+            StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            "plain",
+        )
+            .into_response()
+    }
+
+    #[tokio::test]
+    async fn a_merged_protocol_keeps_its_answers_and_leaves_other_paths_alone() {
+        let refused = || async {
+            (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Bearer realm=\"x\"")],
+                "no token",
+            )
+        };
+        let app = Router::new()
+            .route("/other", get(|| async { "other" }))
+            .merge(protocol_app(
+                Router::new().route("/w/{workspace}/mcp", post(refused)),
+                &[("/w", None)],
+                plain,
+                FrameConfig::default(),
+            ));
+        let call = |method: &str, path: &str| {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap_or_default();
+            app.clone().oneshot(request)
+        };
+        let Ok(answer) = call("POST", "/w/default/mcp").await;
+        assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+        assert!(answer.headers().contains_key(header::WWW_AUTHENTICATE));
+        let Ok(answer) = call("GET", "/other").await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let Ok(answer) = call("GET", "/w/default/files").await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    }
 
     fn routed(path: &str) -> String {
         let request = Request::builder()

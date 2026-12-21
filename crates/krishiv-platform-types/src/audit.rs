@@ -366,6 +366,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
     action("mcp_statement.run", &["mcp_run_statement"]),
+    action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
     action("network.connection.refused", &[]),
     action("notebook_session.create", &["create_notebook_session"]),
@@ -464,6 +465,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         records: AuditRecords::DeniedOnly,
         ..action("table.read", &[])
     },
+    action("table.stats.mute", &["mute_table_stats"]),
+    action("table.stats.unmute", &["unmute_table_stats"]),
     action("team.create", &["create_team"]),
     action("team.delete", &["delete_team"]),
     action("team.member_add", &["add_team_member"]),

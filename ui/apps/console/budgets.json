@@ -15,6 +15,7 @@
     "/(public)/setup/[code]": "home-or-list",
     "/(public)/invite/[code]": "home-or-list",
     "/(public)/enrol": "home-or-list",
+    "/(app)/authorize": "home-or-list",
     "/(app)/device": "home-or-list",
     "/(app)/org": "home-or-list",
     "/(app)/org/people": "home-or-list",

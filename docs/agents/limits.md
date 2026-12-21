@@ -4,8 +4,9 @@ description: "Limits on agents in the Krishiv Platform: queries, memory, scans, 
 
 # Limits
 
-> **Draft.** None of these limits is on `main` yet. The platform MCP in review caps `run_query` (see
-> [Tools](tools.md)) and the sessions of one replica; everything else on this page is the design.
+> **Draft.** Three limits hold in this release: the caps of one `run_query` ([Tools](tools.md)), the open MCP sessions
+> of one replica, and how many `run_query` calls one person has running at once in a workspace, which is 4.
+> Everything else on this page is the design, and none of the numbers can be set yet.
 
 Each agent has limits in each workspace it is admitted to. A workspace admin sets the workspace's defaults and
 can set other numbers for one agent, higher or lower; an empty value means the workspace default. A default holds
@@ -41,9 +42,10 @@ An agent removed from a workspace keeps nothing: admitted again, it starts with 
 
 ## When a limit is reached
 
-The tool call is refused with `KRISHIV_AGENT_LIMIT_EXCEEDED`. The error names the limit, its value, when it
-resets and who can raise it. A new session over the session limit is refused with `KRISHIV_MCP_RATE_LIMITED`
-and `details.limit = sessions`.
+The tool call is refused with `KRISHIV_AGENT_LIMIT_EXCEEDED`, and nothing ran. The error names the limit and its value;
+for the fifth `run_query` at once that is `calls_at_once` and 4, and the client calls again when one of the four has
+answered. *(design)* It also says when the limit resets and who can raise it. A new session over the session limit is
+refused with `KRISHIV_MCP_RATE_LIMITED` and `details.limit = sessions`.
 
 ## Routes *(design)*
 

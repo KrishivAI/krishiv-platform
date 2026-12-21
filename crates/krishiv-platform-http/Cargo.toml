@@ -11,7 +11,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-axum = { workspace = true, features = ["json", "query", "tokio", "http1", "matched-path"] }
+axum = { workspace = true, features = ["form", "json", "query", "tokio", "http1", "matched-path"] }
 jiff = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-types = { workspace = true }

@@ -11,9 +11,11 @@
 //!   and bind the service accounts of the release namespace.
 //! - `platformd` runs as its image's user with a read-only root, and its install authority is on a data volume that
 //!   `helm uninstall` keeps and whose modes the kubelet changes only at the first mount.
+//! - member Pods take connections from `platformd`'s Pod only, on the backend's Connect and admin ports.
 
 use std::path::PathBuf;
 
+use krishiv_platform_compute_kubernetes::backend::{ADMIN_PORT, CONNECT_PORT, MEMBER_LABEL};
 use krishiv_platform_compute_kubernetes::crd;
 
 fn read(rel: &str) -> Result<String, String> {
@@ -273,6 +275,56 @@ fn the_install_authority_is_on_platformds_kept_data_volume() -> Result<(), Strin
         || !claim.contains("name: {{ .Release.Name }}-platformd-data")
     {
         return Err("the data volume is not platformd's claim".to_owned());
+    }
+    Ok(())
+}
+
+#[test]
+fn members_take_connections_from_platformd_only() -> Result<(), String> {
+    let text = read("charts/krishiv/templates/networkpolicy.yaml")?;
+    let (_, spec) = text
+        .split_once("\nspec:\n")
+        .ok_or("networkpolicy.yaml has no spec")?;
+    let spec: Vec<&str> = spec
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect();
+    let install = format!(
+        r#"      {}: {{{{ include "krishiv.installId" . | quote }}}}"#,
+        crd::INSTALL_LABEL
+    );
+    let member = format!("      - {{key: {MEMBER_LABEL}, operator: Exists}}");
+    let connect = format!("        - {{protocol: TCP, port: {CONNECT_PORT}}}");
+    let admin = format!("        - {{protocol: TCP, port: {ADMIN_PORT}}}");
+    // The whole spec: one added peer, port or rule would open the members further.
+    let want = [
+        "  podSelector:",
+        "    matchLabels:",
+        &install,
+        "    matchExpressions:",
+        &member,
+        r#"  policyTypes: ["Ingress"]"#,
+        "  ingress:",
+        "    - from:",
+        "        - namespaceSelector:",
+        "            matchLabels:",
+        "              kubernetes.io/metadata.name: {{ .Release.Namespace }}",
+        "          podSelector:",
+        "            matchLabels:",
+        "              app.kubernetes.io/instance: {{ .Release.Name }}",
+        "              app.kubernetes.io/component: platformd",
+        "      ports:",
+        &connect,
+        &admin,
+    ];
+    if spec != want {
+        return Err(format!(
+            "the members' NetworkPolicy differs:\n{}",
+            spec.join("\n")
+        ));
+    }
+    if !text.contains(r#"namespace: {{ include "krishiv.computeNamespace" . }}"#) {
+        return Err("the members' NetworkPolicy is not in the compute namespace".to_owned());
     }
     Ok(())
 }
