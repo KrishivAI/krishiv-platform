@@ -1,6 +1,6 @@
 {
   "title": "Settings",
-  "intro": "What the organization is called. Only organization admins see this page.",
+  "intro": "Settings of the whole organization. Only organization admins see this page.",
   "formLabel": "Organization settings",
   "general": "General",
   "name": "Organization name",
@@ -16,5 +16,19 @@
   "failed": "Not saved: {reason}",
   "stale": "Someone else changed this to {value} while you were here. Save again to replace it.",
   "forbiddenTitle": "Only organization admins change these settings",
-  "forbiddenBody": "Ask an organization admin to change them."
+  "forbiddenBody": "Ask an organization admin to change them.",
+  "analytics": "Product analytics",
+  "analyticsIntro": "Which pages people open, which parts of the product they use and how long calls take. Never names, email addresses, SQL text or data.",
+  "analyticsRule": "The open-source edition sends nothing anywhere. While this is on, events stay inside this installation and only organization admins can read them.",
+  "analyticsFormLabel": "Product analytics settings",
+  "analyticsEvents": "Record events",
+  "analyticsOff": "Off",
+  "analyticsOffHelp": "No event is made or stored. Events recorded before stay until they are as old as set below.",
+  "analyticsOn": "On",
+  "analyticsOnHelp": "Events of everyone in the organization are recorded, with a code in place of who did it.",
+  "analyticsDays": "Keep events for (days)",
+  "analyticsDaysHelp": "{least} to {most}. Older events are deleted every day.",
+  "analyticsDaysInvalid": "Enter a whole number from {least} to {most}.",
+  "analyticsSave": "Save analytics settings",
+  "analyticsLoading": "Loading product analytics"
 }

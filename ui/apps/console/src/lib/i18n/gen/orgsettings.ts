@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("orgsettings", { "en-XA": () => import("./orgsettings.en-XA.json") });
 
 export const title = (): string => msg("orgsettings", "title", "Settings");
-export const intro = (): string => msg("orgsettings", "intro", "What the organization is called. Only organization admins see this page.");
+export const intro = (): string => msg("orgsettings", "intro", "Settings of the whole organization. Only organization admins see this page.");
 export const formLabel = (): string => msg("orgsettings", "formLabel", "Organization settings");
 export const general = (): string => msg("orgsettings", "general", "General");
 export const name = (): string => msg("orgsettings", "name", "Organization name");
@@ -24,3 +24,17 @@ export const failed = (values: { reason: string | number }): string => msg("orgs
 export const stale = (values: { value: string | number }): string => msg("orgsettings", "stale", "Someone else changed this to {value} while you were here. Save again to replace it.", values);
 export const forbiddenTitle = (): string => msg("orgsettings", "forbiddenTitle", "Only organization admins change these settings");
 export const forbiddenBody = (): string => msg("orgsettings", "forbiddenBody", "Ask an organization admin to change them.");
+export const analytics = (): string => msg("orgsettings", "analytics", "Product analytics");
+export const analyticsIntro = (): string => msg("orgsettings", "analyticsIntro", "Which pages people open, which parts of the product they use and how long calls take. Never names, email addresses, SQL text or data.");
+export const analyticsRule = (): string => msg("orgsettings", "analyticsRule", "The open-source edition sends nothing anywhere. While this is on, events stay inside this installation and only organization admins can read them.");
+export const analyticsFormLabel = (): string => msg("orgsettings", "analyticsFormLabel", "Product analytics settings");
+export const analyticsEvents = (): string => msg("orgsettings", "analyticsEvents", "Record events");
+export const analyticsOff = (): string => msg("orgsettings", "analyticsOff", "Off");
+export const analyticsOffHelp = (): string => msg("orgsettings", "analyticsOffHelp", "No event is made or stored. Events recorded before stay until they are as old as set below.");
+export const analyticsOn = (): string => msg("orgsettings", "analyticsOn", "On");
+export const analyticsOnHelp = (): string => msg("orgsettings", "analyticsOnHelp", "Events of everyone in the organization are recorded, with a code in place of who did it.");
+export const analyticsDays = (): string => msg("orgsettings", "analyticsDays", "Keep events for (days)");
+export const analyticsDaysHelp = (values: { least: string | number; most: string | number }): string => msg("orgsettings", "analyticsDaysHelp", "{least} to {most}. Older events are deleted every day.", values);
+export const analyticsDaysInvalid = (values: { least: string | number; most: string | number }): string => msg("orgsettings", "analyticsDaysInvalid", "Enter a whole number from {least} to {most}.", values);
+export const analyticsSave = (): string => msg("orgsettings", "analyticsSave", "Save analytics settings");
+export const analyticsLoading = (): string => msg("orgsettings", "analyticsLoading", "Loading product analytics");

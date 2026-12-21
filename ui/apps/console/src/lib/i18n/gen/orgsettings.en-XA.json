@@ -1,6 +1,6 @@
 {
   "title": "[Šéttîñgš ··]",
-  "intro": "[Whát thé örgáñîzátîöñ îš çálléd. Öñlý örgáñîzátîöñ ádmîñš šéé thîš págé. ···························]",
+  "intro": "[Šéttîñgš öf thé whölé örgáñîzátîöñ. Öñlý örgáñîzátîöñ ádmîñš šéé thîš págé. ····························]",
   "formLabel": "[Örgáñîzátîöñ šéttîñgš ·······]",
   "general": "[Géñérál ·]",
   "name": "[Örgáñîzátîöñ ñámé ·····]",
@@ -16,5 +16,19 @@
   "failed": "[Ñöt šávéd: {reason} ······]",
   "stale": "[Šöméöñé élšé çháñgéd thîš tö {value} whîlé ýöü wéré héré. Šávé ágáîñ tö répláçé ît. ································]",
   "forbiddenTitle": "[Öñlý örgáñîzátîöñ ádmîñš çháñgé théšé šéttîñgš ·················]",
-  "forbiddenBody": "[Åšk áñ örgáñîzátîöñ ádmîñ tö çháñgé thém. ···············]"
+  "forbiddenBody": "[Åšk áñ örgáñîzátîöñ ádmîñ tö çháñgé thém. ···············]",
+  "analytics": "[Prödüçt áñálýtîçš ·····]",
+  "analyticsIntro": "[Whîçh págéš péöplé öpéñ, whîçh pártš öf thé prödüçt théý üšé áñd höw löñg çállš táké. Ñévér ñáméš, émáîl áddréššéš, ŠQL téxt ör dátá. ····················································]",
+  "analyticsRule": "[Thé öpéñ-šöürçé édîtîöñ šéñdš ñöthîñg áñýwhéré. Whîlé thîš îš öñ, évéñtš štáý îñšîdé thîš îñštállátîöñ áñd öñlý örgáñîzátîöñ ádmîñš çáñ réád thém. ·························································]",
+  "analyticsFormLabel": "[Prödüçt áñálýtîçš šéttîñgš ·········]",
+  "analyticsEvents": "[Réçörd évéñtš ····]",
+  "analyticsOff": "[Öff ·]",
+  "analyticsOffHelp": "[Ñö évéñt îš mádé ör štöréd. Évéñtš réçördéd béföré štáý üñtîl théý áré áš öld áš šét bélöw. ···································]",
+  "analyticsOn": "[Öñ ·]",
+  "analyticsOnHelp": "[Évéñtš öf évérýöñé îñ thé örgáñîzátîöñ áré réçördéd, wîth á çödé îñ pláçé öf whö dîd ît. ··································]",
+  "analyticsDays": "[Kéép évéñtš för (dáýš) ·······]",
+  "analyticsDaysHelp": "[{least} tö {most}. Öldér évéñtš áré délétéd évérý dáý. ····················]",
+  "analyticsDaysInvalid": "[Éñtér á whölé ñümbér fröm {least} tö {most}. ················]",
+  "analyticsSave": "[Šávé áñálýtîçš šéttîñgš ········]",
+  "analyticsLoading": "[Löádîñg prödüçt áñálýtîçš ········]"
 }

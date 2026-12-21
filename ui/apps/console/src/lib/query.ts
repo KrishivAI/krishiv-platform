@@ -47,6 +47,7 @@ export const keys = {
   // `oidc_provider` and `setting`: the subject types of `oidc_provider.*` and `setting.update`.
   providers: () => ["org", "oidc_provider", "list"] as const,
   orgSettings: () => ["org", "setting", "list"] as const,
+  analyticsSettings: () => ["org", "setting", "analytics"] as const,
   // The access page's keys: members, the roles bound to them, and grants by object.
   accessMembers: (ws: string) => ["w", ws, "workspace_member", "list"] as const,
   /** The picker's answer for Add members: what it finds follows no event. */

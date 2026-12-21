@@ -96,7 +96,7 @@ const PAGES: {
   { path: "/org/sign-in", ready: "Sign-in", controls: 26 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 16 },
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 16 },
-  { path: "/org/settings", ready: "Settings", controls: 14 },
+  { path: "/org/settings", ready: "Settings", controls: 16 },
   { path: "/org/audit", ready: "Audit", controls: 26 },
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {
