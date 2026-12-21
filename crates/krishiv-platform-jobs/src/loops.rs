@@ -202,9 +202,11 @@ impl Running {
 }
 
 impl Loops {
-    /// The loops with the default bounds and periods.
+    /// The loops with the default bounds and periods, for the copy `copy`: the one id the runners are given too
+    /// ([`crate::sql_task::SqlRunner::copy`]), so that the Reaper's claims and the runners' writes are one copy's.
     #[must_use]
     pub fn new(
+        copy: Uuid,
         store: Store,
         placement: Arc<dyn ComputePlacement>,
         runners: Vec<Arc<dyn TaskRunner>>,
@@ -213,7 +215,7 @@ impl Loops {
     ) -> Self {
         Self {
             store,
-            copy: Uuid::new_v4(),
+            copy,
             placement,
             runners,
             slots: EXECUTOR_SLOTS,
@@ -289,18 +291,37 @@ impl Loops {
         let mut reaping = interval(self.periods.reaper);
         reaping.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut running = Running::default();
+        // Whose tick is polled first when both are due: the other kind of pass than the last one. A pass slower than its
+        // period leaves its next tick ready at once, and polled first every time it would keep the other pass out.
+        let mut reaper_first = false;
         loop {
-            let reap = tokio::select! {
-                biased;
-                () = &mut stop => break,
-                Some(ended) = running.tasks.join_next_with_id() => {
-                    running.ended(ended, &self.observe);
-                    continue;
+            // Stop and the ended tasks come first, whichever pass is.
+            let reap = if reaper_first {
+                tokio::select! {
+                    biased;
+                    () = &mut stop => break,
+                    Some(ended) = running.tasks.join_next_with_id() => {
+                        running.ended(ended, &self.observe);
+                        continue;
+                    }
+                    _ = reaping.tick() => true,
+                    _ = dispatching.tick() => false,
+                    () = wakes.notified() => false,
                 }
-                _ = reaping.tick() => true,
-                _ = dispatching.tick() => false,
-                () = wakes.notified() => false,
+            } else {
+                tokio::select! {
+                    biased;
+                    () = &mut stop => break,
+                    Some(ended) = running.tasks.join_next_with_id() => {
+                        running.ended(ended, &self.observe);
+                        continue;
+                    }
+                    _ = dispatching.tick() => false,
+                    () = wakes.notified() => false,
+                    _ = reaping.tick() => true,
+                }
             };
+            reaper_first = !reap;
             let free = self.slots.saturating_sub(running.tasks.len());
             if reap {
                 let pass = reaper.pass(free).await;

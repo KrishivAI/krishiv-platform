@@ -163,11 +163,11 @@ fn changed<'a>(object: Object<'a>, details: &'a [(&'a str, &'a str)]) -> Changed
     }
 }
 
-/// A change of `object`, as its record in the workspace's table says it.
-fn changed_in_workspace(object: Object<'_>) -> Changed<'_> {
+/// [`changed`], in the table of the transaction's workspace.
+fn changed_in_workspace<'a>(object: Object<'a>, details: &'a [(&'a str, &'a str)]) -> Changed<'a> {
     Changed {
         table: RecordTable::Workspace,
-        ..changed(object, &[])
+        ..changed(object, details)
     }
 }
 
@@ -216,6 +216,32 @@ impl Context {
             .await
     }
 
+    /// [`Context::record`] in the audit table of the workspace `tx` is in.
+    pub(crate) async fn record_in_workspace(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+    ) -> Result<(), HttpError> {
+        self.recorder
+            .record(tx, entry, &changed_in_workspace(object, details))
+            .await
+    }
+
+    /// [`Context::end`] of a change in a workspace, whose audit table takes the failed record.
+    pub(crate) async fn end_in_workspace<T>(
+        &self,
+        attempt: Attempt,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+        made: Result<T, HttpError>,
+    ) -> Result<T, HttpError> {
+        let on = changed_in_workspace(object, details);
+        attempt.end(&self.recorder, entry, &on, made).await
+    }
+
     /// Opens the transaction of a change; [`Context::end`] ends it.
     pub(crate) async fn attempt(&self, api: &AuthApi) -> Result<Attempt, HttpError> {
         Attempt::begin(open(api, self.signed.org_id).await?).await
@@ -236,18 +262,6 @@ impl Context {
             .await
     }
 
-    /// [`Context::record`] in the table of `tx`'s workspace.
-    pub(crate) async fn record_in_workspace(
-        &self,
-        tx: &mut TenantTx,
-        entry: &'static RouteEntry,
-        object: Object<'_>,
-    ) -> Result<(), HttpError> {
-        self.recorder
-            .record(tx, entry, &changed_in_workspace(object))
-            .await
-    }
-
     /// Opens the transaction of a change in `workspace`; [`Context::end_in_workspace`] ends it.
     pub(crate) async fn attempt_in_workspace(
         &self,
@@ -260,19 +274,6 @@ impl Context {
             .await
             .map_err(|e| store_failure(&e))?;
         Attempt::begin(tx).await
-    }
-
-    /// [`Context::end`], with the failed record in the table of the attempt's workspace.
-    pub(crate) async fn end_in_workspace<T>(
-        &self,
-        attempt: Attempt,
-        entry: &'static RouteEntry,
-        object: Object<'_>,
-        made: Result<T, HttpError>,
-    ) -> Result<T, HttpError> {
-        attempt
-            .end(&self.recorder, entry, &changed_in_workspace(object), made)
-            .await
     }
 }
 

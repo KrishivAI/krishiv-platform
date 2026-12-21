@@ -173,6 +173,7 @@ pub(crate) fn holdings_words(tables: &[&str]) -> String {
             "grants" => "shares",
             "role_bindings" => "workspace roles",
             "workspace_members" => "workspace memberships",
+            "agents" => "agents it owns",
             "owned" => "objects it owns",
             other => other,
         })

@@ -56,6 +56,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("add_passkey_finish", [400, 400, 400, 400]),
     ("add_person", [403, 403, 403, 201]),
     ("add_team_member", [403, 403, 403, 201]),
+    ("admit_agent", [403, 403, 404, 201]),
     ("approve_device_request", [404, 404, 404, 404]),
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
@@ -64,6 +65,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_branch", [403, 403, 404, 201]),
     ("create_budget", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
+    ("create_agent", [403, 403, 403, 201]),
+    ("create_agent_credential", [404, 404, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_dashboard", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
@@ -84,6 +87,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_alert_rule", [403, 403, 404, 404]),
     ("delete_budget", [403, 403, 404, 412]),
     ("delete_compute", [403, 403, 404, 412]),
+    ("delete_agent", [403, 403, 403, 412]),
+    ("delete_agent_credential", [404, 404, 404, 204]),
     ("delete_dashboard", [404, 404, 404, 404]),
     ("delete_flag", [403, 403, 403, 404]),
     ("delete_flag_rule", [403, 403, 403, 404]),
@@ -112,6 +117,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_budget", [404, 404, 404, 200]),
     ("get_budget_status", [404, 404, 404, 200]),
     ("get_catalog", [404, 200, 404, 200]),
+    ("get_agent", [404, 404, 404, 200]),
     ("get_client_consent", [400, 400, 400, 400]),
     ("get_compute", [200, 200, 404, 200]),
     ("get_cost_tags", [200, 200, 200, 200]),
@@ -152,6 +158,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_branches", [200, 200, 404, 200]),
     ("list_budgets", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
+    ("list_agent_credentials", [404, 404, 404, 200]),
+    ("list_agents", [200, 200, 200, 200]),
     ("list_compute_auto_decisions", [200, 200, 404, 200]),
     ("list_compute_sizes", [200, 200, 404, 200]),
     ("list_computes", [200, 200, 404, 200]),
@@ -183,6 +191,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_teams", [403, 403, 403, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
+    ("list_workspace_agents", [200, 200, 404, 200]),
     ("list_workspaces", [200, 200, 200, 200]),
     ("lookup_name", [404, 404, 404, 200]),
     ("mute_table_stats", [404, 404, 404, 200]),
@@ -198,11 +207,13 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("reinvite_person", [403, 403, 403, 200]),
     ("release_notebook_presence", [404, 404, 404, 404]),
     ("remove_grants", [403, 403, 404, 204]),
+    ("remove_agent", [403, 403, 404, 204]),
     ("remove_member", [403, 403, 404, 204]),
     ("remove_org_grants", [403, 403, 403, 204]),
     ("remove_team_member", [403, 403, 403, 204]),
     ("rename_object", [404, 404, 404, 412]),
     ("restart_compute", [403, 403, 404, 409]),
+    ("resume_agent", [404, 404, 404, 200]),
     ("restore_dashboard", [404, 404, 404, 404]),
     ("restore_saved_query", [404, 404, 404, 404]),
     ("restore_workspace", [403, 403, 403, 200]),
@@ -219,6 +230,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("start_compute", [403, 202, 404, 202]),
     ("stop_compute", [403, 403, 404, 202]),
     ("stop_kernel", [404, 404, 404, 404]),
+    ("suspend_agent", [404, 404, 404, 200]),
     ("switch_notebook_compute", [400, 400, 404, 400]),
     ("test_oidc_provider", [403, 403, 403, 200]),
     ("undrop_catalog", [404, 404, 404, 200]),
@@ -228,6 +240,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_alert_rule", [403, 403, 404, 404]),
     ("update_budget", [403, 403, 404, 412]),
     ("update_compute", [403, 403, 404, 412]),
+    ("transfer_agent", [403, 403, 403, 200]),
+    ("update_agent", [404, 404, 404, 412]),
     ("update_dashboard", [404, 404, 404, 404]),
     ("update_flag", [403, 403, 403, 404]),
     ("update_me", [412, 412, 412, 412]),
@@ -699,6 +713,23 @@ impl World {
         .await?;
         self.name("team", &team);
         let _: TeamId = team.parse()?;
+        let admin = PersonId::from_uuid(self.admin).to_string();
+        let made = self
+            .make(
+                boss,
+                "/org/agents",
+                json!({"name": "walker", "owner": {"kind": "person", "id": admin}, "purpose": "Walk"}),
+            )
+            .await?;
+        let agent = made["id"].as_str().ok_or("no id")?.to_owned();
+        self.name("agent", &agent);
+        let made = self
+            .make(boss, &format!("/org/agents/{agent}/credentials"), json!({}))
+            .await?;
+        self.name(
+            "delete_agent_credential.credential",
+            made["id"].as_str().ok_or_else(|| made.to_string())?,
+        );
 
         self.session(self.admin).await?;
         let session = self
@@ -752,6 +783,15 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_agent" => json!({
+                "name": "second", "owner": {"kind": "person", "id": person}, "purpose": "Walk",
+            }),
+            "update_agent" => json!({"purpose": "Changed"}),
+            "transfer_agent" => {
+                json!({"owner": {"kind": "person", "id": PersonId::from_uuid(self.admin).to_string()}})
+            }
+            "create_agent_credential" | "suspend_agent" => json!({}),
+            "admit_agent" => json!({"agent": self.named["agent"]}),
             "create_budget" => json!({
                 "name": "walked", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100,
             }),

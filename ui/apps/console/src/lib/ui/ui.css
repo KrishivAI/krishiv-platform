@@ -214,6 +214,37 @@ code {
   white-space: nowrap;
   max-width: 22ch;
 }
+/* The Admin area's header: its title, cut when the organization's name is long, and the way back. */
+.k-area {
+  padding: 0 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 48ch;
+  font-weight: 600;
+}
+.k-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: var(--ctl-h);
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.k-back:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.k-back .t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 28ch;
+}
 .k-search {
   display: flex;
   align-items: center;
@@ -509,8 +540,23 @@ code {
   .k-switch--area .lbl {
     max-width: none;
   }
-  .k-switch {
+  .k-switch,
+  .k-area {
     padding: 0 4px;
+  }
+  /* No room for one line: the title wraps, up to three lines in the bar's height. */
+  .k-area {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    line-height: 1.15;
+  }
+  .k-back .t {
+    display: none;
   }
   .k-strip {
     display: flex;
