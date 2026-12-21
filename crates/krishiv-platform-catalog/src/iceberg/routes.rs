@@ -58,6 +58,8 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, SupportId};
 use serde::Serialize;
 
+use crate::branches::store::BranchKey;
+use crate::branches::{self, Branch, BranchScope, BranchState, BranchTable};
 use crate::iceberg::address::{
     PageToken, Prefix, Warehouse, namespace_from_levels, namespace_from_path, page_size,
 };
@@ -467,13 +469,31 @@ fn no_content() -> Response {
 /// A call's workspace transaction, the caller's view and the prefix's catalog, which the caller sees.
 pub(crate) struct Scope {
     pub(crate) tx: TenantTx,
+    /// The live branch the catalog is seen through, if the prefix names one.
+    pub(crate) branch: Option<Branch>,
     view: Box<dyn View>,
     cap: Cap,
     pub(crate) catalog: CatalogRow,
     pub(crate) writer: Writer,
 }
 
+/// Opens a call that a branch does not serve: every route but those of [`crate::iceberg::BRANCH_ENDPOINTS`], which use
+/// [`open_any`]. So a route that was not written for a branch can never act on the table behind it.
 pub(crate) async fn open(
+    state: &IcebergState,
+    caller: Caller,
+    cap: &Cap,
+    prefix: &str,
+) -> Result<Scope, IcebergError> {
+    if Prefix::parse(prefix)?.branch_id.is_some() {
+        return Err(IcebergError::NotOffered("this operation through a branch"));
+    }
+    open_any(state, caller, cap, prefix).await
+}
+
+/// Opens a call on a catalog or on a branch of it. [`Scope::table`] finds only what the branch holds; the caller answers
+/// the table as the branch has it ([`Scope::held`]).
+pub(crate) async fn open_any(
     state: &IcebergState,
     caller: Caller,
     cap: &Cap,
@@ -497,8 +517,23 @@ pub(crate) async fn open(
         .await?
         .filter(|c| view.sees(Object::Catalog(c)))
         .ok_or_else(absent)?;
+    let branch = match parsed.branch_id {
+        Some(id) => Some(
+            live_branch(state, &mut tx, &BranchKey::Id(id))
+                .await?
+                .ok_or_else(absent)?,
+        ),
+        None => None,
+    };
+    // As `getConfig` answers: a table branch is a warehouse only in its table's catalog, for a caller who sees it.
+    if let Some(branch) = &branch
+        && !shows(&mut tx, &*view, &catalog, branch).await?
+    {
+        return Err(absent());
+    }
     Ok(Scope {
         tx,
+        branch,
         view,
         cap: cap.clone(),
         catalog,
@@ -531,16 +566,40 @@ impl Scope {
             .ok_or_else(|| IcebergError::NoSuchNamespace(namespace.to_owned()))
     }
 
-    /// The namespace's table of the name, when the caller sees it.
+    /// What the call's branch holds of the table; `None` without a branch.
+    pub(crate) async fn held(
+        &mut self,
+        table: &TableRow,
+    ) -> Result<Option<BranchTable>, IcebergError> {
+        match &self.branch {
+            Some(branch) => {
+                let held = branches::store::on_table(&mut self.tx, branch.id, table.id).await?;
+                // [`Scope::table`] found it there in this transaction; a purge may have taken it since.
+                Ok(Some(held.ok_or_else(|| {
+                    IcebergError::NoSuchTable(table.name.clone())
+                })?))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// The namespace's table of the name, when the caller sees it and the call's branch, if there is one, holds it.
     pub(crate) async fn table(
         &mut self,
         schema: &SchemaRow,
         name: &str,
     ) -> Result<TableRow, IcebergError> {
+        let mut found = store::find_table(&mut self.tx, schema.id, name).await?;
+        if let (Some(branch), Some(table)) = (&self.branch, &found)
+            && branches::store::on_table(&mut self.tx, branch.id, table.id)
+                .await?
+                .is_none()
+        {
+            found = None;
+        }
         let catalog = &self.catalog;
         let view = &self.view;
-        store::find_table(&mut self.tx, schema.id, name)
-            .await?
+        found
             .filter(|table| {
                 view.sees(Object::Table {
                     catalog,
@@ -677,9 +736,15 @@ async fn config(
         )
     })?;
     let absent = || IcebergError::NoSuchWarehouse(text.clone());
-    let Warehouse::Catalog { workspace, catalog } = Warehouse::parse(text)? else {
+    let (workspace, branch, catalog) = match Warehouse::parse(text)? {
+        Warehouse::Catalog { workspace, catalog } => (workspace, None, catalog),
+        Warehouse::Branch {
+            workspace,
+            branch,
+            catalog,
+        } => (workspace, Some(branch), catalog),
         // No share is served before.
-        return Err(absent());
+        Warehouse::Share(_) => return Err(absent()),
     };
     let mut root = state.store.organization(caller.org_id).await?;
     let lookup = store::resolve_workspace(&mut root, &workspace).await?;
@@ -692,9 +757,10 @@ async fn config(
                 return Err(absent());
             }
             let asked = text.split_once('/').map_or("", |(_, c)| c);
+            let through = branch.map_or_else(String::new, |b| format!("@{}", b.as_str()));
             return Err(IcebergError::WarehouseRenamed {
                 old: text.clone(),
-                new: format!("{name}/{asked}"),
+                new: format!("{name}{through}/{asked}"),
             });
         }
         store::WorkspaceLookup::Live { id } => id,
@@ -707,11 +773,66 @@ async fn config(
         .await?
         .filter(|c| view.sees(Object::Catalog(c)))
         .ok_or_else(absent)?;
+    let branch_id = match branch {
+        Some(name) => {
+            let branch = live_branch(state, &mut tx, &BranchKey::Name(name))
+                .await?
+                .ok_or_else(absent)?;
+            if !shows(&mut tx, &*view, &found, &branch).await? {
+                return Err(absent());
+            }
+            Some(branch.id)
+        }
+        None => None,
+    };
     tx.commit().await?;
     Ok(json(crate::iceberg::config(Prefix {
         workspace_id,
         catalog_id: found.id,
+        branch_id,
     })))
+}
+
+/// The branch `key` names, while it is live and not past its end: the sweep discards an expired one only later. This
+/// reads `platformd`'s clock; for a commit the swap is the authority, comparing with the database's clock.
+async fn live_branch(
+    state: &IcebergState,
+    tx: &mut TenantTx,
+    key: &BranchKey,
+) -> Result<Option<Branch>, IcebergError> {
+    let now = state.clock.now();
+    Ok(branches::store::find(tx, key)
+        .await?
+        .filter(|b| b.state == BranchState::Live && b.expires_at > now))
+}
+
+/// Whether `catalog` has something of the branch to show. A workspace branch covers every catalog; a table branch only
+/// its table's, for a caller who sees the table, so a name tells nothing of a branch of a hidden table.
+async fn shows(
+    tx: &mut TenantTx,
+    view: &dyn View,
+    catalog: &CatalogRow,
+    branch: &Branch,
+) -> Result<bool, IcebergError> {
+    let BranchScope::Table { table_id } = branch.scope else {
+        return Ok(true);
+    };
+    let Some([_, schema, _]) = branch.table.as_ref().map(|t| &t.names) else {
+        return Ok(false);
+    };
+    let Some(table) = store::table_by_id(tx, table_id).await? else {
+        return Ok(false);
+    };
+    Ok(store::find_schema(tx, catalog.id, schema)
+        .await?
+        .filter(|schema| schema.id == table.schema_id)
+        .is_some_and(|schema| {
+            view.sees(Object::Table {
+                catalog,
+                schema: &schema,
+                table: &table,
+            })
+        }))
 }
 
 async fn list_namespaces(
@@ -723,7 +844,7 @@ async fn list_namespaces(
 ) -> Response {
     let result = async {
         let (caller, cap) = caller(caught)?;
-        let mut scope = open(&state, caller, &cap, &path(prefix)?).await?;
+        let mut scope = open_any(&state, caller, &cap, &path(prefix)?).await?;
         let query = params(raw)?;
         if let Some(parent) = query.get("parent").filter(|p| !p.is_empty()) {
             // One level: a namespace has no children, but an absent parent is still absent.
@@ -816,7 +937,7 @@ async fn load_namespace(
     let result = async {
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
-        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let mut scope = open_any(&state, caller, &cap, &prefix).await?;
         let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
         Ok(json(NamespaceResponse {
             namespace: vec![schema.name],
@@ -836,7 +957,7 @@ async fn namespace_exists(
     let result = async {
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
-        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let mut scope = open_any(&state, caller, &cap, &prefix).await?;
         scope.schema(&namespace_from_path(&namespace)?).await?;
         Ok(no_content())
     }
@@ -965,18 +1086,26 @@ async fn list_tables(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
         let query = params(raw)?;
-        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let mut scope = open_any(&state, caller, &cap, &prefix).await?;
         let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
         let (after, size) = paging(&query, schema.id)?;
+        let branch = scope.branch.as_ref().map(|b| b.id);
         let catalog = &scope.catalog;
         let view = &scope.view;
-        let page = store::list_tables(&mut scope.tx, schema.id, after.clone(), size, &|table| {
-            view.sees(Object::Table {
-                catalog,
-                schema: &schema,
-                table,
-            })
-        })
+        let page = store::list_tables(
+            &mut scope.tx,
+            schema.id,
+            branch,
+            after.clone(),
+            size,
+            &|table| {
+                view.sees(Object::Table {
+                    catalog,
+                    schema: &schema,
+                    table,
+                })
+            },
+        )
         .await?;
         if page.truncated {
             state.truncated("tables", schema.id, support_id);
@@ -1006,7 +1135,7 @@ async fn table_exists(
     let result = async {
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace, table) = path(segments)?;
-        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let mut scope = open_any(&state, caller, &cap, &prefix).await?;
         let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
         scope.table(&schema, &table).await?;
         Ok(no_content())
