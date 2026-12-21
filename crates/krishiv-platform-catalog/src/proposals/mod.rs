@@ -6,4 +6,5 @@
 //! that take proposals.
 
 pub mod operations;
+pub mod propose;
 pub mod store;
