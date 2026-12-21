@@ -52,6 +52,17 @@ use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::json;
 use uuid::Uuid;
 
+/// The SQL condition on a `console_statements` row that is still open for its member's catalog calls: `pending` or
+/// `running`, and submitted (or, not yet submitted, created) less than 23 hours ago. A row past the statement time
+/// limit is closed here even before the housekeeping pass ends it, so a late pass never lengthens the limit. One
+/// literal for the token route and [`crate::act_as`], so the two never disagree.
+macro_rules! open_statement {
+    () => {
+        "state IN ('pending', 'running') AND coalesce(submitted_at, created_at) > now() - interval '23 hours'"
+    };
+}
+pub(crate) use open_statement;
+
 /// The exchange's root on the compute-internal listener.
 pub const STATEMENT_ROOT: &str = "/internal/compute/v1/statement";
 
@@ -339,11 +350,11 @@ async fn issue(
         .cross_organization()
         .await
         .map_err(|e| store_cause(&e))?;
-    let row: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+    let row: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(concat!(
         "SELECT org_id, workspace_id, compute_id FROM console_statements WHERE id = $1 AND member_id = $2 \
-         AND owner_principal = $3 AND state IN ('pending', 'running') \
-         AND coalesce(submitted_at, created_at) > now() - interval '23 hours'",
-    )
+         AND owner_principal = $3 AND ",
+        open_statement!()
+    ))
     .bind(asserted.statement_id)
     .bind(asserted.member_id)
     .bind(asserted.principal_id)

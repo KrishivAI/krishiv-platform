@@ -9,3 +9,7 @@
   writes one `token.act_as` audit record; a source-address limit applies before any database read and a member limit
   after the assertion verifies, and both count refusals in `krishiv_platform_statement_exchanges_limited_total`
   (C-6).
+- Internal: a compute member's row records how its catalog calls name the person they act for
+  (`compute_members.act_as_path`, `member_token` for every existing row). On a `statement` member the Iceberg routes
+  take only a statement token for an open statement of that member and owner, and refuse the member's own token and
+  `x-krishiv-act-as-user`; on both paths a statement older than 23 hours no longer opens the catalog (C-6).
