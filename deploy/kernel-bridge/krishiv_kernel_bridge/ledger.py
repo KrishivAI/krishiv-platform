@@ -210,6 +210,14 @@ class Ledger:
             self._connections.append(connection)
             if self._storer is None:
                 self._storer = connection
+        return self.status(connection)
+
+    def storer(self):
+        """The storing connection, or `None`."""
+        return self._storer
+
+    def status(self, connection):
+        """Whether an attached connection stores and, if so, the acked number of each execution."""
         stores = self._storer == connection
         acked = (
             {p: e.acked for p, e in self._executions.items() if e.acked is not None}

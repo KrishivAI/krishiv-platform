@@ -22,6 +22,12 @@ class Supervisor:
         if self._process is not None:
             self._process.send_signal(signal.SIGINT)
 
+    def stop(self):
+        """Ends the process, for the bridge's own end."""
+        if self._process is not None:
+            self._process.kill()
+            self._process = None
+
     def restart(self):
         """Ends the process, drops what the ledger ran, and starts a new one on the (possibly changed) session."""
         if self._process is not None:

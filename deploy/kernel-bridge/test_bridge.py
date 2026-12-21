@@ -43,6 +43,8 @@ class BridgeTest(unittest.TestCase):
         self.page = Fake()
         self.bridge.attach("relay", self.relay, role="relay")
         self.bridge.attach("page", self.page, role="page")
+        self.relay.sent.clear()
+        self.page.sent.clear()
 
     def test_an_execute_request_reaches_the_kernel_and_is_noted(self):
         self.bridge.on_frame("page", request("r1"))
@@ -64,6 +66,42 @@ class BridgeTest(unittest.TestCase):
         self.bridge.on_frame("relay", krishiv("krishiv_cell_state", cells=["c1"]))
         self.assertEqual(self.relay.sent[-1]["header"]["msg_type"], "krishiv_cell_state_reply")
         self.assertEqual(self.page.sent, [])
+
+    def test_attach_says_who_stores_and_a_new_storer_is_told(self):
+        bridge = Bridge(1, lambda m: None, None)
+        first, asking, second = Fake(), Fake(), Fake()
+        bridge.attach("first", first, role="relay")
+        bridge.attach("asking", asking, role="relay", state_only=True)
+        bridge.attach("second", second, role="relay")
+        self.assertEqual([c.sent[0]["content"]["stores"] for c in (first, asking, second)], [True, False, False])
+        bridge.detach("first")
+        self.assertEqual(second.sent[-1]["header"]["msg_type"], "krishiv_attached")
+        self.assertTrue(second.sent[-1]["content"]["stores"])
+        self.assertEqual(len(asking.sent), 1)
+
+    def test_interrupt_and_restart_act_on_the_process_and_never_reach_the_kernel(self):
+        done = []
+
+        class Process:
+            def interrupt(self):
+                done.append("interrupt")
+
+            def restart(self):
+                done.append("restart")
+
+        self.bridge.supervisor = Process()
+        for kind, content, status in (
+            ("interrupt_request", {}, "ok"),
+            ("shutdown_request", {"restart": True}, "ok"),
+            ("shutdown_request", {"restart": False}, "error"),
+        ):
+            self.bridge.on_frame("relay", krishiv(kind, **content))
+            reply = self.relay.sent[-1]
+            self.assertEqual(reply["header"]["msg_type"], kind.replace("_request", "_reply"))
+            self.assertEqual(reply["content"]["status"], status)
+            self.assertEqual(reply["parent_header"]["msg_type"], kind)
+        self.assertEqual(done, ["interrupt", "restart"])
+        self.assertEqual(self.kernel, [])
 
     def test_krishiv_messages_never_reach_the_kernel(self):
         self.bridge.on_frame("page", krishiv("krishiv_replay_request", known={}))

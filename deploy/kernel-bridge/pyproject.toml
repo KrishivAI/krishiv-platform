@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+[project]
+name = "krishiv-kernel-bridge"
+version = "0.0.0"
+description = "The kernel bridge of the Krishiv platform's kernel image."
+requires-python = ">=3.13,<3.14"
+# Its own environment, run with `python3 -I`: nothing here is visible to the person's kernel.
+# jupyter_client stays below 8.10, which adds typing_extensions (PSF-2.0, not on the licence list).
+dependencies = [
+    "jupyter_client==8.8.0",
+    "websockets==17.4",
+]
+
+[tool.uv]
+package = false
+# The image is Linux with CPython, so the lock has no PyPy-only packages (cffi, pycparser).
+environments = ["sys_platform == 'linux' and implementation_name == 'cpython'"]
