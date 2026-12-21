@@ -9,6 +9,7 @@ answered here and never reaches the kernel.
 
 from .control import Control, Refused
 from .ledger import Ledger
+from .masking import Masker
 
 REFUSED = 4400
 
@@ -19,6 +20,7 @@ class Bridge:
     def __init__(self, kernel_no, to_kernel, session, report_busy=None):
         self.ledger = Ledger(kernel_no)
         self.control = Control(self.ledger, session)
+        self.masker = Masker()
         self._to_kernel = to_kernel
         self._connections = {}
         self._report_busy = report_busy
@@ -59,10 +61,21 @@ class Bridge:
 
     def on_kernel(self, msg):
         """A message of the kernel: marked by the ledger, then sent to every connection."""
-        for out in self.ledger.on_kernel_message(msg):
-            for connection, _ in list(self._connections.values()):
-                connection.send(out)
+        kind = msg["header"]["msg_type"]
+        outgoing = []
+        if kind in ("execute_reply", "status"):
+            # The execution is over: a held stream tail is sent before the message that ends it.
+            outgoing += self.masker.flush(msg.get("parent_header", {}).get("msg_id"))
+        outgoing += self.masker.message(msg)
+        for item in outgoing:
+            for out in self.ledger.on_kernel_message(item):
+                for connection, _ in list(self._connections.values()):
+                    connection.send(out)
         self._report()
+
+    def register_secret(self, value):
+        """A value fetched through `krishiv.secrets`: masked from now on in everything the kernel sends."""
+        return self.masker.register(value)
 
     def _report(self):
         """Tells `krishiv-sandboxd` the busy state when it changed (the state only, no content)."""

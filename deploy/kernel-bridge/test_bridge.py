@@ -107,3 +107,22 @@ class BusyReportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MaskingTest(unittest.TestCase):
+    def test_a_registered_secret_never_leaves(self):
+        sent = []
+
+        class Conn:
+            def send(self, m):
+                sent.append(m)
+
+            def close(self, code):
+                pass
+
+        b = Bridge(1, lambda m: None, "s1")
+        b.attach("relay", Conn(), "relay")
+        b.register_secret("s3cr3t-value-123")
+        b.on_kernel({"header": {"msg_type": "stream"}, "parent_header": {"msg_id": "r1"}, "metadata": {}, "content": {"name": "stdout", "text": "x s3cr3t-value-123\n"}})
+        self.assertNotIn("s3cr3t-value-123", repr(sent))
+        self.assertIn("[REDACTED]", repr(sent))
