@@ -12,7 +12,11 @@ async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.install({ time: new Date(NOW) });
   const all: Overrides = { ...MONITORING_OVERRIDES, ...overrides };
   const stubs = await stubApi(page, all);
+  // The heading shows before any health figures: wait for the first health answer so the tests that count reads or
+  // replace the answer start from a page that has its figures.
+  const health = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/health`);
   await page.goto("/w/acme/monitoring");
+  await health;
   await stubs.settled();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Monitoring");
   const reads = () => stubs.sent.filter((s) => s.path === `${WS}/health`).length;
@@ -146,7 +150,11 @@ test("the menu has the entry only when the capability report names it", async ({
   const { stubs, all } = await open(page);
   await expect(entry).toHaveAttribute("aria-current", "page");
   all[`GET ${WS}/me/capabilities`] = { json: CAPABILITIES };
+  // `settled()` still holds the first load's answers, and the menu is empty while the report is read: wait for the
+  // reloaded report so the absence below is the report's doing.
+  const report = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/me/capabilities`);
   await page.reload();
+  await report;
   await stubs.settled();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Monitoring");
   await expect(entry).toHaveCount(0);

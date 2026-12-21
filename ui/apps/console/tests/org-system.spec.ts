@@ -11,7 +11,10 @@ const READ = `GET ${PATH}`;
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.install({ time: new Date(NOW) });
   const stubs = await stubApi(page, overrides);
+  // The heading shows before any health figures: wait for the first health answer.
+  const health = page.waitForResponse((r) => new URL(r.url()).pathname === PATH);
   await page.goto("/org/system");
+  await health;
   await stubs.settled();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("System health");
   return { all: overrides, reads: () => stubs.sent.filter((s) => s.path === PATH).length };
