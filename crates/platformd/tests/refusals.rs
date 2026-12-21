@@ -72,6 +72,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
     ("create_team", [403, 403, 403, 201]),
+    ("create_context_item", [403, 403, 404, 201]),
     ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
@@ -89,6 +90,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_team", [403, 403, 403, 412]),
+    ("delete_context_item", [403, 403, 404, 404]),
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
@@ -159,6 +161,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_table_commits", [404, 404, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
+    ("list_context_items", [200, 200, 404, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspaces", [200, 200, 200, 200]),
@@ -208,6 +211,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_person", [403, 403, 403, 412]),
     ("update_service_principal", [403, 403, 403, 412]),
     ("update_team", [403, 403, 403, 412]),
+    ("update_context_item", [403, 403, 404, 404]),
     ("update_webhook", [403, 403, 404, 404]),
     ("update_workspace", [403, 403, 404, 412]),
 ];
@@ -591,6 +595,8 @@ impl World {
         self.name("op", OperationId::from_uuid(operation));
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
+        // As a webhook: a context item that is not there.
+        self.name("item", Uuid::new_v4());
         // As a webhook: a rule that is not there.
         self.name("rule", krishiv_platform_records::alerts::new_rule_id());
         let operation = self
@@ -706,6 +712,10 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_context_item" | "update_context_item" => json!({
+                "name": "Churn", "source": "the data team", "published": true,
+                "document": {"kind": "term", "definition": "Customers who left."},
+            }),
             "create_alert_rule" => {
                 json!({"name": "walked", "kind": "query_long", "params": {"seconds": 60}})
             }
