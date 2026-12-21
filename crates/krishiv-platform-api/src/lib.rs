@@ -12,6 +12,7 @@
 //! And what one module asks of another: a sandbox ([`sandboxes`]).
 
 pub mod access;
+pub mod analytics_switch;
 pub mod audited;
 pub mod catalog_names;
 pub mod console;
