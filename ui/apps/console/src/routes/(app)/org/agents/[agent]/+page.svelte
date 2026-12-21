@@ -1,0 +1,549 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- One agent: who answers for it, what it is for, its credentials and its history. Suspending it ends its tokens;
+     changing the owner ends its credentials too. -->
+<script lang="ts">
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { tick, untrack } from "svelte";
+  import {
+    type Agent,
+    AGENT_CREDENTIAL_EVENTS,
+    AGENT_EVENTS,
+    type AgentOwner,
+    agentQuery,
+    ownerName,
+    ownerOf,
+    purposeProblem,
+    reasonProblem,
+    refusalText,
+    softwareProblem,
+    stateTone,
+    stateWord,
+  } from "#lib/agents/model.ts";
+  import TextField from "#lib/agents/TextField.svelte";
+  import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
+  import { getLive } from "#lib/api/live.svelte.ts";
+  import { objectHistory, searchOf } from "#lib/audit/model.ts";
+  import Confirm from "#lib/computes/Confirm.svelte";
+  import * as m from "#lib/i18n/gen/agents.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import "#lib/people/people.css";
+  import "#lib/profile/profile.css";
+  import { keys } from "#lib/query.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+
+  // Loaded when shown, to keep the page under its size budget.
+  const credentials = () => import("#lib/agents/Credentials.svelte");
+  const ownerField = () => import("#lib/agents/OwnerField.svelte");
+
+  const agentId = $derived(page.params.agent ?? "");
+  const one = createQuery(() => agentQuery(agentId));
+  const client = useQueryClient();
+  const id = $props.id();
+
+  $effect(() => getLive()?.watch([...AGENT_EVENTS, ...AGENT_CREDENTIAL_EVENTS]));
+
+  const a = $derived(one.data);
+  const missing = $derived(one.error instanceof ApiError && one.error.status === 404);
+  const forbidden = $derived(one.error instanceof ApiError && one.error.status === 403);
+  const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
+  const dateTime = $derived(
+    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
+  );
+
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(timer);
+  });
+  // Until then a compute may still take a token the suspended agent holds.
+  const tokensEnd = $derived(
+    a?.state === "suspended" && a.tokens_end_at && Date.parse(a.tokens_end_at) > now
+      ? dateTime.format(Date.parse(a.tokens_end_at))
+      : "",
+  );
+
+  let done = $state("");
+  // One form at a time. Each opening has its own number; a save carries the one it was sent from.
+  let form = $state<"" | "change" | "owner">("");
+  let opened = 0;
+
+  const refreshAll = () => client.invalidateQueries({ queryKey: keys.agentAll() });
+  /** Nothing an earlier action answered stays beside a new one. */
+  function clearAnswers() {
+    done = "";
+    removeStale = false;
+    untrack(() => {
+      if (!suspend.isPending) suspend.reset();
+      if (!resume.isPending) resume.reset();
+      if (!remove.isPending) remove.reset();
+    });
+  }
+
+  // Change: purpose and software, based on the version read when the form opened (`base`). A 412 reads it again, shows
+  // what was saved meanwhile and bases the typed text, which stays, on that read.
+  let base = $state<Agent | undefined>();
+  let purpose = $state("");
+  let software = $state("");
+  let wrong = $state({ purpose: "", software: "" });
+  let stale = $state(false);
+  let purposeInput: HTMLInputElement | undefined = $state();
+  let softwareInput: HTMLInputElement | undefined = $state();
+  type Change = { one: Agent; purpose: string; software: string; form: number };
+  const change = createMutation(() => ({
+    mutationFn: async ({ one, purpose, software }: Change) =>
+      body(
+        await api.PATCH("/api/v1/org/agents/{agent}", {
+          params: { path: { agent: one.id }, header: ifMatch(one.version) },
+          body: { purpose, software },
+        }),
+      ),
+    onMutate: () => {
+      stale = false;
+    },
+    onSuccess: (updated: Agent, sent: Change) => {
+      client.setQueryData(keys.agent(updated.id), updated);
+      // A form opened again while the save was in flight saves on top of it, not of the read before.
+      if (base?.id === updated.id) base = updated;
+      if (agentId !== updated.id) return;
+      if (sent.form === opened) form = "";
+      done = m.changed({ name: updated.name });
+    },
+    onError: async (error: unknown, { one }: Change) => {
+      if (!(error instanceof ApiError && error.status === 412) || agentId !== one.id) return;
+      try {
+        const fresh = await client.fetchQuery({ ...agentQuery(one.id), staleTime: 0 });
+        if (base?.id === fresh.id) base = fresh;
+      } catch {
+        // Not read again: the next save sends the old version and is refused the same way.
+      }
+      if (agentId === one.id) stale = true;
+    },
+    onSettled: refreshAll,
+  }));
+
+  async function openChange() {
+    if (!a) return;
+    clearAnswers();
+    base = a;
+    purpose = a.purpose;
+    software = a.software ?? "";
+    wrong = { purpose: "", software: "" };
+    stale = false;
+    change.reset();
+    opened += 1;
+    form = "change";
+    await tick();
+    purposeInput?.focus();
+  }
+
+  function submitChange(e: SubmitEvent) {
+    e.preventDefault();
+    const from = base;
+    if (!from) return;
+    wrong = { purpose: purposeProblem(purpose) ?? "", software: softwareProblem(software) ?? "" };
+    if (wrong.purpose || wrong.software) {
+      (wrong.purpose ? purposeInput : softwareInput)?.focus();
+      return;
+    }
+    const next = { purpose: purpose.trim(), software: software.trim() };
+    if (next.purpose === from.purpose && next.software === (from.software ?? "")) {
+      form = "";
+      return;
+    }
+    change.mutate({ one: from, ...next, form: opened });
+  }
+
+  // Change owner. The server ends the credentials with it.
+  let owner = $state("");
+  let ownerWrong = $state("");
+  let ownerInput: HTMLSelectElement | undefined = $state();
+  type Transfer = { one: Agent; owner: AgentOwner; form: number };
+  const transfer = createMutation(() => ({
+    mutationFn: async ({ one, owner }: Transfer) =>
+      body(
+        await api.POST("/api/v1/org/agents/{agent}:transfer", {
+          params: { path: { agent: one.id } },
+          body: { owner },
+        }),
+      ),
+    onSuccess: (updated: Agent, sent: Transfer) => {
+      client.setQueryData(keys.agent(updated.id), updated);
+      if (agentId !== updated.id) return;
+      if (sent.form === opened) form = "";
+      done = m.transferred({ owner: ownerName(updated), name: updated.name });
+    },
+    onSettled: (_d: Agent | undefined, _e: Error | null, sent: Transfer) =>
+      Promise.all([refreshAll(), client.invalidateQueries({ queryKey: keys.agentCredentials(sent.one.id) })]),
+  }));
+
+  // The field may load after the form opened.
+  $effect(() => ownerInput?.focus());
+
+  function openOwner() {
+    clearAnswers();
+    owner = "";
+    ownerWrong = "";
+    transfer.reset();
+    opened += 1;
+    form = "owner";
+  }
+
+  function submitOwner(e: SubmitEvent) {
+    e.preventDefault();
+    if (!a) return;
+    const to = ownerOf(owner);
+    const same = to?.kind === a.owner.kind && to?.id === a.owner.id;
+    ownerWrong = !to ? m.ownerRequired() : same ? m.transferSame({ owner: ownerName(a) }) : "";
+    if (!to || ownerWrong) {
+      ownerInput?.focus();
+      return;
+    }
+    transfer.mutate({ one: a, owner: to, form: opened });
+  }
+
+  // Suspend asks once and takes a reason; resume acts at once.
+  let suspendOpen = $state(false);
+  let why = $state("");
+  let whyWrong = $state("");
+  let whyInput: HTMLInputElement | undefined = $state();
+  const suspend = createMutation(() => ({
+    mutationFn: async ({ one, reason }: { one: Agent; reason: string }) =>
+      body(
+        await api.POST("/api/v1/org/agents/{agent}:suspend", {
+          params: { path: { agent: one.id } },
+          body: reason ? { reason } : {},
+        }),
+      ),
+    onSuccess: (updated: Agent) => {
+      client.setQueryData(keys.agent(updated.id), updated);
+      if (agentId === updated.id) done = m.suspended({ name: updated.name });
+    },
+    onSettled: (_d: Agent | undefined, _e: Error | null, sent: { one: Agent; reason: string }) => {
+      if (agentId === sent.one.id) suspendOpen = false;
+      return refreshAll();
+    },
+  }));
+
+  function confirmSuspend() {
+    if (!a) return;
+    whyWrong = reasonProblem(why) ?? "";
+    if (whyWrong) {
+      whyInput?.focus();
+      return;
+    }
+    suspend.mutate({ one: a, reason: why.trim() });
+  }
+
+  const resume = createMutation(() => ({
+    mutationFn: async (one: Agent) =>
+      body(await api.POST("/api/v1/org/agents/{agent}:resume", { params: { path: { agent: one.id } } })),
+    onSuccess: (updated: Agent) => {
+      client.setQueryData(keys.agent(updated.id), updated);
+      if (agentId === updated.id) done = m.resumed({ name: updated.name });
+    },
+    onSettled: refreshAll,
+  }));
+
+  // Delete asks once, for the version shown when it asked: a refresh meanwhile does not change what is sent, so a
+  // change since then is a 412, which says so and reads it again.
+  let removeOpen = $state(false);
+  let removing = $state<Agent | undefined>();
+  let removeStale = $state(false);
+  const remove = createMutation(() => ({
+    mutationFn: async (one: Agent) => {
+      await api.DELETE("/api/v1/org/agents/{agent}", {
+        params: { path: { agent: one.id }, header: ifMatch(one.version) },
+      });
+    },
+    onSuccess: async (_: void, one: Agent) => {
+      removeOpen = false;
+      client.removeQueries({ queryKey: keys.agent(one.id) });
+      // Back to the list only from the deleted one's own page, not from another opened meanwhile.
+      if (agentId === one.id) await goto(resolve("/(app)/org/agents"));
+    },
+    onError: (error: unknown, one: Agent) => {
+      if (agentId !== one.id) return;
+      removeOpen = false;
+      if (error instanceof ApiError && error.status === 412) removeStale = true;
+    },
+    onSettled: refreshAll,
+  }));
+
+  // Another agent's page (same route, no remount): nothing of the one left carries over to it.
+  let holder = untrack(() => agentId);
+  $effect(() => {
+    if (agentId === holder) return;
+    holder = agentId;
+    form = "";
+    base = undefined;
+    stale = false;
+    done = "";
+    suspendOpen = false;
+    removeOpen = false;
+    removing = undefined;
+    removeStale = false;
+    untrack(() => {
+      change.reset();
+      transfer.reset();
+      suspend.reset();
+      resume.reset();
+      remove.reset();
+    });
+  });
+</script>
+
+<svelte:head>
+  <title>{a?.name ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
+</svelte:head>
+<div class="k-page">
+  <nav class="k-crumbs" aria-label={m.crumbs()}>
+    <a href={resolve("/(app)/org/agents")}>{m.title()}</a><span>{a?.name ?? ""}</span>
+  </nav>
+  {#if missing}
+    <div class="k-page-head"><h1>{m.missingTitle()}</h1></div>
+    <Empty title={m.missingTitle()} body={m.missingBody()} icon="cpu">
+      {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/agents")}>{m.all()}</a>{/snippet}
+    </Empty>
+  {:else if forbidden}
+    <div class="k-page-head"><h1>{m.title()}</h1></div>
+    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+  {:else if one.isError && !a}
+    <div class="k-page-head"><h1>{m.title()}</h1></div>
+    <ErrorState error={one.error} onRetry={() => one.refetch()} />
+  {:else if !a}
+    <Loading lines={5} />
+  {:else}
+    <div class="obj-head">
+      <span class="ic" aria-hidden="true"><Icon name="cpu" /></span>
+      <div>
+        <h1>{a.name}</h1>
+        <div class="meta" role="group" aria-label={m.overview()}>
+          <span class="k-badge k-badge--{stateTone(a.state)}">{stateWord(a.state)}</span>
+          <span>{m.made({ date: date.format(Date.parse(a.created_at)) })}</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="k-btn" disabled={change.isPending || transfer.isPending} onclick={openChange}>
+          {m.change()}
+        </button>
+        <button class="k-btn" disabled={change.isPending || transfer.isPending} onclick={openOwner}>
+          {m.transfer()}
+        </button>
+        {#if a.state === "suspended"}
+          <button
+            class="k-btn"
+            disabled={resume.isPending}
+            onclick={() => {
+              clearAnswers();
+              resume.mutate(a);
+            }}
+          >
+            {resume.isPending ? m.resuming() : m.resume()}
+          </button>
+        {:else}
+          <button
+            class="k-btn"
+            disabled={suspend.isPending}
+            onclick={() => {
+              clearAnswers();
+              why = "";
+              whyWrong = "";
+              suspendOpen = true;
+            }}
+          >
+            {m.suspend()}
+          </button>
+        {/if}
+        <button
+          class="k-btn"
+          disabled={remove.isPending}
+          onclick={() => {
+            clearAnswers();
+            removing = a;
+            removeOpen = true;
+          }}
+        >
+          {m.remove()}
+        </button>
+      </div>
+    </div>
+
+    <!-- A later read that fails leaves the page as it is: a secret in Credentials is shown only once. -->
+    {#if one.isError}
+      <ErrorState error={one.error} onRetry={() => one.refetch()} />
+    {/if}
+    {#if done}
+      <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
+    {/if}
+    {#if removeStale}
+      <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.removeStale({ name: a.name })}</div>
+    {:else if remove.isError}
+      <ErrorState error={remove.error} title={m.removeFailed({ name: a.name, reason: refusalText(remove.error) })} />
+    {/if}
+    {#if suspend.isError}
+      <ErrorState error={suspend.error} title={m.suspendFailed({ name: a.name, reason: refusalText(suspend.error) })} />
+    {/if}
+    {#if resume.isError}
+      <ErrorState error={resume.error} title={m.resumeFailed({ name: a.name, reason: refusalText(resume.error) })} />
+    {/if}
+
+    {#if form === "change"}
+      <form class="k-card p-form stack" onsubmit={submitChange} aria-labelledby="{id}-c" novalidate>
+        <h2 id="{id}-c">{m.changeTitle()}</h2>
+        {#if stale}
+          <div class="k-callout k-callout--warn" role="alert">
+            <Icon name="warn" />
+            <div class="stack">
+              <p>{m.changeStale({ name: a.name })}</p>
+              <p>{m.changeStaleNow({ purpose: base?.purpose ?? "", software: base?.software || m.none() })}</p>
+            </div>
+          </div>
+        {:else if change.isError}
+          <ErrorState
+            error={change.error}
+            title={m.changeFailed({ name: a.name, reason: refusalText(change.error) })}
+          />
+        {/if}
+        <TextField
+          bind:value={purpose}
+          bind:input={purposeInput}
+          label={m.purposeLabel()}
+          help={m.purposeHelp()}
+          error={wrong.purpose}
+        />
+        <TextField
+          bind:value={software}
+          bind:input={softwareInput}
+          label={m.softwareLabel()}
+          help={m.softwareHelp()}
+          error={wrong.software}
+        />
+        <div class="p-form-actions">
+          <button class="k-btn k-btn--primary" disabled={change.isPending}>
+            {change.isPending ? m.saving() : m.save()}
+          </button>
+          <button type="button" class="k-btn" disabled={change.isPending} onclick={() => (form = "")}>
+            {m.cancel()}
+          </button>
+        </div>
+      </form>
+    {:else if form === "owner"}
+      <form class="k-card p-form stack" onsubmit={submitOwner} aria-labelledby="{id}-o" novalidate>
+        <h2 id="{id}-o">{m.transferTitle()}</h2>
+        {#if transfer.isError}
+          <ErrorState error={transfer.error} title={m.transferFailed({ reason: refusalText(transfer.error) })} />
+        {/if}
+        <Lazy load={ownerField}>
+          {#snippet children(OwnerField)}
+            <OwnerField bind:value={owner} bind:select={ownerInput} help={m.transferHelp()} error={ownerWrong} />
+          {/snippet}
+        </Lazy>
+        <div class="p-form-actions">
+          <button class="k-btn k-btn--primary" disabled={transfer.isPending}>
+            {transfer.isPending ? m.transferring() : m.transfer()}
+          </button>
+          <button type="button" class="k-btn" disabled={transfer.isPending} onclick={() => (form = "")}>
+            {m.cancel()}
+          </button>
+        </div>
+      </form>
+    {/if}
+
+    {#if a.state === "suspended"}
+      <div class="k-callout k-callout--warn">
+        <Icon name="warn" />
+        <div class="stack">
+          <p>
+            {a.suspended_as === "org_admin"
+              ? m.suspendedByAdmin()
+              : a.suspended_as === "owner"
+                ? m.suspendedByOwner()
+                : m.suspendedPlain()}
+          </p>
+          {#if a.suspension_reason}<p class="a-text">{m.suspendedReason({ reason: a.suspension_reason })}</p>{/if}
+          {#if tokensEnd}<p>{m.tokensEnd({ time: tokensEnd })}</p>{/if}
+        </div>
+      </div>
+    {/if}
+
+    <section class="k-panel p-section" aria-labelledby="{id}-v">
+      <div class="k-panel-head"><h2 id="{id}-v">{m.overview()}</h2></div>
+      <div class="k-panel-body">
+        <dl class="p-facts">
+          <dt>{m.ownerLabel()}</dt>
+          <dd>{ownerName(a)} ({a.owner.kind === "team" ? m.ownerTeam() : m.ownerPerson()})</dd>
+          <dt>{m.purposeLabel()}</dt>
+          <dd>{a.purpose}</dd>
+          <dt>{m.software()}</dt>
+          <dd>{a.software || m.none()}</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="p-section" aria-label={m.credentials()}>
+      <Lazy load={credentials}>
+        {#snippet children(Credentials)}
+          {#key a.id}<Credentials agent={a} />{/key}
+        {/snippet}
+      </Lazy>
+    </section>
+
+    <section class="k-panel p-section" aria-labelledby="{id}-h">
+      <div class="k-panel-head"><h2 id="{id}-h">{m.history()}</h2></div>
+      <div class="k-panel-body stack">
+        <p>{m.historyBody()}</p>
+        <div>
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() with the query string behind it -->
+          <a class="k-btn" href={resolve("/(app)/org/audit") + searchOf(objectHistory("agent", a.id))}>
+            {m.historyOpen()}
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <Confirm
+      bind:open={suspendOpen}
+      title={m.suspendTitle({ name: a.name })}
+      action={m.suspend()}
+      danger
+      busy={suspend.isPending}
+      onconfirm={confirmSuspend}
+    >
+      <p>{m.suspendBody()}</p>
+      <TextField
+        bind:value={why}
+        bind:input={whyInput}
+        label={m.reasonLabel()}
+        help={m.reasonHelp()}
+        error={whyWrong}
+      />
+    </Confirm>
+    <Confirm
+      bind:open={removeOpen}
+      title={m.removeTitle({ name: (removing ?? a).name })}
+      action={m.remove()}
+      danger
+      busy={remove.isPending}
+      onconfirm={() => {
+        if (removing) remove.mutate(removing);
+      }}
+    >
+      <p>{m.removeBody()}</p>
+    </Confirm>
+  {/if}
+</div>
+
+<style>
+  .a-text {
+    overflow-wrap: anywhere;
+  }
+</style>

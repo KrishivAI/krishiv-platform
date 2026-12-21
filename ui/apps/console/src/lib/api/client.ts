@@ -55,6 +55,7 @@ export function retryAfterSeconds(value: string | null, now: number = Date.now()
  */
 const IDEMPOTENT_OPERATIONS = new Set<string>([
   // The ones the console calls, as openapi.json marks them.
+  "POST /api/v1/me/client-consent",
   "POST /api/v1/w/{ws}/budgets",
   "POST /api/v1/me/credentials/passkey:begin",
   "POST /api/v1/me/credentials/passkey:finish",
@@ -79,6 +80,13 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-F's service principals and their tokens.
   "POST /api/v1/org/service-principals",
   "POST /api/v1/org/service-principals/{service_principal}/tokens",
+  // PG2-f's agents and their credentials.
+  "POST /api/v1/org/agents",
+  "POST /api/v1/org/agents/{agent}/credentials",
+  "POST /api/v1/org/agents/{agent}:transfer",
+  "POST /api/v1/org/agents/{agent}:suspend",
+  "POST /api/v1/org/agents/{agent}:resume",
+  "POST /api/v1/w/{ws}/agents",
   // UI-F's identity providers.
   "POST /api/v1/org/oidc-providers",
   "POST /api/v1/org/oidc-providers/{provider}:test",

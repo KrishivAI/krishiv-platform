@@ -62,12 +62,15 @@ const ALSO_REFRESHES: ReadonlyMap<string, readonly string[]> = new Map([
   // in that column; a person's name and state show in the member lists.
   ["team.member_add", ["team", "person"]],
   ["team.member_remove", ["team", "person"]],
-  ["team.update", ["person"]],
+  ["team.update", ["person", "agent"]],
   ["team.delete", ["person"]],
-  ["person.update", ["team_member"]],
+  ["person.update", ["team_member", "agent"]],
   ["person.deactivate", ["team_member"]],
   ["person.reactivate", ["team_member"]],
   ["person.accept", ["team_member"]],
+  // Agents: a new owner and a delete end the credentials.
+  ["agent.transfer", ["agent_credential"]],
+  ["agent.delete", ["agent_credential"]],
 ]);
 
 /** The queries a stream's event invalidates: those of its subject type under the stream's root, and of the others it

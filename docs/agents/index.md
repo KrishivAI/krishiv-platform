@@ -5,8 +5,8 @@ description: "Agents in the Krishiv Platform: an agent is a principal with an ow
 # Agents
 
 > **Draft.** An organization admin can make, change, suspend, transfer and delete agents, give them credentials and
-> admit them to workspaces. An agent cannot sign in yet: exchanging a credential for a token, limits and the platform
-> MCP follow. Parts marked *(design)* are not served yet.
+> admit them to workspaces. The platform MCP is served, for a [person who signs in](connect-an-agent.md). An agent
+> cannot sign in yet: exchanging a credential for a token and limits follow. Parts marked *(design)* are not served yet.
 
 An agent is a program, such as a coding assistant or an analyst bot, that works with Krishiv through the
 [platform MCP](connect-an-agent.md). Krishiv treats it as a principal of its own, with kind `agent`, next to

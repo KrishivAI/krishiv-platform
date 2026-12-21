@@ -7,6 +7,7 @@
 // the API to go quiet instead.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { projectAnswer } from "./stubs-projects";
 
@@ -156,6 +157,14 @@ export const deviceRequest = () => ({
   requested_at: "2026-11-28T18:21:00Z",
   expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
 });
+
+/** What an MCP client asks for on the consent page. */
+export const CLIENT_CONSENT = {
+  client_name: "Desk assistant",
+  redirect_uri: "http://127.0.0.1:43117/callback",
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  workspace_name: "Acme analytics",
+};
 
 /** `GET …/usage` by person, as an admin reads it. */
 export const USAGE = {
@@ -1783,6 +1792,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       answer(url);
       return;
     }
+    if (method === "DELETE" && isAgentDelete(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
     // A service principal and its tokens: a delete is a 204; a name another has (any case) is a 409.
     if (method === "DELETE" && /^\/api\/v1\/org\/service-principals\/[^/]+(\/tokens\/[^/]+)?$/.test(url.pathname)) {
       await route.fulfill({ status: 204 });
@@ -1842,7 +1856,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found", support_id: "stub-404" } },
       });
     } else {
-      await route.fulfill({ json });
+      await route.fulfill({ status: method === "POST" && isAgentMade(url.pathname) ? 201 : 200, json });
     }
     answer(url);
   }
@@ -1898,6 +1912,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return setupLink();
       case "/api/v1/auth/invitations/c0de":
         return INVITATION;
+      case "/api/v1/me/client-consent":
+        return CLIENT_CONSENT;
       case "/api/v1/me/device-requests/WDJB-MJHT":
         return deviceRequest();
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":
@@ -2040,6 +2056,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       created_at: NOW,
     };
   }
+  const agent = agentAnswer(method, path, request);
+  if (agent) return agent;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
       id: "sp_01jde6x3rgf8xsrbaebxn7q3az",
