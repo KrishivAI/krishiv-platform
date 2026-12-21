@@ -1655,7 +1655,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The workspace's compute policies, oldest first. */
+        /** The workspace's compute policies, oldest first. A person's own policy replaces every team policy; among team policies any one that allows a compute is enough, and `max_computes` is the largest, or unlimited when a team has none. */
         get: operations["list_compute_policies"];
         put?: never;
         /** Makes the policy of a team or a principal; `409` when it has one. */
