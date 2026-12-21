@@ -1219,3 +1219,339 @@ async fn an_end_of_a_query_that_began_hours_ago_is_left_for_the_late_records() -
     assert_eq!(known, 1);
     Ok(())
 }
+
+/// The `q1` row that the platform writes before a job's statement is submitted: no member, no statement, its job, and
+/// a `seq` below any the engine sends.
+async fn runner_row(f: &Fixture, admin: &mut PgConnection) -> TestResult {
+    sqlx::query(
+        "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, state, seq, state_seq, \
+         job_id, job_run_id, task_key) VALUES ($1, $2, 'c1', 's1', 'q1', 'queued', -1, 1, 'job', 'run', 'task')",
+    )
+    .bind(f.member.org_id)
+    .bind(f.member.workspace_id)
+    .execute(admin)
+    .await?;
+    Ok(())
+}
+
+/// Ends the `q1` row as housekeeping does, at `ms`, with its history row: no start, no member.
+async fn housekeeping_ends(f: &Fixture, admin: &mut PgConnection, ms: i64) -> TestResult {
+    set_holder(f, admin).await?;
+    sqlx::query(
+        "UPDATE query_live SET state = 'ended', seq = 0, ended_by = 'platform', \
+         ended_at = 'epoch'::timestamptz + $1 * interval '1 millisecond' WHERE query_id = 'q1'",
+    )
+    .bind(ms)
+    .execute(&mut *admin)
+    .await?;
+    sqlx::query(
+        "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+         state, ended_by, job_id, job_run_id, task_key) SELECT org_id, workspace_id, compute_id, session_id, \
+         query_id, ended_at, member_id, 'finished', 'platform', job_id, job_run_id, task_key \
+         FROM query_live WHERE query_id = 'q1'",
+    )
+    .execute(admin)
+    .await?;
+    Ok(())
+}
+
+/// The workspace of the transaction, which the trigger on `query_history` is held to.
+async fn set_holder(f: &Fixture, admin: &mut PgConnection) -> TestResult {
+    sqlx::query(
+        "SELECT set_config('krishiv.org_id', $1, false), set_config('krishiv.workspace_id', $2, false)",
+    )
+    .bind(f.member.org_id.to_string())
+    .bind(f.member.workspace_id.to_string())
+    .execute(admin)
+    .await?;
+    Ok(())
+}
+
+/// A row's member, its start in milliseconds and its job columns.
+type Run = (Option<String>, Option<i64>, Option<String>);
+
+/// [`Run`] of the `q1` rows of `table`.
+async fn runs(admin: &mut PgConnection, table: &str) -> Result<Vec<Run>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT member_id, (extract(epoch FROM started_at) * 1000)::bigint, \
+         concat_ws('/', job_id, job_run_id, task_key) FROM {table} WHERE query_id = 'q1'"
+    )))
+    .fetch_all(admin)
+    .await
+}
+
+fn run(member: Option<&str>, start: Option<i64>) -> Run {
+    (
+        member.map(str::to_owned),
+        start,
+        Some("job/run/task".to_owned()),
+    )
+}
+
+/// An end whose record says that the query began at `start`; one that never ran has no `queued_ns`.
+fn end_from(line: &str, start: i64, ran: bool) -> String {
+    let line = line.replace(
+        r#""window_start_ms":0"#,
+        &format!(r#""window_start_ms":{start}"#),
+    );
+    if ran {
+        line
+    } else {
+        line.replace(r#""queued_ns":5"#, r#""queued_ns":null"#)
+    }
+}
+
+#[tokio::test]
+async fn the_first_engine_event_gives_a_row_its_member_and_never_its_job() -> TestResult {
+    let t = Timestamp::now().as_second() * 1000;
+    for (line, start, ended) in [
+        (submitted(1, t - 3000), None, false),
+        (event(2, t - 2500, r#""kind":"queued""#), None, false),
+        (started(3, t - 2000), Some(t - 2000), false),
+        (
+            end_from(&finished(4, t, "succeeded"), t - 1500, true),
+            Some(t - 1500),
+            true,
+        ),
+        (end_from(&cancelled(4, t), t - 1500, false), None, true),
+    ] {
+        let mut f = fixture().await?;
+        let mut admin = f.db.connect_admin().await?;
+        runner_row(&f, &mut admin).await?;
+        let w = post(&f, 1, std::slice::from_ref(&line)).await?;
+        assert_eq!((w.applied, w.late), (1, 0), "{line}: {w:?}");
+        let expected = run(Some("m1"), start);
+        assert_eq!(
+            runs(&mut admin, "query_live").await?,
+            std::slice::from_ref(&expected),
+            "{line}"
+        );
+        let history: &[Run] = if ended {
+            std::slice::from_ref(&expected)
+        } else {
+            &[]
+        };
+        assert_eq!(runs(&mut admin, "query_history").await?, history, "{line}");
+        // Another member's event does not take the query over.
+        f.member.member_id = "m2".to_owned();
+        post(&f, 1, &[event(9, t, r#""kind":"queued""#)]).await?;
+        assert_eq!(runs(&mut admin, "query_live").await?, [expected], "{line}");
+        admin.close().await?;
+    }
+    Ok(())
+}
+
+/// A record that changes nothing else still says where the query ran.
+#[tokio::test]
+async fn a_stale_event_gives_the_member_too() -> TestResult {
+    let f = fixture().await?;
+    let mut admin = f.db.connect_admin().await?;
+    runner_row(&f, &mut admin).await?;
+    sqlx::query("UPDATE query_live SET seq = 7 WHERE query_id = 'q1'")
+        .execute(&mut admin)
+        .await?;
+    let w = post(&f, 1, &[event(2, f.now_ms, r#""kind":"queued""#)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    assert_eq!(
+        runs(&mut admin, "query_live").await?,
+        [run(Some("m1"), None)]
+    );
+    admin.close().await?;
+    Ok(())
+}
+
+/// Housekeeping ended the row, then the engine's records come: the query gets its member and the time it ran.
+#[tokio::test]
+async fn a_late_started_fills_the_start_that_the_platforms_end_did_not_have() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    runner_row(&f, &mut admin).await?;
+    housekeeping_ends(&f, &mut admin, t - 1000).await?;
+    assert_eq!(runs(&mut admin, "query_history").await?, [run(None, None)]);
+
+    let w = post(&f, 1, &[submitted(1, t - 9000)]).await?;
+    assert_eq!((w.applied, w.late, w.events), (1, 0, 0), "{w:?}");
+    let known = [run(Some("m1"), None)];
+    assert_eq!(runs(&mut admin, "query_live").await?, known);
+    assert_eq!(runs(&mut admin, "query_history").await?, known);
+
+    let w = post(&f, 2, &[started(2, t - 8000)]).await?;
+    assert_eq!(
+        (w.applied, w.stale, w.late, w.events),
+        (1, 0, 0, 0),
+        "{w:?}"
+    );
+    let known = [run(Some("m1"), Some(t - 8000))];
+    assert_eq!(runs(&mut admin, "query_live").await?, known);
+    assert_eq!(runs(&mut admin, "query_history").await?, known);
+    let row = live(&mut admin).await?.ok_or("no live row")?;
+    let platforms_end = ended_at_text(&mut admin, t - 1000).await?;
+    assert_eq!(
+        (
+            row.try_get::<String, _>("state")?.as_str(),
+            row.try_get::<i64, _>("seq")?,
+            row.try_get::<i64, _>("state_seq")?,
+            row.try_get::<Option<String>, _>("ended_at")?.as_deref(),
+            row.try_get::<Option<String>, _>("ended_by")?.as_deref(),
+        ),
+        (
+            "ended",
+            0,
+            1,
+            Some(platforms_end.as_str()),
+            Some("platform")
+        )
+    );
+
+    // A repeated `Started` writes nothing: the history row is the same one, also with another time.
+    let order = "SELECT max(insert_order) FROM query_history";
+    let before: i64 = sqlx::query_scalar(order).fetch_one(&mut admin).await?;
+    let w = post(&f, 3, &[started(3, t - 7000)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    let after: i64 = sqlx::query_scalar(order).fetch_one(&mut admin).await?;
+    assert_eq!(after, before);
+
+    // The end record gives the end; the start that was read stays.
+    let end = end_from(&finished(4, t - 2000, "succeeded"), t - 6000, true);
+    let w = post(&f, 4, &[end]).await?;
+    assert_eq!((w.applied, w.late), (1, 0), "{w:?}");
+    assert_eq!(runs(&mut admin, "query_live").await?, known);
+    assert_eq!(runs(&mut admin, "query_history").await?, known);
+    let rows = history(&mut admin).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].try_get::<String, _>("ended_at")?,
+        ended_at_text(&mut admin, t - 2000).await?
+    );
+    admin.close().await?;
+    Ok(())
+}
+
+/// The history row's day can be dropped before its `Started` comes: the live row has the start, and the record counts
+/// as late.
+#[tokio::test]
+async fn a_late_started_without_its_history_row_counts_as_late() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    runner_row(&f, &mut admin).await?;
+    housekeeping_ends(&f, &mut admin, t - 1000).await?;
+    sqlx::query("DELETE FROM query_history")
+        .execute(&mut admin)
+        .await?;
+    let w = post(&f, 1, &[started(2, t - 8000)]).await?;
+    assert_eq!((w.applied, w.late), (1, 1), "{w:?}");
+    assert_eq!(
+        runs(&mut admin, "query_live").await?,
+        [run(Some("m1"), Some(t - 8000))]
+    );
+    assert_eq!(runs(&mut admin, "query_history").await?, []);
+    admin.close().await?;
+    Ok(())
+}
+
+/// A `Started` that was lost: the end record says when the run began, unless the query never ran. A `Started` that
+/// was read is never replaced by it.
+#[tokio::test]
+async fn the_end_record_gives_the_start_only_where_none_was_read() -> TestResult {
+    let t = Timestamp::now().as_second() * 1000;
+    let done = finished(5, t, "succeeded");
+    let stopped = cancelled(5, t);
+    for (before, platform_ends, end, want) in [
+        // No live row, a live row, and one that the platform ended.
+        (
+            vec![],
+            false,
+            end_from(&done, t - 4000, true),
+            Some(t - 4000),
+        ),
+        (
+            vec![submitted(1, t - 9000)],
+            false,
+            end_from(&done, t - 4000, true),
+            Some(t - 4000),
+        ),
+        (
+            vec![submitted(1, t - 9000)],
+            true,
+            end_from(&done, t - 4000, true),
+            Some(t - 4000),
+        ),
+        // Cancelled while it ran, and in the queue, where the record's window begins at the submission.
+        (
+            vec![submitted(1, t - 9000)],
+            false,
+            end_from(&stopped, t - 4000, true),
+            Some(t - 4000),
+        ),
+        (
+            vec![submitted(1, t - 9000)],
+            false,
+            end_from(&stopped, t - 9000, false),
+            None,
+        ),
+        (
+            vec![submitted(1, t - 9000)],
+            true,
+            end_from(&stopped, t - 9000, false),
+            None,
+        ),
+        // The `Started` was read.
+        (
+            vec![submitted(1, t - 9000), started(2, t - 5000)],
+            false,
+            end_from(&done, t - 4000, true),
+            Some(t - 5000),
+        ),
+        (
+            vec![submitted(1, t - 9000), started(2, t - 5000)],
+            true,
+            end_from(&done, t - 4000, true),
+            Some(t - 5000),
+        ),
+    ] {
+        let f = fixture().await?;
+        let mut admin = f.db.connect_admin().await?;
+        let case = format!("{before:?}, platform {platform_ends}: {end}");
+        let mut line = 1;
+        if !before.is_empty() {
+            post(&f, 1, &before).await?;
+            line += u64::try_from(before.len())?;
+        }
+        if platform_ends {
+            platform_end_of_live(&f, &mut admin).await?;
+        }
+        let w = post(&f, line, &[end]).await?;
+        assert_eq!((w.applied, w.late), (1, 0), "{case}: {w:?}");
+        for table in ["query_live", "query_history"] {
+            let starts: Vec<Option<i64>> = runs(&mut admin, table)
+                .await?
+                .into_iter()
+                .map(|r| r.1)
+                .collect();
+            assert_eq!(starts, [want], "{table}, {case}");
+        }
+        admin.close().await?;
+    }
+    Ok(())
+}
+
+/// The platform ends the `q1` row as it is, a second ago, with its history row.
+async fn platform_end_of_live(f: &Fixture, admin: &mut PgConnection) -> TestResult {
+    set_holder(f, admin).await?;
+    sqlx::query(
+        "UPDATE query_live SET state = 'ended', ended_by = 'platform', \
+         ended_at = date_trunc('second', now()) - interval '1 second' WHERE query_id = 'q1'",
+    )
+    .execute(&mut *admin)
+    .await?;
+    sqlx::query(
+        "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+         state, ended_by, started_at) SELECT org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+         member_id, 'failed', 'platform', started_at FROM query_live WHERE query_id = 'q1'",
+    )
+    .execute(admin)
+    .await?;
+    Ok(())
+}

@@ -233,7 +233,8 @@ struct HistoryRow {
     /// `ended_at` in microseconds since the epoch.
     ended_us: i64,
     insert_order: i64,
-    member_id: String,
+    /// Null on a row the platform ended before a member was known (CO1-6a).
+    member_id: Option<String>,
     state: String,
     error_class: Option<String>,
     cancel_reason: Option<String>,
@@ -412,7 +413,10 @@ impl Diagnoses {
         state: EndState,
     ) -> Result<Facts, StoreError> {
         let compute = Uuid::parse_str(&key.compute_id).ok();
-        let member = Uuid::parse_str(&row.member_id).ok();
+        let member = row
+            .member_id
+            .as_deref()
+            .and_then(|m| Uuid::parse_str(m).ok());
         let mut member_memory_bytes = None;
         let mut events = Vec::new();
         if let Some(compute) = compute {

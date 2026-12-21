@@ -37,6 +37,7 @@ pub mod health;
 pub mod history;
 pub mod hours;
 pub mod ingest;
+mod job;
 pub mod late;
 pub mod queries;
 pub mod serve;

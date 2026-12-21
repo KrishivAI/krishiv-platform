@@ -152,6 +152,7 @@ impl Copy {
                 Report::Trigger(Ok(pass)) => !pass.failed.is_empty(),
                 Report::Dispatch(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 Report::Reaper(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
+                Report::Queries(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 Report::Sweeper(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 _ => true,
             };
