@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// One governed tag (`/w/{ws}/settings/tags/{tag}`): the data it is on; putting it on more, changing a value and taking
+// it off with what each sends; a name that means nothing, or several things; refusals; and every width.
+import { expect, test, type Page } from "@playwright/test";
+import { TAGS_SERVED } from "../src/lib/tags/served";
+import { ERROR } from "./auth-helpers";
+import { nextPoll, NOW, runningClock, stubApi, TAGGED, TAGS, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
+
+const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const LIST = `${W}/tags/tag_level/assignments`;
+const ON_ORDER = `${W}/objects/table/tbl_order/tags/tag_level`;
+const [ORDER, EMAIL] = TAGGED.items;
+const lookup = (...kinds: string[]): Overrides => ({
+  [`GET ${W}/lookup`]: {
+    json: {
+      items: kinds.map((kind) => ({
+        id: kind === "table" ? "tbl_order" : `x_${kind}`,
+        kind,
+        full_name: "main.sales.order",
+      })),
+    },
+  },
+});
+
+async function open(page: Page, overrides: Overrides = {}) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/settings/tags/tag_level");
+  await stubs.settled();
+  return stubs;
+}
+const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
+  stubs.sent.filter((s) => s.method === method && s.path === path);
+const rows = (page: Page) => page.getByRole("region", { name: "Data with the tag" }).getByRole("row");
+const row = (page: Page, name: string) => rows(page).filter({ hasText: name });
+async function assigning(page: Page) {
+  await page.getByRole("button", { name: "Put on data" }).click();
+  const form = page.getByRole("form", { name: "Put sensitivity on data" });
+  await expect(form.getByLabel("Name")).toBeFocused();
+  return { form, submit: () => form.getByRole("button", { name: "Put on data" }).click() };
+}
+
+test.skip(!TAGS_SERVED, "the tags routes are not served yet");
+
+test("a tag's key leads to its page, which shows its values, owner and the data it is on", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme/settings/tags");
+  await page.getByRole("link", { name: "sensitivity" }).click();
+  await stubs.settled();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("sensitivity");
+  await expect(page.getByText("Owner: Asha Rao")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Allowed values" }).getByRole("listitem")).toHaveCount(3);
+  const order = row(page, "order").getByRole("cell");
+  await expect(order.nth(0)).toContainText("Table");
+  await expect(order.nth(1)).toHaveText("All of it");
+  await expect(order.nth(2)).toHaveText("internal");
+  await expect(order.nth(3)).toHaveText("Asha Rao");
+  await expect(order.nth(4)).toHaveText("Nov 20, 2026");
+  await expect(row(page, "people").getByRole("cell").nth(1)).toHaveText("email");
+});
+
+test("putting the tag on a column looks the name up and sends the column and value", async ({ page }) => {
+  const stubs = await open(page, { ...lookup("table"), [`PUT ${ON_ORDER}`]: { json: { ...ORDER, column: "note" } } });
+  const { form, submit } = await assigning(page);
+  await form.getByLabel("Name").fill(" main.sales.order ");
+  await form.getByLabel("Column (optional)").fill(" note ");
+  await form.getByLabel("Value").selectOption("internal");
+  await submit();
+  await expect(page.getByRole("status").getByText("sensitivity is on note in main.sales.order.")).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Put on data" })).toBeFocused();
+  expect(sentTo(stubs, "PUT", ON_ORDER).map((s) => s.request.postDataJSON())).toEqual([
+    { column: "note", value: "internal" },
+  ]);
+  const asked = sentTo(stubs, "GET", `${W}/lookup`)[0];
+  expect(new URL(asked?.request.url() ?? "").searchParams.get("name")).toBe("main.sales.order");
+});
+
+test("the form names what is wrong and sends nothing", async ({ page }) => {
+  const overrides: Overrides = { [`GET ${W}/lookup`]: { status: 404, json: ERROR("not_found") } };
+  const stubs = await open(page, overrides);
+  const { form, submit } = await assigning(page);
+  await submit();
+  await expect(form.getByText("Type the full name of the data.")).toBeVisible();
+  await expect(form.getByText("Choose one of the tag's values.")).toBeVisible();
+  await expect(form.getByLabel("Name")).toBeFocused();
+  expect(sentTo(stubs, "GET", `${W}/lookup`)).toHaveLength(0);
+
+  await form.getByLabel("Name").fill("main.sales.order");
+  await form.getByLabel("Value").selectOption("public");
+  await submit();
+  await expect(form.getByText("Nothing with this name can take a tag")).toBeVisible();
+  await expect(form.getByLabel("Name")).toBeFocused();
+
+  Object.assign(overrides, lookup("function"));
+  await submit();
+  await expect(form.getByText("Nothing with this name can take a tag")).toBeVisible();
+
+  overrides[`GET ${W}/lookup`] = { status: 500, json: ERROR("internal") };
+  await submit();
+  await expect(form.getByText("The name could not be looked up")).toBeVisible();
+  expect(stubs.sent.filter((s) => s.method === "PUT")).toHaveLength(0);
+});
+
+test("a name of two things asks which, and a volume takes no column", async ({ page }) => {
+  const path = `${W}/objects/volume/x_volume/tags/tag_level`;
+  const stubs = await open(page, { ...lookup("table", "volume"), [`PUT ${path}`]: { json: ORDER } });
+  const { form, submit } = await assigning(page);
+  await form.getByLabel("Name").fill("main.sales.order");
+  await form.getByLabel("Column (optional)").fill("note");
+  await form.getByLabel("Value").selectOption("public");
+  await submit();
+  await expect(form.getByLabel("Which one?")).toBeFocused();
+  await form.getByLabel("Which one?").selectOption({ label: "Volume" });
+  await submit();
+  await expect(form.getByText("Only tables and views have columns.")).toBeVisible();
+  await form.getByLabel("Column (optional)").fill("");
+  await submit();
+  await expect(page.getByRole("status").getByText("sensitivity is on main.sales.order.")).toBeVisible();
+  expect(sentTo(stubs, "PUT", path).map((s) => s.request.postDataJSON())).toEqual([{ value: "public" }]);
+});
+
+for (const [status, text] of [
+  [403, "the right to manage that data"],
+  [404, "does not exist any more"],
+  [502, "may or may not be on the data"],
+] as const)
+  test(`a ${status} to putting it on is said, the form is kept and the list read again`, async ({ page }) => {
+    const stubs = await open(page, { ...lookup("table"), [`PUT ${ON_ORDER}`]: { status, json: ERROR("x") } });
+    const before = sentTo(stubs, "GET", LIST).length;
+    const { form, submit } = await assigning(page);
+    await form.getByLabel("Name").fill("main.sales.order");
+    await form.getByLabel("Value").selectOption("public");
+    await submit();
+    await expect(form.getByRole("alert")).toContainText(text);
+    await expect(form.getByLabel("Name")).toHaveValue("main.sales.order");
+    await expect.poll(() => sentTo(stubs, "GET", LIST).length).toBeGreaterThan(before);
+  });
+
+test("Change value keeps the object and its column", async ({ page }) => {
+  const path = `${W}/objects/view/tbl_people/tags/tag_level`;
+  const stubs = await open(page, { [`PUT ${path}`]: { json: { ...EMAIL, value: "internal" } } });
+  const button = page.getByRole("button", { name: "Change value: email in people" });
+  await button.click();
+  const form = page.getByRole("form", { name: "Change the value on email in people" });
+  await expect(form.getByLabel("Value")).toBeFocused();
+  await expect(form.getByLabel("Value")).toHaveValue("personal data");
+  await expect(form.getByRole("textbox")).toHaveCount(0);
+  await form.getByLabel("Value").selectOption("internal");
+  await form.getByRole("button", { name: "Save value" }).click();
+  await expect(page.getByRole("status").getByText("email in people now has the value internal.")).toBeVisible();
+  await expect(button).toBeFocused();
+  expect(sentTo(stubs, "PUT", path).map((s) => s.request.postDataJSON())).toEqual([
+    { column: "email", value: "internal" },
+  ]);
+  expect(sentTo(stubs, "GET", `${W}/lookup`)).toHaveLength(0);
+});
+
+test("Take off asks first, sends the column, and counts one already off as done", async ({ page }) => {
+  const path = `${W}/objects/view/tbl_people/tags/tag_level`;
+  const overrides: Overrides = { [`DELETE ${path}`]: { status: 403, json: ERROR("permission_denied") } };
+  const stubs = await open(page, overrides);
+  const remove = async () => {
+    await page.getByRole("button", { name: "Take off: email in people" }).click();
+    const dialog = page.getByRole("dialog", { name: "Take sensitivity off email in people?" });
+    await expect(dialog).toContainText("stop covering this data");
+    await dialog.getByRole("button", { name: "Take off" }).click();
+    await expect(dialog).toBeHidden();
+  };
+  await remove();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("the right to manage that data");
+  await expect(row(page, "people")).toBeVisible();
+
+  overrides[`DELETE ${path}`] = { status: 404, json: ERROR("not_found") };
+  overrides[`GET ${LIST}`] = { json: { items: [ORDER] } };
+  await remove();
+  await expect(page.getByRole("status").getByText("Took sensitivity off email in people.")).toBeVisible();
+  await expect(row(page, "people")).toHaveCount(0);
+  const sent = sentTo(stubs, "DELETE", path);
+  expect(sent).toHaveLength(2);
+  expect(new URL(sent[0]?.request.url() ?? "").searchParams.get("column")).toBe("email");
+});
+
+test("a place taken off by someone else while its form is open is said, and the draft kept", async ({ page }) => {
+  const overrides: Overrides = {};
+  await runningClock(page);
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/settings/tags/tag_level");
+  await stubs.settled();
+  await page.getByRole("button", { name: "Change value: email in people" }).click();
+  const form = page.getByRole("form");
+  await form.getByLabel("Value").selectOption("public");
+  overrides[`GET ${LIST}`] = { json: { items: [ORDER] } };
+  await nextPoll(page);
+  await expect(form.getByRole("alert")).toContainText("Someone took the tag off email in people");
+  await expect(form.getByLabel("Value")).toHaveValue("public");
+});
+
+test("a tag without values has no value to choose or change", async ({ page }) => {
+  await open(page, {
+    [`GET ${W}/tags/tag_level`]: { json: { ...TAGS.items[1], id: "tag_level" } },
+    [`GET ${LIST}`]: { json: { items: [{ ...ORDER, key: "reviewed", value: undefined }] } },
+  });
+  await expect(row(page, "order").getByRole("cell").nth(2)).toHaveText("None");
+  await expect(page.getByRole("button", { name: /^Change value/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Put on data" }).click();
+  await expect(page.getByRole("form").getByRole("combobox")).toHaveCount(0);
+});
+
+test("no data, a list that stops early, more of it, and no such tag are said", async ({ page }) => {
+  const overrides: Overrides = { [`GET ${LIST}`]: { json: { items: [] } } };
+  await open(page, overrides);
+  await expect(page.getByText("Not on any data you can see")).toBeVisible();
+  overrides[`GET ${LIST}`] = { json: { items: [ORDER], next_page_token: "p2" } };
+  await page.reload();
+  await expect(row(page, "order")).toBeVisible();
+  overrides[`GET ${LIST}`] = { json: { items: [EMAIL], truncated: true } };
+  await page.getByRole("button", { name: "Show more data" }).click();
+  await expect(page.getByText("The list stops here.")).toBeVisible();
+  await expect(rows(page)).toHaveCount(3);
+  overrides[`GET ${W}/tags/tag_level`] = { status: 404, json: ERROR("not_found") };
+  await page.reload();
+  await expect(page.getByText("No such tag")).toBeVisible();
+});
+
+test("the page and its form fit every width, in light and dark", async ({ page }) => {
+  test.slow();
+  const long = "a_very_long_object_name_without_any_break_".repeat(3);
+  await open(page, { [`GET ${LIST}`]: { json: { items: [ORDER, { ...EMAIL, name: long }] } } });
+  const { submit } = await assigning(page);
+  await submit();
+  await fitsEverywhere(page, page.getByRole("main"));
+});

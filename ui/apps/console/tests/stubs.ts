@@ -1047,6 +1047,32 @@ export const TAGS = {
     },
   ],
 } satisfies { items: components["schemas"]["Tag"][] };
+/** Where the tag with values is: a table, and one column of another. The list gives an object's last name only. */
+export const TAGGED = {
+  items: [
+    {
+      id: "tga_order",
+      tag: "tag_level",
+      key: "sensitivity",
+      object: "table/tbl_order",
+      name: "order",
+      value: "internal",
+      assigned_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      assigned_at: "2026-11-20T09:00:00Z",
+    },
+    {
+      id: "tga_email",
+      tag: "tag_level",
+      key: "sensitivity",
+      object: "view/tbl_people",
+      name: "people",
+      column: "email",
+      value: "personal data",
+      assigned_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      assigned_at: "2026-11-21T09:00:00Z",
+    },
+  ],
+} satisfies components["schemas"]["TagAssignmentPage"];
 /** The secrets Asha owns or may use (`GET /api/v1/w/{ws}/secrets`): no answer holds a value. */
 export const SECRETS = {
   items: [
@@ -1899,6 +1925,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return SECRETS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags":
         return TAGS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level":
+        return TAGS.items[0];
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level/assignments":
+        return TAGGED;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs":
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":

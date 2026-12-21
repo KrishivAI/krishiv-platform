@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Governed tags, `/w/{ws}/settings/tags`: the tags this person may use, a form to make one, and for each its values
-     and description, and Delete. One form is open at a time, above the list. The API does not say what a person may
+     and description, and Delete. A tag's key leads to the data it is on. One form is open at a time, above the list. The API does not say what a person may
      do with each tag, so the actions are always there and a refusal says who can. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
@@ -170,7 +170,7 @@
             {#each shown as t (t.id)}
               <tr>
                 <td class="lead" data-label={m.colKey()}>
-                  {t.key}
+                  <a href={resolve("/(app)/w/[ws]/settings/tags/[tag]", { ws, tag: t.id })}>{t.key}</a>
                   {#if t.description}<span class="tg-about">{t.description}</span>{/if}
                 </td>
                 <td data-label={m.colValues()}>

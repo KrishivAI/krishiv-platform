@@ -1,1 +1,1 @@
-- Internal: the console has the page for governed tags (a workspace's labels with a fixed list of values); it stays hidden until the server answers their routes.
+- Internal: the console has the page for governed tags (a workspace's labels with a fixed list of values), and a page for each tag that lists the data it is on and puts it on, changes it or takes it off; they stay hidden until the server answers their routes.

@@ -81,7 +81,12 @@ const PAGES: {
   { path: "/w/acme/settings", ready: "Settings", controls: 18 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`, `tags-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
-  ...(TAGS_SERVED ? [{ path: "/w/acme/settings/tags", ready: "Tags", controls: 23 }] : []),
+  ...(TAGS_SERVED
+    ? [
+        { path: "/w/acme/settings/tags", ready: "Tags", controls: 25 },
+        { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 22 },
+      ]
+    : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },

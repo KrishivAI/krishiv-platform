@@ -95,9 +95,18 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
-  // Governed tags: `tags/served.ts` keeps the page out of reach.
-  "ID2-3a": ["GET /w/{}/tags", "POST /w/{}/tags", "PATCH /w/{}/tags/{}", "DELETE /w/{}/tags/{}"],
-  // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the page out of reach.
+  // Governed tags: `tags/served.ts` keeps the pages out of reach.
+  "ID2-3a": [
+    "GET /w/{}/tags",
+    "POST /w/{}/tags",
+    "GET /w/{}/tags/{}",
+    "PATCH /w/{}/tags/{}",
+    "DELETE /w/{}/tags/{}",
+    "GET /w/{}/tags/{}/assignments",
+    "PUT /w/{}/objects/{}/{}/tags/{}",
+    "DELETE /w/{}/objects/{}/{}/tags/{}",
+  ],
+  // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the pages out of reach.
   "CR1-S handlers": [
     "GET /w/{}/secrets",
     "POST /w/{}/secrets",

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Tags page's calls.
+// The calls of the Tags page and of one tag's page.
 import { api, body } from "#lib/api/client.ts";
+import type { TagAssignment, TagAssignmentBody, Target } from "./assign.ts";
 import type { NewTag, Tag, TagPatch } from "./model.ts";
 
 const PAGE = 100;
@@ -31,4 +32,50 @@ export async function changeTag(ws: string, tag: string, change: TagPatch): Prom
 
 export async function deleteTag(ws: string, tag: string): Promise<void> {
   await api.DELETE("/api/v1/w/{ws}/tags/{tag}", { params: { path: { ws, tag } } });
+}
+
+const tagKey = (ws: string, tag: string) => ["w", ws, "tag", "one", tag] as const;
+const assignmentsKey = (ws: string, tag: string) => ["w", ws, "tag", "assignments", tag] as const;
+
+/** What one tag's page shows. */
+export const tagPageKeys = (ws: string, tag: string) => [tagKey(ws, tag), assignmentsKey(ws, tag)];
+
+export const tagQuery = (ws: string, tag: string) => ({
+  queryKey: tagKey(ws, tag),
+  queryFn: async () => body(await api.GET("/api/v1/w/{ws}/tags/{tag}", { params: { path: { ws, tag } } })),
+});
+
+export const assignmentsQuery = (ws: string, tag: string) => ({
+  queryKey: assignmentsKey(ws, tag),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: { next_page_token?: string }) => last.next_page_token,
+  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
+    body(
+      await api.GET("/api/v1/w/{ws}/tags/{tag}/assignments", {
+        params: { path: { ws, tag }, query: { page_size: PAGE, page_token: pageParam } },
+      }),
+    ),
+});
+
+const place = (ws: string, tag: string, on: Target) => ({ ws, type: on.kind, id: on.id, tag });
+
+/** Puts the tag on an object or a column; one that has it gets the new value. */
+export async function assignTag(
+  ws: string,
+  tag: string,
+  on: Target,
+  assignment: TagAssignmentBody,
+): Promise<TagAssignment> {
+  return body(
+    await api.PUT("/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}", {
+      params: { path: place(ws, tag, on) },
+      body: assignment,
+    }),
+  );
+}
+
+export async function unassignTag(ws: string, tag: string, on: Target, column?: string): Promise<void> {
+  await api.DELETE("/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}", {
+    params: { path: place(ws, tag, on), query: { column } },
+  });
 }
