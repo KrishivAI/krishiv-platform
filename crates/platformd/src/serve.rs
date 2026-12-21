@@ -124,6 +124,7 @@ use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_identity::throttle::ExchangeLimits;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
@@ -152,6 +153,7 @@ use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
+use crate::statement_exchange::Exchange;
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes::mount_trash;
@@ -1183,31 +1185,38 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         None => public_router,
     };
 
+    let exchange_metrics = Arc::clone(&metrics);
     let programs_router = match &config.programs_socket {
         Some(_) => Some(programs_router(&store, metrics).await?),
         None => None,
     };
 
-    let compute_internal_router = match config.compute_internal {
-        Some(_) => {
-            let keys = PlatformKeys::new();
-            let router =
-                compute_internal::router_over(iceberg_state, keys.clone(), FrameConfig::default())?;
-            Some((router, keys))
-        }
-        None => None,
-    };
-
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
-    let compute_internal = match (config.compute_internal, compute_internal_router) {
-        (Some(addr), Some((router, keys))) => {
+    // Built after the bind: the exchange's issuer is the listener's root URL, its port known only now.
+    let compute_internal = match config.compute_internal {
+        Some(addr) => {
             let listener = bind(addr).await?;
             let bound = listener.local_addr().unwrap_or(addr);
             log("compute_internal", &bound.to_string());
+            let keys = PlatformKeys::new();
+            let exchange = Exchange {
+                store: store.clone(),
+                keys: keys.clone(),
+                signer: signer.clone(),
+                issuer: Arc::from(format!("http://{bound}")),
+                limits: Arc::new(ExchangeLimits::default()),
+                metrics: exchange_metrics,
+            };
+            let router = compute_internal::router_over(
+                iceberg_state,
+                keys.clone(),
+                FrameConfig::default(),
+                Some(exchange),
+            )?;
             Some((listener, router, keys))
         }
-        _ => None,
+        None => None,
     };
     let programs = match (&config.programs_socket, programs_router) {
         (Some(path), Some(router)) => {

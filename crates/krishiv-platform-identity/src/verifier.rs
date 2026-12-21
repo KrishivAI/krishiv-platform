@@ -42,10 +42,11 @@ use serde_json::Value;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::signer::PLATFORM_ISSUER;
+use crate::authority::AuthorityError;
 use crate::signer::statement::{
     ASSERTION_LIFE, ASSERTION_TYPE, AssertedStatement, audience_member, scope_statement,
 };
+use crate::signer::{PLATFORM_ISSUER, key_jwk};
 
 /// The clock skew a token's times are allowed.
 pub const SKEW: Duration = Duration::from_secs(60);
@@ -110,6 +111,21 @@ impl PlatformKeys {
             .write()
             .unwrap_or_else(PoisonError::into_inner) = set;
         bad
+    }
+
+    /// The set as a JWK Set (RFC 7517 §5), every key it verifies with, rotated-out keys included: what the
+    /// compute-internal listener serves for an engine that checks the statement assertion (C-6). Empty before the
+    /// first load.
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when a key cannot be encoded (a P-256 key always can).
+    pub fn jwks(&self) -> Result<Value, AuthorityError> {
+        let keys = self
+            .read()
+            .iter()
+            .map(|(kid, key)| key_jwk(kid, key))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(serde_json::json!({ "keys": keys }))
     }
 
     /// The owner's ask: [`Self::run`] reloads at once, not bound by [`RELOAD_AT_MOST`] (that bound is for the asks of

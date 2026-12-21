@@ -42,6 +42,7 @@ use serde_json::Value;
 use crate::act_as::iceberg_internal;
 use crate::mounts::{NoCommits, iceberg_state};
 use crate::serve::ServeError;
+use crate::statement_exchange::{self, Exchange};
 
 /// The Iceberg REST catalog's root on this listener: a member's `krishiv.catalog.<name>.uri` is the listener's
 /// address with this path.
@@ -73,14 +74,36 @@ pub fn router(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
         verifier,
         frame,
+        None,
     )
 }
 
-/// [`router`] over `state`: the Iceberg side (gate and commits) the public listener serves.
+/// [`router`] with the statement token exchange (`exchange`) mounted beside the catalog, as `serve` builds the
+/// listener.
+///
+/// # Errors
+/// As [`router`].
+pub fn router_with_exchange(
+    store: &Store,
+    verifier: impl VerifyToken,
+    frame: FrameConfig,
+    exchange: Exchange,
+) -> Result<Router, ServeError> {
+    router_over(
+        iceberg_state(store.clone(), Arc::new(NoCommits)),
+        verifier,
+        frame,
+        Some(exchange),
+    )
+}
+
+/// [`router`] over `state`: the Iceberg side (gate and commits) the public listener serves; with `exchange`, the
+/// statement token exchange under [`crate::statement_exchange::STATEMENT_ROOT`] too, outside the bearer check.
 pub(crate) fn router_over(
     state: IcebergState,
     verifier: impl VerifyToken,
     frame: FrameConfig,
+    exchange: Option<Exchange>,
 ) -> Result<Router, ServeError> {
     let auth: Arc<dyn InternalAuth> = Arc::new(BearerTokens::new(verifier));
     let catalog =
@@ -89,11 +112,12 @@ pub(crate) fn router_over(
     let protocol = Protocol::new(ICEBERG_ROOT, catalog, frame_error)
         .deadline(ICEBERG_DEADLINE)
         .body_limit(ICEBERG_BODY_LIMIT);
-    Ok(
-        ApiRouter::<()>::internal(table, Listener::ComputeInternal, auth)?
-            .protocol(protocol)?
-            .finish((), frame)?,
-    )
+    let mut router =
+        ApiRouter::<()>::internal(table, Listener::ComputeInternal, auth)?.protocol(protocol)?;
+    if let Some(exchange) = exchange {
+        router = router.protocol(statement_exchange::protocol(exchange))?;
+    }
+    Ok(router.finish((), frame)?)
 }
 
 /// The token check in front of the catalog: the caller into the request, or the refusal handed to the frame,

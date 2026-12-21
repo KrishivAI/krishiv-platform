@@ -245,7 +245,12 @@ fn coordinates(key: &VerifyingKey) -> Result<(String, String), AuthorityError> {
 /// [`AuthorityError::Build`] when `public_key` is no P-256 public key.
 pub fn jwk(kid: &str, public_key: &[u8]) -> Result<Value, AuthorityError> {
     let key = VerifyingKey::from_sec1_bytes(public_key).map_err(build_err)?;
-    let (x, y) = coordinates(&key)?;
+    key_jwk(kid, &key)
+}
+
+/// [`jwk`] of a decoded key.
+pub(crate) fn key_jwk(kid: &str, key: &VerifyingKey) -> Result<Value, AuthorityError> {
+    let (x, y) = coordinates(key)?;
     Ok(json!({
         "kty": "EC",
         "crv": "P-256",

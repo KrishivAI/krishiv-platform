@@ -35,6 +35,7 @@ pub mod settings_file;
 pub mod setup;
 mod signer_keys;
 mod statement_access;
+pub mod statement_exchange;
 pub mod status;
 pub mod system_health;
 pub mod trash;
