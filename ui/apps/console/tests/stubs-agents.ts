@@ -58,7 +58,7 @@ const credential = (end: string, more: Partial<Credential> = {}): Credential => 
 export const CREDENTIALS: Record<string, Credential[]> = {
   [SALES]: [credential("aa", { last_used_at: "2026-11-28T16:05:00Z" })],
   [TRIAGE]: [],
-  [LOADER]: [credential("ba"), credential("bb", { created_at: "2026-11-26T10:00:00Z" })],
+  [LOADER]: [credential("b1"), credential("b2", { created_at: "2026-11-26T10:00:00Z" })],
 };
 /** The secret of a credential made in the stub: a fixed text, no real one. */
 export const MADE_SECRET = "stub-secret-shown-once";
