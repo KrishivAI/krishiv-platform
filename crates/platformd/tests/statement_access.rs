@@ -211,6 +211,19 @@ async fn run_records(db: &TestDb, ws: Uuid) -> Result<Vec<RunRecord>, Box<dyn Er
     Ok(rows)
 }
 
+/// The objects of the token route's refused records, oldest first.
+async fn denied_tokens(db: &TestDb, ws: Uuid) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    let rows = sqlx::query_scalar(
+        "SELECT object_kind || '/' || object_id FROM audit_records \
+         WHERE workspace_id = $1 AND action = 'token.compute' AND outcome = 'denied' ORDER BY at, id",
+    )
+    .bind(ws)
+    .fetch_all(&mut admin)
+    .await?;
+    Ok(rows)
+}
+
 fn past_access(status: u16, body: &str) -> bool {
     status == 200
         && serde_json::from_str::<serde_json::Value>(body)
@@ -333,6 +346,19 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     assert_eq!(status, 404, "{absent}");
     assert_eq!(run_records(&db, ws).await?.len(), 1);
 
+    // The token route asks the same decision (this `serve` has no signer, so past it the answer is `503`).
+    let tokens = format!(
+        "/api/v1/w/{}/computes/etl/tokens",
+        WorkspaceId::from_uuid(ws)
+    );
+    let (status, answer) = post(public, &tokens, &bearer, "").await?;
+    assert_eq!(status, 503, "an admin is past the decision: {answer}");
+    let (status, answer) = post(public, &tokens, &member_bearer, "").await?;
+    assert_eq!(status, 404, "a plain member gets no token: {answer}");
+    // Hidden by the token route: its own action's record, none of a run.
+    assert_eq!(denied_tokens(&db, ws).await?, [format!("compute/{cmp}")]);
+    assert_eq!(run_records(&db, ws).await?.len(), 1);
+
     // The same member as a workspace `viewer`: the role gives `RUN` on a compute.
     exec(
         &db,
@@ -392,6 +418,12 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     assert!(
         past_access(status, &answer),
         "RUN through a team runs: {status} {answer}"
+    );
+    // No workspace role, only the grant on this one compute: the route's own check must not refuse it.
+    let (status, answer) = post(public, &tokens, &member_bearer, "").await?;
+    assert_eq!(
+        status, 503,
+        "RUN through a team is past the decision: {answer}"
     );
 
     // Setup's person with the workspace `admin` role revoked stays the organization admin, whose `MANAGE` shows the
@@ -553,6 +585,11 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     updated?;
     let (status, answer) = refused?;
     assert_eq!(status, 403, "{answer}");
+    let (status, answer) = post(public, &tokens, &bearer, "").await?;
+    assert_eq!(status, 403, "no token without `RUN`: {answer}");
+    assert!(answer.contains("chain"), "{answer}");
+    // The decision recorded it, so the access gate leaves no second record.
+    assert_eq!(denied_tokens(&db, ws).await?.len(), 1);
 
     // Its own compute: the owner holds `RUN`.
     let (status, answer) = post(public, &path, &bearer, &body("mine")).await?;

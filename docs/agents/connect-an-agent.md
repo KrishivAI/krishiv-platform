@@ -4,11 +4,8 @@ description: "Connect an MCP client such as Claude Code, Codex or Cursor to the 
 
 # Connect an agent
 
-> **Draft.** The platform MCP is in review and not on `main` yet. This page follows that code. Values marked
-> *(design)* are not fixed yet.
->
-> **Not served in 0.1.** Release 0.1 serves no MCP endpoint: agents cannot sign in to it yet, and
-> `krishiv status --json` answers `"mcp":null`.
+> In this release a person signs in, and the client works as that person. An agent with credentials of its own cannot
+> sign in yet. Text marked *(design)* is not served yet. Release 0.1 serves no MCP endpoint.
 
 The platform MCP is an MCP server for one workspace. A client connects over MCP's streamable HTTP transport and
 signs in with OAuth; there is no stdio server, and no step asks you to paste a token.
@@ -28,6 +25,10 @@ http://localhost:8470/w/default/mcp
 ```
 
 Plain HTTP is accepted only on a loopback address (`localhost`, `127.x.x.x`, `::1`); any other host needs HTTPS.
+`krishiv status --json` names the address as `mcp`.
+
+A request whose `Host` is not the install's own address, or with an `Origin` of another site, is refused before its
+token is read. An install whose configuration says `mcp_enabled = false` answers `404` here.
 
 Without `/c/{compute}`, a tool that needs a compute runs on the agent's default compute, then on the workspace's
 default MCP compute. If neither is set, the tool answers `KRISHIV_MCP_NO_COMPUTE`.

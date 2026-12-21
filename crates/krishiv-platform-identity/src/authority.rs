@@ -73,6 +73,7 @@ pub use programs::{
     LISTENER_NAMES_INVALID, ListenerNames, ListenerNamesError, MEMBER_NAME_REFUSED,
     PROGRAM_NOT_ISSUABLE, PROGRAMS_SERVER_ROLE, ProgramLeaf, certificate_not_after,
 };
+pub(crate) use renew::DirLock;
 pub use renew::{ISSUER_RENEW_LEFT, LOCK_FILE, LOCK_WAIT, RENEW_ACTION};
 
 /// The file holding the authority, under the directory the caller names.
@@ -520,7 +521,7 @@ fn sha256(cert: &Certificate) -> Result<String, AuthorityError> {
 }
 
 /// Syncs `dir` and then its parent, so both the names in `dir` and `dir`'s own name are durable.
-fn sync_dir_and_parent(dir: &Path) -> Result<(), AuthorityError> {
+pub(crate) fn sync_dir_and_parent(dir: &Path) -> Result<(), AuthorityError> {
     let parent = dir
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
