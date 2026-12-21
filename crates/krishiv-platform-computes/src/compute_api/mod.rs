@@ -73,7 +73,7 @@ pub use create::{
     KRISHIV_COMPUTE_NAME_TAKEN,
 };
 pub use decisions::{AutoDecision, AutoDecisionList};
-pub use job::{JobCompute, NewJobCompute};
+pub use job::{JobCompute, JobRefused, MOST_JOB_COMPUTES, NewJobCompute, Started};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{

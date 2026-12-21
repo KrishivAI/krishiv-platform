@@ -238,24 +238,27 @@ impl Sweeper<'_> {
             .store
             .workspace(compute.org_id, compute.workspace_id)
             .await?;
-        let live: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM runs WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
-                              AND state IN ('queued', 'waiting', 'running', 'cancelling'))",
+        // The run's row stays locked while its compute is removed: a repair of the run waits, then asks for a
+        // place again and gets a new compute, never the one being removed.
+        let live: Option<bool> = sqlx::query_scalar(
+            "SELECT state IN ('queued', 'waiting', 'running', 'cancelling') FROM runs \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 FOR UPDATE",
         )
         .bind(compute.org_id)
         .bind(compute.workspace_id)
         .bind(compute.run_id)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(StoreError::from)?;
-        tx.rollback().await?;
-        if live {
+        if live == Some(true) {
+            tx.rollback().await?;
             return Ok(false);
         }
         placement
             .release(compute)
             .await
             .map_err(ReleaseError::Compute)?;
+        tx.rollback().await?;
         Ok(true)
     }
 

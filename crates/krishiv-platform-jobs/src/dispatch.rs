@@ -154,6 +154,8 @@ struct Candidate {
     compute_id: Option<Uuid>,
     /// The job version's choice; `None` when the version is gone.
     compute: Option<String>,
+    /// What the run waits on, as the last pass wrote it.
+    waiting_on: Option<String>,
     held: bool,
 }
 
@@ -267,7 +269,7 @@ impl Dispatch<'_> {
                 SELECT a.org_id, a.workspace_id, a.run_id, a.task_key, a.repair_pass, a.attempt, \
                        CASE r.priority WHEN 'live' THEN 0 ELSE 1 END AS rank, \
                        (extract(epoch FROM coalesce(a.not_before, r.queued_at)) * 1000000)::bigint AS ready_us, \
-                       r.run_as_principal, r.compute_id, v.definition->>'compute' AS compute, v.id IS NULL AS no_version, \
+                       r.run_as_principal, r.compute_id, r.wait_holder, v.definition->>'compute' AS compute, v.id IS NULL AS no_version, \
                        {held_by} IS NOT NULL AS held \
                 FROM task_attempts a \
                 JOIN runs r ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
@@ -316,6 +318,7 @@ impl Dispatch<'_> {
                 compute_id: row.try_get("compute_id")?,
                 // A definition that does not name one means `auto`, as `JobDefinition` reads it.
                 compute: (!no_version).then(|| compute.unwrap_or_else(|| "auto".to_owned())),
+                waiting_on: row.try_get("wait_holder")?,
                 held: row.try_get("held")?,
             });
         }
@@ -357,6 +360,7 @@ impl Dispatch<'_> {
                 run_id,
                 run_as: candidate.run_as,
                 compute,
+                waiting_on: candidate.waiting_on.clone(),
             };
             match self.placement.place(&request).await {
                 Ok(Placement::On { compute_id, rule }) => {
@@ -373,6 +377,7 @@ impl Dispatch<'_> {
                         PlacementWait::Quota => WaitReason::Quota,
                         PlacementWait::Machine => WaitReason::Machine,
                         PlacementWait::SmallJobGroupFull => WaitReason::SmallJobGroupFull,
+                        PlacementWait::ComputeRefused => WaitReason::ComputeRefused,
                     };
                     places.insert(run_id, Err((reason, holder)));
                 }

@@ -24,6 +24,9 @@ pub struct PlacementRequest {
     pub run_as: Uuid,
     /// The job version's choice: `auto`, `shared:<name>` or `job:<size>`.
     pub compute: String,
+    /// What the run page says holds the run now ([`Placement::Wait`]'s `holder`); `None` when it does not wait.
+    /// A refusal already shown is not recorded again.
+    pub waiting_on: Option<String>,
 }
 
 /// Why no compute can take a run now.
@@ -35,6 +38,8 @@ pub enum PlacementWait {
     Machine,
     /// The shared compute's group for small jobs is full.
     SmallJobGroupFull,
+    /// No compute may be started for the run; the holder says why.
+    ComputeRefused,
 }
 
 /// The answer.

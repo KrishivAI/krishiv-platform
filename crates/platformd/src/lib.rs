@@ -18,6 +18,7 @@ pub mod flag_routes;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
+mod job_placement;
 mod log_text;
 pub mod managed;
 
@@ -49,6 +50,9 @@ pub mod webhook_sender;
 use std::sync::Arc;
 
 use krishiv_platform_access::decide::RoleCheck;
+
+pub use job_placement::JobPlacement;
+
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_store::Store;

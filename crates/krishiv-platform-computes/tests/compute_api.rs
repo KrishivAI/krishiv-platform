@@ -25,13 +25,14 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
 use krishiv_platform_computes::compute_api::{
-    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, NewJobCompute, Privilege,
-    SetupCompute,
+    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, JobRefused, MOST_JOB_COMPUTES,
+    NewJobCompute, Privilege, SetupCompute, Started,
 };
 use krishiv_platform_computes::operations::{self, EndAnswer};
+use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
-use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
@@ -3374,15 +3375,10 @@ async fn a_job_compute_is_made_once_per_run_and_removed() -> TestResult {
             in_operations_workspace: false,
         },
     };
-    let made = api
-        .make_job_compute(&asked)
-        .await
-        .map_err(|e| format!("{e:?}"))?;
-    let again = api
-        .make_job_compute(&asked)
-        .await
-        .map_err(|e| format!("{e:?}"))?;
-    assert_eq!(made, again, "one compute per run");
+    // Two at once, as two copies of the scheduler ask.
+    let (made, again) = tokio::join!(api.make_job_compute(&asked), api.make_job_compute(&asked));
+    let made = started(made)?;
+    assert_eq!(made, started(again)?, "one compute per run");
 
     let held = api.job_computes().await.map_err(|e| format!("{e:?}"))?;
     assert_eq!(
@@ -3415,10 +3411,120 @@ async fn a_job_compute_is_made_once_per_run_and_removed() -> TestResult {
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // A repaired run gets a new compute.
-    let next = api
-        .make_job_compute(&asked)
-        .await
-        .map_err(|e| format!("{e:?}"))?;
+    let next = started(api.make_job_compute(&asked).await)?;
     assert_ne!(next, made);
+    Ok(())
+}
+
+fn started(answer: Result<Started, ApiError>) -> Result<Uuid, Box<dyn Error>> {
+    answer
+        .map_err(|e| format!("{e:?}"))?
+        .map_err(|why| format!("refused: {why:?}").into())
+}
+
+/// A run of `w` that needs a compute of the smallest size.
+fn job<'a>(w: &World, size: &'a str) -> NewJobCompute<'a> {
+    NewJobCompute {
+        org_id: w.org,
+        workspace_id: w.ws,
+        run_id: Uuid::now_v7(),
+        run_as: w.principal,
+        size,
+        outside: Outside {
+            plan: false,
+            spending_cap: false,
+            quota: false,
+            org_certificate_issued: true,
+            in_operations_workspace: false,
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_job_compute_the_gate_refuses_is_an_answer_not_a_failure() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let mut asked = job(&w, "XS");
+    asked.outside.quota = true;
+    let refusal = JobRefused::Gate(GateRefusal::Stopped(StartRefusal::Quota));
+    assert_eq!(
+        api.make_job_compute(&asked)
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(refusal)
+    );
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty(),
+        "a refused start leaves no compute"
+    );
+
+    // One a person stopped is not handed to the run again.
+    asked.outside.quota = false;
+    let id = started(api.make_job_compute(&asked).await)?;
+    let key = ComputeKey {
+        org_id: w.org,
+        workspace_id: w.ws,
+        compute_id: id,
+    };
+    ask_stop(&w.db.store, &key, &asked.outside).await?;
+    assert_eq!(
+        api.make_job_compute(&asked)
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Gate(GateRefusal::Stopped(
+            StartRefusal::StoppedByUser
+        )))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_holds_at_most_500_job_computes() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, idle_timeout, owner_principal, created_by, job_run_id) \
+         SELECT $1, $2, gen_random_uuid(), 'job-' || n, 'job-' || n, translate(lpad(n::text, 26, '0'), '0123456789', 'abcdefghij'), 'job', 'XS', 'batch', \
+         'local', '4.1', 60, $3, $3, gen_random_uuid() FROM generate_series(1, $4) n",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.principal)
+    .bind(MOST_JOB_COMPUTES)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(
+        api.make_job_compute(&job(&w, "XS"))
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Limit)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_of_kind_job_a_person_made_is_left_alone() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    w.compute("mine", "job", 'm').await?;
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
+    assert!(
+        api.named_compute(w.org, w.ws, "mine")
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_none(),
+        "no job names a job compute"
+    );
     Ok(())
 }
