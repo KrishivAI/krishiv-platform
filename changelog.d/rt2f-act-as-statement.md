@@ -20,3 +20,6 @@
 - Internal: a statement has a 23-hour time limit counted from submission, queue time included. At the limit the
   statement housekeeping ends the row as failed with `KRISHIV_STATEMENT_TIME_LIMIT` ("it may have run in part"),
   then asks the engine to cancel it, best effort (C-6).
+- Internal: the engine client sends a statement's assertion on every Spark Connect call in
+  `x-krishiv-act-as-token`, beside the plain user metadata, which the engine compares with the assertion; a call
+  without one sends no token. Nothing signs an assertion yet, so every call still goes without (C-6).

@@ -64,6 +64,23 @@ async fn submit_sends_the_ids_the_user_and_reattachable() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_assertion_goes_in_the_act_as_token_and_none_sends_no_token() -> TestResult {
+    let (fake, client) = serve().await?;
+    drop(client.execute_sql(IDS, "SELECT 1", true).await?);
+    let plain = fake.lock().assertions.len();
+    let signed = Ids {
+        assertion: Some("a.b.c"),
+        operation_id: "op-signed",
+        ..IDS
+    };
+    drop(client.execute_sql(signed, "SELECT 1", true).await?);
+    let sent = fake.lock().assertions.clone();
+    assert!(plain > 0 && sent[..plain].iter().all(Option::is_none));
+    assert!(sent.len() > plain && sent[plain..].iter().all(|a| a.as_deref() == Some("a.b.c")));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_repeat_attaches_another_text_is_refused_and_after_release_abandoned() -> TestResult {
     let (_fake, client) = serve().await?;
     drop(client.execute_sql(IDS, "SELECT 1", true).await?);

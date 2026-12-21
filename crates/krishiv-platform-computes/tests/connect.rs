@@ -39,6 +39,7 @@ async fn engine() -> Result<(Fake, ConnectEngine, Target), Box<dyn Error>> {
         operation_id: Uuid::now_v7(),
         mode: SessionMode::Read,
         engine_handle: None,
+        assertion: None,
     };
     Ok((fake, ConnectEngine::plain(KEEP), target))
 }
@@ -127,6 +128,24 @@ async fn no_error_info_or_no_member_is_no_answer() -> TestResult {
     drop(listener);
     assert!(engine.progress(&gone, Duration::ZERO).await.is_err());
     assert!(engine.cancel(&gone).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_targets_assertion_reaches_the_engine_on_every_call() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    let target = Target {
+        assertion: Some("h.p.s".to_owned()),
+        ..target
+    };
+    let s = Submission {
+        catalog: Some("main".to_owned()),
+        ..submission(&target, "SELECT 1")
+    };
+    engine.submit(&s).await?;
+    let st = fake.lock();
+    assert!(st.assertions.len() >= 2);
+    assert!(st.assertions.iter().all(|a| a.as_deref() == Some("h.p.s")));
     Ok(())
 }
 
