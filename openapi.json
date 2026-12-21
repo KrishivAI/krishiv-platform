@@ -8044,7 +8044,8 @@
                   "project plan",
                   "branch",
                   "trust rule",
-                  "tag"
+                  "tag",
+                  "tag assignment"
                 ],
                 "type": "string"
               },
@@ -9356,6 +9357,104 @@
           "created_by",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "TagAssignment": {
+        "description": "A tag on an object or one of its columns.",
+        "properties": {
+          "assigned_at": {
+            "description": "When.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "assigned_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "Who assigned it (last)."
+          },
+          "column": {
+            "description": "The column the tag is on; absent for the object itself.",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/TagAssignmentId",
+            "description": "The assignment's id (`tga_…`); a change of value keeps it."
+          },
+          "key": {
+            "description": "The tag's key.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The object's name; given in a list.",
+            "type": "string"
+          },
+          "object": {
+            "description": "The object, as `<kind>/<id>`.",
+            "type": "string"
+          },
+          "tag": {
+            "description": "The tag (`tag_…`).",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value; absent for a tag that takes none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tag",
+          "key",
+          "object",
+          "assigned_by",
+          "assigned_at"
+        ],
+        "type": "object"
+      },
+      "TagAssignmentBody": {
+        "additionalProperties": false,
+        "description": "The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}`.",
+        "properties": {
+          "column": {
+            "description": "A column of the table or view (1 to 255 characters); absent for the object itself.",
+            "type": "string"
+          },
+          "value": {
+            "description": "One of the tag's allowed values; absent for a tag that has none, required for one that has some.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "TagAssignmentId": {
+        "description": "A tag assignment id.",
+        "examples": [
+          "tga_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^tga_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "TagAssignmentPage": {
+        "description": "One page of `GET /api/v1/w/{ws}/tags/{tag}/assignments`: only the objects the caller sees.",
+        "properties": {
+          "items": {
+            "description": "The assignments, by `(assigned_at, id)`.",
+            "items": {
+              "$ref": "#/components/schemas/TagAssignment"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The token for the next page; absent on the last, and when `truncated`."
+          },
+          "truncated": {
+            "description": "The scan stopped at its bound (1,000 assignments) before the page was full: the list ends here.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -27166,6 +27265,210 @@
         }
       }
     },
+    "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}": {
+      "delete": {
+        "operationId": "unassign_tag",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The column the tag is on; absent for the object itself.",
+            "in": "query",
+            "name": "column",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Takes a tag off an object or one of its columns; needs `WRITE` on the tag and `MANAGE` on the object.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "put": {
+        "operationId": "assign_tag",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagAssignmentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagAssignment"
+                }
+              }
+            },
+            "description": "The assignment.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Puts a tag on an object or one of its columns, or changes its value there; needs `WRITE` on the tag and `MANAGE` on the object.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/operations/{op}": {
       "get": {
         "operationId": "get_operation",
@@ -31051,6 +31354,96 @@
           }
         },
         "summary": "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses is `409 KRISHIV_TAG_VALUE_IN_USE`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/tags/{tag}/assignments": {
+      "get": {
+        "operationId": "list_tag_assignments",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order assigned_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagAssignmentPage"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The objects and columns a tag is on; needs `USE` on the tag. Objects the caller cannot see are left out.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

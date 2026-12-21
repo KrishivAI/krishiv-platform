@@ -81,6 +81,7 @@ use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
 use krishiv_platform_access::tag_routes::{TagObject, TagRoutes, mount_tags};
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::catalog_names::CatalogNames;
@@ -1027,6 +1028,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
     let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
+    // Tag assignments resolve their objects with the grants' resolvers: none of the eight kinds a tag goes on has
+    // one yet, so an assignment answers the object's `404` until the catalog adds it.
+    let router = mount_tag_assignments(
+        router,
+        &TagAssignmentRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
+    )?;
     let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     let router = krishiv_platform_tenancy::mount(router, &workspace_names())?;

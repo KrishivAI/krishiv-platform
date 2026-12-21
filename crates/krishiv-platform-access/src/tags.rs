@@ -7,10 +7,14 @@
 //! The route table asks only `USE` on the workspace; each handler decides the tag's own verb: `USE` on the tag to
 //! see it (otherwise `404`), `CREATE TAG` on the workspace to make one, `MANAGE` on the tag to change or delete it.
 //! The three writes record their own `403`s, which name the privilege the caller lacked rather than the route's `USE`.
+//!
+//! **Assignments** (design section 2) are handled in [`crate::tag_assignment_routes`]: putting a tag on an object
+//! or a column, or taking it off, needs `WRITE` on the tag and `MANAGE` on the object; the tag's assignment list
+//! needs `USE` on the tag and holds only the objects the caller sees.
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
-use krishiv_platform_api::{Audit, Credential, Method, RouteEntry};
-use krishiv_platform_types::PrincipalRef;
+use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry};
+use krishiv_platform_types::{PageToken, PrincipalRef, TagAssignmentId};
 use serde::{Deserialize, Serialize};
 
 const WS_USE: Credential = Credential::Needs {
@@ -153,7 +157,130 @@ pub static TAG_DELETE: RouteEntry = RouteEntry::new(
     answers: &[Answer::empty(204, "Deleted.")],
 });
 
+/// A tag on an object or one of its columns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TagAssignment {
+    /// The assignment's id (`tga_…`); a change of value keeps it.
+    pub id: TagAssignmentId,
+    /// The tag (`tag_…`).
+    pub tag: String,
+    /// The tag's key.
+    pub key: String,
+    /// The object, as `<kind>/<id>`.
+    pub object: String,
+    /// The object's name; given in a list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub name: Option<String>,
+    /// The column the tag is on; absent for the object itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub column: Option<String>,
+    /// The value; absent for a tag that takes none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub value: Option<String>,
+    /// Who assigned it (last).
+    pub assigned_by: PrincipalRef,
+    /// When.
+    #[schema(format = DateTime)]
+    pub assigned_at: String,
+}
+
+/// The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TagAssignmentBody {
+    /// One of the tag's allowed values; absent for a tag that has none, required for one that has some.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub value: Option<String>,
+    /// A column of the table or view (1 to 255 characters); absent for the object itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub column: Option<String>,
+}
+
+/// One page of `GET /api/v1/w/{ws}/tags/{tag}/assignments`: only the objects the caller sees.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TagAssignmentPage {
+    /// The assignments, by `(assigned_at, id)`.
+    pub items: Vec<TagAssignment>,
+    /// The token for the next page; absent on the last, and when `truncated`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub next_page_token: Option<PageToken>,
+    /// The scan stopped at its bound (1,000 assignments) before the page was full: the list ends here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+const COLUMN: &[QueryParam] = &[QueryParam::optional(
+    "column",
+    "The column the tag is on; absent for the object itself.",
+)];
+
+/// `PUT /api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}`.
+pub static TAG_ASSIGN: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}",
+    WS_USE,
+    Audit::Action("tag.assign"),
+)
+.phase(2)
+.records_own_denials()
+.doc(Doc {
+    operation_id: "assign_tag",
+    summary: "Puts a tag on an object or one of its columns, or changes its value there; needs `WRITE` on the tag \
+              and `MANAGE` on the object.",
+    request: Some(schema::<TagAssignmentBody>),
+    answers: &[Answer::json(200, "The assignment.", schema::<TagAssignment>)],
+});
+
+/// `DELETE /api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}?column=`.
+pub static TAG_UNASSIGN: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}",
+    WS_USE,
+    Audit::Action("tag.unassign"),
+)
+.phase(2)
+.records_own_denials()
+.query(COLUMN)
+.doc(Doc {
+    operation_id: "unassign_tag",
+    summary: "Takes a tag off an object or one of its columns; needs `WRITE` on the tag and `MANAGE` on the object.",
+    request: None,
+    answers: &[Answer::empty(204, "Removed.")],
+});
+
+/// `GET /api/v1/w/{ws}/tags/{tag}/assignments`.
+pub static TAG_ASSIGNMENTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/tags/{tag}/assignments",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["assigned_at", "id"])
+.doc(Doc {
+    operation_id: "list_tag_assignments",
+    summary: "The objects and columns a tag is on; needs `USE` on the tag. Objects the caller cannot see are left \
+              out.",
+    request: None,
+    answers: &[Answer::json(200, "One page.", schema::<TagAssignmentPage>)],
+});
+
 /// The tag entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 5] {
-    [&TAGS, &TAG_CREATE, &TAG, &TAG_UPDATE, &TAG_DELETE]
+pub(crate) fn entries() -> [&'static RouteEntry; 8] {
+    [
+        &TAGS,
+        &TAG_CREATE,
+        &TAG,
+        &TAG_UPDATE,
+        &TAG_DELETE,
+        &TAG_ASSIGN,
+        &TAG_UNASSIGN,
+        &TAG_ASSIGNMENTS,
+    ]
 }

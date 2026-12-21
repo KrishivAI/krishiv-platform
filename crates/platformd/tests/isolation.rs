@@ -28,6 +28,7 @@ use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
 use krishiv_platform_access::tag_routes::{TagRoutes, mount_tags};
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
@@ -424,6 +425,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/shared", Class::Workspace),
     ("/api/v1/w/{ws}/tags", Class::Workspace),
     ("/api/v1/w/{ws}/tags/{tag}", Class::Tag),
+    ("/api/v1/w/{ws}/tags/{tag}/assignments", Class::Tag),
     ("/api/v1/w/{ws}/dropped", Class::Workspace),
     (
         "/api/v1/w/{ws}/secrets",
@@ -840,6 +842,11 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
     let router = mount_tags(router, &TagRoutes::new(db.store.clone()))?;
+    // No taggable kind has a resolver here, as in `serve`: an assignment answers `404`.
+    let router = mount_tag_assignments(
+        router,
+        &TagAssignmentRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
+    )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
     // No pages: who sees the workspace is asked before any page is.
     let capabilities = Capabilities::new(Arc::new(RoleCheck::new(db.store.clone())), &[], &[]);
@@ -1894,8 +1901,8 @@ async fn the_other_organizations_agents_are_absent() -> TestResult {
     Ok(())
 }
 
-/// A governed tag of the other organization, by id: `404` as an absent one, to a read, a change and a delete, in the
-/// caller's own workspace and in the other side's; the caller's list holds its own tag and not the other side's, and
+/// A governed tag of the other organization, by id: `404` as an absent one, to a read, a change, its assignments'
+/// list, an assignment, an unassignment and a delete, in the caller's own workspace and in the other side's; the caller's list holds its own tag and not the other side's, and
 /// the other side's tag stays.
 #[tokio::test]
 async fn the_other_organizations_tags_are_absent() -> TestResult {
@@ -1914,9 +1921,13 @@ async fn the_other_organizations_tags_are_absent() -> TestResult {
         for ws in [me.ws_id(), other.ws_id()] {
             let calls = |id: &str| {
                 let one = format!("/api/v1/w/{ws}/tags/{id}");
+                let on = format!("/api/v1/w/{ws}/objects/table/{}/tags/{id}", Uuid::new_v4());
                 [
                     ("GET", one.clone(), None),
                     ("PATCH", one.clone(), Some(json!({"description": "taken"}))),
+                    ("GET", format!("{one}/assignments"), None),
+                    ("PUT", on.clone(), Some(json!({"value": "x"}))),
+                    ("DELETE", on, None),
                     ("DELETE", one, None),
                 ]
             };

@@ -34,6 +34,7 @@ pub mod role_routes;
 pub mod roles;
 pub mod run_as;
 pub mod shared;
+pub mod tag_assignment_routes;
 pub mod tag_routes;
 pub mod tags;
 pub mod workspace_admin;

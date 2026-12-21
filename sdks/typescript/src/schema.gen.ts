@@ -2294,6 +2294,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Puts a tag on an object or one of its columns, or changes its value there; needs `WRITE` on the tag and `MANAGE` on the object. */
+        put: operations["assign_tag"];
+        post?: never;
+        /** Takes a tag off an object or one of its columns; needs `WRITE` on the tag and `MANAGE` on the object. */
+        delete: operations["unassign_tag"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/operations/{op}": {
         parameters: {
             query?: never;
@@ -2778,6 +2796,23 @@ export interface paths {
         head?: never;
         /** Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses is `409 KRISHIV_TAG_VALUE_IN_USE`. */
         patch: operations["update_tag"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/tags/{tag}/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The objects and columns a tag is on; needs `USE` on the tag. Objects the caller cannot see are left out. */
+        get: operations["list_tag_assignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/w/{ws}/usage": {
@@ -5854,7 +5889,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment") | string;
         };
         /** @description `POST …:restore`. */
         RestoreVersion: {
@@ -6419,6 +6454,51 @@ export interface components {
              * @description When it last changed.
              */
             updated_at: string;
+        };
+        /** @description A tag on an object or one of its columns. */
+        TagAssignment: {
+            /**
+             * Format: date-time
+             * @description When.
+             */
+            assigned_at: string;
+            /** @description Who assigned it (last). */
+            assigned_by: components["schemas"]["PrincipalRef"];
+            /** @description The column the tag is on; absent for the object itself. */
+            column?: string;
+            /** @description The assignment's id (`tga_…`); a change of value keeps it. */
+            id: components["schemas"]["TagAssignmentId"];
+            /** @description The tag's key. */
+            key: string;
+            /** @description The object's name; given in a list. */
+            name?: string;
+            /** @description The object, as `<kind>/<id>`. */
+            object: string;
+            /** @description The tag (`tag_…`). */
+            tag: string;
+            /** @description The value; absent for a tag that takes none. */
+            value?: string;
+        };
+        /** @description The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}`. */
+        TagAssignmentBody: {
+            /** @description A column of the table or view (1 to 255 characters); absent for the object itself. */
+            column?: string;
+            /** @description One of the tag's allowed values; absent for a tag that has none, required for one that has some. */
+            value?: string;
+        };
+        /**
+         * @description A tag assignment id.
+         * @example tga_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        TagAssignmentId: string;
+        /** @description One page of `GET /api/v1/w/{ws}/tags/{tag}/assignments`: only the objects the caller sees. */
+        TagAssignmentPage: {
+            /** @description The assignments, by `(assigned_at, id)`. */
+            items: components["schemas"]["TagAssignment"][];
+            /** @description The token for the next page; absent on the last, and when `truncated`. */
+            next_page_token?: components["schemas"]["PageToken"];
+            /** @description The scan stopped at its bound (1,000 assignments) before the page was full: the list ends here. */
+            truncated?: boolean;
         };
         /** @description The body of `PATCH /api/v1/w/{ws}/tags/{tag}`: the fields to change; an absent one is kept. */
         TagPatch: {
@@ -15481,6 +15561,101 @@ export interface operations {
             };
         };
     };
+    assign_tag: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                type: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagAssignmentBody"];
+            };
+        };
+        responses: {
+            /** @description The assignment. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagAssignment"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    unassign_tag: {
+        parameters: {
+            query?: {
+                /** @description The column the tag is on; absent for the object itself. */
+                column?: string;
+            };
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                type: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_operation: {
         parameters: {
             query?: {
@@ -17391,6 +17566,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Tag"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_tag_assignments: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order assigned_at, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagAssignmentPage"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

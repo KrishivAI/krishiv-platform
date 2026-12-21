@@ -32,8 +32,8 @@ fn verbs_of(kind: Kind) -> &'static [Verb] {
         | Kind::Schema
         | Kind::Connection
         | Kind::StorageCredential
-        | Kind::ExternalLocation
-        | Kind::Tag => &[Use],
+        | Kind::ExternalLocation => &[Use],
+        Kind::Tag => &[Use, Write],
         Kind::Table | Kind::StreamingTable | Kind::Volume | Kind::Alert => &[Read, Write],
         Kind::View | Kind::MetricView | Kind::Secret | Kind::Deployment => &[Read],
         Kind::MaterializedView | Kind::App => &[Read, Run],

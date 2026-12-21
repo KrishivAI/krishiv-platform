@@ -3,6 +3,9 @@
 //! The governed-tag routes (`/api/v1/w/{ws}/tags`, row ID2-3a) through the frame with `DecisionCheck`, against a
 //! test database: who makes, sees, changes and deletes a tag; the records of each change and of each refusal, with
 //! the privilege the caller lacked; the `409`s; the list's paging over hidden tags; and a tag as a grant's object.
+//! Then the assignments (`…/objects/{type}/{id}/tags/{tag}`, `…/tags/{tag}/assignments`) on two fake tables:
+//! `WRITE` on the tag and `MANAGE` on the object, the order of their `404`s and `403`s, the values a tag takes, and
+//! the list holding only the objects one sees.
 
 use std::error::Error;
 use std::sync::{Arc, OnceLock};
@@ -12,14 +15,19 @@ use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::DecisionCheck;
-use krishiv_platform_access::decision::Kind;
-use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
+use krishiv_platform_access::decision::{Kind, Node};
+use krishiv_platform_access::grant_read::Named;
+use krishiv_platform_access::grant_routes::{
+    GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, mount_grants, workspace_named,
+};
+use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
 use krishiv_platform_access::tag_routes::{
     TAG_EXISTS, TAG_VALUE_IN_USE, TagObject, TagRoutes, mount_tags,
 };
 use krishiv_platform_access::{grants, tags};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
+use krishiv_platform_store::Store;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId, TagId, WorkspaceId};
 use serde_json::{Value, json};
@@ -34,6 +42,61 @@ fn denial_clock() -> Arc<dyn krishiv_platform_types::clock::Clock> {
     Arc::new(ManualClock::at(*START.get_or_init(jiff::Timestamp::now)))
 }
 
+/// Two tables, `t1` and `t2`, owned by nobody, named by their uuid.
+struct TableObject {
+    tables: [Uuid; 2],
+}
+
+impl ObjectPath for TableObject {
+    fn path<'a>(
+        &'a self,
+        _store: &'a Store,
+        _org: Uuid,
+        workspace: Uuid,
+        id: &'a str,
+    ) -> PathFuture<'a> {
+        Box::pin(async move {
+            let id = id
+                .parse::<Uuid>()
+                .ok()
+                .filter(|id| self.tables.contains(id));
+            Ok(id.map(|id| {
+                vec![
+                    workspace_named(workspace),
+                    Named {
+                        node: Node {
+                            kind: Kind::Table,
+                            id: id.to_string(),
+                            owner: None,
+                        },
+                        wire: id.to_string(),
+                    },
+                ]
+            }))
+        })
+    }
+
+    fn listed<'a>(
+        &'a self,
+        store: &'a Store,
+        org: Uuid,
+        workspace: Uuid,
+        ids: &'a [String],
+    ) -> ListedFuture<'a> {
+        Box::pin(async move {
+            let mut out = Vec::with_capacity(ids.len());
+            for id in ids {
+                let path = self.path(store, org, workspace, id).await?;
+                out.push(path.map(|path| Listed {
+                    path,
+                    name: format!("t{}", 1 + usize::from(self.tables[1].to_string() == *id)),
+                }));
+            }
+            Ok(out)
+        })
+    }
+}
+
 /// One organization and workspace: `admin` (person, role admin), `viewer` (person, member, role viewer), `sp`
 /// (service principal, member, no role), `stranger` (person, not a member).
 struct World {
@@ -44,6 +107,7 @@ struct World {
     viewer: Uuid,
     sp: Uuid,
     stranger: Uuid,
+    tables: [Uuid; 2],
 }
 
 async fn exec(
@@ -125,6 +189,38 @@ async fn world() -> Result<World, Box<dyn Error>> {
         &[org, ws, admin, viewer],
     )
     .await?;
+    // The two tables as rows, in a catalog and schema of their own: a grant locks its object's row.
+    let tables = [Uuid::new_v4(), Uuid::new_v4()];
+    let (catalog, schema) = (Uuid::new_v4(), Uuid::new_v4());
+    exec(
+        &db,
+        org,
+        Some(ws),
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'c', 'c', 'managed', $4, $4)",
+        &[org, ws, catalog, admin],
+    )
+    .await?;
+    exec(
+        &db,
+        org,
+        Some(ws),
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+        &[org, ws, schema, catalog, admin],
+    )
+    .await?;
+    exec(
+        &db,
+        org,
+        Some(ws),
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         VALUES ($1, $2, $3, $5, 'table', 'relation', 't1', 't1', $6, $6), \
+                ($1, $2, $4, $5, 'table', 'relation', 't2', 't2', $6, $6)",
+        &[org, ws, tables[0], tables[1], schema, admin],
+    )
+    .await?;
     Ok(World {
         db,
         org,
@@ -133,6 +229,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
         viewer,
         sp,
         stranger,
+        tables,
     })
 }
 
@@ -147,6 +244,9 @@ impl World {
             &tags::TAG,
             &tags::TAG_UPDATE,
             &tags::TAG_DELETE,
+            &tags::TAG_ASSIGN,
+            &tags::TAG_UNASSIGN,
+            &tags::TAG_ASSIGNMENTS,
             &grants::GRANTS,
             &grants::GRANT_ADD,
             &grants::GRANT_REMOVE,
@@ -162,12 +262,18 @@ impl World {
             }));
         let grant_routes = GrantRoutes::new(self.db.store.clone())
             .with_clock(denial_clock())
-            .with(Kind::Tag, Arc::new(TagObject));
+            .with(Kind::Tag, Arc::new(TagObject))
+            .with(
+                Kind::Table,
+                Arc::new(TableObject {
+                    tables: self.tables,
+                }),
+            );
         let router = mount_grants(router, &grant_routes)?;
-        let router = mount_tags(
-            router,
-            &TagRoutes::new(self.db.store.clone()).with_clock(denial_clock()),
-        )?;
+        let tag_routes = TagRoutes::new(self.db.store.clone()).with_clock(denial_clock());
+        let router = mount_tags(router, &tag_routes)?;
+        let router =
+            mount_tag_assignments(router, &TagAssignmentRoutes::new(tag_routes, grant_routes))?;
         Ok(router.finish((), FrameConfig::default())?)
     }
 
@@ -263,8 +369,12 @@ impl World {
     }
 
     async fn grant(&self, tag: &str, grantee: &str, verbs: &[&str]) -> TestResult {
+        self.grant_on(&format!("tag/{tag}"), grantee, verbs).await
+    }
+
+    async fn grant_on(&self, object: &str, grantee: &str, verbs: &[&str]) -> TestResult {
         let uri = format!("/api/v1/w/{}/grants", WorkspaceId::from_uuid(self.ws));
-        let body = json!({"object": format!("tag/{tag}"), "grantee": grantee, "verbs": verbs});
+        let body = json!({"object": object, "grantee": grantee, "verbs": verbs});
         let (status, answer) = self.send(self.admin, "POST", &uri, Some(body)).await?;
         assert_eq!(status, StatusCode::OK, "{answer}");
         Ok(())
@@ -309,6 +419,70 @@ impl World {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+}
+
+impl World {
+    /// `…/objects/{type}/{id}/tags/{tag}`.
+    fn on(&self, kind: &str, id: &str, tag: &str) -> String {
+        format!(
+            "/api/v1/w/{}/objects/{kind}/{id}/tags/{tag}",
+            WorkspaceId::from_uuid(self.ws)
+        )
+    }
+
+    fn table(&self, at: usize) -> String {
+        self.tables[at].to_string()
+    }
+
+    async fn put(
+        &self,
+        who: Uuid,
+        table: usize,
+        tag: &str,
+        body: Value,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        self.send(
+            who,
+            "PUT",
+            &self.on("table", &self.table(table), tag),
+            Some(body),
+        )
+        .await
+    }
+
+    /// The `(object, column, value)` of every page of the tag's assignments as `who`, `size` a page.
+    async fn assigned(
+        &self,
+        who: Uuid,
+        tag: &str,
+        size: u32,
+    ) -> Result<Vec<(String, Value, Value)>, Box<dyn Error>> {
+        let mut out = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            let mut uri = format!("{}/{tag}/assignments?page_size={size}", self.base());
+            if let Some(t) = &token {
+                uri.push_str(&format!("&page_token={t}"));
+            }
+            let (status, answer) = self.send(who, "GET", &uri, None).await?;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            let items = answer["items"].as_array().cloned().unwrap_or_default();
+            assert!(items.len() <= size as usize);
+            // `truncated` is left out when false.
+            assert_eq!(answer.get("truncated"), None, "{answer}");
+            out.extend(items.iter().map(|i| {
+                (
+                    i["object"].as_str().unwrap_or_default().to_owned(),
+                    i["column"].clone(),
+                    i["value"].clone(),
+                )
+            }));
+            match answer["next_page_token"].as_str() {
+                Some(t) => token = Some(t.to_owned()),
+                None => return Ok(out),
+            }
+        }
     }
 }
 
@@ -588,5 +762,232 @@ async fn an_id_that_is_no_tag_is_404() -> TestResult {
         let (status, _) = w.delete(w.admin, id).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_assignment_is_put_changed_left_and_taken_off_with_one_record_per_change() -> TestResult
+{
+    let w = world().await?;
+    let tag = w.made("pii", &["email", "phone"]).await?;
+    let (status, put) = w.put(w.admin, 0, &tag, json!({"value": "email"})).await?;
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert!(
+        put["id"].as_str().unwrap_or_default().starts_with("tga_"),
+        "{put}"
+    );
+    assert_eq!(put["tag"], tag.as_str());
+    assert_eq!(put["key"], "pii");
+    assert_eq!(put["object"], format!("table/{}", w.table(0)));
+    assert_eq!(put["value"], "email");
+    assert_eq!(put["column"], Value::Null);
+    assert_eq!(
+        put["assigned_by"]["id"],
+        PersonId::from_uuid(w.admin).to_string()
+    );
+    // The same again writes nothing; a new value keeps the id.
+    let (status, again) = w.put(w.admin, 0, &tag, json!({"value": "email"})).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(again, put);
+    let (status, changed) = w.put(w.admin, 0, &tag, json!({"value": "phone"})).await?;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["id"], put["id"]);
+    assert_eq!(changed["value"], "phone");
+    // A column is an assignment of its own.
+    let (status, column) = w
+        .put(
+            w.admin,
+            0,
+            &tag,
+            json!({"column": "mail", "value": "email"}),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{column}");
+    assert_ne!(column["id"], put["id"]);
+    assert_eq!(column["column"], "mail");
+    let object = format!("table/{}", w.table(0));
+    assert_eq!(
+        w.assigned(w.admin, &tag, 50).await?,
+        vec![
+            (object.clone(), Value::Null, json!("phone")),
+            (object.clone(), json!("mail"), json!("email")),
+        ]
+    );
+    let uri = format!("{}?column=mail", w.on("table", &w.table(0), &tag));
+    let (status, _) = w.send(w.admin, "DELETE", &uri, None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // Nothing left to take off: 404, and no record (an absent row leaves none).
+    let (status, _) = w.send(w.admin, "DELETE", &uri, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        w.assigned(w.admin, &tag, 50).await?,
+        vec![(object, Value::Null, json!("phone"))]
+    );
+    let outcomes: Vec<(String, String)> =
+        w.records().await?.into_iter().map(|r| (r.0, r.1)).collect();
+    let pair = |a: &str, o: &str| (a.to_owned(), o.to_owned());
+    assert_eq!(
+        outcomes,
+        vec![
+            pair("tag.create", "allowed"),
+            pair("tag.assign", "allowed"),
+            pair("tag.assign", "allowed"),
+            pair("tag.assign", "allowed"),
+            pair("tag.unassign", "allowed"),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn assigning_needs_write_on_the_tag_and_manage_on_the_object_in_that_order() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    let table = format!("table/{}", w.table(0));
+    let put = || w.put(w.sp, 0, &tag, json!({}));
+    // Neither seen: the tag's 404.
+    let (status, answer) = put().await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    // The tag seen, not the table: the table's 404.
+    w.grant(&tag, &sp, &["USE"]).await?;
+    let (status, answer) = put().await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    // Both seen, no WRITE on the tag: 403 naming WRITE.
+    w.grant_on(&table, &sp, &["READ"]).await?;
+    let (status, answer) = put().await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    // WRITE on the tag, no MANAGE on the table: 403 naming MANAGE.
+    w.grant(&tag, &sp, &["WRITE"]).await?;
+    let (status, answer) = put().await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    let (status, _) = w
+        .send(w.sp, "DELETE", &w.on("table", &w.table(0), &tag), None)
+        .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    w.grant_on(&table, &sp, &["MANAGE"]).await?;
+    let (status, answer) = put().await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let denied: Vec<Record> = w
+        .records()
+        .await?
+        .into_iter()
+        .filter(|r| r.1 == "denied")
+        .collect();
+    assert_eq!(
+        denied,
+        vec![
+            rec("tag.assign", "denied", Some("WRITE"), "tag"),
+            rec("tag.assign", "denied", Some("MANAGE"), "table"),
+            rec("tag.assign", "denied", Some("WRITE"), "tag"),
+            rec("tag.assign", "denied", Some("MANAGE"), "table"),
+            rec("tag.unassign", "denied", Some("MANAGE"), "table"),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tag_takes_its_values_on_the_kinds_it_goes_on_and_a_column_only_where_there_are_columns()
+-> TestResult {
+    let w = world().await?;
+    let valued = w.made("pii", &["email"]).await?;
+    let bare = w.made("gold", &[]).await?;
+    for (tag, body) in [
+        (&valued, json!({})),
+        (&valued, json!({"value": "phone"})),
+        (&bare, json!({"value": "email"})),
+        (&bare, json!({"value": "x".repeat(256)})),
+        (&bare, json!({"column": ""})),
+        (&bare, json!({"column": "a\u{7}b"})),
+        (&bare, json!({"column": "c".repeat(256)})),
+    ] {
+        let (status, answer) = w.put(w.admin, 0, tag, body.clone()).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+    }
+    let ws = WorkspaceId::from_uuid(w.ws).to_string();
+    for (kind, id, body) in [
+        ("compute", w.table(0), json!({})),
+        ("nonsense", w.table(0), json!({})),
+        ("catalog", w.table(0), json!({"column": "c"})),
+    ] {
+        let (status, answer) = w
+            .send(w.admin, "PUT", &w.on(kind, &id, &bare), Some(body))
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{kind}: {answer}");
+    }
+    // A kind with no resolver, an object that is not there, a tag that is not there: 404.
+    for uri in [
+        w.on("workspace", &ws, &bare),
+        w.on("catalog", &w.table(0), &bare),
+        w.on("table", &Uuid::new_v4().to_string(), &bare),
+        w.on(
+            "table",
+            &w.table(0),
+            &TagId::from_uuid(Uuid::new_v4()).to_string(),
+        ),
+    ] {
+        let (status, answer) = w.send(w.admin, "PUT", &uri, Some(json!({}))).await?;
+        assert!(
+            matches!(status, StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST),
+            "{uri}: {answer}"
+        );
+    }
+    let (status, answer) = w.put(w.admin, 0, &bare, json!({"column": "c"})).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = w
+        .put(w.admin, 0, &valued, json!({"value": "email"}))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_holds_only_the_objects_one_sees_and_needs_use_on_the_tag() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("gold", &[]).await?;
+    for at in [0, 1] {
+        for column in ["a", "b"] {
+            let (status, answer) = w.put(w.admin, at, &tag, json!({"column": column})).await?;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+        }
+    }
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    let (status, _) = w
+        .send(
+            w.sp,
+            "GET",
+            &format!("{}/{tag}/assignments", w.base()),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    w.grant(&tag, &sp, &["USE"]).await?;
+    w.grant_on(&format!("table/{}", w.table(1)), &sp, &["READ"])
+        .await?;
+    for size in [1, 2, 3, 50] {
+        let all = w.assigned(w.admin, &tag, size).await?;
+        assert_eq!(all.len(), 4, "{size}");
+        let seen = w.assigned(w.sp, &tag, size).await?;
+        let second = format!("table/{}", w.table(1));
+        assert_eq!(
+            seen,
+            vec![
+                (second.clone(), json!("a"), Value::Null),
+                (second, json!("b"), Value::Null),
+            ],
+            "{size}"
+        );
+    }
+    let (status, page) = w
+        .send(
+            w.admin,
+            "GET",
+            &format!("{}/{tag}/assignments", w.base()),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["items"][0]["name"], "t1", "{page}");
     Ok(())
 }

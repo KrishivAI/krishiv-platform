@@ -343,6 +343,8 @@ ids! {
     /// A governed tag of a workspace: a key with its allowed values, assigned to securables and their columns (ID2-3;
     /// the prefix is ours).
     TagId => "tag", "tag";
+    /// An assignment of a governed tag to an object or one of its columns (ID2-3; the prefix is ours).
+    TagAssignmentId => "tga", "tag assignment";
 }
 
 #[cfg(test)]

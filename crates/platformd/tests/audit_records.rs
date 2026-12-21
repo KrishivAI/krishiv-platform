@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 130;
+const OPERATIONS: usize = 132;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -554,8 +554,11 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 11] = [
+const WITHOUT_ALLOWED: [&str; 13] = [
     "add_passkey_finish",
+    // No kind of object a tag goes on has a resolver in `serve` yet, so both answer `404`; the access crate's
+    // `tag_routes` tests make them over a resolver of their own.
+    "assign_tag",
     "cancel_operation",
     "cancel_org_operation",
     "create_compute_token",
@@ -567,17 +570,21 @@ const WITHOUT_ALLOWED: [&str; 11] = [
     "restart_compute",
     "retry_workspace",
     "set_flag_rule",
+    // As `assign_tag`.
+    "unassign_tag",
     "update_flag",
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 31] = [
+const WITHOUT_FAILED: [&str; 33] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
     "admit_agent",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
+    // As under `WITHOUT_ALLOWED`: no object a tag goes on is found here.
+    "assign_tag",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
     // `404` for a compute that is not there and `503` without a signer; else only an error of ours.
@@ -629,6 +636,9 @@ const WITHOUT_FAILED: [&str; 31] = [
     "stop_kernel",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
+    // As `assign_tag`.
+    "unassign_tag",
+    // As under `WITHOUT_ALLOWED`: no declared flag.
     "update_flag",
 ];
 

@@ -207,6 +207,8 @@ impl Kind {
                     | Kind::Alert
                     | Kind::App
             ),
+            // `WRITE` on a tag assigns it (design `platform-id2-governed-tags.md` section 2); no role gives it and
+            // a workspace holds none, so it reaches a tag only from a row on the tag.
             Verb::Write => matches!(
                 self,
                 Kind::Table
@@ -215,6 +217,7 @@ impl Kind {
                     | Kind::Job
                     | Kind::Pipeline
                     | Kind::Alert
+                    | Kind::Tag
             ),
             Verb::Run => matches!(
                 self,

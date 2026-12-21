@@ -80,6 +80,8 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("tag", "tag"),
     ("team", "team"),
     ("token", "token"),
+    // A kind word (`…/objects/{type}/{id}/…`): it names no object itself, the `id` or `tag` with it does.
+    ("type", "object"),
     ("webhook", "webhook"),
     ("ws", "workspace"),
 ];
@@ -381,6 +383,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "team" => id::<TeamId>(text),
         "token" => id::<TokenId>(text),
         "ws" => id::<WorkspaceId>(text),
+        // `type` is a kind word, never an object of its own.
         _ => None,
     }
 }

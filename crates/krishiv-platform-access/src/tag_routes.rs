@@ -16,7 +16,7 @@
 //! gets the hidden `404`; one who sees it without `MANAGE` gets `403`. The routes record their own refusals, naming
 //! the privilege the caller lacked (`CREATE TAG` or `MANAGE`); the access check records the hidden `404`.
 //!
-//! A `PATCH` locks the tag row first, so it and an assignment (which takes the row `FOR SHARE`, row ID2-3b) are
+//! A `PATCH` locks the tag row first, so it and an assignment (which takes the row `FOR SHARE`, [`crate::tag_assignment_routes`]) are
 //! ordered: removing a value that an assignment names is `409 KRISHIV_TAG_VALUE_IN_USE`, with the count. A `PATCH`
 //! that changes nothing writes nothing more.
 //!
@@ -74,7 +74,7 @@ pub const TAG_VALUE_IN_USE: &str = "KRISHIV_TAG_VALUE_IN_USE";
 const MAX_VALUES: usize = 100;
 
 /// The longest key or value, in characters.
-const MAX_WORD: usize = 255;
+pub(crate) const MAX_WORD: usize = 255;
 
 /// The longest description, in characters.
 const MAX_DESCRIPTION: usize = 2000;
@@ -138,17 +138,17 @@ fn bad_token() -> ApiError {
     )
 }
 
-fn db(error: sqlx::Error) -> ApiError {
+pub(crate) fn db(error: sqlx::Error) -> ApiError {
     failure(&StoreError::from(error))
 }
 
 /// The tag `wire` names, or `None` for text that is no tag id.
-fn tag_of(wire: &str) -> Option<Uuid> {
+pub(crate) fn tag_of(wire: &str) -> Option<Uuid> {
     wire.parse::<TagId>().ok().map(|t| t.as_uuid())
 }
 
 /// The path a tag is decided on: the workspace, then the tag with its owner.
-fn tag_nodes(workspace: Uuid, tag: Uuid, owner: Uuid) -> [Node; 2] {
+pub(crate) fn tag_nodes(workspace: Uuid, tag: Uuid, owner: Uuid) -> [Node; 2] {
     [
         workspace_node(workspace),
         Node {
@@ -160,7 +160,7 @@ fn tag_nodes(workspace: Uuid, tag: Uuid, owner: Uuid) -> [Node; 2] {
 }
 
 /// Whether `text` holds a control character.
-fn has_control(text: &str) -> bool {
+pub(crate) fn has_control(text: &str) -> bool {
     text.chars().any(char::is_control)
 }
 
@@ -228,7 +228,7 @@ fn checked_description(description: Option<&str>) -> Result<Option<String>, ApiE
 }
 
 /// The `403` of a refused write.
-fn denied() -> ApiError {
+pub(crate) fn denied() -> ApiError {
     ApiError::new(
         ErrorCode::PermissionDenied,
         "You do not have the access this needs.",
@@ -237,14 +237,14 @@ fn denied() -> ApiError {
 }
 
 /// A refusal a write records itself ([the module](self)).
-struct Refusal<'a> {
-    caller: Caller,
-    recorder: &'a Recorder,
-    workspace: Uuid,
-    entry: &'static RouteEntry,
+pub(crate) struct Refusal<'a> {
+    pub(crate) caller: Caller,
+    pub(crate) recorder: &'a Recorder,
+    pub(crate) workspace: Uuid,
+    pub(crate) entry: &'static RouteEntry,
     /// The object refused and its wire id.
-    object: (&'static str, &'a str),
-    privilege: &'static str,
+    pub(crate) object: (&'static str, &'a str),
+    pub(crate) privilege: &'static str,
 }
 
 impl TagRoutes {
@@ -264,7 +264,11 @@ impl TagRoutes {
         self
     }
 
-    async fn begin(&self, caller: Caller, workspace: Uuid) -> Result<TenantTx, ApiError> {
+    pub(crate) async fn begin(
+        &self,
+        caller: Caller,
+        workspace: Uuid,
+    ) -> Result<TenantTx, ApiError> {
         self.store
             .workspace(caller.org_id, workspace)
             .await
@@ -272,7 +276,7 @@ impl TagRoutes {
     }
 
     /// Writes the denied record of `refusal`, in a transaction of its own.
-    async fn refused(&self, refusal: &Refusal<'_>) -> Result<(), ApiError> {
+    pub(crate) async fn refused(&self, refusal: &Refusal<'_>) -> Result<(), ApiError> {
         let mut tx = self.begin(refusal.caller, refusal.workspace).await?;
         let principal = principal_party(&mut tx, refusal.caller.principal_id).await?;
         let mut record = AuditRecord::new(

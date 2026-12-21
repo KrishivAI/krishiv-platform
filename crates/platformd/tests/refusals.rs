@@ -56,7 +56,8 @@ fn trust_rule() -> Value {
 /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
 /// admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or removed. Their
 /// 409 is the state of what the walk planted. A 400 or 404 for all four is a route of the caller's own: a passkey or a
-/// device request that was never begun, and a token that a console session does not have.)
+/// device request that was never begun, and a token that a console session does not have. A tag assignment is a 404
+/// for all four as well: no kind of object a tag goes on has a resolver in `serve` yet.)
 const ANSWERS: &[(&str, [u16; 4])] = &[
     ("add_grants", [403, 403, 404, 200]),
     ("add_member", [403, 403, 404, 201]),
@@ -67,6 +68,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("add_team_member", [403, 403, 403, 201]),
     ("admit_agent", [403, 403, 404, 201]),
     ("approve_device_request", [404, 404, 404, 404]),
+    ("assign_tag", [404, 404, 404, 404]),
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
     ("cancel_statement", [404, 404, 404, 200]),
@@ -205,6 +207,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_service_tokens", [403, 403, 403, 200]),
     ("list_shared", [200, 200, 404, 200]),
     ("list_table_commits", [404, 404, 404, 200]),
+    ("list_tag_assignments", [404, 404, 404, 200]),
     ("list_tags", [200, 200, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
@@ -255,6 +258,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("suspend_agent", [404, 404, 404, 200]),
     ("switch_notebook_compute", [400, 400, 404, 400]),
     ("test_oidc_provider", [403, 403, 403, 200]),
+    ("unassign_tag", [404, 404, 404, 404]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
@@ -676,6 +680,8 @@ impl World {
             )
             .await?;
         self.name("tag", TagId::from_uuid(tag));
+        // The kind word of a tag assignment's path; `{id}` is the table above.
+        self.name("type", "table");
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
         // As a webhook: a context item that is not there.
@@ -834,6 +840,7 @@ impl World {
             }),
             "update_webhook" => json!({"name": "renamed"}),
             "create_tag" => json!({"key": "walked", "allowed_values": ["a"]}),
+            "assign_tag" => json!({"value": "x"}),
             "update_tag" => json!({"description": "changed"}),
             "create_context_item" | "update_context_item" => json!({
                 "name": "Churn", "source": "the data team", "published": true,
