@@ -1684,6 +1684,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/computes/{compute}/statement-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The page's statement token (`RUN` on the compute), or with `statement` and `space` a handle-bound one (`USE` on the space instead); the handler checks which. */
+        post: operations["create_statement_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/computes/{compute}/tokens": {
         parameters: {
             query?: never;
@@ -5918,6 +5935,30 @@ export interface components {
              * @description The last byte, included.
              */
             stop: number;
+        };
+        /**
+         * @description The page's statement token for one compute (HQ14-1): its audience is the compute's own, it lives 10 minutes and
+         *     is held in memory only.
+         */
+        StatementToken: {
+            /** @description The compute (`cmp_...`). */
+            compute: string;
+            /** @description Where the statement routes answer: the compute's `endpoints.statements`. */
+            endpoint: string;
+            /**
+             * Format: date-time
+             * @description When it ends (RFC 3339). The page mints again before then, and after a `401`.
+             */
+            expires_at: string;
+            /** @description The token, for `Authorization: Bearer` on the compute's statement routes. */
+            token: components["schemas"]["Secret"];
+        };
+        /** @description `POST …/statement-tokens`: `{}` for the page's statement token, or `statement` and `space` together for a handle-bound one. */
+        StatementTokenRequest: Record<string, never> | {
+            /** @description The space the statement runs in; the caller needs `USE` on it instead of `RUN` on the compute. */
+            space: string;
+            /** @description The statement handle the token is bound to. */
+            statement: string;
         };
         /** @description `statements`: the compute's statement surface, as a page reads it before it mints a statement token. */
         StatementsCapability: {
@@ -12537,6 +12578,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutoDecisionList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_statement_token: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatementTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description The token. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatementToken"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

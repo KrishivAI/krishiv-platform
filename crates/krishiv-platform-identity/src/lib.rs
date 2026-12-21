@@ -49,6 +49,7 @@ pub mod session;
 pub mod setup;
 pub mod sign_in;
 pub mod signer;
+pub mod statement_token;
 pub mod team;
 pub mod team_routes;
 pub mod tenancy;

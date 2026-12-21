@@ -1,126 +1,90 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Shapes of the statement path on the compute: the page's statement token and the workspace's list of origins
-//! a compute answers cross-origin. Nothing serves them yet: the route `POST /computes/{compute}/statement-tokens`,
-//! the signer's mint and the step of the compute pass that sends the list to a member come with the engine's
-//! statement surface. Until then every compute's `statements` capability is unavailable, and the console keeps
-//! `platformd`'s statement routes.
+//! The compute's side of the statement path: whether a compute serves statements to a page
+//! ([`capability`], the `409` [`unavailable`]), and the workspace's list of origins a compute answers
+//! cross-origin ([`AllowedOrigins`]).
 //!
-//! **The token.** A browser page holds it in memory for one compute and sends it to that compute's statement
-//! routes. Its audience is the compute's own, [`compute_audience`], never the workspace's: one workspace runs
-//! computes of several engine versions, and an engine that ignored a compute claim would take a token minted for
-//! another compute. An engine that does not know this audience refuses the token everywhere. The token lives
-//! [`TOKEN_LIFETIME`], is not renewable (the page mints again) and cannot be revoked before its end; each mint is
-//! recorded as [`AUDIT_ISSUE`].
+//! **The token** is minted by `POST /api/v1/w/{ws}/computes/{compute}/statement-tokens`
+//! (`krishiv_platform_identity::statement_token`, which also holds the route's order of checks and its rate
+//! limits). A browser page holds it in memory for one compute and sends it to that compute's statement routes.
+//! Its audience is the compute's own, [`compute_audience`], never the workspace's: one workspace runs computes of
+//! several engine versions, and an engine that ignored a compute claim would take a token minted for another
+//! compute. An engine that does not know this audience refuses the token everywhere. The token lives 10 minutes,
+//! is not renewable (the page mints again) and cannot be revoked before its end.
 //!
-//! **Who may mint**, [`may_mint`]: a console session and a `write` token; a `read` or `run` token is refused with
-//! `KRISHIV_TOKEN_SCOPE` until the engine opens read-only sessions; a statement or kernel token never mints.
-//!
-//! **The order of the route's checks**, so that no answer tells more than what came before it: the credential's
-//! kind and scope (`403`); an id not in a compute id's form (`404`, nothing counted); the rate limits (`429`);
-//! a token limited to other workspaces (`404`); the body (`400`); visibility with `RUN` (`404`, the same for
-//! both); the members' capability (`409` [`STATEMENTS_UNAVAILABLE`]).
+//! **The capability.** No member reports a statement surface yet, so every compute's `statements` is unavailable
+//! and the mint answers `409` [`STATEMENTS_UNAVAILABLE`] after its access checks; the console keeps `platformd`'s
+//! statement routes. A member's answer turns it on when the engine serves the routes and enforces the audience.
 
 use std::collections::BTreeSet;
-use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::time::Duration;
 
-use krishiv_platform_api::CapScope;
+use krishiv_platform_types::{ApiError, ErrorCode};
 
-use serde::Serialize;
-use utoipa::ToSchema;
+use crate::compute_api::{StatementsCapability, StatementsUnavailable};
 
 /// The class of the `409` a mint gets while a member that takes sessions does not enforce the compute audience
 /// or has no statement surface.
 pub const STATEMENTS_UNAVAILABLE: &str = "KRISHIV_STATEMENTS_UNAVAILABLE";
-/// The audit action of each mint (actor, workspace, compute, `jti`, `expires_at`, credential kind).
-pub const AUDIT_ISSUE: &str = "statement_token.issue";
-/// How long a statement token is good for. The page mints again about 2 minutes before the end.
-pub const TOKEN_LIFETIME: Duration = Duration::from_secs(10 * 60);
-/// Mints a minute for one principal and one compute (several tabs, reloads); counted by the id as asked,
-/// whether or not such a compute exists.
-pub const MINTS_PER_COMPUTE_MINUTE: u32 = 10;
-/// Mints a minute for one principal over every compute (a page that opens many computes at once).
-pub const MINTS_PER_PRINCIPAL_MINUTE: u32 = 120;
 /// At most this many entries in a workspace's `statements.allowed_origins`.
 pub const MAX_ALLOWED_ORIGINS: usize = 20;
 
 pub use krishiv_platform_api::workspace_token::{compute_audience, is_compute_audience};
 
-/// The answer of a mint. Its `Debug` redacts the token.
-#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct StatementToken {
-    /// The signed token, for `Authorization: Bearer` on the compute's statement routes. Held in memory only.
-    pub token: String,
-    /// When it ends (RFC 3339).
-    pub expires_at: String,
-    /// The compute (`cmp_...`).
-    pub compute: String,
-    /// Where the statement routes answer: the compute's `endpoints.statements`.
-    pub endpoint: String,
-}
-
-impl fmt::Debug for StatementToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StatementToken")
-            .field("token", &"<redacted>")
-            .field("expires_at", &self.expires_at)
-            .field("compute", &self.compute)
-            .field("endpoint", &self.endpoint)
-            .finish()
-    }
-}
-
-/// Why a mint's body is refused (`400 invalid_request`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the body of a statement token request is absent or {{}}")]
-pub struct BodyRefused;
-
-/// Reads a mint's body: absent, empty or `{}`. Anything else is refused, never ignored, until the
-/// statement-bound token defines its fields.
-///
-/// # Errors
-///
-/// [`BodyRefused`] for any other body.
-pub fn read_body(body: &[u8]) -> Result<(), BodyRefused> {
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(());
-    }
-    match serde_json::from_slice::<serde_json::Value>(body) {
-        Ok(serde_json::Value::Object(fields)) if fields.is_empty() => Ok(()),
-        _ => Err(BodyRefused),
-    }
-}
-
-/// The caller's credential, as the mint reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Credential {
-    /// The console's cookie (`kses_`).
-    ConsoleSession,
-    /// A CLI token (`kcli_`).
-    Cli(CapScope),
-    /// A personal token (`kpat_`).
-    Personal(CapScope),
-    /// A service principal's token (`ksat_`); the principal still needs `RUN`.
-    Service(CapScope),
-    /// A statement token: it never mints another.
-    Statement,
-    /// A notebook kernel's token.
-    Kernel,
-}
-
-/// Whether `credential` may mint a statement token. The minted token carries no scope cap in every case
-/// allowed today; a capped token is refused until the engine opens read-only sessions.
+/// A compute's `statements`, from its `kind`, its `backend` and whether a member takes sessions (`serving`). The
+/// compute's read (`GET .../computes/{compute}`) and the mint answer from this one rule.
 #[must_use]
-pub fn may_mint(credential: Credential) -> bool {
-    match credential {
-        Credential::ConsoleSession => true,
-        Credential::Cli(scope) | Credential::Personal(scope) | Credential::Service(scope) => {
-            scope == CapScope::Write
-        }
-        Credential::Statement | Credential::Kernel => false,
-    }
+pub fn capability(kind: &str, backend: &str, serving: bool) -> StatementsCapability {
+    let reason = if backend == "registered" {
+        StatementsUnavailable::Registered
+    } else if kind == "job" {
+        StatementsUnavailable::JobCompute
+    } else if serving {
+        // No member reports a statement surface yet; the capability is read from its answer when one does.
+        StatementsUnavailable::EngineHasNoStatements
+    } else {
+        StatementsUnavailable::NoMember
+    };
+    StatementsCapability::unavailable(reason)
+}
+
+/// The mint's `409` for a compute whose `statements` is unavailable for `reason`: class
+/// [`STATEMENTS_UNAVAILABLE`], the reason in `facts.reason` as the compute's read words it.
+#[must_use]
+pub fn unavailable(reason: StatementsUnavailable) -> ApiError {
+    let (word, message, hint) = match reason {
+        StatementsUnavailable::NoMember => (
+            "no_member",
+            "This compute is not running.",
+            "Start the compute, then try again.",
+        ),
+        StatementsUnavailable::EngineHasNoStatements => (
+            "engine_has_no_statements",
+            "This compute's engine does not serve statements to a page.",
+            "Use the console's statement routes, or an engine version that serves them.",
+        ),
+        StatementsUnavailable::EngineLacksComputeAudience => (
+            "engine_lacks_compute_audience",
+            "This compute's engine does not check a statement token's audience.",
+            "Use the console's statement routes, or an engine version that checks it.",
+        ),
+        StatementsUnavailable::JobCompute => (
+            "job_compute",
+            "A job compute takes no statements.",
+            "Run statements on an interactive compute.",
+        ),
+        StatementsUnavailable::Registered => (
+            "registered",
+            "The platform mints no statement token for a registered server.",
+            "Connect to the registered server with its own credentials.",
+        ),
+    };
+    let mut facts = serde_json::Map::new();
+    facts.insert("reason".to_owned(), serde_json::Value::from(word));
+    ApiError::new(ErrorCode::Conflict, message)
+        .with_class(STATEMENTS_UNAVAILABLE, None)
+        .with_hint(hint)
+        .with_facts(facts)
 }
 
 /// A workspace's `statements.allowed_origins`: the web origins, besides the console's own, whose pages a compute
@@ -272,6 +236,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_capability_follows_backend_kind_then_member() {
+        let reason = |kind, backend, serving| capability(kind, backend, serving).reason;
+        assert_eq!(
+            reason("interactive", "registered", true),
+            Some(StatementsUnavailable::Registered)
+        );
+        assert_eq!(
+            reason("job", "kubernetes", true),
+            Some(StatementsUnavailable::JobCompute)
+        );
+        assert_eq!(
+            reason("interactive", "kubernetes", false),
+            Some(StatementsUnavailable::NoMember)
+        );
+        assert_eq!(
+            reason("interactive", "kubernetes", true),
+            Some(StatementsUnavailable::EngineHasNoStatements)
+        );
+        assert!(!capability("interactive", "kubernetes", true).available);
+    }
+
+    #[test]
+    fn unavailable_is_a_409_with_the_reason_in_facts() {
+        let error = unavailable(StatementsUnavailable::NoMember);
+        assert_eq!(error.status(), 409);
+        assert_eq!(error.class(), Some(STATEMENTS_UNAVAILABLE));
+        let mut facts = serde_json::Map::new();
+        facts.insert("reason".to_owned(), "no_member".into());
+        assert_eq!(
+            error,
+            ApiError::new(ErrorCode::Conflict, error.message())
+                .with_class(STATEMENTS_UNAVAILABLE, None)
+                .with_hint("Start the compute, then try again.")
+                .with_facts(facts)
+        );
+    }
+
+    #[test]
     fn the_audience_is_the_computes_own_and_compared_whole() {
         let (ws, cmp) = (
             WorkspaceId::from_uuid(Uuid::now_v7()),
@@ -287,51 +289,6 @@ mod tests {
         ));
         assert!(!is_compute_audience(&format!("{aud}/x"), ws, cmp));
         assert!(!is_compute_audience(&format!("krishiv:ws:{ws}"), ws, cmp));
-    }
-
-    #[test]
-    fn a_body_is_absent_or_empty() {
-        for ok in ["", "  \n", "{}", " { } "] {
-            assert_eq!(read_body(ok.as_bytes()), Ok(()), "{ok:?}");
-        }
-        for bad in [
-            r#"{"statement": "x"}"#,
-            "[]",
-            "null",
-            // An unclosed opening brace, escaped so the source's braces stay balanced for the store's call-site scan.
-            "\u{7b}",
-            r#"{"space": null}"#,
-        ] {
-            assert_eq!(read_body(bad.as_bytes()), Err(BodyRefused), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn the_token_is_redacted_in_debug() {
-        let token = StatementToken {
-            token: "secret-jwt".into(),
-            expires_at: "2026-12-21T10:00:00Z".into(),
-            compute: "cmp_x".into(),
-            endpoint: "c-http.example".into(),
-        };
-        let shown = format!("{token:?}");
-        assert!(!shown.contains("secret-jwt"), "{shown}");
-        assert!(
-            shown.contains("<redacted>") && shown.contains("cmp_x"),
-            "{shown}"
-        );
-    }
-
-    #[test]
-    fn only_a_session_or_a_write_token_mints() {
-        assert!(may_mint(Credential::ConsoleSession));
-        for make in [Credential::Cli, Credential::Personal, Credential::Service] {
-            assert!(may_mint(make(CapScope::Write)));
-            assert!(!may_mint(make(CapScope::Read)));
-            assert!(!may_mint(make(CapScope::Run)));
-        }
-        assert!(!may_mint(Credential::Statement));
-        assert!(!may_mint(Credential::Kernel));
     }
 
     #[test]

@@ -52,7 +52,8 @@ use crate::session::{self, Origin, Stage};
 use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
 use crate::signer::{self, PLATFORM_ISSUER};
-use crate::throttle::{DeviceLimits, SignInLimits};
+use crate::statement_token::StatementCompute;
+use crate::throttle::{DeviceLimits, SignInLimits, StatementLimits};
 
 /// The sentence of every failed password sign-in (section 2 item 5): an unknown address, a person with no
 /// password, a wrong password, and a right one that opens nothing (section 6a rule 1) answer it byte for byte.
@@ -72,11 +73,13 @@ pub struct AuthApi {
     version: Arc<str>,
     limits: Arc<SignInLimits>,
     device_limits: Arc<DeviceLimits>,
+    statement_limits: Arc<StatementLimits>,
     oidc: Arc<dyn OidcClient>,
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
     compute_tokens: Option<(Arc<dyn ComputeRun>, SignerSlot)>,
+    statement_tokens: Option<(Arc<dyn StatementCompute>, SignerSlot)>,
     workspace_admin: Option<Arc<dyn WorkspaceAdmin>>,
     owned: Arc<Vec<OwnedKind>>,
 }
@@ -94,11 +97,13 @@ impl AuthApi {
             version: version.into(),
             limits: Arc::new(SignInLimits::default()),
             device_limits: Arc::new(DeviceLimits::default()),
+            statement_limits: Arc::new(StatementLimits::default()),
             oidc: Arc::new(NoOidcClient),
             clock: Arc::new(SystemClock),
             passkeys: None,
             setup_compute: None,
             compute_tokens: None,
+            statement_tokens: None,
             workspace_admin: None,
             owned: Arc::new(Vec::new()),
         }
@@ -117,6 +122,18 @@ impl AuthApi {
     #[must_use]
     pub fn with_compute_tokens(mut self, run: Arc<dyn ComputeRun>, signer: SignerSlot) -> Self {
         self.compute_tokens = Some((run, signer));
+        self
+    }
+
+    /// The same state with what [`crate::statement_token`]'s route needs: the compute's `RUN` and statement
+    /// surface, and the place the signer is put in; without them it answers `503`.
+    #[must_use]
+    pub fn with_statement_tokens(
+        mut self,
+        compute: Arc<dyn StatementCompute>,
+        signer: SignerSlot,
+    ) -> Self {
+        self.statement_tokens = Some((compute, signer));
         self
     }
 
@@ -194,6 +211,13 @@ impl AuthApi {
         self
     }
 
+    /// The same state with other statement token mint limits.
+    #[must_use]
+    pub fn with_statement_limits(mut self, limits: StatementLimits) -> Self {
+        self.statement_limits = Arc::new(limits);
+        self
+    }
+
     /// The clock's time.
     pub(crate) fn now(&self) -> Timestamp {
         self.clock.now()
@@ -243,6 +267,18 @@ impl AuthApi {
     /// The device page's lookup limits.
     pub(crate) fn device_limits(&self) -> &DeviceLimits {
         &self.device_limits
+    }
+
+    /// The statement token's mint limits.
+    pub(crate) fn statement_limits(&self) -> &StatementLimits {
+        &self.statement_limits
+    }
+
+    /// What [`crate::statement_token`]'s route needs, when the install has it.
+    pub(crate) fn statement_tokens(&self) -> Option<(&dyn StatementCompute, &SignerSlot)> {
+        self.statement_tokens
+            .as_ref()
+            .map(|(compute, signer)| (compute.as_ref(), signer))
     }
 
     /// The OIDC client.

@@ -673,6 +673,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
+    entries.extend(krishiv_platform_identity::statement_token::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
@@ -935,6 +936,10 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
         signer.clone(),
     )
+    .with_statement_tokens(
+        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
+        signer.clone(),
+    )
     .with_workspace_admin(Arc::new(
         krishiv_platform_access::workspace_admin::LockedManage,
     ))
@@ -991,6 +996,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_identity::compute_token::mount(router)?;
+    let router = krishiv_platform_identity::statement_token::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
     // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
     let grants = GrantRoutes::new(store.clone());

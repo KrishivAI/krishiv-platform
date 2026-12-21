@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 119;
+const OPERATIONS: usize = 120;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -554,11 +554,12 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 11] = [
+const WITHOUT_ALLOWED: [&str; 12] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
     "create_compute_token",
+    "create_statement_token",
     // `503` until the install has a secrets store; `platformd`'s `webhook_routes` tests make one over a double.
     "create_webhook",
     // The build declares no flag, so the three flag writes answer `404`; `flag_routes` tests them over its own.
@@ -1142,7 +1143,7 @@ async fn every_operation_run() -> TestResult {
         .await?;
     // Krishiv does not run a registered server. This install makes none, so a compute's row is turned into one.
     let theirs = json!({"name": "theirs", "size": "S"});
-    run.made("create_compute", with("", theirs)).await?;
+    let theirs = run.made("create_compute", with("", theirs)).await?;
     let mut admin = run.w.db.connect_admin().await?;
     sqlx::query(
         "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true', \
@@ -1150,6 +1151,9 @@ async fn every_operation_run() -> TestResult {
     )
     .execute(&mut admin)
     .await?;
+    // A registered server's statements are its own, so no statement token: `409 STATEMENTS_UNAVAILABLE`.
+    run.fails_with(409, "create_statement_token", to(&text(&theirs, "id")?))
+        .await?;
     run.fails("start_compute", to("theirs")).await?;
     run.fails("stop_compute", to("theirs")).await?;
     run.fails("delete_compute", stale("etl", Value::Null))

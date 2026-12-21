@@ -43,6 +43,21 @@ pub struct ComputeToken {
     pub expires_at: String,
 }
 
+/// The page's statement token for one compute (HQ14-1): its audience is the compute's own, it lives 10 minutes and
+/// is held in memory only.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct StatementToken {
+    /// The token, for `Authorization: Bearer` on the compute's statement routes.
+    pub token: krishiv_platform_types::Secret,
+    /// When it ends (RFC 3339). The page mints again before then, and after a `401`.
+    #[schema(format = DateTime)]
+    pub expires_at: String,
+    /// The compute (`cmp_...`).
+    pub compute: String,
+    /// Where the statement routes answer: the compute's `endpoints.statements`.
+    pub endpoint: String,
+}
+
 /// `POST …/statement-tokens`: `{}` for the page's statement token (HQ2), or a handle-bound one (HQ2a): `statement`
 /// and `space` together. A body with one of the two only is refused (`400 invalid_request`), and the document says
 /// so: its schema is one of the two forms, each closed.
@@ -300,7 +315,7 @@ pub static STATEMENT_TOKEN: RouteEntry = RouteEntry::new(
     operation_id: "create_statement_token",
     summary: "The page's statement token (`RUN` on the compute), or with `statement` and `space` a handle-bound one (`USE` on the space instead); the handler checks which.",
     request: Some(schema::<StatementTokenRequest>),
-    answers: &[Answer::json(201, "The token.", schema::<ComputeToken>)],
+    answers: &[Answer::json(201, "The token.", schema::<StatementToken>)],
 });
 
 /// `POST /api/v1/w/{ws}/tickets`.
