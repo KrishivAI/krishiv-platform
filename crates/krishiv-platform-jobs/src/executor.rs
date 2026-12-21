@@ -377,6 +377,34 @@ impl Executor<'_> {
         .await?;
         tx.commit().await
     }
+
+    /// Ends the live row of a statement of `claim` that the engine refused or failed, once [`Executor::finish`] has
+    /// written its end: the platform's end, which an engine event that comes later replaces. `false` when an engine
+    /// event reached the row, it is ended, or the statement has no error. Not fenced: the row's end is the statement's,
+    /// whoever writes it.
+    ///
+    /// # Errors
+    /// The database.
+    pub(crate) async fn refused(
+        &self,
+        claim: &Claim,
+        statement: &Statement,
+    ) -> Result<bool, StoreError> {
+        let Some(session) = claim.engine_session_id else {
+            return Ok(false);
+        };
+        if statement.error_class.is_none() {
+            return Ok(false);
+        }
+        crate::sweeper::end_refused(
+            self.store,
+            &claim.holder,
+            &session.to_string(),
+            &statement.query_id,
+            EXECUTOR,
+        )
+        .await
+    }
 }
 
 fn decode(e: impl std::error::Error + Send + Sync + 'static) -> StoreError {

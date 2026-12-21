@@ -38,7 +38,8 @@ migration `jobs_core`.
   the ended attempts whose session close is not recorded, `closed` records one. `Loops` sends the closes through
   `TaskRunner::stop`, one at a time per compute. A lost attempt whose retry is `waiting` is the Reaper's. The removal of
   job computes is not here yet. `end_queries` ends the `query_live` row that `Executor::hold` wrote for a statement
-  (the store's `records::job_query`, CO-1 piece 6b) when no engine event reached it.
+  (the store's `records::job_query`) when no engine event reached it. `Executor::refused` (through
+  `sweeper::end_refused`) ends the row of a statement that the engine failed in the attempt's step.
 - `src/reaper.rs`: the Reaper's pass (takes lapsed leases over, at most the copy's free slots) and what a holder
   reports: `work_gone` (ends the attempt `lost`, or `failed` when a statement of it has a recorded outcome; its retry
   stays `waiting` under this copy's lease) and `confirm` (renews that hold, or hands the retry to Dispatch). Stopping the

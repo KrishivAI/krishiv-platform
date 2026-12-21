@@ -745,7 +745,12 @@ async fn a_query_no_event_told_of_ends_as_its_statement_did() -> TestResult {
     let engine = Fake::default();
     let a = claim_one(&db).await?;
     task(&db, &engine).run(&a).await;
-    assert_eq!(queries_ended(&db).await?, 2, "no member has a reader");
+    assert_eq!(
+        texts(&db, w, LIVE).await?,
+        ["queued -1 1", "ended 0 2 platform"],
+        "the executor ends the statement the engine failed in its step"
+    );
+    assert_eq!(queries_ended(&db).await?, 1, "no member has a reader");
     assert_eq!(
         texts(&db, w, LIVE).await?,
         ["ended 0 2 platform", "ended 0 2 platform"]
@@ -773,7 +778,7 @@ async fn a_query_no_event_told_of_ends_as_its_statement_did() -> TestResult {
         [
             "1 queued jobs.executor",
             "1 queued jobs.executor",
-            "2 failed jobs.sweeper",
+            "2 failed jobs.executor",
             "2 finished jobs.sweeper"
         ]
     );
