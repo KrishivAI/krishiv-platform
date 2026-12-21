@@ -8,6 +8,8 @@
 //! lost its claim (a fence refused) writes nothing more and stops; the holder that took the compute over plans
 //! again from what is stored.
 
+mod beside;
+
 use std::future::Future;
 use std::pin::pin;
 use std::time::Duration;
@@ -109,6 +111,31 @@ pub trait Specs: Send + Sync {
         compute: &ComputeRow,
         member: &MemberRow,
     ) -> impl Future<Output = Result<TrustMaterial, BackendError>> + Send;
+
+    /// The engine version a member started now would run: the compute's channel and pin, resolved. Asked only when
+    /// the router is on ([`crate::reconcile::Policy::router_on`]), to find a serving member that runs another
+    /// version; `None` (the default) leaves the version out of that decision, so only the size makes a member stale.
+    fn wanted_engine_version(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+    ) -> impl Future<Output = Option<String>> + Send {
+        let _ = (key, compute);
+        async { None }
+    }
+
+    /// The platform's test of a member started beside the serving one, before the switch: the member answers a
+    /// query. An error keeps the switch from happening and the member is stopped
+    /// ([`crate::replace::Probe::Failed`]). Bounded by [`ACTIVITY_BOUND`]. The default passes.
+    fn probe(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send {
+        let _ = (key, compute, member);
+        async { Ok(()) }
+    }
 }
 
 /// A running member's activity (reading CS4).
@@ -324,10 +351,17 @@ where
         let Some(mut f) = self.fence(&claim).await? else {
             return Ok(Outcome::Lost(key));
         };
-        let Some(snap) = f.snapshot(now).await? else {
+        let Some(mut snap) = f.snapshot(now).await? else {
             f.finish(after(now, TIMER)).await?;
             return Ok(Outcome::Gone(key));
         };
+        if self.policy.router_on {
+            let ask = self.specs.wanted_engine_version(&key, &snap.compute);
+            snap.wanted_engine = tokio::time::timeout(ACTIVITY_BOUND, ask)
+                .await
+                .ok()
+                .flatten();
+        }
         let plan = reconcile::plan(&snap, now, &self.policy);
         // In the transaction that read the snapshot: the claim row is held, so no start path wrote since.
         for a in &plan.actions {
@@ -449,6 +483,15 @@ where
                 self.crash_loop(claim, snap, &message).await
             }
             Action::IdleStop => self.idle_stop(claim, snap).await,
+            Action::StartBeside => self.start_beside(claim, snap).await,
+            Action::Test { new, old } => match (member(new), member(old)) {
+                (Some(new), Some(old)) => self.test_and_switch(claim, snap, new, old).await,
+                _ => Ok(Step::Next),
+            },
+            Action::ResumeOld(id) => match member(id) {
+                Some(m) => self.resume_old(claim, snap, m).await,
+                None => Ok(Step::Next),
+            },
             Action::Launch(id) => match member(id) {
                 Some(m) => self.launch(claim, snap, m).await,
                 None => Ok(Step::Next),

@@ -310,6 +310,9 @@ pub struct Snapshot {
     /// The cause a pass queued the waiting start with ([`Fenced::take_slot`]), since what it was decided from may be
     /// older than [`RECENT`] when the slot comes.
     pub queued_cause: Option<StartCause>,
+    /// The engine version the compute's channel and pin resolve to now. Set by the pass, only when the router is on
+    /// ([`crate::reconcile::Policy::router_on`]); `None` leaves the engine out of the replace decision.
+    pub wanted_engine: Option<String>,
 }
 
 impl Snapshot {
@@ -875,6 +878,7 @@ impl Fenced {
             operation,
             start_turn,
             queued_cause,
+            wanted_engine: None,
         }))
     }
 

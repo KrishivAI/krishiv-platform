@@ -51,6 +51,7 @@ mod statement_history;
 pub mod statement_token;
 pub mod statements;
 pub mod stored_limits;
+mod upgrade;
 pub mod wake_route;
 
 /// The backend interface, in its own crate so backend crates need no store.
