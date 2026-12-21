@@ -432,6 +432,7 @@ async fn a_folder_store_takes_no_upload_and_keeps_no_handle_open() -> TestResult
     // The handle was cut with its record, then the store refused the upload.
     let records = records(&v).await?;
     assert_eq!(count(&records, "file.upload", "allowed"), 1, "{records:?}");
+    assert_eq!(count(&records, "file.upload", "failed"), 1, "{records:?}");
     Ok(())
 }
 

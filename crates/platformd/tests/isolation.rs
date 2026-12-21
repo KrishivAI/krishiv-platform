@@ -349,6 +349,10 @@ const CLASSES: &[(&str, Class)] = &[
         Class::NotServed("organization read, TN1-1 part c"),
     ),
     (
+        "/api/v1/org/quotas",
+        Class::NotServed("organization quotas, the tenancy module"),
+    ),
+    (
         "/api/v1/org/workspaces",
         Class::NotServed("workspace list, TN1-1 part a"),
     ),
@@ -431,6 +435,10 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
     ("/api/v1/w/{ws}/dropped", Class::Workspace),
+    (
+        "/api/v1/w/{ws}/secrets",
+        Class::NotServed("secrets, CR1-T: the store and the handlers of the secrets' routes"),
+    ),
     ("/api/v1/w/{ws}/usage", Class::Workspace),
     ("/api/v1/w/{ws}/budgets", Class::Workspace),
     ("/api/v1/w/{ws}/budgets/{budget}", Class::Budget),

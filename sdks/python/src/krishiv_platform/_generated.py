@@ -1550,6 +1550,19 @@ class OrgNamed(TypedDict):
     name: Required[str]
 
 
+class OrgQuotaValues(TypedDict):
+    """The body that sets the organization's limits."""
+
+    compute_vcpus: Required[Union[int, None]]
+
+
+class OrgQuotas(TypedDict):
+    """The organization's limits; `null` is no limit."""
+
+    compute_vcpus: Required[Union[int, None]]
+    version: Required[int]
+
+
 class Organization(TypedDict):
     """The caller's organization."""
 
@@ -2729,6 +2742,8 @@ __all__ = [
     "OperationState",
     "OrgId",
     "OrgNamed",
+    "OrgQuotaValues",
+    "OrgQuotas",
     "Organization",
     "OwnedObject",
     "PageToken",
@@ -2955,6 +2970,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
+    "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
@@ -3057,6 +3073,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "search_org_audit": ("GET", "/api/v1/org/audit"),
     "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
+    "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
