@@ -103,11 +103,14 @@ pub enum Kind {
     Project,
     /// A zero-copy branch: the kind of `CREATE BRANCH` on the workspace. A branch holds no grants of its own.
     Branch,
+    /// A governed tag (`tags`): a workspace object, a sibling of catalogs. `USE` sees it, `WRITE` assigns it, and
+    /// `READ` on it is a tag-based grant; `READ` and `WRITE` are granted on the tag itself and never flow to it.
+    Tag,
 }
 
 impl Kind {
     /// Every kind, in declaration order.
-    pub const ALL: [Kind; 23] = [
+    pub const ALL: [Kind; 24] = [
         Kind::Workspace,
         Kind::Catalog,
         Kind::ForeignCatalog,
@@ -131,6 +134,7 @@ impl Kind {
         Kind::App,
         Kind::Project,
         Kind::Branch,
+        Kind::Tag,
     ];
 
     /// The kind's wire word (`grants.object_type`).
@@ -160,6 +164,7 @@ impl Kind {
             Kind::App => "app",
             Kind::Project => "project",
             Kind::Branch => "branch",
+            Kind::Tag => "tag",
         }
     }
 
@@ -185,6 +190,7 @@ impl Kind {
                     | Kind::Connection
                     | Kind::StorageCredential
                     | Kind::ExternalLocation
+                    | Kind::Tag
             ),
             Verb::Read => matches!(
                 self,

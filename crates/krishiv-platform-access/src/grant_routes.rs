@@ -943,7 +943,8 @@ pub const fn created_in(created: Kind, kind: Kind) -> bool {
         | Kind::Alert
         | Kind::App
         | Kind::Project
-        | Kind::Branch => matches!(kind, Kind::Workspace),
+        | Kind::Branch
+        | Kind::Tag => matches!(kind, Kind::Workspace),
         // Rights on a connection and on a storage credential, which take no `CREATE` yet; a workspace is in nothing.
         Kind::ForeignCatalog | Kind::ExternalLocation | Kind::Workspace => false,
     }
