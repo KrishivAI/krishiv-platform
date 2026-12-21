@@ -571,13 +571,15 @@ const WITHOUT_ALLOWED: [&str; 11] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 29] = [
+const WITHOUT_FAILED: [&str; 31] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
     "admit_agent",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
+    // `404` for a run that is not there; else only an error of ours: a run that is over answers as it is.
+    "cancel_run",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
     // `404` for a compute that is not there and `503` without a signer; else only an error of ours.
@@ -613,6 +615,9 @@ const WITHOUT_FAILED: [&str; 29] = [
     "remove_member",
     // `404` for a principal that is no member; else only an error of ours.
     "remove_team_member",
+    // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
+    "pause_job",
+    "resume_job",
     // Fails only of an error of ours.
     "revoke_my_sessions",
     // `404` for a person who is not there; else only an error of ours.
@@ -818,6 +823,32 @@ fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.join()
         .map_err(|_| "the run panicked")?
         .map_err(Into::into)
+}
+
+/// The job and run operations. No scheduler runs, so a run stays queued until it is cancelled.
+async fn jobs(run: &mut Run<'_>) -> TestResult {
+    let job = json!({"name": "nightly", "definition": {"tasks": [
+        {"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]}});
+    run.made("create_job", with("", job.clone())).await?;
+    run.fails("create_job", with("", job)).await?;
+    run.made("update_job", with("nightly", json!({"name": "daily"})))
+        .await?;
+    run.fails("update_job", stale("daily", json!({"name": "weekly"})))
+        .await?;
+    run.made("pause_job", to("daily")).await?;
+    run.made("resume_job", to("daily")).await?;
+    let unknown = json!({"parameters": {"nothing": "x"}});
+    run.fails("run_job", with("daily", unknown)).await?;
+    let queued = run.made("run_job", to("daily")).await?;
+    let id = text(&queued, "id")?;
+    run.fails("repair_run", to(&id)).await?;
+    run.made("cancel_run", to(&id)).await?;
+    run.made("repair_run", to(&id)).await?;
+    // Nothing is deleted while a run is not over.
+    run.made("cancel_run", to(&id)).await?;
+    run.fails("delete_job", stale("daily", Value::Null)).await?;
+    run.made("delete_job", to("daily")).await?;
+    Ok(())
 }
 
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]

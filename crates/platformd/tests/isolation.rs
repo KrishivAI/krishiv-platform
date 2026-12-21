@@ -51,14 +51,16 @@ use krishiv_platform_identity::device;
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope, mcp_sign_in, oidc_provider_routes, own};
+use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_records::hours::{Due, Outcome, UsageSplit};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::init_identity;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
-    BranchId, BudgetId, ComputeId, McpClientId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
+    BranchId, BudgetId, ComputeId, JobId, McpClientId, OidcProviderId, OperationId, OrgId, PersonId,
+    PlatformId, RunId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -101,6 +103,9 @@ enum Class {
     /// What an MCP client asks for: the other organization's client or workspace is absent
     /// ([`the_other_organizations_client_and_workspace_are_absent_to_a_consent`]).
     Consent,
+    /// A job or run read: the other organization's workspace, job and run are absent
+    /// ([`the_other_organizations_jobs_and_runs_are_absent`]).
+    Jobs,
     /// In the table, served by no module yet (its handler is another row's); the reason names the row.
     NotServed(&'static str),
     /// Served by `platformd`'s own router, but not mounted by this suite, so its tenant isolation is not tested
@@ -435,6 +440,15 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/tables/{id}/stats", Class::Securable),
     ("/api/v1/w/{ws}/branches", Class::Workspace),
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
+    ("/api/v1/w/{ws}/jobs", Class::Jobs),
+    ("/api/v1/w/{ws}/jobs/{job}", Class::Jobs),
+    ("/api/v1/w/{ws}/jobs/{job}/versions", Class::Jobs),
+    ("/api/v1/w/{ws}/jobs/fires", Class::Jobs),
+    ("/api/v1/w/{ws}/jobs/fires/preview", Class::Jobs),
+    ("/api/v1/w/{ws}/runs", Class::Jobs),
+    ("/api/v1/w/{ws}/runs/{run}", Class::Jobs),
+    ("/api/v1/w/{ws}/runs/{run}/tasks", Class::Jobs),
+    ("/api/v1/w/{ws}/runs/{run}/events", Class::Jobs),
 ];
 
 /// The entries this suite's router serves: the modules' own mount lists, kept in step with [`app`] by hand. A
@@ -449,6 +463,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_jobs::entries());
     entries
 }
 
@@ -855,6 +870,12 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_browse(router, &browse)?;
     let router = mount_branches(router, &platformd::trash::branch_routes(db.store.clone()))?;
     let router = mount_context(router, &platformd::context_items(db.store.clone()))?;
+    let jobs = Jobs::new(
+        db.store.clone(),
+        Arc::new(RoleCheck::new(db.store.clone())),
+        Arc::new(Metrics::new()),
+    );
+    let router = krishiv_platform_jobs::mount(router, &jobs)?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
 
@@ -1876,5 +1897,92 @@ async fn the_other_organizations_agents_are_absent() -> TestResult {
             );
         }
     }
+    Ok(())
+}
+
+/// Every job and run `GET`: with the caller's own workspace, job and run it answers `200` and shows nothing of the
+/// other side; with the other organization's workspace, or its job or run in the caller's own workspace, it answers
+/// as an absent one does.
+#[tokio::test]
+async fn the_other_organizations_jobs_and_runs_are_absent() -> TestResult {
+    let w = world().await?;
+    let mut made = Vec::new();
+    for s in [&w.a, &w.b] {
+        let jobs = format!("/api/v1/w/{}/jobs", s.ws_id());
+        let body = json!({
+            "name": "nightly",
+            "definition": {
+                "tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 1"]}],
+                "triggers": [{"kind": "cron", "expression": "0 2 * * *", "time_zone": "UTC"}],
+            },
+        });
+        let (status, job) = w.send(s, "POST", &jobs, Some(body)).await?;
+        assert_eq!(status, StatusCode::CREATED, "{job}");
+        let job = job["id"].as_str().ok_or("no job id")?.to_owned();
+        let (status, run) = w
+            .send(s, "POST", &format!("{jobs}/{job}:run"), None)
+            .await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{run}");
+        made.push((job, run["id"].as_str().ok_or("no run id")?.to_owned()));
+    }
+    let [a, b] = <[(String, String); 2]>::try_from(made).map_err(|_| "two sides")?;
+    let absent_ws = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
+    let absent_job = JobId::from_uuid(Uuid::now_v7()).to_string();
+    let absent_run = RunId::from_uuid(Uuid::now_v7()).to_string();
+    let mut tested = 0;
+    for entry in public_gets() {
+        if CLASSES
+            .iter()
+            .find(|(p, _)| *p == entry.path)
+            .map(|(_, c)| *c)
+            != Some(Class::Jobs)
+        {
+            continue;
+        }
+        tested += 1;
+        let query = match entry.path {
+            "/api/v1/w/{ws}/jobs/fires" => "?from=2027-01-01T00:00:00Z&to=2027-01-03T00:00:00Z",
+            "/api/v1/w/{ws}/jobs/fires/preview" => "?expression=0%202%20*%20*%20*&time_zone=UTC",
+            _ => "",
+        };
+        let by_id = entry.path.contains("{job}") || entry.path.contains("{run}");
+        for ((me, other), (mine, theirs)) in w.pairs().into_iter().zip([(&a, &b), (&b, &a)]) {
+            let at = |ws: &str, job: &str, run: &str| {
+                let path = entry
+                    .path
+                    .replace("{ws}", ws)
+                    .replace("{job}", job)
+                    .replace("{run}", run);
+                format!("{path}{query}")
+            };
+            let uri = at(&me.ws_id(), &mine.0, &mine.1);
+            let (status, own) = w.send(me, "GET", &uri, None).await?;
+            assert_eq!(status, StatusCode::OK, "GET {uri}: {own}");
+            assert!(leaks(&own, other).is_empty(), "GET {uri}: {own}");
+            assert!(!own.to_string().contains(&theirs.0), "GET {uri}: {own}");
+            assert!(!own.to_string().contains(&theirs.1), "GET {uri}: {own}");
+            let mut absent = vec![(
+                at(&other.ws_id(), &theirs.0, &theirs.1),
+                at(&absent_ws, &absent_job, &absent_run),
+            )];
+            if by_id {
+                absent.push((
+                    at(&me.ws_id(), &theirs.0, &theirs.1),
+                    at(&me.ws_id(), &absent_job, &absent_run),
+                ));
+            }
+            for (their_uri, none_uri) in absent {
+                let (status, answer) = w.send(me, "GET", &their_uri, None).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "GET {their_uri}: {answer}");
+                assert!(
+                    leaks(&answer, other).is_empty(),
+                    "GET {their_uri}: {answer}"
+                );
+                let (status, none) = w.send(me, "GET", &none_uri, None).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "GET {none_uri}: {none}");
+            }
+        }
+    }
+    assert_eq!(tested, 9, "the job and run GETs served");
     Ok(())
 }

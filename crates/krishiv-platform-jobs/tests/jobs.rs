@@ -1719,7 +1719,20 @@ async fn every_change_leaves_one_record_and_a_call_that_changes_nothing_leaves_n
     let deleted = send(&app_owner, "DELETE", &delete, None, Some(&last)).await?;
     expect(&deleted, StatusCode::NO_CONTENT);
 
-    let found = records(&f).await?;
+    let (denied, found): (Vec<Value>, Vec<Value>) = records(&f)
+        .await?
+        .into_iter()
+        .partition(|r| r["outcome"] == "denied");
+    let reader_id = PersonId::from_uuid(f.other.principal_id).to_string();
+    let refusals: Vec<Value> = denied
+        .iter()
+        .map(|r| json!([r["action"], r["principal"]]))
+        .collect();
+    assert_eq!(
+        refusals,
+        vec![json!(["job.update", reader_id])],
+        "{denied:?}"
+    );
     let principal = PersonId::from_uuid(f.owner.principal_id).to_string();
     for r in &found {
         assert_eq!(r["outcome"], "allowed", "{r}");
