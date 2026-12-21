@@ -47,7 +47,10 @@ const CONSOLE_URL: &str = "https://console.krishiv.test";
 /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
 /// admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or removed. Their
 /// 409 is the state of what the walk planted. A 400 or 404 for all four is a route of the caller's own: a passkey or a
-/// device request that was never begun, and a token that a console session does not have.)
+/// device request that was never begun, and a token that a console session does not have. The volume file routes are
+/// not mounted in this World, so their 404s are the router's own and prove nothing about access: their refusals, with
+/// an own-volume positive control, are in `isolation.rs` (`the_other_organizations_volume_files_are_absent`) and
+/// `audit_records.rs`.)
 const ANSWERS: &[(&str, [u16; 4])] = &[
     ("abort_file_upload", [404, 404, 404, 404]),
     ("add_grants", [403, 403, 404, 200]),
