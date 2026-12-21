@@ -11,6 +11,7 @@ export const backToWorkspace = (values: { ws: string | number }): string => msg(
 export const people = (): string => msg("admin", "people", "People");
 export const teams = (): string => msg("admin", "teams", "Teams");
 export const servicePrincipals = (): string => msg("admin", "servicePrincipals", "Service principals");
+export const agents = (): string => msg("admin", "agents", "Agents");
 export const signIn = (): string => msg("admin", "signIn", "Sign-in");
 export const workspaces = (): string => msg("admin", "workspaces", "Workspaces");
 export const settings = (): string => msg("admin", "settings", "Settings");

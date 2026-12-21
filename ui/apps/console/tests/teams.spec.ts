@@ -7,7 +7,7 @@
 // member who is not an admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { liveEvents, NOW, PEOPLE, stubApi, TEAMS, type Overrides } from "./stubs";
+import { nextPoll, NOW, PEOPLE, runningClock, stubApi, TEAMS, type Overrides } from "./stubs";
 
 const DATA_ENG = TEAMS.items[1];
 const ON_CALL = TEAMS.items[2];
@@ -46,9 +46,8 @@ test("the list shows each team's members, workspace roles and when it was made, 
 
 test("a member added elsewhere moves the team's member count while the list is open", async ({ page }) => {
   const overrides: Overrides = {};
-  await page.clock.setFixedTime(new Date(NOW));
+  await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  const live = await liveEvents(page);
   await page.goto("/org/teams");
   await stubs.settled();
   const analytics = page.getByRole("region", { name: "Teams" }).getByRole("row").nth(1).getByRole("cell");
@@ -56,10 +55,7 @@ test("a member added elsewhere moves the team's member count while the list is o
   overrides["GET /api/v1/org/teams"] = {
     json: { ...TEAMS, items: TEAMS.items.map((t) => (t.name === "analytics" ? { ...t, member_count: 3 } : t)) },
   };
-  await live.send("/api/v1/org/events", {
-    type: "team.member_add",
-    subject: { type: "team_member", id: TEAMS.items[0]?.id ?? "" },
-  });
+  await nextPoll(page);
   await expect(analytics.nth(1)).toHaveText("3");
 });
 

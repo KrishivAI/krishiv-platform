@@ -66,6 +66,7 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/me/sessions:revoke-all",
   // UI-F's tokens. Not `password:change`, whatever the document marks: the server stores a fast hash of a keyed
   // body, and this one holds passwords; the console never repeats the request, so a key buys nothing.
+  // `secrets` and `secrets/{id}:rotate` are left out for the same reason: their bodies hold the secret's value.
   "POST /api/v1/me/tokens",
   // UI-F's people.
   "POST /api/v1/org/people",
@@ -79,6 +80,13 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-F's service principals and their tokens.
   "POST /api/v1/org/service-principals",
   "POST /api/v1/org/service-principals/{service_principal}/tokens",
+  // PG2-f's agents and their credentials.
+  "POST /api/v1/org/agents",
+  "POST /api/v1/org/agents/{agent}/credentials",
+  "POST /api/v1/org/agents/{agent}:transfer",
+  "POST /api/v1/org/agents/{agent}:suspend",
+  "POST /api/v1/org/agents/{agent}:resume",
+  "POST /api/v1/w/{ws}/agents",
   // UI-F's identity providers.
   "POST /api/v1/org/oidc-providers",
   "POST /api/v1/org/oidc-providers/{provider}:test",
@@ -180,31 +188,6 @@ export async function toApiError(response: Response): Promise<ApiError> {
     isErrorObject(inner) ? inner : undefined,
     retryAfterSeconds(response.headers.get("Retry-After")),
   );
-}
-
-/**
- * Opens a server-sent event stream of the API for the one stream module (`events.ts`). A browser `EventSource`
- * cannot send `Last-Event-ID` on a reconnect it did not make itself, so the stream is a `fetch`. Throws
- * `ApiError` on an error answer.
- */
-export async function openStream(
-  path: string,
-  options: { signal: AbortSignal; lastEventId?: string; fetch?: typeof globalThis.fetch; ids?: WorkspaceIds },
-): Promise<ReadableStream<Uint8Array>> {
-  const headers = new Headers({ Accept: "text/event-stream", "X-Krishiv-Csrf": "1" });
-  if (options.lastEventId) headers.set("Last-Event-ID", options.lastEventId);
-  const ids = options.ids ?? workspaceIds;
-  const request = new Request(new URL(await ids.inPath(path), globalThis.location?.origin), {
-    headers,
-    credentials: "same-origin",
-    signal: options.signal,
-  });
-  const response = await (options.fetch ?? globalThis.fetch)(request);
-  if (response.status === 401) ids.forget();
-  else if (response.status === 404) ids.notFound();
-  if (!response.ok) throw await toApiError(response);
-  if (!response.body) throw new ApiError(response.status, undefined);
-  return response.body;
 }
 
 // TODO(UI-C, first list page): a list helper that follows `next_page_token`.
