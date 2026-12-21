@@ -205,6 +205,56 @@ impl World {
         Ok((ravi, his?))
     }
 
+    /// The text of a read-only token of Mira, a second admin of the organization and of the workspace. A refused change
+    /// is refused by the token's scope, whoever holds it; a second holder keeps each one's refusals of a minute under
+    /// the cap of denied records a principal writes.
+    async fn second_reader(&mut self) -> Result<String, Box<dyn Error>> {
+        let mira = Uuid::now_v7();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', 'Mira', 'mira', 'mira@example.com', 'mira@example.com', 'active')",
+        )
+        .bind(self.org)
+        .bind(mira)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)",
+        )
+        .bind(self.org)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'admin', $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let asha = std::mem::replace(&mut self.person, mira);
+        let hers = self.token(TokenScope::Read).await;
+        self.person = asha;
+        hers
+    }
+
     /// The text of a new full session.
     async fn session(&self) -> Result<String, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
@@ -343,18 +393,18 @@ const OPERATIONS: usize = 108;
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
     let mut w = World::new().await?;
     // A token that may only read is refused every change; an audited read is refused to who has no role.
-    let reader = w.token(TokenScope::Read).await?;
+    let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
     let all = operations();
     assert_eq!(all.len(), OPERATIONS);
-    for (operation, entry) in all {
+    for (n, (operation, entry)) in all.into_iter().enumerate() {
         let path = w.path(entry, "any");
         // A workspace's trail is hidden from him with its workspace; the organization's is only refused.
         let (who, refused) = match entry.audit {
             Audit::AuditedRead(_) if entry.path.contains("{ws}") => (&his, 404),
             Audit::AuditedRead(_) => (&his, 403),
-            _ => (&reader, 403),
+            _ => (&readers[n % readers.len()], 403),
         };
         let (status, body) = w
             .send(
