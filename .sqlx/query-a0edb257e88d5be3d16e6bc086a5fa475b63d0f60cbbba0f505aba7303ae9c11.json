@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE console_statements s SET state = 'failed', error_class = $3, error = $4, finished_at = to_timestamp($5::bigint / 1000000.0), updated_at = to_timestamp($5::bigint / 1000000.0), expires_at = greatest(s.expires_at, to_timestamp($6::bigint / 1000000.0)) WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') AND coalesce(s.submitted_at, s.created_at) <= to_timestamp($7::bigint / 1000000.0) RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, (SELECT m.address FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+  "query": "DELETE FROM console_statements s WHERE (s.org_id, s.workspace_id, s.id) IN ( SELECT org_id, workspace_id, id FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND finished_at IS NOT NULL AND expires_at <= to_timestamp($3::bigint / 1000000.0) LIMIT $4) RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, (SELECT m.address FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS \"act_as_statement!\", (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
   "describe": {
     "columns": [
       {
@@ -72,6 +72,18 @@
       },
       {
         "ordinal": 7,
+        "name": "act_as_statement!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "created_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
         "name": "owner_principal",
         "type_info": "Uuid",
         "origin": {
@@ -82,7 +94,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "session_id",
         "type_info": "Uuid",
         "origin": {
@@ -93,7 +105,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 11,
         "name": "operation_id",
         "type_info": "Uuid",
         "origin": {
@@ -104,7 +116,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 12,
         "name": "writes",
         "type_info": "Bool",
         "origin": {
@@ -115,7 +127,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "engine_handle",
         "type_info": "Text",
         "origin": {
@@ -130,9 +142,6 @@
       "Left": [
         "Uuid",
         "Uuid",
-        "Text",
-        "Jsonb",
-        "Int8",
         "Int8",
         "Int8"
       ]
@@ -145,6 +154,8 @@
       false,
       true,
       null,
+      null,
+      null,
       false,
       false,
       false,
@@ -152,5 +163,5 @@
       true
     ]
   },
-  "hash": "a42dda383525f93017f16d9993c1bb3e180f5770abf0a75a19414b8d543e7c1c"
+  "hash": "a0edb257e88d5be3d16e6bc086a5fa475b63d0f60cbbba0f505aba7303ae9c11"
 }

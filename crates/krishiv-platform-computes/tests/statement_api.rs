@@ -730,19 +730,21 @@ async fn a_statement_path_member_is_told_the_statement_on_every_call() -> TestRe
         .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let row = id_of(&body)?.parse::<StatementId>()?.as_uuid();
-    let script = w.engine.script();
-    assert_eq!(script.submitted.len(), 1);
-    let act_as = script.submitted[0]
+    let (submitted, followed) = {
+        let script = w.engine.script();
+        (script.submitted.clone(), script.followed.clone())
+    };
+    assert_eq!(submitted.len(), 1);
+    let act_as = submitted[0]
         .target
         .act_as
         .ok_or("the submit acts for the statement")?;
     assert_eq!(act_as.statement_id, row);
-    assert!(!script.followed.is_empty(), "followed");
+    assert!(!followed.is_empty(), "followed");
     assert!(
-        script.followed.iter().all(|t| t.act_as == Some(act_as)),
+        followed.iter().all(|t| t.act_as == Some(act_as)),
         "every follow sends the same statement and time"
     );
-    drop(script);
 
     let mut tx =
         w.db.store
@@ -760,8 +762,13 @@ async fn a_statement_path_member_is_told_the_statement_on_every_call() -> TestRe
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let script = w.engine.script();
-    let last = script.submitted.last().ok_or("submitted")?;
+    let last = w
+        .engine
+        .script()
+        .submitted
+        .last()
+        .cloned()
+        .ok_or("submitted")?;
     assert_eq!((last.text.as_str(), last.target.act_as), ("SELECT 2", None));
     Ok(())
 }

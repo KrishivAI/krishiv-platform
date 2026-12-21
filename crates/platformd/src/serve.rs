@@ -179,7 +179,7 @@ use crate::log_text::log_error;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
-use crate::program_engine::ProgramEngine;
+use crate::program_engine::{Assertions, ProgramEngine};
 use crate::settings_file::Settings;
 use crate::statement_access::DecisionStatements;
 use crate::system_health::{
@@ -878,7 +878,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         }
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
-    let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
+    // The `platform` signer, put in place by the compute loop: the compute token route's and the act-as assertions'.
+    let signer = TokenSignerSlot::default();
+    // The act-as assertions name the compute-internal listener, known once it is bound.
+    let assertions = Assertions::new(signer.clone());
+    let engine: Arc<dyn StatementEngine> =
+        Arc::new(ProgramEngine::new(authority.clone()).signing(assertions.clone()));
     // Without an install authority this process runs no members, so there are no sessions to end.
     let agent_sweep = authority.as_ref().map(|authority| {
         let sessions = MemberSessions::new(Arc::clone(authority), Arc::clone(&metrics));
@@ -923,7 +928,6 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
-    let signer = TokenSignerSlot::default();
     computes.metrics = Arc::clone(&metrics);
     // Setup's redeem also makes the compute `default` (I12).
     let auth = AuthApi::new(
@@ -1200,11 +1204,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             let bound = listener.local_addr().unwrap_or(addr);
             log("compute_internal", &bound.to_string());
             let keys = PlatformKeys::new();
+            let issuer: Arc<str> = Arc::from(format!("http://{bound}"));
+            assertions.issued_at(Arc::clone(&issuer));
             let exchange = Exchange {
                 store: store.clone(),
                 keys: keys.clone(),
                 signer: signer.clone(),
-                issuer: Arc::from(format!("http://{bound}")),
+                issuer,
                 limits: Arc::new(ExchangeLimits::default()),
                 metrics: exchange_metrics,
             };

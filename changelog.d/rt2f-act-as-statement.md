@@ -22,4 +22,7 @@
   then asks the engine to cancel it, best effort (C-6).
 - Internal: the engine client sends a statement's assertion on every Spark Connect call in
   `x-krishiv-act-as-token`, beside the plain user metadata, which the engine compares with the assertion; a call
-  without one sends no token. Nothing signs an assertion yet, so every call still goes without (C-6).
+  without one sends no token. `platformd` signs one for each call of a statement on a `statement`-path member (the
+  submit, every follow, cancel and release, the housekeeping's too), with the row's creation time as its `iat`, the
+  session mode's groups, the compute-internal listener as issuer and the program certificate's name as actor; before
+  the signer is loaded or the listener is bound, and on `member_token` members, calls go without (C-6).

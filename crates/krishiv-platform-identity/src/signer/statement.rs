@@ -81,13 +81,13 @@ pub struct StatementAssertion<'a> {
     pub member_id: Uuid,
     /// The statement's owner.
     pub principal_id: Uuid,
-    /// The groups the owner is named with: the one constant statement group.
+    /// The groups the owner is named with: those of the statement's session mode.
     pub groups: &'a [&'a str],
     /// The name on `platformd`'s program certificate.
     pub actor: &'a str,
     /// The statement.
     pub statement_id: Uuid,
-    /// The row's submit time.
+    /// The row's creation time, its `iat`: every call of the statement sends the same assertion.
     pub submitted: SystemTime,
 }
 
