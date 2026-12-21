@@ -9,10 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::Request;
 use axum::http::Method;
-use krishiv_platform_api::{Caller, CallerToken};
 use krishiv_platform_catalog::iceberg::commit::hooks::QuotaRoom;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_computes::statement_api::{EngineFailure, Progress};
 use krishiv_platform_store::TenantTx;
@@ -83,26 +82,26 @@ pub(super) struct Quoted {
 }
 
 impl Commits for Quoted {
-    fn recheck(&self, caller: &Caller, token: Option<CallerToken>) -> Arc<dyn Recheck> {
-        self.commits.recheck(caller, token)
+    fn recheck(&self, org_id: Uuid, by: &Committer) -> Arc<dyn Recheck> {
+        self.commits.recheck(org_id, by)
     }
 
     fn facts<'a>(
         &'a self,
         conn: &'a mut TenantTx,
-        caller: &'a Caller,
+        by: &'a Committer,
         table: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async move {
-            let mut facts = self.commits.facts(conn, caller, table).await?;
+            let mut facts = self.commits.facts(conn, by, table).await?;
             let quota = self.quota.lock().unwrap_or_else(PoisonError::into_inner);
             facts.facts.quotas.extend(quota.clone());
             Ok(facts)
         })
     }
 
-    fn files(&self, caller: &Caller, table: &TableRow) -> Arc<dyn TableFiles> {
-        self.commits.files(caller, table)
+    fn files(&self, org_id: Uuid, by: &Committer, table: &TableRow) -> Arc<dyn TableFiles> {
+        self.commits.files(org_id, by, table)
     }
 
     fn managed_root(&self, org_id: Uuid, workspace_id: Uuid) -> String {

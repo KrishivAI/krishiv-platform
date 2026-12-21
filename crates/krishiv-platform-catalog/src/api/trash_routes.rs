@@ -415,7 +415,7 @@ impl TrashRoutes {
             privilege,
             party,
             kind: kind.word(),
-            id: request.id,
+            id: &request.id.to_string(),
             recorder: &request.recorder,
         }
         .record(&self.store, self.clock.now())
@@ -734,7 +734,7 @@ pub(super) fn id_of(id: &str) -> Result<Uuid, ApiError> {
 }
 
 /// Runs a handler's body as a task of its own (module doc).
-async fn apart<F>(body: F) -> Result<Response, HttpError>
+pub(super) async fn apart<F>(body: F) -> Result<Response, HttpError>
 where
     F: Future<Output = Result<Response, ApiError>> + Send + 'static,
 {
@@ -742,9 +742,9 @@ where
         .await
         .map_err(|e| {
             HttpError(internal(if e.is_panic() {
-                Cause::new("a trash handler panicked")
+                Cause::new("a catalog handler panicked")
             } else {
-                Cause::new("a trash handler was cancelled")
+                Cause::new("a catalog handler was cancelled")
             }))
         })?
         .map_err(HttpError)

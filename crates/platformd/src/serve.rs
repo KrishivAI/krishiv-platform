@@ -149,8 +149,13 @@ use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
 use crate::mcp_mount;
 use crate::object_store::ObjectStoreConfig;
+use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes::mount_trash;
+use krishiv_platform_catalog::branches::bases::BranchBases;
+use krishiv_platform_catalog::branches::cleanup::BranchCleanup;
+use krishiv_platform_catalog::branches::expiry::BranchExpiry;
+use krishiv_platform_catalog::branches::strays::StrayRefs;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
@@ -1074,6 +1079,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         };
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
+    let branch_work: Vec<Arc<dyn Work>> = vec![
+        Arc::new(BranchCleanup::new(iceberg_state.clone())),
+        Arc::new(BranchBases::new(iceberg_state.clone())),
+        Arc::new(StrayRefs::new(iceberg_state.clone(), |found| {
+            log("branch_ref_check", &found.to_string())
+        })),
+    ];
     // An install a stopped `platformd` left `installing` ends `failed` before the route is served (one process in
     // phase 1, so no run of another process is cut short).
     // Bounded like the other start steps: a transaction holding a stopped install's row lock cannot keep both
@@ -1104,6 +1116,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = mount_system_health(router, &system_health)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
+    let router = mount_branches(router, &crate::trash::branch_routes(store.clone()))?;
     let iceberg = Protocol::new(
         ICEBERG_ROOT,
         mounts::iceberg(iceberg_state.clone()),
@@ -1193,6 +1206,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         }
         None => None,
     };
+    // Auto's loop and the branches' housekeeping.
+    let mut extra_work = auto_work;
+    extra_work.extend(branch_work);
     Ok(Started {
         store,
         ops,
@@ -1203,7 +1219,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         ops_router,
         public_router,
         ready,
-        extra_work: auto_work,
+        extra_work,
         authority,
         engine,
         computes: config.computes.clone(),
@@ -1369,6 +1385,7 @@ impl Started {
                 log("trash_purge_held", held)
             })) as _])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
+            .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
             .chain(self.extra_work)
         {
             loop_.register(work)?;
