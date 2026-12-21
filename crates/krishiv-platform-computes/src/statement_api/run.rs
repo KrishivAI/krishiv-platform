@@ -261,7 +261,7 @@ pub(super) async fn begin(
                 };
                 let ended = statements::end_pending(
                     &api.store,
-                    &owner,
+                    owner,
                     row.id,
                     &end,
                     now,
