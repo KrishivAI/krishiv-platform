@@ -1,0 +1,3 @@
+- Internal: the replace decision for a compute whose size or engine changes: start a member beside, test it, switch, drain, undo; pure and table-tested (KB1-g, part A).
+- Internal: the replace switch is one transaction (who takes sessions, both billing cuts), and a member started beside a serving one opens a non-billed overlap interval (KB1-g, part B).
+- Internal: with the router on (a policy flag, off by default), a change of size starts a member beside the serving one, tests it with the activity poll as a stand-in for the `SELECT 1` and catalog-list test, switches, and drains the old member; a failed test leaves the old member serving (KB1-g, part C).
