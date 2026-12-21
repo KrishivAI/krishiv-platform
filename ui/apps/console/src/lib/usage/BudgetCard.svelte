@@ -1,0 +1,188 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- One budget: what it counts, how its month stands, its forecast and its alerts, with Edit and Delete. Each card
+     reads its own status, so a slow or failed one leaves the others alone. -->
+<script lang="ts">
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { tick } from "svelte";
+  import { ApiError } from "#lib/api/client.ts";
+  import Confirm from "#lib/computes/Confirm.svelte";
+  import * as m from "#lib/i18n/gen/budgets.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import BudgetForm from "./BudgetForm.svelte";
+  import {
+    alertText,
+    amountText,
+    type Budget,
+    budgetStatusQuery,
+    deleteBudget,
+    percentOf,
+    refusal,
+    scopeText,
+    standing,
+  } from "./budgets.ts";
+  import { usageKeys } from "./keys.ts";
+
+  let { ws, budget: b, ondeleted }: { ws: string; budget: Budget; ondeleted: () => void } = $props();
+
+  const FEW = 3;
+  const client = useQueryClient();
+  const status = createQuery(() => budgetStatusQuery(ws, b.id));
+  const nf = $derived(new Intl.NumberFormat(locale()));
+  const list = $derived(new Intl.ListFormat(locale()));
+  // A budget's month and its days are in UTC, whatever the reader's time zone.
+  const day = $derived(new Intl.DateTimeFormat(locale(), { timeZone: "UTC", dateStyle: "medium" }));
+  const month = $derived(new Intl.DateTimeFormat(locale(), { timeZone: "UTC", month: "long", year: "numeric" }));
+  const monthOf = (of: string) => month.format(new Date(`${of}-01T00:00:00Z`));
+  const badge = { over: "k-badge--err", heading: "k-badge--warn", under: "k-badge--ok", incomplete: "k-badge--warn" };
+  const word = { over: m.over, heading: m.heading, under: m.under, incomplete: m.incomplete };
+
+  let editing = $state(false);
+  let asking = $state(false);
+  let all = $state(false);
+  let editButton: HTMLButtonElement | undefined = $state();
+
+  async function closeForm() {
+    editing = false;
+    await tick();
+    editButton?.focus();
+  }
+
+  const remove = createMutation(() => ({
+    mutationFn: async () => {
+      try {
+        await deleteBudget(ws, b);
+      } catch (e) {
+        // Gone already is what was asked for.
+        if (!(e instanceof ApiError && e.status === 404)) throw e;
+      }
+    },
+    onSettled: async (_data, error) => {
+      asking = false;
+      // The dialog gives the focus back to this card's Delete when it closes, so the page takes it after that.
+      await tick();
+      if (!error) ondeleted();
+      return client.invalidateQueries({ queryKey: usageKeys.budgets(ws) });
+    },
+  }));
+  const refused = $derived(remove.isError ? refusal(remove.error, b.name) : undefined);
+</script>
+
+{#if editing}
+  <BudgetForm {ws} budget={b} onclose={closeForm} />
+{:else}
+  <article class="k-panel bu-card" aria-label={b.name}>
+    <div class="bu-head">
+      <h2>{b.name}</h2>
+      {#if status.data}
+        {@const at = standing(b, status.data)}
+        <span class="k-badge {badge[at]}">{word[at]()}</span>
+      {/if}
+    </div>
+    <p class="bu-quiet">
+      {scopeText(b)}
+      {#if b.scope_state === "deleted"}<span class="k-badge k-badge--nodot">{m.deletedScope()}</span>{/if}
+      {#if b.scope_state === "not_declared"}<span class="k-badge k-badge--nodot">{m.undeclared()}</span>{/if}
+    </p>
+    {#if b.scope_state === "deleted"}<p class="bu-quiet">{m.deletedScopeNote()}</p>{/if}
+    {#if b.scope_state === "not_declared"}<p class="bu-quiet">{m.undeclaredNote()}</p>{/if}
+
+    {#if status.isPending}
+      <Loading lines={3} />
+    {:else if status.isError}
+      <ErrorState read error={status.error} onRetry={() => status.refetch()} />
+    {:else}
+      {@const s = status.data}
+      <p class="bu-quiet">{monthOf(s.month)}</p>
+      {#if standing(b, s) === "incomplete" || s.spent == null}
+        <p>{m.amountIs({ amount: amountText(b.amount, b.unit, nf) })}</p>
+        {#if s.cores_missing_sizes.length > 0}
+          <p class="bu-quiet">{m.noCores({ sizes: list.format(s.cores_missing_sizes) })}</p>
+        {:else if s.cost_missing_sizes.length > 0}
+          <p class="bu-quiet">{m.noRates({ sizes: list.format(s.cost_missing_sizes) })}</p>
+        {:else}
+          <p class="bu-quiet">{m.unknownWhy()}</p>
+        {/if}
+      {:else}
+        {@const percent = percentOf(s.spent, b.amount)}
+        <p class="bu-spent">
+          <span>{m.spentOf({ spent: nf.format(s.spent), amount: amountText(b.amount, b.unit, nf) })}</span>
+          <span>{m.percent({ n: nf.format(percent) })}</span>
+        </p>
+        <progress class="k-bar" max="100" value={Math.min(percent, 100)} aria-label={m.barLabel({ name: b.name })}
+        ></progress>
+        <p class="bu-quiet">
+          {#if s.forecast == null}
+            {m.forecastNone()}
+          {:else}
+            {m.forecastIs({ amount: amountText(s.forecast, b.unit, nf) })}
+            {#if s.forecast_date}{m.forecastDate({ day: day.format(new Date(s.forecast_date)) })}{/if}
+          {/if}
+        </p>
+      {/if}
+      {#if s.alerts.length === 0}
+        <p class="bu-quiet">{m.noAlerts()}</p>
+      {:else}
+        <h3>{m.alerts()}</h3>
+        <ul class="bu-alerts">
+          {#each all ? s.alerts : s.alerts.slice(0, FEW) as a, i (i)}
+            <li>
+              <span>
+                {a.month === s.month
+                  ? alertText(a, day)
+                  : m.alertOfMonth({ alert: alertText(a, day), month: monthOf(a.month) })}
+              </span>
+              <time datetime={a.at}>{day.format(new Date(a.at))}</time>
+            </li>
+          {/each}
+        </ul>
+        {#if s.alerts.length > FEW && !all}
+          <div><button type="button" class="k-btn" onclick={() => (all = true)}>{m.allAlerts()}</button></div>
+        {/if}
+      {/if}
+    {/if}
+
+    {#if refused}
+      <p class="k-field-msg" role="alert">{refused.text}</p>
+    {:else if remove.isError}
+      <ErrorState error={remove.error} title={m.deleteFailed()} />
+    {/if}
+    <div class="bu-acts">
+      <button
+        type="button"
+        class="k-btn"
+        bind:this={editButton}
+        aria-label={m.editNamed({ name: b.name })}
+        onclick={() => {
+          remove.reset();
+          editing = true;
+        }}
+      >
+        {m.edit()}
+      </button>
+      <button
+        type="button"
+        class="k-btn"
+        aria-label={m.deleteNamed({ name: b.name })}
+        onclick={() => {
+          remove.reset();
+          asking = true;
+        }}
+      >
+        {m.remove()}
+      </button>
+    </div>
+  </article>
+  <Confirm
+    bind:open={asking}
+    title={m.deleteTitle({ name: b.name })}
+    action={m.remove()}
+    danger
+    busy={remove.isPending}
+    onconfirm={() => remove.mutate()}
+  >
+    <p>{m.deleteBody()}</p>
+  </Confirm>
+{/if}
