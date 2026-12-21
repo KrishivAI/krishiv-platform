@@ -1,20 +1,25 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The workspace area: the frame around every `/w/{ws}` page and the capability report read once (TA5.4). A
-     workspace the person cannot see is "not found" (X8). -->
+     workspace the person cannot see is "not found" (X8). The feature flags of the workspace are read here too: a
+     page never waits for them, and a read that fails leaves every flag off. -->
 <script lang="ts">
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { isListed, isNotServed, workspaceHidden } from "#lib/frame/absence.ts";
+  import { setFlags } from "#lib/flags.ts";
   import AreaFrame from "#lib/frame/AreaFrame.svelte";
   import { rememberWorkspace } from "#lib/prefs.ts";
-  import { capabilitiesQuery, workspacesQuery } from "#lib/session.ts";
+  import { capabilitiesQuery, workspaceFlagsQuery, workspacesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
 
   let { children } = $props();
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
   const workspaces = createQuery(workspacesQuery);
+  const values = createQuery(() => ({ ...workspaceFlagsQuery(ws), retry: false }));
+  // Before the pages render, so a page never shows one workspace the flags of another.
+  $effect.pre(() => setFlags(values.data));
 
   $effect(() => {
     if (caps.isSuccess || (isNotServed(caps.error) && listed)) rememberWorkspace(ws);
