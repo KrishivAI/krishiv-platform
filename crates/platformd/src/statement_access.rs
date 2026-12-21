@@ -73,6 +73,8 @@ use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{RUN_ACTION, RunDecision, StatementAccess};
+use krishiv_platform_computes::statements::compute_named;
+use krishiv_platform_identity::compute_token::ComputeRun;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Outcome as RecordOutcome, Party, RecordTable,
@@ -81,7 +83,9 @@ use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId, WorkspaceId,
+};
 use uuid::Uuid;
 
 use crate::run_as::compute_owner;
@@ -399,6 +403,38 @@ impl StatementAccess for DecisionStatements {
     }
 }
 
+/// The compute token route's `RUN` (identity section 3a rule 4): the same decision and the same record of a refusal
+/// as a statement's, on the compute the path names.
+impl ComputeRun for DecisionStatements {
+    fn run<'a>(
+        &'a self,
+        caller: &'a Caller,
+        recorder: &'a Recorder,
+        workspace_id: Uuid,
+        compute: &'a str,
+    ) -> BoxFuture<'a, Result<Uuid, ApiError>> {
+        Box::pin(async move {
+            let key = names::name_key(compute);
+            let (id, _) = compute_named(&self.store, caller.org_id, workspace_id, &key)
+                .await
+                .map_err(|e| failure(&e))?
+                .ok_or_else(ApiError::not_found)?;
+            match self.decide(caller, recorder, workspace_id, id).await? {
+                RunDecision::Allowed { .. } => Ok(id),
+                RunDecision::Hidden => Err(ApiError::hidden_object(HiddenObject {
+                    kind: ComputeId::KIND.name,
+                    id: ComputeId::from_uuid(id).to_string(),
+                    privilege: "RUN",
+                })),
+                RunDecision::Denied { chain } => Err(ApiError::permission_denied(
+                    "You may not run statements on this compute.",
+                    chain,
+                )),
+            }
+        })
+    }
+}
+
 /// Whether the organization is the operations organization.
 async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError> {
     let mut tx = store.organization(org_id).await?;
@@ -531,14 +567,14 @@ mod tests {
             org_id: Uuid::new_v4(),
             principal_id: Uuid::new_v4(),
         };
-        let decided = access
-            .run(
-                &caller,
-                &Recorder::default(),
-                Uuid::new_v4(),
-                Uuid::new_v4(),
-            )
-            .await?;
+        let decided = StatementAccess::run(
+            &access,
+            &caller,
+            &Recorder::default(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        )
+        .await?;
         assert_eq!(decided, RunDecision::Hidden);
         let outside = access.outside(&caller).await?;
         assert_eq!(

@@ -546,6 +546,13 @@ class ComputeSizeList(TypedDict):
     items: Required[list["ComputeSize"]]
 
 
+class ComputeToken(TypedDict):
+    """A compute token for the caller (X10)."""
+
+    expires_at: Required[str]
+    token: Required["Secret"]
+
+
 class CostTagKey(TypedDict):
     """One declared cost tag key."""
 
@@ -1045,6 +1052,12 @@ class KernelList(TypedDict):
     """The kernels that run in the workspace."""
 
     kernels: Required[list["ListedKernel"]]
+
+
+class KeySet(TypedDict):
+    """The `platform` key set: a JWKS (RFC 7517 section 5)."""
+
+    keys: Required[list[Any]]
 
 
 class LastFailure(TypedDict):
@@ -2381,6 +2394,7 @@ __all__ = [
     "ComputePrincipal",
     "ComputeSize",
     "ComputeSizeList",
+    "ComputeToken",
     "CostTagKey",
     "CostTagKeys",
     "CostTags",
@@ -2454,6 +2468,7 @@ __all__ = [
     "KernelState",
     "KernelStopReason",
     "KernelStopped",
+    "KeySet",
     "Kind",
     "LastFailure",
     "LimitEnforcement",
@@ -2646,6 +2661,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
+    "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
@@ -2716,6 +2732,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
+    "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "get_saved_query_version": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}"),

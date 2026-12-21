@@ -91,6 +91,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The `platform` key set, for the engine and a customer's own verifier. */
+        get: operations["get_platform_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/mcp-token": {
         parameters: {
             query?: never;
@@ -1678,6 +1695,23 @@ export interface paths {
         get: operations["list_compute_auto_decisions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/computes/{compute}/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A compute token for the caller; checks `RUN` on the compute. */
+        post: operations["create_compute_token"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3646,6 +3680,16 @@ export interface components {
             /** @description In the admin's order. */
             items: components["schemas"]["ComputeSize"][];
         };
+        /** @description A compute token for the caller (X10). */
+        ComputeToken: {
+            /**
+             * Format: date-time
+             * @description When it ends (RFC 3339).
+             */
+            expires_at: string;
+            /** @description The token, for the compute's Spark Connect or Flight SQL endpoint. */
+            token: components["schemas"]["Secret"];
+        };
         /** @description One declared cost tag key. */
         CostTagKey: {
             /** @description What the key is for, at most 200 characters; may be empty. */
@@ -4489,6 +4533,11 @@ export interface components {
         KernelStopReason: ("idle" | "lifetime") | string;
         /** @description Why a kernel stopped. */
         KernelStopped: ("user" | "idle" | "lifetime" | "admin" | "crash") | string;
+        /** @description The `platform` key set: a JWKS (RFC 7517 section 5). */
+        KeySet: {
+            /** @description The public keys, current and still verifying. */
+            keys: unknown[];
+        };
         /** @description What a group's keys stand for. */
         Kind: ("value" | "none" | "other" | "idle" | "not_attributed") | string;
         /** @description `last_failure`: the newest member's end, as the compute's event says it. */
@@ -6571,6 +6620,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_platform_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key set. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeySet"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -12553,6 +12635,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutoDecisionList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_compute_token: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The token. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeToken"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

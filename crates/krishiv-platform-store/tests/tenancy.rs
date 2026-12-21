@@ -1126,6 +1126,7 @@ async fn the_application_role_cannot_get_around_the_policies() -> TestResult {
         "SELECT tenancy_apply('organizations', 'organization', 'id')",
         "SELECT * FROM setup_links",
         "SELECT signing_key_put('platform', 'k', '\\x00', 'current', now(), null)",
+        "SELECT * FROM signing_keys_put_set('platform', 'k', '\\x00', now(), null, null, null, '{}')",
         "INSERT INTO signing_keys VALUES ('platform', 'k', '\\x00', 'current', now(), null)",
         "UPDATE schema_compat SET oldest_release = '0.0'",
         "INSERT INTO relay_lease DEFAULT VALUES",
@@ -1544,6 +1545,104 @@ async fn signing_key_put_refuses_a_kid_held_by_another_key() -> TestResult {
     .await?;
     assert_eq!((key.as_slice(), state.as_str()), (&[1_u8][..], "current"));
     app.close().await?;
+    Ok(())
+}
+
+/// Puts a set of the issuer `platform` and returns the keys it retired. Each key's public half is its own name.
+async fn put_set(
+    db: &TestDb,
+    current: &str,
+    next: Option<&str>,
+    previous: &[&str],
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut tx = db
+        .store
+        .cross_organization()
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    let retired = sqlx::query_scalar(
+        "SELECT * FROM signing_keys_put_set('platform', $1, convert_to($1, 'UTF8'), now(), $2,
+                                            convert_to($2, 'UTF8'), now(), $3)",
+    )
+    .bind(current)
+    .bind(next)
+    .bind(
+        previous
+            .iter()
+            .map(|&kid| kid.to_owned())
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit()
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    Ok(retired)
+}
+
+/// Issuer, key id, state, and whether the key has a retirement time.
+type KeyState = (String, String, String, bool);
+
+#[tokio::test]
+async fn a_set_of_signing_keys_moves_each_key_on_and_retires_the_rest() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    sqlx::query("SELECT signing_key_put('app-identity', 'k1', '\\x01', 'current', now(), null)")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let none = Vec::<String>::new();
+    assert_eq!(put_set(&db, "k1", None, &[]).await?, none);
+    assert_eq!(put_set(&db, "k1", Some("k2"), &[]).await?, none);
+    // The same set again changes nothing.
+    assert_eq!(put_set(&db, "k1", Some("k2"), &[]).await?, none);
+    assert_eq!(put_set(&db, "k2", None, &["k1"]).await?, none);
+    let states = async || -> Result<Vec<KeyState>, Box<dyn Error>> {
+        let mut app = db.connect(Role::App).await?;
+        let rows = sqlx::query_as(
+            "SELECT issuer, kid, state, retired_at IS NOT NULL FROM signing_keys ORDER BY issuer, kid",
+        )
+        .fetch_all(&mut app)
+        .await?;
+        app.close().await?;
+        Ok(rows)
+    };
+    let row = |issuer: &str, kid: &str, state: &str| {
+        let retired = state == "retired";
+        (issuer.to_owned(), kid.to_owned(), state.to_owned(), retired)
+    };
+    let other = row("app-identity", "k1", "current");
+    assert_eq!(
+        states().await?,
+        [
+            other.clone(),
+            row("platform", "k1", "previous"),
+            row("platform", "k2", "current")
+        ]
+    );
+
+    // Its overlap is over: in no set, so retired, and told once. Another issuer's key of the same name is not touched.
+    assert_eq!(put_set(&db, "k2", None, &[]).await?, ["k1"]);
+    assert_eq!(put_set(&db, "k2", None, &[]).await?, none);
+    let settled = [
+        other,
+        row("platform", "k1", "retired"),
+        row("platform", "k2", "current"),
+    ];
+    assert_eq!(states().await?, settled);
+
+    // An old signer file brought back does not make its key good again, as the one that signs or as a later one.
+    for (current, next) in [("k1", None), ("k2", Some("k1"))] {
+        let refused = put_set(&db, current, next, &[]).await;
+        assert_eq!(
+            sqlstate(refused).as_deref(),
+            Some("23514"),
+            "{current} {next:?}"
+        );
+    }
+    let _kept = put_set(&db, "k2", None, &["k1"]).await?;
+    assert_eq!(states().await?, settled);
     Ok(())
 }
 
