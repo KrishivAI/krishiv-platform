@@ -17,10 +17,11 @@
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
 -- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
--- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression; on
--- `query_diagnoses_due` the owner's `owner_insert` for both functions' queue, the same expression; on
--- `grants` the application role's restrictive `unexpired` and the owner's `owner_select` and `owner_delete`, which reach
--- lapsed rows only, for `grants_lapse()` and the two triggers, ID1-e), and the position role reads
+-- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, on `usage_late_records` its
+-- `owner_insert` for the trigger on `query_history` and on `query_diagnoses_due` its `owner_insert` for both
+-- functions' queue, the same expression; on `grants` the application role's restrictive `unexpired` and the
+-- owner's `owner_select` and `owner_delete`, which reach lapsed rows only, for `grants_lapse()` and the two
+-- triggers, ID1-e), and the position role reads
 -- nothing, unless it is `positioned` (`position_apply`, the testkit's `POSITIONED`): then it also has the position
 -- role's `position_read` and `position_stamp`, the application role inserts content columns only and updates or
 -- deletes nothing, and the position role reads the positions of every organization (never the content) and stamps
@@ -59,12 +60,15 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The project deployments' rows: `pj_<w>` a project, `tn_<w>` its shared target name, `pt_<w>` the target
         -- and `pd_<w>` its deployment.
         -- The jobs module: `job_<w>` a job, `jobv_<w>` its version, `run_<w>` a run.
+        -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
+        -- `brs_<w>` a branch with no table yet (the own insert's).
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
                            ('pt', '10'), ('pd', '11'),
-                           ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16')) AS k (p, n),
+                           ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
+                           ('br', '17'), ('brs', '18')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -164,6 +168,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''dismissed'')', 'reason = ''renamed''',
          false, NULL, false, NULL),
+        ('branches', 'org_id', 'workspace',
+         'INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''probe'', ''probe'', ''workspace'', gen_random_uuid(), '
+         'now() + interval ''1 day'')', 'name = ''renamed''', false, NULL, false, NULL),
+        ('branch_tables', 'org_id', 'workspace',
+         'INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000018a1'', ''00000000-0000-4000-8000-0000000003a1'', '
+         '''x'')', 'base_resolved = true', false, NULL, false, NULL),
         ('schema_byte_deltas', 'org_id', 'workspace',
          'INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000002a1'', 1, ''commit'')',
@@ -397,6 +409,25 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) '
          'VALUES ({org}, {ws}, ''dashboard'', gen_random_uuid(), 1, ''{}'', gen_random_uuid())',
          'note = ''renamed''', false, NULL, false, NULL),
+        ('alerts', 'org_id', 'workspace',
+         'INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        -- A child's own-scope insert makes its alert too.
+        ('alert_states', 'org_id', 'workspace',
+         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid()) RETURNING id) '
+         'INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a',
+         'state = ''ok''', false, NULL, false, NULL),
+        ('alert_evaluations', 'org_id', 'workspace',
+         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid()) RETURNING id) '
+         'INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) '
+         'SELECT {org}, {ws}, id, gen_random_uuid(), 1, ''ok'', now(), now() FROM a',
+         'observed = 2', false, NULL, false, NULL),
         ('sandboxes', 'org_id', 'workspace',
          'INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, '
          'memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) '
@@ -549,6 +580,42 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position) '
          'VALUES ({org}, ''cmp-1'', ''mem-1'', gen_random_uuid()::text, ''{"line": 1}'')',
          'updated_at = now()', false, NULL, false, NULL),
+        ('ingest_gaps', 'org_id', 'organization',
+         'INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation) '
+         'VALUES ({org}, ''cmp-1'', ''mem-1'', ''events'', (random() * 1000000000)::bigint + 10)',
+         'lost_to = now()', false, NULL, false, NULL),
+        ('usage_hour_state', 'org_id', 'workspace',
+         'INSERT INTO usage_hour_state (org_id, workspace_id, compute_id, member_id, hour_start, declared_keys) '
+         'VALUES ({org}, {ws}, ''cmp-1'', gen_random_uuid()::text, ''2026-12-13 10:00Z'', ''{}'')',
+         'corrected_us = 1', false, NULL, false, NULL),
+        ('usage_hours', 'org_id', 'workspace',
+         'INSERT INTO usage_hours (org_id, workspace_id, hour_start, compute_id, compute_name, member_id, '
+         'compute_size, billable, attribution, quantity_us) VALUES ({org}, {ws}, ''2026-12-13 10:00Z'', ''cmp-1'', '
+         '''c'', ''mem-1'', ''small'', true, ''idle'', 1)',
+         'compute_name = ''renamed''', false, NULL, false, NULL),
+        ('usage_day_sums', 'org_id', 'workspace',
+         'INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, '
+         'quantity_us, final_us) VALUES ({org}, {ws}, ''job'', gen_random_uuid()::text, ''2026-12-13'', ''small'', '
+         '4, 1, 1)',
+         'final_us = 2', false, NULL, false, NULL),
+        ('cost_tag_values', 'org_id', 'workspace',
+         'INSERT INTO cost_tag_values (org_id, workspace_id, month, key, value, source, counted) '
+         'VALUES ({org}, {ws}, ''2026-12-01'', ''project'', gen_random_uuid()::text, ''client'', true)',
+         'source = ''object''', false, NULL, false, NULL),
+        ('usage_late_records', 'org_id', 'workspace',
+         'INSERT INTO usage_late_records (org_id, workspace_id, compute_id, session_id, query_id, ended_at) '
+         'VALUES ({org}, {ws}, ''cmp-1'', ''s'', ''q'', ''2026-12-13 10:00Z'')',
+         'session_id = ''renamed''', false, NULL, false, NULL),
+        ('budgets', 'org_id', 'workspace',
+         'INSERT INTO budgets (org_id, workspace_id, id, name, dimension, value, unit, amount, thresholds, forecast, '
+         'anomaly, created_by) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid()::text, ''workspace'', '''', '
+         '''core_hours'', 100, ''{80}'', true, true, gen_random_uuid())',
+         'amount = 2', false, NULL, false, NULL),
+        ('budget_alerts', 'org_id', 'workspace',
+         'INSERT INTO budget_alerts (org_id, workspace_id, budget_id, month, kind, level) VALUES ({org}, {ws}, '
+         '(SELECT id FROM budgets WHERE org_id = {org} LIMIT 1), ''2026-12-01'', ''anomaly'', '
+         'gen_random_uuid()::text)',
+         'created_at = now()', false, NULL, false, NULL),
         -- A query's stored diagnosis, its queue and the workspace's first pass (OP-1 piece 6): not positioned.
         ('query_diagnoses', 'org_id', 'workspace',
          'INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, '
@@ -563,6 +630,21 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ({org}, {ws}) '
          'ON CONFLICT (org_id, workspace_id) DO UPDATE SET began_at = now()',
          'began_at = now()', false, NULL, false, NULL),
+        -- An alert rule, its state and an event (OP-1 piece 5): not positioned.
+        ('alert_rules', 'org_id', 'workspace',
+         'INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) VALUES ({org}, {ws}, '
+         '''alr_'' || lpad(floor(random() * 1e15)::bigint::text, 26, ''0''), ''r'', ''query_long'', '
+         '''{"seconds": 600}'', ''p-1'')',
+         'version = 2', false, NULL, false, NULL),
+        ('alert_rule_state', 'org_id', 'workspace',
+         'INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) VALUES ({org}, {ws}, '
+         '''alr_00000000000000000000000001'') ON CONFLICT (org_id, workspace_id, rule_id) DO UPDATE SET armed_at = now()',
+         'last_evaluated_at = now()', false, NULL, false, NULL),
+        ('alert_events', 'org_id', 'workspace',
+         'INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, '
+         'subject_id, figures) VALUES ({org}, {ws}, ''alr_00000000000000000000000001'', ''r'', ''queue_wait'', '
+         'now(), ''workspace'', gen_random_uuid()::text, ''{}'')',
+         'notified_at = now()', false, NULL, false, NULL),
         ('audit_records', 'org_id', 'workspace',
          'INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) '
          'VALUES ({org}, {ws}, now(), gen_random_uuid(), ''platform'', ''job.create'', ''allowed'')',
@@ -694,6 +776,14 @@ BEGIN
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 's3://x/r', 'dismissed'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- Branches (C2): `br_<w>` holds `tb_<w>`, `brs_<w>` holds nothing yet.
+    INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(p || '_' || w), p, p, 'workspace', gen_random_uuid(),
+           now() + interval '1 day'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w), (VALUES ('br'), ('brs')) AS k (p);
+    INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('br_' || w), tap_tests.id('tb_' || w), 's3://x/m'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('sc_' || w), 1, 'commit'
@@ -908,6 +998,15 @@ BEGIN
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author)
     SELECT tap_tests.id(o), tap_tests.id(w), 'dashboard', gen_random_uuid(), 1, '{}', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- An alert with its state and one evaluation per workspace.
+    INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'x', '{}', gen_random_uuid(), gen_random_uuid(), '{}',
+           1, gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_states (org_id, workspace_id, alert_id)
+    SELECT org_id, workspace_id, id FROM alerts;
+    INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at)
+    SELECT org_id, workspace_id, id, gen_random_uuid(), 1, 'ok', now(), now() FROM alerts;
     -- The sandbox manager's tables: a sandbox and an open interval per workspace.
     INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis,
                            memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at)
@@ -1009,6 +1108,32 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position)
     SELECT tap_tests.id(o), 'cmp-1', 'mem-1', 'events', '{"line": 7}' FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation)
+    SELECT tap_tests.id(o), 'cmp-1', 'mem-1', 'events', 3 FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO usage_hour_state (org_id, workspace_id, compute_id, member_id, hour_start, declared_keys)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'mem-1', '2026-12-13 10:00Z', '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO usage_hours (org_id, workspace_id, hour_start, compute_id, compute_name, member_id, compute_size,
+                             billable, attribution, quantity_us)
+    SELECT tap_tests.id(o), tap_tests.id(w), '2026-12-13 10:00Z', 'cmp-1', 'c', 'mem-1', 'small', true, 'idle', 1
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, quantity_us,
+                                final_us)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'workspace', '', '2026-12-13', 'small', 4, 1, 1
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO cost_tag_values (org_id, workspace_id, month, key, value, source, counted)
+    SELECT tap_tests.id(o), tap_tests.id(w), '2026-12-01', 'project', 'apollo', 'client', true
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO usage_late_records (org_id, workspace_id, compute_id, session_id, query_id, ended_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 's', 'q', '2026-12-13 10:00Z'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO budgets (org_id, workspace_id, id, name, dimension, value, unit, amount, thresholds, forecast,
+                         anomaly, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'all', 'workspace', '', 'core_hours', 100, '{80}',
+           true, true, gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO budget_alerts (org_id, workspace_id, budget_id, month, kind, level)
+    SELECT org_id, workspace_id, id, '2026-12-01', 'threshold', '80' FROM budgets;
     INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, history_order,
                                  cause, rule, rules_version, facts)
     SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}'
@@ -1018,6 +1143,18 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO query_diagnoses_first_pass (org_id, workspace_id)
     SELECT tap_tests.id(o), tap_tests.id(w) FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long',
+           '{"seconds": 600}', 'p-1'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_rule_state (org_id, workspace_id, rule_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, subject_id,
+                              figures)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long', now(), 'query',
+           'cmp-1/ses-1/q-1', '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome)
     SELECT tap_tests.id(o), tap_tests.id(w), now(), gen_random_uuid(), 'platform', 'job.create', 'allowed'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
@@ -1158,6 +1295,16 @@ BEGIN
         RETURN NEXT policy_roles_are('public', tbl, 'owner_read', ARRAY['krishiv_platform_owner'],
                                      tbl || ': owner_read is the migration owner''s only');
         RETURN NEXT policy_cmd_is('public', tbl, 'owner_read', 'SELECT', tbl || ': owner_read only reads');
+    ELSIF tbl = 'usage_late_records' THEN
+        -- The trigger on `query_history` inserts as the owner, whichever role writes the history (CO-1).
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'owner_insert'],
+                                 tbl || ': exactly the two policies and the owner''s insert');
+        RETURN NEXT policy_roles_are('public', tbl, 'owner_insert', ARRAY['krishiv_platform_owner'],
+                                     tbl || ': owner_insert is the migration owner''s only');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_insert', 'INSERT', tbl || ': owner_insert only inserts');
+        RETURN NEXT is((SELECT with_check FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_insert'),
+                       (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
+                       tbl || ': owner_insert reaches the holder''s rows only, tenancy''s expression');
     ELSIF tbl = 'query_live' THEN
         -- The table `query_history_end()` reads (AU-T2; the testkit's `OWNER_POLICIES`): the owner's select only.
         RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'owner_select'],

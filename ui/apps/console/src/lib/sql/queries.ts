@@ -14,11 +14,13 @@ import { isTerminal } from "./statement.ts";
 export const POLL_DOWN_MS = 2_000;
 export const POLL_LIVE_MS = 10_000;
 
-export async function runStatement(ws: string, text: string, compute: string): Promise<Statement> {
+/** Runs `text`. `key`, when given, is the Idempotency-Key: a retry of the same statement passes its first one. */
+export async function runStatement(ws: string, text: string, compute: string, key?: string): Promise<Statement> {
   return body(
     await api.POST("/api/v1/w/{ws}/statements", {
       params: { path: { ws } },
       body: { text, compute, wait_timeout: 0 },
+      ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
     }),
   );
 }

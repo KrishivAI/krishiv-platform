@@ -396,7 +396,7 @@ test("own data goes to the console's connection form", async ({ page }) => {
   await page.goto("/w/acme/onboarding");
   await expect(page.getByRole("link", { name: "Connect your own data" })).toHaveAttribute(
     "href",
-    "/w/acme/catalog?new=connection",
+    "/w/acme/catalog/__connect",
   );
   await expect(page.getByRole("link", { name: "Or run the sample query in the SQL editor" })).toHaveAttribute(
     "href",

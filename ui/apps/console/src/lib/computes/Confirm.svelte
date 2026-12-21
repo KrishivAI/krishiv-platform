@@ -60,6 +60,7 @@
 >
   <form
     method="dialog"
+    novalidate
     onsubmit={(e) => {
       e.preventDefault();
       if (ready) onconfirm();

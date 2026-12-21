@@ -103,7 +103,8 @@ impl From<ManifestError> for Entry {
 
 /// Checks every path `new` brings against `location` and returns the bytes the commit changes, the new metadata file
 /// itself left out (the caller writes it and knows its size). `old` is the stored metadata, `None` for a create or a
-/// register: then every snapshot is new. `limit` bounds the bytes of all lists and manifests it reads
+/// register: then every snapshot is new. `head` is the stored snapshot the commit writes on, `main`'s or the branch's: only
+/// what it removes from there counts as removed. `limit` bounds the bytes of all lists and manifests it reads
 /// ([`MAX_COMMIT_READ`] by default).
 ///
 /// # Errors
@@ -113,6 +114,7 @@ pub async fn check(
     location: &TableLocation,
     old: Option<&TableMetadata>,
     new: &TableMetadata,
+    head: Option<i64>,
     limit: u64,
 ) -> Result<CommitBytes, CheckError> {
     let mut reads = Reads {
@@ -131,7 +133,6 @@ pub async fn check(
         statistics(location, old, new, list, &mut sizes)?;
     }
 
-    let current = old.and_then(TableMetadata::current_snapshot_id);
     let stored = old.map(snapshots).transpose()?.unwrap_or_default();
     // The manifests a stored snapshot's list holds, or this commit's check has read.
     let mut known = BTreeSet::new();
@@ -160,7 +161,7 @@ pub async fn check(
             }
             let file = reads.read(&row).await?;
             sizes.add(&row, file.len() as u64);
-            let counts_removed = parent.is_some() && parent == current;
+            let counts_removed = parent.is_some() && parent == head;
             sizes = read_manifest(location, &row, file, counts_removed, sizes).await?;
             known.insert(row);
         }
@@ -474,7 +475,8 @@ mod tests {
         new: &TableMetadata,
     ) -> Result<CommitBytes, CheckError> {
         let location = TableLocation::parse("s3://b/t").expect("location");
-        check(files, &location, old, new, MAX_COMMIT_READ).await
+        let head = old.and_then(TableMetadata::current_snapshot_id);
+        check(files, &location, old, new, head, MAX_COMMIT_READ).await
     }
 
     fn outside(path: &str) -> CheckError {
@@ -512,6 +514,19 @@ mod tests {
             })
         );
         assert_eq!(files.reads(), ["l1", "l2", "m2"]);
+        // Written on another head than snapshot 1, a branch's: what it deletes of snapshot 1 is not that head's.
+        let location = TableLocation::parse("s3://b/t").expect("location");
+        let elsewhere = check(
+            &files,
+            &location,
+            Some(&old),
+            &new,
+            Some(9),
+            MAX_COMMIT_READ,
+        )
+        .await;
+        assert_eq!(elsewhere.map(|bytes| bytes.removed), Ok(0));
+        files.reads();
         // Nothing new: nothing is read.
         assert_eq!(
             run(&files, Some(&new), &new).await,
@@ -729,19 +744,43 @@ mod tests {
         let location = TableLocation::parse("s3://b/t").expect("location");
         // The parent's list counts; `m1`, which it holds, is not read and does not.
         let all = l1 + l2 + m2 + m3;
-        let within = check(&files, &location, Some(&old), &new, all).await;
+        let within = check(
+            &files,
+            &location,
+            Some(&old),
+            &new,
+            old.current_snapshot_id(),
+            all,
+        )
+        .await;
         assert_eq!(within.expect("exactly the bound").added, l2 + m2 + m3 + 2);
 
         // Every file is far under the bound of one file; only their sum is over.
         for limit in [all - 1, l1 + l2 + m2, l1 + l2, l1, 0] {
             assert_eq!(
-                check(&files, &location, Some(&old), &new, limit).await,
+                check(
+                    &files,
+                    &location,
+                    Some(&old),
+                    &new,
+                    old.current_snapshot_id(),
+                    limit
+                )
+                .await,
                 Err(CheckError::TooMuch { limit })
             );
         }
         // A refusal stops the reads: `m3` is not asked for once `m2` is over.
         files.reads();
-        let over = check(&files, &location, Some(&old), &new, l1 + l2 + m2 - 1).await;
+        let over = check(
+            &files,
+            &location,
+            Some(&old),
+            &new,
+            old.current_snapshot_id(),
+            l1 + l2 + m2 - 1,
+        )
+        .await;
         assert!(over.is_err());
         assert_eq!(files.reads(), ["l1", "l2", "m2"]);
     }

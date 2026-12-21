@@ -5,7 +5,7 @@
 // `{@attach px("width", n)}`; Svelte runs the attachment again when `n` changes.
 import type { Attachment } from "svelte/attachments";
 
-export function px(property: "width" | "height", value: number): Attachment<HTMLElement> {
+export function px(property: "width" | "height" | "left" | "top", value: number): Attachment<HTMLElement> {
   return (element) => {
     element.style.setProperty(property, `${Math.max(0, value)}px`);
   };
