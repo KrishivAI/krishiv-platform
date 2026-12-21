@@ -230,7 +230,7 @@ async fn a_code_is_good_once_and_its_second_use_ends_the_consent() -> TestResult
 
     assert!(matches!(
         w.spend(&code, REDIRECT, VERIFIER).await?,
-        Spent::Reused
+        Spent::Reused(_)
     ));
     assert_eq!(w.left().await?, (0, 0, 0));
     assert!(matches!(w.refresh(&text).await?, Spent::Refused));
@@ -297,7 +297,7 @@ async fn a_refresh_token_is_good_once_and_its_second_use_ends_every_token() -> T
     assert_eq!(first, second);
     let (_, three) = good(w.refresh(&two).await?)?;
     assert_eq!(w.left().await?, (1, 3, 1));
-    assert!(matches!(w.refresh(&one).await?, Spent::Reused));
+    assert!(matches!(w.refresh(&one).await?, Spent::Reused(_)));
     assert_eq!(w.left().await?, (0, 0, 0));
     assert!(matches!(w.refresh(&three).await?, Spent::Refused));
     Ok(())
@@ -359,7 +359,7 @@ async fn a_reuse_racing_a_refresh_ends_the_new_token_too() -> TestResult {
             .await
             .map_err(|e| e.to_string())?;
         tx.commit().await?;
-        SendResult::Ok(matches!(spent, Spent::Reused))
+        SendResult::Ok(matches!(spent, Spent::Reused(_)))
     });
     w.blocked_on_a_lock(pid_rx.await?).await?;
     held.commit().await?;

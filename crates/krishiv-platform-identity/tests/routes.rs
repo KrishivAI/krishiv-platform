@@ -968,3 +968,54 @@ async fn setup_tries_at_one_address_are_limited() -> TestResult {
     );
     Ok(())
 }
+
+/// The set holds the `platform` keys that still verify and nothing else; it needs no caller and works before setup.
+#[tokio::test]
+async fn the_key_set_holds_the_live_platform_keys_only() -> TestResult {
+    let world = World::new().await?;
+    let empty = world.call("GET", "/api/v1/auth/keys", None).await?;
+    assert_eq!(empty.status, StatusCode::OK, "{}", empty.body);
+    assert_eq!(empty.body, json!({"keys": []}));
+
+    let mut admin = world.db.connect_admin().await?;
+    for (seed, issuer, kid, state) in [
+        (1_u8, "platform", "b-current", "current"),
+        (2, "platform", "a-next", "next"),
+        (3, "platform", "c-previous", "previous"),
+        (4, "platform", "d-retired", "retired"),
+        (5, "app-identity", "e-app", "current"),
+    ] {
+        let key = p256::ecdsa::SigningKey::from_slice(&[seed; 32])?;
+        sqlx::query("INSERT INTO signing_keys VALUES ($1, $2, $3, $4, now(), NULL)")
+            .bind(issuer)
+            .bind(kid)
+            .bind(key.verifying_key().to_sec1_bytes().into_vec())
+            .bind(state)
+            .execute(&mut admin)
+            .await?;
+    }
+    let set = world.call("GET", "/api/v1/auth/keys", None).await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    let keys = set.body["keys"].as_array().ok_or("keys")?;
+    let kids: Vec<&Value> = keys.iter().map(|k| &k["kid"]).collect();
+    assert_eq!(kids, ["a-next", "b-current", "c-previous"]);
+    for key in keys {
+        let mut members: Vec<&str> = key
+            .as_object()
+            .ok_or("a key")?
+            .keys()
+            .map(String::as_str)
+            .collect();
+        members.sort_unstable();
+        // The public members only: no `d`.
+        assert_eq!(members, ["alg", "crv", "kid", "kty", "use", "x", "y"]);
+    }
+
+    // A broken row is an error, not a set with a key missing.
+    sqlx::query("UPDATE signing_keys SET public_key = '\\x00' WHERE kid = 'a-next'")
+        .execute(&mut admin)
+        .await?;
+    let broken = world.call("GET", "/api/v1/auth/keys", None).await?;
+    assert_eq!(broken.status, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}

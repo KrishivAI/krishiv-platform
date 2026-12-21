@@ -1,0 +1,1 @@
+- Changed: console: the organization's pages are an "Admin" area with its own header ("Admin · {organization}" and a link back to the workspace); organization administrators reach it from the workspace switcher and the profile menu, and for anyone else `/org` is "Not found".

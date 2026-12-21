@@ -287,8 +287,8 @@ pub enum Spent {
     /// Unknown, expired, another client's or another workspace's, or the proof is wrong. A code that came with a wrong
     /// proof or address is ended.
     Refused,
-    /// It had been used: its consent is ended.
-    Reused,
+    /// It had been used: its consent, whose grant this is, is ended.
+    Reused(Grant),
 }
 
 /// The organization of a code or a refresh token, from its text alone.
@@ -341,7 +341,7 @@ pub async fn redeem_code(
     let consent = row.grant.consent_id;
     if row.spent {
         end(conn, org_id, consent).await?;
-        return Ok(Spent::Reused);
+        return Ok(Spent::Reused(row.grant));
     }
     if !row.live || row.redirect_uri != redirect_uri || !proves(verifier, &row.challenge) {
         end(conn, org_id, consent).await?;
@@ -406,7 +406,7 @@ pub async fn refresh(
     let consent = row.grant.consent_id;
     if row.spent {
         end(conn, org_id, consent).await?;
-        return Ok(Spent::Reused);
+        return Ok(Spent::Reused(row.grant));
     }
     if !row.live {
         return Ok(Spent::Refused);

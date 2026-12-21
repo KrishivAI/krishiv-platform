@@ -8,9 +8,10 @@
 //! - **Dispatch and the Reaper**, every [`Periods::dispatch`] (and at once when a run became ready) and every
 //!   [`Periods::reaper`]. They are one task because both fill the same executor slots: one after the other, neither
 //!   counts a slot the other is about to use.
-//! - **The Sweeper**, every [`Periods::sweeper`]: the runs past their timeout, then the session closes still owed. A
-//!   compute that does not answer holds up its own closes only, and a pass starts no close once it took a whole period:
-//!   what is left waits for the next pass, so the timeouts are late by one close ([`CLOSE`] and its record) at most.
+//! - **The Sweeper**, every [`Periods::sweeper`]: the runs past their timeout, then the live queries that are over, then
+//!   the session closes still owed. A compute that does not answer holds up its own closes only, and a pass starts no
+//!   close once it took a whole period: what is left waits for the next pass, so the timeouts are late by one close
+//!   ([`CLOSE`] and its record) at most.
 //!
 //! Every attempt this copy holds runs in its own task, with the [`TaskRunner`] of its kind. An attempt of a kind with no
 //! runner is never claimed here.
@@ -108,6 +109,8 @@ pub enum Report<'a> {
     Panicked(&'a AttemptKey, &'a JoinError),
     /// The Sweeper's pass over the runs past their timeout.
     Sweeper(&'a sweeper::Pass),
+    /// The Sweeper's pass over the queries no engine event told of.
+    Queries(&'a sweeper::Queries),
     /// The closes still owed were not read; the next pass reads them again.
     Owed(&'a StoreError),
     /// A confirmed close was not recorded; the next pass closes the session again.
@@ -202,9 +205,11 @@ impl Running {
 }
 
 impl Loops {
-    /// The loops with the default bounds and periods.
+    /// The loops with the default bounds and periods, for the copy `copy`: the one id the runners are given too
+    /// ([`crate::sql_task::SqlRunner::copy`]), so that the Reaper's claims and the runners' writes are one copy's.
     #[must_use]
     pub fn new(
+        copy: Uuid,
         store: Store,
         placement: Arc<dyn ComputePlacement>,
         runners: Vec<Arc<dyn TaskRunner>>,
@@ -213,7 +218,7 @@ impl Loops {
     ) -> Self {
         Self {
             store,
-            copy: Uuid::new_v4(),
+            copy,
             placement,
             runners,
             slots: EXECUTOR_SLOTS,
@@ -289,18 +294,37 @@ impl Loops {
         let mut reaping = interval(self.periods.reaper);
         reaping.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut running = Running::default();
+        // Whose tick is polled first when both are due: the other kind of pass than the last one. A pass slower than its
+        // period leaves its next tick ready at once, and polled first every time it would keep the other pass out.
+        let mut reaper_first = false;
         loop {
-            let reap = tokio::select! {
-                biased;
-                () = &mut stop => break,
-                Some(ended) = running.tasks.join_next_with_id() => {
-                    running.ended(ended, &self.observe);
-                    continue;
+            // Stop and the ended tasks come first, whichever pass is.
+            let reap = if reaper_first {
+                tokio::select! {
+                    biased;
+                    () = &mut stop => break,
+                    Some(ended) = running.tasks.join_next_with_id() => {
+                        running.ended(ended, &self.observe);
+                        continue;
+                    }
+                    _ = reaping.tick() => true,
+                    _ = dispatching.tick() => false,
+                    () = wakes.notified() => false,
                 }
-                _ = reaping.tick() => true,
-                _ = dispatching.tick() => false,
-                () = wakes.notified() => false,
+            } else {
+                tokio::select! {
+                    biased;
+                    () = &mut stop => break,
+                    Some(ended) = running.tasks.join_next_with_id() => {
+                        running.ended(ended, &self.observe);
+                        continue;
+                    }
+                    _ = dispatching.tick() => false,
+                    () = wakes.notified() => false,
+                    _ = reaping.tick() => true,
+                }
             };
+            reaper_first = !reap;
             let free = self.slots.saturating_sub(running.tasks.len());
             if reap {
                 let pass = reaper.pass(free).await;
@@ -405,6 +429,7 @@ impl Loops {
                 _ = tick.tick() => {}
             }
             (self.observe)(Report::Sweeper(&sweeper.time_out().await));
+            (self.observe)(Report::Queries(&sweeper.end_queries().await));
             // After the timeouts, so the sessions of the runs it ended are closed in the same pass.
             tokio::select! {
                 biased;

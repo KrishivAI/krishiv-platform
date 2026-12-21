@@ -8,9 +8,13 @@
 
 mod common;
 
+pub mod agent;
+pub mod agent_routes;
+pub mod agent_sweep;
 pub mod auth;
 pub mod authn;
 pub mod authority;
+pub mod compute_token;
 pub mod credential;
 pub mod device;
 pub mod device_routes;
@@ -19,6 +23,7 @@ pub mod invitation;
 pub mod jose;
 pub mod mcp_routes;
 pub mod mcp_sign_in;
+pub mod mcp_token;
 pub mod me;
 pub mod oidc_callback;
 pub mod oidc_client;
@@ -70,6 +75,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(auth::entries());
     entries.extend(me::entries());
     entries.extend(org::entries());
+    entries.extend(agent_routes::entries());
     entries.extend(workspace::entries());
     entries.extend(tenancy::entries());
     entries

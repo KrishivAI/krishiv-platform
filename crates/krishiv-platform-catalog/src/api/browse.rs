@@ -58,11 +58,13 @@ use crate::Name;
 use crate::iceberg::address::CatalogRef;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::route::{Commits, stored};
+use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::routes::log_cause;
 use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
 use crate::trash::Trash;
 
+mod stats;
 mod writes;
 
 /// The rows one round of a list reads.
@@ -83,6 +85,9 @@ pub struct BrowseRoutes {
     clock: Arc<dyn Clock>,
     trash: Trash,
 }
+
+/// A `commit_log` row: its number, snapshot and time, and the principal or the work that committed.
+type LogRow = (i64, Option<i64>, i64, Option<Uuid>, Option<String>);
 
 impl std::fmt::Debug for BrowseRoutes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -181,17 +186,17 @@ macro_rules! objects {
 
 /// One live securable with the securables it lies in.
 #[derive(sqlx::FromRow)]
-struct Row {
+pub(super) struct Row {
     /// An object's kind, `schema`, or a catalog's own kind (`managed`, `foreign`).
     kind: String,
-    id: Uuid,
+    pub(super) id: Uuid,
     name_key: String,
     comment: Option<String>,
     version: i64,
     created_at: i64,
     updated_at: i64,
     personal_of: Option<Uuid>,
-    details: String,
+    pub(super) details: String,
     secured: Option<String>,
     c_id: Uuid,
     c_owner: Uuid,
@@ -205,7 +210,7 @@ struct Row {
 }
 
 impl Row {
-    fn kind(&self) -> Result<SecurableKind, ApiError> {
+    pub(super) fn kind(&self) -> Result<SecurableKind, ApiError> {
         if self.s_id.is_none() {
             return Ok(SecurableKind::Catalog);
         }
@@ -234,7 +239,7 @@ impl Row {
         Ok(path)
     }
 
-    fn may(&self, rights: &dyn TrashRights, need: Need) -> Result<bool, ApiError> {
+    pub(super) fn may(&self, rights: &dyn TrashRights, need: Need) -> Result<bool, ApiError> {
         Ok(rights.may(need, &self.path()?, self.c_kind == "foreign"))
     }
 
@@ -303,7 +308,7 @@ fn json(text: &str) -> Result<Value, ApiError> {
 
 /// The level of a securable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Level {
+pub(super) enum Level {
     Catalog,
     Schema,
     Object,
@@ -356,7 +361,7 @@ struct ListRequest {
 }
 
 /// Why a request stopped: an answer, or a refusal of a caller who sees the object, which is recorded.
-enum Stop {
+pub(super) enum Stop {
     Answer(HttpError),
     Denied {
         message: &'static str,
@@ -575,7 +580,9 @@ impl BrowseRoutes {
     /// The table's current metadata file; `None`, logged, when it cannot be read.
     async fn metadata(&self, caller: &Caller, table: &TableRow) -> Option<TableMetadata> {
         let location = table.metadata_location.as_deref()?;
-        let files = self.files.files(caller, table);
+        let files = self
+            .files
+            .files(caller.org_id, &Committer::caller(caller, None), table);
         let cause = match tokio::time::timeout(METADATA_WITHIN, stored(&*files, location)).await {
             Ok(Ok(metadata)) => return Some(metadata),
             Ok(Err(e)) => log_cause(&e),
@@ -668,8 +675,9 @@ impl BrowseRoutes {
                 "You may not read this table, so not its commits either.",
             ));
         }
-        let mut commits: Vec<(i64, Option<i64>, i64, Uuid)> = sqlx::query_as(
-            "SELECT seq, snapshot_id, (extract(epoch FROM at) * 1000000)::bigint, committed_by FROM commit_log \
+        let mut commits: Vec<LogRow> = sqlx::query_as(
+            "SELECT seq, snapshot_id, (extract(epoch FROM at) * 1000000)::bigint, committed_by, committed_by_work \
+             FROM commit_log \
              WHERE org_id = $1 AND workspace_id = $2 AND table_id = $3 AND ($4::bigint IS NULL OR seq < $4) \
              ORDER BY seq DESC LIMIT $5",
         )
@@ -700,12 +708,13 @@ impl BrowseRoutes {
         };
         let items = commits
             .into_iter()
-            .map(|(seq, snapshot, at, by)| {
+            .map(|(seq, snapshot, at, by, work)| {
                 Ok(CommitItem {
                     id: seq,
                     snapshot_id: snapshot.map(|s| s.to_string()),
                     committed_at: time_text(at)?,
-                    committed_by: by.to_string(),
+                    committed_by: by.map(|id| id.to_string()),
+                    committed_by_work: work,
                     operation: snapshot.and_then(|s| operations.get(&s).cloned()),
                     restore_statement: None,
                 })
@@ -838,7 +847,7 @@ impl BrowseRoutes {
                     privilege,
                     party: &party,
                     kind,
-                    id,
+                    id: &id.to_string(),
                     recorder,
                 }
                 .record(&self.store, self.clock.now())
@@ -930,7 +939,7 @@ async fn live(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Row, Stop> {
 }
 
 /// The live securable `id` the caller sees, else `404`.
-async fn seen(
+pub(super) async fn seen(
     tx: &mut TenantTx,
     rights: &dyn TrashRights,
     level: Level,
@@ -1019,7 +1028,11 @@ async fn key_of(tx: &mut TenantTx, of: Of, id: Uuid) -> Result<String, Stop> {
 
 /// The live securables a dotted name names, visible or not. `workspace` in the first place is the workspace's default
 /// catalog, `me` the caller's personal schema, so an object of it is `me.<object>`.
-async fn named(tx: &mut TenantTx, caller: &Caller, parts: &[String]) -> Result<Vec<Row>, Stop> {
+pub(super) async fn named(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    parts: &[String],
+) -> Result<Vec<Row>, Stop> {
     let Some((first, below)) = parts.split_first() else {
         return Ok(Vec::new());
     };
@@ -1074,7 +1087,7 @@ async fn named(tx: &mut TenantTx, caller: &Caller, parts: &[String]) -> Result<V
 
 /// The parts of a dotted name as SQL writes it ([`dotted`]); `None` when it is not one. A part outside backquotes may
 /// hold any character but a `.` and a backquote.
-fn parts(name: &str) -> Option<Vec<String>> {
+pub(super) fn parts(name: &str) -> Option<Vec<String>> {
     let mut parts = Vec::new();
     let mut rest = name;
     loop {
@@ -1116,7 +1129,7 @@ fn parts(name: &str) -> Option<Vec<String>> {
     }
 }
 
-fn size_of(size: Option<u32>) -> Result<usize, ApiError> {
+pub(super) fn size_of(size: Option<u32>) -> Result<usize, ApiError> {
     Ok(usize::try_from(PageSize::new(size)?.get()).unwrap_or(usize::MAX))
 }
 
@@ -1125,7 +1138,7 @@ fn limit(size: usize) -> i64 {
     i64::try_from(size).unwrap_or(i64::MAX).saturating_add(1)
 }
 
-fn refused(field: &str, problem: &str) -> ApiError {
+pub(super) fn refused(field: &str, problem: &str) -> ApiError {
     ApiError::invalid_fields(
         "The request is not valid.",
         vec![FieldProblem {
@@ -1135,7 +1148,7 @@ fn refused(field: &str, problem: &str) -> ApiError {
     )
 }
 
-fn bad_token() -> ApiError {
+pub(super) fn bad_token() -> ApiError {
     refused("page_token", "is not valid")
 }
 
@@ -1212,7 +1225,7 @@ async fn listed<T>(
 }
 
 /// The answer of a read that refuses nobody who sees the securable.
-fn unrecorded(stop: Stop) -> HttpError {
+pub(super) fn unrecorded(stop: Stop) -> HttpError {
     match stop {
         Stop::Answer(e) => e,
         Stop::Denied { message, .. } => {
@@ -1240,6 +1253,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::OBJECT_PATCH,
         &routes::LOOKUP,
         &routes::TABLE_COMMITS,
+        &routes::TABLE_STATS,
+        &routes::TABLE_MUTE,
+        &routes::TABLE_UNMUTE,
         &routes::CATALOG_CREATE,
         &routes::CATALOG_PATCH,
         &routes::CATALOG_DELETE,
@@ -1275,7 +1291,8 @@ fn mount_lists<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRout
 where
     S: Clone + Send + Sync + 'static,
 {
-    let (catalogs, schemas, objects, commits) = (
+    let (catalogs, schemas, objects, commits, stats) = (
+        browse.clone(),
         browse.clone(),
         browse.clone(),
         browse.clone(),
@@ -1330,6 +1347,23 @@ where
                     .await;
                 commits
                     .answered(page, &caller, workspace, id, &recorder)
+                    .await
+                    .map(axum::Json)
+            },
+        )?
+        .mount(
+            &routes::TABLE_STATS,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(q): ApiQuery<PageQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                let answer = stats.stats(&caller, workspace, id, raw.as_deref(), q).await;
+                stats
+                    .answered(answer, &caller, workspace, id, &recorder)
                     .await
                     .map(axum::Json)
             },
@@ -1493,6 +1527,35 @@ where
                             tagged(version, row.schema().map_err(HttpError)?)
                         }
                     })
+                })
+                .await
+            },
+        )?;
+    }
+    for (entry, mute) in [(&routes::TABLE_MUTE, true), (&routes::TABLE_UNMUTE, false)] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = browse.mute(&write, mute).await;
+                    browse
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
                 })
                 .await
             },

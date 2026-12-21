@@ -3,7 +3,7 @@
 // The computes pages' reads as query options, keyed under the workspace, so `compute.state` on the workspace
 // stream refreshes them all.
 import { ApiError, api, body } from "#lib/api/client.ts";
-import { keys } from "#lib/query.ts";
+import { frameKeys as keys } from "#lib/frame-query.ts";
 
 /** The sessions tab polls every 10 s while the page is visible. */
 export const SESSIONS_POLL_MS = 10_000;
@@ -59,6 +59,22 @@ export const usableComputesQuery = (ws: string) => ({
   queryFn: () => allComputes(ws, true),
 });
 
+/**
+ * The id `compute.default` names, or null when the workspace sets none or the read fails: the pickers then go on
+ * without it (picker.ts), so a failed read never stops a run.
+ */
+export const defaultComputeQuery = (ws: string) => ({
+  queryKey: keys.defaultCompute(ws),
+  queryFn: () =>
+    api
+      .GET("/api/v1/w/{ws}/settings/{key}", { params: { path: { ws, key: "compute.default" } } })
+      .then((r) => body(r).value)
+      .then(
+        (v) => (typeof v === "string" ? v : null),
+        () => null,
+      ),
+});
+
 export const computeQuery = (ws: string, compute: string) => ({
   queryKey: keys.compute(ws, compute),
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/computes/{compute}", { params: { path: { ws, compute } } })),
@@ -104,16 +120,6 @@ export const computeWorkloadQuery = (ws: string, compute: string, enabled: boole
   refetchInterval: SESSIONS_POLL_MS,
   refetchIntervalInBackground: false,
   staleTime: 0,
-});
-
-/** The advisor tab reads the engine's query history: when it opens and when asked to, never on a timer. */
-export const computeAdviceQuery = (ws: string, compute: string, enabled: boolean) => ({
-  queryKey: keys.computeAdvice(ws, compute),
-  queryFn: async () =>
-    body(await api.GET("/api/v1/w/{ws}/computes/{compute}/advice", { params: { path: { ws, compute } } })),
-  enabled,
-  refetchOnWindowFocus: false,
-  refetchOnReconnect: false,
 });
 
 export const computeCapabilitiesQuery = (ws: string, compute: string) => ({

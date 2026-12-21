@@ -25,6 +25,12 @@ pub const CLIENT_CERTIFICATES_KEY: &str = "krishiv.auth.clientCertificates";
 /// The `data` key of the member's settings ConfigMap: the settings, one `KEY=VALUE` per line.
 pub const ENGINE_CONF_KEY: &str = "engine.conf";
 
+/// The `data` key of the member's settings ConfigMap that holds its resource groups document, when it has one.
+pub const GROUPS_KEY: &str = "resource-groups.json";
+
+/// The engine setting that names the file the operator puts the [`GROUPS_KEY`] document in.
+pub const GROUPS_FILE_SETTING: &str = "krishiv.workload.resourceGroups.file";
+
 /// The `krishiv.auth.` keys and families a member may set: the certificate settings, the principals, roles and
 /// impersonation rules `platformd` writes (`Authority::member_trust`), and the failure throttle.
 pub const ALLOWED_AUTH: [&str; 7] = [

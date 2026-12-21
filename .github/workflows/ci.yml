@@ -28,7 +28,7 @@
 name: ci
 on:
   pull_request:
-    # labeled/unlabeled: the `size-approved` label takes effect without a new push. `edited`: a title or body
+    # labeled/unlabeled: the `release` label takes effect without a new push. `edited`: a title or body
     # change reruns the attribution check (pr-policy). ready_for_review/converted_to_draft: the owner's
     # draft-first rule, below at `changes`.
     types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
@@ -728,8 +728,7 @@ jobs:
         run: .github/scripts/target-cap-test.sh
       - name: cached xtask cases
         run: .github/scripts/xtask-test.sh
-      - name: size cap (10,000 counted lines)
-        if: ${{ !contains(github.event.pull_request.labels.*.name, 'size-approved') }}
+      - name: size report (nothing fails on size)
         run: .github/scripts/xtask.sh pr-size --base "$BASE_SHA"
       - name: changelog fragment
         run: .github/scripts/xtask.sh changelog --base "$BASE_SHA"

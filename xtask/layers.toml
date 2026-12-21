@@ -8,7 +8,9 @@ ignore = ["xtask"]
 
 # Allowed layer-3 to layer-3 edges, each `"from -> to"` with its reason: starts empty.
 l3_edges = [
+  "krishiv-platform-identity -> krishiv-platform-agent", # the agents' handlers use the shapes and rules of the agent crate, which has no tables code
   "krishiv-platform-tenancy -> krishiv-platform-identity", # TN1-1 handlers on the tenancy entries and shapes SH1-1 keeps in identity
+  "krishiv-platform-catalog -> krishiv-platform-agent", # the context items' handlers use the shapes and rules of the agent crate, which has no tables code
   "krishiv-platform-sandbox-docker -> krishiv-platform-egress", # the backend writes the rules the proxy container reads, in the proxy's own types
 ]
 
@@ -59,6 +61,8 @@ krishiv-platform-backend-common = 1
 # The notebook file (`.ipynb`): read, checked and written; no store, no network. The relay and the jobs runner use it.
 krishiv-notebook-format = 1
 krishiv-platform-catalog = 3
+# The secrets module (TA3.6, O16): envelope, file root, the read path.
+krishiv-platform-secrets = 3
 krishiv-platform-tenancy = 3
 # Test-only (publish = false): product crates take it as a dev-dependency only.
 krishiv-platform-testkit = 4
@@ -70,6 +74,8 @@ krishiv-platform-notebooks = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3
+# Cost attribution and budgets: the declared cost tag keys; no edge to computes, jobs or records (the rules are the store's).
+krishiv-platform-cost = 3
 # The sandbox manager: rows, leases, the loop, the orphan sweep.
 krishiv-platform-sandboxes = 3
 # The `local-process` sandbox backend: an agent process per sandbox on this machine; no store.

@@ -402,7 +402,7 @@ struct Seen {
     managed: Vec<String>,
 }
 
-fn bad_field(field: &str, problem: &str) -> ApiError {
+pub(crate) fn bad_field(field: &str, problem: &str) -> ApiError {
     ApiError::invalid_fields(
         "The request has a bad field.",
         vec![FieldProblem {
@@ -414,7 +414,7 @@ fn bad_field(field: &str, problem: &str) -> ApiError {
 
 /// A bound of the range in whole microseconds, the stored times' precision, rounded up: cut off instead, `from`
 /// would list a query just before it and `to` would leave one out.
-fn micros_of(field: &str, text: &str) -> Result<i64, ApiError> {
+pub(crate) fn micros_of(field: &str, text: &str) -> Result<i64, ApiError> {
     let up = jiff::TimestampRound::new()
         .smallest(jiff::Unit::Microsecond)
         .mode(jiff::RoundMode::Ceil);
@@ -533,7 +533,7 @@ impl After {
 }
 
 /// A time column as microseconds since the epoch (exact: `extract` is numeric).
-fn micros(column: &str) -> String {
+pub(crate) fn micros(column: &str) -> String {
     format!("(extract(epoch FROM {column}) * 1000000)::bigint")
 }
 
@@ -748,8 +748,8 @@ fn record_of(mut record: QueryRecord) -> Result<QueryRecord, ApiError> {
 
 /// A statement under construction: its text and its binds, in order.
 #[derive(Default)]
-struct Sql {
-    text: String,
+pub(crate) struct Sql {
+    pub(crate) text: String,
     texts: Vec<Option<String>>,
     lists: Vec<Vec<String>>,
     ints: Vec<Option<i64>>,
@@ -764,19 +764,19 @@ enum Bind {
 }
 
 impl Sql {
-    fn text(&mut self, value: Option<String>) -> String {
+    pub(crate) fn text(&mut self, value: Option<String>) -> String {
         self.texts.push(value);
         self.order.push(Bind::Text(self.texts.len() - 1));
         format!("${}::text", self.order.len())
     }
 
-    fn list(&mut self, value: Vec<String>) -> String {
+    pub(crate) fn list(&mut self, value: Vec<String>) -> String {
         self.lists.push(value);
         self.order.push(Bind::List(self.lists.len() - 1));
         format!("${}::text[]", self.order.len())
     }
 
-    fn int(&mut self, value: Option<i64>) -> String {
+    pub(crate) fn int(&mut self, value: Option<i64>) -> String {
         self.ints.push(value);
         self.order.push(Bind::Int(self.ints.len() - 1));
         format!("${}::bigint", self.order.len())
@@ -784,12 +784,15 @@ impl Sql {
 
     /// A time bound as `timestamptz`. `bigint * interval` goes through `double precision`, which is exact below 2^53
     /// microseconds (about the year 2255), so every time this API takes comes back unchanged.
-    fn time(&mut self, micros: i64) -> String {
+    pub(crate) fn time(&mut self, micros: i64) -> String {
         let at = self.int(Some(micros));
         format!("(timestamptz 'epoch' + {at} * interval '1 microsecond')")
     }
 
-    async fn fetch(&self, tx: &mut TenantTx) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
+    pub(crate) async fn fetch(
+        &self,
+        tx: &mut TenantTx,
+    ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
         let mut query = sqlx::query(sqlx::AssertSqlSafe(self.text.clone()));
         for bind in &self.order {
             query = match *bind {
@@ -802,13 +805,19 @@ impl Sql {
     }
 }
 
-/// The `WHERE` conditions every read shares: visibility and the filters but time.
+/// The `WHERE` conditions every read shares: visibility, a known member and the filters but time.
+///
+/// A row without a member is not read: `/api/v1` (v0.1.0) promises `member_id` on every query. Such a row is a
+/// job's query between the runner's hold and the engine's first record, normally seconds.
 fn common(sql: &mut Sql, seen: &Seen, filters: &Filters, phase: QueryPhase) -> Vec<String> {
     let own = sql.list(seen.own.clone());
     let managed = sql.list(seen.managed.clone());
-    let mut conditions = vec![format!(
-        "(principal_id = ANY({own}) OR actor_id = ANY({own}) OR compute_id = ANY({managed}))"
-    )];
+    let mut conditions = vec![
+        format!(
+            "(principal_id = ANY({own}) OR actor_id = ANY({own}) OR compute_id = ANY({managed}))"
+        ),
+        "member_id IS NOT NULL".to_owned(),
+    ];
     if let Some(person) = &filters.person {
         let p = sql.text(Some(person.clone()));
         conditions.push(format!("(principal_id = {p} OR actor_id = {p})"));
@@ -914,7 +923,7 @@ fn detail_sql(phase: QueryPhase, seen: &Seen, query_id: &str, key: &KeyQuery) ->
     sql
 }
 
-fn sql_error(error: sqlx::Error) -> ApiError {
+pub(crate) fn sql_error(error: sqlx::Error) -> ApiError {
     store_error(krishiv_platform_store::StoreError::from(error))
 }
 
@@ -946,6 +955,32 @@ impl Queries {
             .iter()
             .map(|row| decode_row(row, phase).map_err(sql_error))
             .collect()
+    }
+
+    /// The newest queries the caller may see (their own, and those of the computes they manage), newest first,
+    /// as `GET /queries` lists them.
+    ///
+    /// # Errors
+    /// `invalid_request` for an unknown `status`, a page size out of range or a page token of another list; a
+    /// store failure is `internal`.
+    pub async fn recent(
+        &self,
+        caller: Caller,
+        workspace: Uuid,
+        status: Option<String>,
+        page_size: Option<u32>,
+        page_token: Option<PageToken>,
+    ) -> Result<Page<QueryRecord>, ApiError> {
+        // Only a known word gets past `Filters::of`, so the text needs no escaping.
+        let filters = status.as_ref().map(|status| format!("status={status}"));
+        let query = ListQuery {
+            page_size,
+            page_token,
+            status,
+            ..ListQuery::default()
+        };
+        self.list(caller, workspace, &query, filters.as_deref())
+            .await
     }
 
     /// One page of the list.
@@ -1047,13 +1082,13 @@ fn no_such_query(query_id: &str) -> Cause {
         .words(")")
 }
 
-fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
     text.parse::<WorkspaceId>()
         .map(|ws| ws.as_uuid())
         .map_err(|_| ApiError::not_found().with_cause(not_a_workspace_id(text)))
 }
 
-fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
+pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
         .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))

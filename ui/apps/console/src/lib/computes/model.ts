@@ -5,6 +5,10 @@
 // state and right is unit-tested without a page.
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/compute.ts";
+import { SERVED, type ServedPart } from "./served.ts";
+import type { Tone } from "./state.ts";
+
+export { price, stateView, type Tone } from "./state.ts";
 
 export type Compute = components["schemas"]["Compute"];
 export type ComputeState = components["schemas"]["ComputeState"];
@@ -23,32 +27,6 @@ export const STATES: readonly ComputeState[] = [
   "stopped",
   "unreachable",
 ];
-
-export type Tone = "ok" | "info" | "warn" | "err" | "plain";
-
-/** The word and badge tone of a page state; a busy state's badge is `live` (it moves). */
-export function stateView(state: ComputeState): { word: string; tone: Tone; busy: boolean } {
-  switch (state) {
-    case "running":
-      return { word: m.stateRunning(), tone: "ok", busy: false };
-    case "starting":
-      return { word: m.stateStarting(), tone: "info", busy: true };
-    case "queued":
-      return { word: m.stateQueued(), tone: "info", busy: true };
-    case "upgrading":
-      return { word: m.stateUpgrading(), tone: "info", busy: true };
-    case "stopping":
-      return { word: m.stateStopping(), tone: "plain", busy: true };
-    case "failed_restarting":
-      return { word: m.stateFailedRestarting(), tone: "warn", busy: true };
-    case "failed":
-      return { word: m.stateFailed(), tone: "err", busy: false };
-    case "unreachable": // a registered compute only (CS3): its health check has no answer within 90 s
-      return { word: m.stateUnreachable(), tone: "err", busy: false };
-    default: // "stopped"
-      return { word: m.stateStopped(), tone: "plain", busy: false };
-  }
-}
 
 export type HealthReason = NonNullable<Compute["health_reason"]>;
 
@@ -71,25 +49,27 @@ export function healthText(reason: HealthReason): string {
 }
 
 /**
- * A member takes new sessions (the order of a view's answers): only then are sessions, workload and advice
+ * A member takes new sessions (the order of a view's answers): only then are sessions and workload
  * read; any other state answers `409 KRISHIV_COMPUTE_NOT_RUNNING` and starts nothing.
  */
 export function takesSessions(state: ComputeState): boolean {
   return state === "running" || state === "upgrading";
 }
 
-/** The tabs of the compute detail: Advisor needs `MANAGE` (the engine lists every principal's tables); a
- * `registered` compute has neither Workload nor Advisor (the platform reads none of its views). */
-export function detailTabs(c: Pick<Compute, "privileges" | "backend"> | undefined): readonly DetailTab[] {
-  const registered = c?.backend === "registered";
-  const manage = c?.privileges.includes("MANAGE") ?? false;
-  return DETAIL_TABS.filter(
-    (t) => !(registered && (t === "workload" || t === "advisor")) && !(t === "advisor" && !manage),
-  );
+/** The tabs of the compute detail: a view the server does not answer yet has none (`served.ts`), and a `registered`
+ * compute has no Workload (the platform reads none of its views). */
+export function detailTabs(
+  c: Pick<Compute, "backend"> | undefined,
+  served: Readonly<Record<ServedPart, boolean>> = SERVED,
+): readonly DetailTab[] {
+  return DETAIL_TABS.filter((t) => {
+    if (t === "overview" || t === "settings") return true;
+    return served[t] && !(t === "workload" && c?.backend === "registered");
+  });
 }
 
-export type DetailTab = "overview" | "sessions" | "workload" | "advisor" | "events" | "settings";
-export const DETAIL_TABS: readonly DetailTab[] = ["overview", "sessions", "workload", "advisor", "events", "settings"];
+export type DetailTab = "overview" | "sessions" | "workload" | "events" | "settings";
+export const DETAIL_TABS: readonly DetailTab[] = ["overview", "sessions", "workload", "events", "settings"];
 
 /** The badge's classes for a tone (`plain` is the bare badge). */
 export function badgeClass(tone: Tone): string {
@@ -152,12 +132,6 @@ export function sizeLine(name: string, sizes: readonly ComputeSize[] | undefined
   const s = sizes?.find((z) => z.name === name);
   if (!s) return name;
   return m.sizeLine({ size: s.name, cpu: s.cpu, memory: bytes(s.memory_bytes, locale) });
-}
-
-/** `2 credits`, cloud only: null when the size has no price (open edition). */
-export function price(size: ComputeSize | undefined): string | null {
-  const c = size?.credits_per_hour;
-  return c == null ? null : m.credits({ count: c });
 }
 
 /** A duration in minutes as people read it: `15 min`, `1 hour`, `2 hours`, `90 min`. */

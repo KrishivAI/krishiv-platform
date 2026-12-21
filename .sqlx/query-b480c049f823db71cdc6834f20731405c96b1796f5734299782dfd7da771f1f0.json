@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM table_commit_stats WHERE (table_id, seq) IN (SELECT * FROM unnest($1::uuid[], $2::bigint[]))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b480c049f823db71cdc6834f20731405c96b1796f5734299782dfd7da771f1f0"
+}

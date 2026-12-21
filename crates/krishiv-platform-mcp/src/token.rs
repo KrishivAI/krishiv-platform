@@ -52,7 +52,9 @@ impl std::fmt::Debug for VerifiedToken {
     }
 }
 
-/// Why a bearer token is refused. The answer is the same `401` for each (no oracle); the reason is for metrics.
+/// Why a bearer token is refused. The answer is the same `401` for each (no oracle), and the reason is for metrics,
+/// with two exceptions, since a client takes a `401` as "sign in again": [`Unavailable`](Self::Unavailable) is a
+/// `503` and [`Off`](Self::Off) a `404`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TokenRefused {
     /// No `Authorization: Bearer` header.
@@ -67,6 +69,12 @@ pub enum TokenRefused {
     /// Valid, but for another workspace than the address names.
     #[error("the token is for another workspace")]
     Workspace,
+    /// Good, but its workspace has MCP switched off: signing in again would not help.
+    #[error("the workspace has MCP switched off")]
+    Off,
+    /// Nobody could tell whether it is good: the store did not answer. The client may try the same token again.
+    #[error("the token could not be checked")]
+    Unavailable,
 }
 
 /// The identity module's verifier of platform tokens.

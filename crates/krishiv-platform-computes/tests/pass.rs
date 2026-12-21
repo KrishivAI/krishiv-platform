@@ -254,7 +254,8 @@ impl ComputeBackend for Fake {
 /// The specs of every test; `idle` is the activity the member reports (busy unless a test says otherwise), with
 /// `session` (microseconds, 0 for none) as its newest session; `fail` makes the poll an error and `stall` makes it
 /// never answer. `token` is the token it mints, after `mint_gate` if there is one (which it takes, once it said it
-/// entered); `mint_fail` makes the mint an error. `cert` numbers the member certificate the issuer holds now (in
+/// entered); `mint_fail` makes the mint an error. `poll_gate`, if there is one, is taken the same way by the next
+/// activity poll. `cert` numbers the member certificate the issuer holds now (in
 /// the spec and in [`Specs::member_trust`]); `trust_fail` makes both trust calls an error, and `trust_asks` counts
 /// [`Specs::member_trust`] calls; `spec_unavailable` makes [`Specs::member_spec`] a retryable error.
 struct FixedSpecs {
@@ -265,6 +266,7 @@ struct FixedSpecs {
     token: &'static str,
     mint_fail: AtomicBool,
     mint_gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
+    poll_gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     cert: AtomicI64,
     trust_fail: AtomicBool,
     trust_asks: AtomicI64,
@@ -281,6 +283,7 @@ impl FixedSpecs {
             token: "fresh",
             mint_fail: AtomicBool::new(false),
             mint_gate: Mutex::const_new(None),
+            poll_gate: Mutex::const_new(None),
             cert: AtomicI64::new(1),
             trust_fail: AtomicBool::new(false),
             trust_asks: AtomicI64::new(0),
@@ -319,6 +322,7 @@ impl Specs for FixedSpecs {
             org_id: key.org_id,
             workspace_id: key.workspace_id,
             compute_id: key.compute_id,
+            owner_id: compute.owner_principal,
             size: MemberSize {
                 name: member.size.clone(),
                 cpu_millis: 1000,
@@ -348,6 +352,11 @@ impl Specs for FixedSpecs {
         _compute: &ComputeRow,
         _member: &MemberRow,
     ) -> Result<Activity, BackendError> {
+        let gate = self.poll_gate.lock().await.take();
+        if let Some((entered, open)) = gate {
+            entered.notify_one();
+            open.notified().await;
+        }
         if self.stall.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
@@ -1881,6 +1890,62 @@ async fn the_idle_stop_needs_the_deciding_poll_to_answer_idle() -> TestResult {
     specs.stall.store(false, Ordering::SeqCst);
     pass(&exec, &clock, key, 1).await?;
     assert_eq!(intent(&db, key).await?.1.as_deref(), Some("IdleStop"));
+    Ok(())
+}
+
+/// Auto raises the idle timeout while a pass polls, after the pass's snapshot: the stop the snapshot's timeout
+/// planned is not written, and the compute stops at the raised one (review of #158, P3).
+#[tokio::test]
+async fn an_idle_stop_uses_the_timeout_auto_raised_after_the_snapshot() -> TestResult {
+    let db = TestDb::new().await?;
+    let (fake, clock, specs) = (Fake::default(), Clock::default(), FixedSpecs::busy());
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    let (key, _) = running_idle(&db, &exec, (&fake, &clock, &specs), "p23").await?;
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    sqlx::query(
+        "UPDATE computes SET mode = 'auto', auto_bounds = '{\"idle_timeout_max_s\": 3600}' WHERE id = $1",
+    )
+    .bind(key.compute_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    pass(&exec, &clock, key, 11).await?;
+    pass(&exec, &clock, key, 590).await?;
+    assert_eq!(intent(&db, key).await?.0, "running");
+
+    // At 600 s the snapshot plans the stop; Auto writes 1200 s while the pass polls.
+    let (entered, open) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    *specs.poll_gate.lock().await = Some((entered.clone(), open.clone()));
+    clock.advance(10);
+    let raise = async {
+        entered.notified().await;
+        let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+        sqlx::query("UPDATE computes SET auto_values = '{\"idle_timeout\": 1200}' WHERE id = $1")
+            .bind(key.compute_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        open.notify_one();
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (ran, raised) = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(exec.run(), raise)
+    })
+    .await?;
+    raised?;
+    assert_eq!(ran?, Outcome::Done(key));
+    assert_eq!(intent(&db, key).await?.0, "running");
+    assert!(!events(&db, key).await?.iter().any(|(r, _)| r == "IdleStop"));
+
+    // Under 1200 s it runs on; at 1200 s it stops, and the event says the timeout it stopped at.
+    pass(&exec, &clock, key, 590).await?;
+    assert_eq!(intent(&db, key).await?.0, "running");
+    pass(&exec, &clock, key, 10).await?;
+    assert_eq!(intent(&db, key).await?.1.as_deref(), Some("IdleStop"));
+    assert!(events(&db, key).await?.contains(&(
+        "IdleStop".to_owned(),
+        "stopped after 1200 s with no query".to_owned()
+    )));
     Ok(())
 }
 

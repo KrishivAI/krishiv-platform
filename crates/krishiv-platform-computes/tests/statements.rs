@@ -13,7 +13,7 @@ use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::start::{AskError, Asked, Outside, ask_stop};
 use krishiv_platform_computes::statements::{
     self, End, ErrorDetail, FOLLOW_BATCH, FOLLOW_EVERY, ForStatement, HOUSEKEEPING_PERIOD,
-    HeldOperation, Inserted, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, NotRun,
+    HeldOperation, Inserted, MCP_LIFE, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, NotRun,
     OUTCOME_UNKNOWN, Origin, Owner, PENDING_BATCH, RESUBMIT_WINDOW, RESULT_LIFE, Reattach,
     Reattached, Sqlstate, Statement, StatementError, StatementHousekeeping, StatementState,
     Submitting, statements_work,
@@ -767,7 +767,7 @@ async fn housekeeping_moves_from_workspace_to_workspace_and_past_a_batch() -> Te
 }
 
 #[tokio::test]
-async fn a_reattach_that_finds_an_end_ends_the_row_so_and_not_started_only_for_mcp() -> TestResult {
+async fn a_reattach_that_finds_an_end_ends_the_row_so_but_never_as_not_started() -> TestResult {
     let db = TestDb::new().await?;
     let k = compute(&db, "s8").await?;
     let o = owner(&k, Uuid::new_v4());
@@ -812,9 +812,120 @@ async fn a_reattach_that_finds_an_end_ends_the_row_so_and_not_started_only_for_m
         (console.state, console.error_class.as_deref()),
         (StatementState::Failed, Some(OUTCOME_UNKNOWN))
     );
+    Ok(())
+}
+
+/// Records which rows it was asked about and which it was told to stop.
+#[derive(Default)]
+struct Stops {
+    asked: std::sync::Mutex<Vec<Uuid>>,
+    stopped: std::sync::Mutex<Vec<HeldOperation>>,
+}
+
+impl Stops {
+    fn ask(&self, id: Uuid) {
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(id);
+    }
+}
+
+impl Reattach for Stops {
+    fn reattach<'a>(&'a self, statement: &'a HeldOperation) -> BoxFuture<'a, Reattached> {
+        self.ask(statement.id);
+        Box::pin(async { Reattached::Unknown })
+    }
+
+    fn follow<'a>(&'a self, statement: &'a HeldOperation) -> BoxFuture<'a, Option<End>> {
+        self.ask(statement.id);
+        Box::pin(async { None })
+    }
+
+    fn release(&self, _removed: Vec<HeldOperation>) {}
+
+    fn stop(&self, ended: Vec<HeldOperation>) {
+        self.stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(ended);
+    }
+}
+
+#[tokio::test]
+async fn an_mcp_row_left_open_is_ended_and_stopped_after_its_life_and_never_followed() -> TestResult
+{
+    let db = TestDb::new().await?;
+    let k = compute(&db, "mcplife").await?;
+    let o = owner(&k, Uuid::new_v4());
+    let m = member(&db, &k, "running").await?;
+    let t0 = at(0)?;
+    let mcp = |key: &str| NewStatement {
+        origin: Origin::Mcp {
+            jti: "j".to_owned(),
+        },
+        ..new_statement(&k, key, 1, t0)
+    };
+    let (waiting, submitting, running, ended) = (
+        mcp("waiting"),
+        mcp("submitting"),
+        mcp("running"),
+        mcp("ended"),
+    );
+    for s in [&waiting, &submitting, &running, &ended] {
+        statements::insert(&db.store, &o, s).await?;
+    }
+    statements::submitting(&db.store, &o, submitting.id, m, SessionMode::Read, t0).await?;
+    for s in [&running, &ended] {
+        statements::submitted(&db.store, &o, s.id, m, None, t0).await?;
+    }
+    statements::finish(&db.store, &o, ended.id, &End::Succeeded, t0).await?;
+
+    let stops = Arc::new(Stops::default());
+    let work = StatementHousekeeping::new(stops.clone());
+    let life = t0.checked_add(MCP_LIFE)?;
+    housekeeping(
+        &db,
+        &work,
+        life.checked_sub(SignedDuration::from_micros(1))?,
+    )
+    .await?;
     assert_eq!(
-        read(&db, &o, mcp.id).await?.state,
-        StatementState::NotStarted
+        read(&db, &o, running.id).await?.state,
+        StatementState::Running,
+        "its route still answers"
+    );
+
+    housekeeping(&db, &work, life).await?;
+    for (s, state) in [
+        (&waiting, StatementState::NotStarted),
+        (&submitting, StatementState::Cancelled),
+        (&running, StatementState::Cancelled),
+    ] {
+        let row = read(&db, &o, s.id).await?;
+        assert_eq!((row.state, row.finished_at), (state, Some(life)));
+    }
+    assert_eq!(
+        read(&db, &o, ended.id).await?.state,
+        StatementState::Succeeded
+    );
+    let mut stopped: Vec<Uuid> = stops
+        .stopped
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    stopped.sort_unstable();
+    let mut on_a_member = vec![submitting.id, running.id];
+    on_a_member.sort_unstable();
+    assert_eq!(stopped, on_a_member);
+    assert!(
+        stops
+            .asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
     );
     Ok(())
 }
@@ -1196,6 +1307,23 @@ async fn history_of(
     Ok((rows, live))
 }
 
+/// The `query_diagnoses_due` rows of a statement's query key (OP-1 piece 6): each one's `ended_at` is the history
+/// row's.
+async fn due_of(db: &TestDb, k: &ComputeKey, s: &NewStatement) -> Result<i64, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    let due: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM query_diagnoses_due d WHERE d.org_id = $1 AND d.workspace_id = $2            AND d.compute_id = $3 AND d.session_id = $4 AND d.query_id = $5            AND d.due_at >= d.ended_at + interval '2 minutes'            AND EXISTS (SELECT 1 FROM query_history h WHERE h.org_id = d.org_id                        AND h.workspace_id = d.workspace_id AND h.compute_id = d.compute_id                        AND h.session_id = d.session_id AND h.query_id = d.query_id AND h.ended_at = d.ended_at)",
+    )
+    .bind(k.org_id)
+    .bind(k.workspace_id)
+    .bind(k.compute_id.to_string())
+    .bind(s.session_id.to_string())
+    .bind(s.operation_id.to_string())
+    .fetch_one(&mut admin)
+    .await?;
+    Ok(due)
+}
+
 /// J6-D: a statement's end writes its query's platform end (audit section 4): one `query_history` row with
 /// `ended_by = platform` and no `seq`, and the `query_live` row `ended` at `seq` 0, keyed by the ids `platformd`
 /// sent the engine; once, whatever else ends the row.
@@ -1239,6 +1367,11 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
     housekeeping(&db, &StatementHousekeeping::new(Arc::new(NoReattach)), t1).await?;
     let (again, _) = history_of(&db, &k, &s).await?;
     assert_eq!(again, rows);
+    assert_eq!(
+        due_of(&db, &k, &s).await?,
+        0,
+        "a finished end queues no diagnosis"
+    );
     Ok(())
 }
 
@@ -1270,6 +1403,11 @@ async fn each_end_writes_its_state_and_an_unsubmitted_row_writes_none() -> TestR
             .collect::<Vec<_>>(),
         [("failed", Some("DIVIDE_BY_ZERO"), None)],
         "a principal that is not in the directory has no id"
+    );
+    assert_eq!(
+        due_of(&db, &k, &failed).await?,
+        1,
+        "a failed end from a route queues its diagnosis"
     );
 
     let mcp = NewStatement {
@@ -1380,7 +1518,51 @@ async fn a_lost_statements_query_is_ended_by_the_housekeeping() -> TestResult {
         live,
         Some(("ended".to_owned(), Some("platform".to_owned()), 0))
     );
+    assert_eq!(
+        due_of(&db, &k, &s).await?,
+        1,
+        "the housekeeping's end queues its diagnosis"
+    );
     housekeeping(&db, &work, t0).await?;
     assert_eq!(history_of(&db, &k, &s).await?.0.len(), 1);
+    assert_eq!(due_of(&db, &k, &s).await?, 1, "a repeat queues nothing");
+    Ok(())
+}
+
+/// The end of a statement that was sent hours ago may come after an hour of it was final, so a trigger on
+/// `query_history` leaves it for `records.usage_late` (CO-1). Both roles that end statements can write it: the
+/// application role in a route and the cross-organization role in the housekeeping.
+#[tokio::test]
+async fn an_end_hours_after_the_submit_is_left_for_the_late_usage() -> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "h5").await?;
+    let o = owner(&k, person(&db, &k, "Cy").await?);
+    let m = member(&db, &k, "running").await?;
+    let now = at(0)?;
+    let sent = now.checked_sub(SignedDuration::from_hours(3))?;
+    let by_route = new_statement(&k, "r", 1, sent);
+    let by_housekeeping = new_statement(&k, "k", 2, sent);
+    for s in [&by_route, &by_housekeeping] {
+        statements::insert(&db.store, &o, s).await?;
+        assert!(statements::submitted(&db.store, &o, s.id, m, None, sent).await?);
+    }
+    assert!(statements::finish(&db.store, &o, by_route.id, &End::Succeeded, now).await?);
+    set_member_state(&db, &k, m, "failed").await?;
+    housekeeping(&db, &StatementHousekeeping::new(Arc::new(NoReattach)), now).await?;
+    let mut admin = db.connect_admin().await?;
+    for s in [&by_route, &by_housekeeping] {
+        assert_eq!(history_of(&db, &k, s).await?.0.len(), 1);
+        let late: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM usage_late_records JOIN query_history \
+                 USING (org_id, workspace_id, compute_id, session_id, query_id, ended_at) \
+             WHERE org_id = $1 AND workspace_id = $2 AND query_id = $3",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(s.operation_id.to_string())
+        .fetch_one(&mut admin)
+        .await?;
+        assert_eq!(late, 1);
+    }
     Ok(())
 }

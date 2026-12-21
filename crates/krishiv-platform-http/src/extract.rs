@@ -4,7 +4,7 @@
 //! `400 invalid_request` (request types say `#[serde(deny_unknown_fields)]`, so an unknown field is one), a
 //! body over the limit is `413`, and `If-Match` against a resource's version is `412`.
 
-use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::rejection::{FormRejection, JsonRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode, header};
@@ -54,6 +54,39 @@ fn json_refusal(rejection: &JsonRejection) -> ApiError {
         ),
         _ => ApiError::new(ErrorCode::InvalidRequest, "The body is not valid JSON."),
     }
+}
+
+/// A form body (`application/x-www-form-urlencoded`); any refusal is the API's (`400`, or `413` over the limit). Its
+/// messages name no value: an OAuth form carries credentials.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ApiForm<T>(pub T);
+
+impl<T, S> FromRequest<S> for ApiForm<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = HttpError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match axum::Form::<T>::from_request(request, state).await {
+            Ok(axum::Form(value)) => Ok(Self(value)),
+            Err(rejection) => Err(HttpError(form_refusal(&rejection))),
+        }
+    }
+}
+
+fn form_refusal(rejection: &FormRejection) -> ApiError {
+    if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        return ApiError::payload_too_large();
+    }
+    let message = match rejection {
+        FormRejection::InvalidFormContentType(_) => {
+            "The body must be a form, with `Content-Type: application/x-www-form-urlencoded`."
+        }
+        _ => "The body is not a valid form, or gives a field twice.",
+    };
+    ApiError::new(ErrorCode::InvalidRequest, message)
 }
 
 /// Query parameters; a refusal is `400 invalid_request`.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The one module that calls `fetch` (ESLint refuses `fetch` and `EventSource` elsewhere). It adds the CSRF
+// The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`
+// and `part.ts`). It adds the CSRF
 // header a cookie session needs, an `Idempotency-Key` on the operations the document marks, and turns the
 // error object into one typed error.
 import createClient, { type Middleware } from "openapi-fetch";
@@ -54,6 +55,8 @@ export function retryAfterSeconds(value: string | null, now: number = Date.now()
  */
 const IDEMPOTENT_OPERATIONS = new Set<string>([
   // The ones the console calls, as openapi.json marks them.
+  "POST /api/v1/me/client-consent",
+  "POST /api/v1/w/{ws}/budgets",
   "POST /api/v1/me/credentials/passkey:begin",
   "POST /api/v1/me/credentials/passkey:finish",
   "POST /api/v1/me/credentials/totp:begin",
@@ -63,6 +66,7 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/me/sessions:revoke-all",
   // UI-F's tokens. Not `password:change`, whatever the document marks: the server stores a fast hash of a keyed
   // body, and this one holds passwords; the console never repeats the request, so a key buys nothing.
+  // `secrets` and `secrets/{id}:rotate` are left out for the same reason: their bodies hold the secret's value.
   "POST /api/v1/me/tokens",
   // UI-F's people.
   "POST /api/v1/org/people",
@@ -76,6 +80,13 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-F's service principals and their tokens.
   "POST /api/v1/org/service-principals",
   "POST /api/v1/org/service-principals/{service_principal}/tokens",
+  // PG2-f's agents and their credentials.
+  "POST /api/v1/org/agents",
+  "POST /api/v1/org/agents/{agent}/credentials",
+  "POST /api/v1/org/agents/{agent}:transfer",
+  "POST /api/v1/org/agents/{agent}:suspend",
+  "POST /api/v1/org/agents/{agent}:resume",
+  "POST /api/v1/w/{ws}/agents",
   // UI-F's identity providers.
   "POST /api/v1/org/oidc-providers",
   "POST /api/v1/org/oidc-providers/{provider}:test",
@@ -88,9 +99,29 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-C's (BP4 statements).
   "POST /api/v1/w/{ws}/statements",
   "POST /api/v1/w/{ws}/samples:install",
+  // The catalog pages' (draft shapes until served): an undrop restores one object, an upload
+  // start, end or abort changes one file once (the files API requires the key on all three).
+  "POST /api/v1/w/{ws}/objects/{id}:undrop",
+  "POST /api/v1/w/{ws}/schemas/{sch}:undrop",
+  "POST /api/v1/w/{ws}/catalogs/{cat}:undrop",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
+  // External databases (draft shapes until served): each makes one thing.
+  "POST /api/v1/w/{ws}/connections",
+  "POST /api/v1/w/{ws}/catalogs",
+  // Branches (draft shapes until served): a create makes one branch.
+  "POST /api/v1/w/{ws}/branches",
   // A job, and Run now.
   "POST /api/v1/w/{ws}/jobs",
   "POST /api/v1/w/{ws}/jobs/{job}:run",
+  // An alert, and Evaluate now.
+  "POST /api/v1/w/{ws}/alerts",
+  "POST /api/v1/w/{ws}/alerts/{alert}:evaluate",
+  // A dashboard; a run of its panels starts statements.
+  "POST /api/v1/w/{ws}/dashboards",
+  "POST /api/v1/w/{ws}/dashboards/{dashboard}:run",
+  "POST /api/v1/w/{ws}/dashboards/{dashboard}:restore",
 ]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -107,7 +138,9 @@ const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
   async onRequest({ request: built, schemaPath }) {
     const request = await withWorkspaceId(built, ids);
     request.headers.set("X-Krishiv-Csrf", "1");
-    if (MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`)) {
+    // A key the caller gives is kept: a retry of a write whose answer was lost sends the key of its first try.
+    const keyed = MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`);
+    if (keyed && !request.headers.has("Idempotency-Key")) {
       request.headers.set("Idempotency-Key", crypto.randomUUID());
     }
     return request;
@@ -141,7 +174,8 @@ async function withWorkspaceId(request: Request, ids: WorkspaceIds): Promise<Req
   });
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
+/** The typed error of an error answer. */
+export async function toApiError(response: Response): Promise<ApiError> {
   let parsed: unknown;
   try {
     parsed = await response.clone().json();
@@ -154,69 +188,6 @@ async function toApiError(response: Response): Promise<ApiError> {
     isErrorObject(inner) ? inner : undefined,
     retryAfterSeconds(response.headers.get("Retry-After")),
   );
-}
-
-/**
- * Opens a server-sent event stream of the API for the one stream module (`events.ts`). A browser `EventSource`
- * cannot send `Last-Event-ID` on a reconnect it did not make itself, so the stream is a `fetch`. Throws
- * `ApiError` on an error answer.
- */
-export async function openStream(
-  path: string,
-  options: { signal: AbortSignal; lastEventId?: string; fetch?: typeof globalThis.fetch; ids?: WorkspaceIds },
-): Promise<ReadableStream<Uint8Array>> {
-  const headers = new Headers({ Accept: "text/event-stream", "X-Krishiv-Csrf": "1" });
-  if (options.lastEventId) headers.set("Last-Event-ID", options.lastEventId);
-  const ids = options.ids ?? workspaceIds;
-  const request = new Request(new URL(await ids.inPath(path), globalThis.location?.origin), {
-    headers,
-    credentials: "same-origin",
-    signal: options.signal,
-  });
-  const response = await (options.fetch ?? globalThis.fetch)(request);
-  if (response.status === 401) ids.forget();
-  else if (response.status === 404) ids.notFound();
-  if (!response.ok) throw await toApiError(response);
-  if (!response.body) throw new ApiError(response.status, undefined);
-  return response.body;
-}
-
-/**
- * A call to the data plane's small-file path with a ticket from `POST …/tickets`: the ticket is the only
- * credential, so the request carries no cookie and no CSRF header. The URL must be on the page's own origin (the
- * console's CSP allows no other). Throws `ApiError` on an error answer.
- */
-export async function dataPlane(
-  url: string,
-  ticket: string,
-  init: { method: "GET" | "PUT" | "POST" | "DELETE"; body?: string; headers?: Record<string, string> },
-  options: { fetch?: typeof globalThis.fetch; scheme?: "Ticket" | "Bearer" } = {},
-): Promise<Response> {
-  const target = new URL(url, globalThis.location?.origin);
-  if (globalThis.location && target.origin !== globalThis.location.origin) throw new ApiError(0, undefined);
-  const headers = new Headers(init.headers);
-  // Files tickets are `Ticket`; the notebook relay's are `Bearer`.
-  headers.set("Authorization", `${options.scheme ?? "Ticket"} ${ticket}`);
-  const request = new Request(target, {
-    method: init.method,
-    headers,
-    body: init.body,
-    credentials: "omit",
-    cache: "no-store",
-  });
-  const response = await (options.fetch ?? globalThis.fetch)(request);
-  if (!response.ok) throw await toApiError(response);
-  return response;
-}
-
-/**
- * Opens a data-plane socket (the notebook's kernel socket) on the console's own origin
- * only. Its ticket is the first message the caller sends, never in the address and never a cookie.
- */
-export function dataPlaneSocket(url: string, protocol: string): WebSocket {
-  const target = new URL(url, globalThis.location?.origin);
-  if (globalThis.location && target.host !== globalThis.location.host) throw new ApiError(0, undefined);
-  return new WebSocket(target, protocol);
 }
 
 // TODO(UI-C, first list page): a list helper that follows `next_page_token`.

@@ -4,7 +4,21 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
-import { CAPABILITIES_CREATE_COMPUTE, NOW, setupLink, stubApi, type Overrides } from "./stubs";
+import { alertPages, LATE_PAGE } from "./alerts-stubs";
+import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
+import {
+  AUDIT_OVERRIDES,
+  CAPABILITIES_CREATE_COMPUTE,
+  DROPPED_PAGE,
+  EXTERNAL,
+  lookedUp,
+  SCHEMA_PAGE,
+  NOW,
+  setupLink,
+  stubApi,
+  type Overrides,
+  VOLUME_PAGE,
+} from "./stubs";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
@@ -58,9 +72,23 @@ const PAGES: Screen[] = [
     ready: "You were added to Acme",
     reads: ["/api/v1/auth/invitations/c0de"],
   },
+  {
+    name: "authorize",
+    path: "/authorize?response_type=code&client_id=c1",
+    ready: "Let a program use a workspace as you?",
+    reads: ["/api/v1/me/client-consent"],
+  },
   { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
   { name: "workspace-home", path: "/w/acme", ready: "Home" },
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
+  { name: "usage", path: "/w/acme/usage", ready: "Usage", at: NOW, part: ".k-stats" },
+  {
+    name: "budgets",
+    path: "/w/acme/usage/budgets",
+    ready: "Budgets",
+    at: NOW,
+    part: ".bu-list > li:nth-child(2) .bu-alerts",
+  },
   {
     name: "compute-new",
     path: "/w/acme/computes/new",
@@ -69,14 +97,6 @@ const PAGES: Screen[] = [
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { name: "compute", path: "/w/acme/computes/etl-m", ready: "etl-m", at: NOW },
-  { name: "compute-advisor", path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", at: NOW, part: "#advisor-h" },
-  {
-    name: "compute-workload",
-    path: "/w/acme/computes/etl-m?tab=workload",
-    ready: "etl-m",
-    at: NOW,
-    part: "#workload-h",
-  },
   { name: "compute-edit", path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", at: NOW },
   { name: "access", path: "/w/acme/access", ready: "Access", at: NOW },
   {
@@ -87,6 +107,8 @@ const PAGES: Screen[] = [
   },
   { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  { name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW },
+  { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -100,17 +122,65 @@ const PAGES: Screen[] = [
     ready: "ci-deploy",
     at: NOW,
   },
+  { name: "agents", path: "/org/agents", ready: "Agents", at: NOW },
+  { name: "agent", path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", at: NOW },
   { name: "sign-in", path: "/org/sign-in", ready: "Sign-in", at: NOW },
+  { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
+  { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },
+  { name: "org-settings", path: "/org/settings", ready: "Settings", at: NOW },
+  { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
+  { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
+  {
+    name: "catalog-schema",
+    path: "/w/acme/catalog/main/sales",
+    ready: "main.sales",
+    at: NOW,
+    part: "form h2",
+    overrides: SCHEMA_PAGE,
+  },
+  {
+    name: "catalog-table",
+    path: "/w/acme/catalog/main/sales/order",
+    ready: "main.sales.order",
+    at: NOW,
+    overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    name: "catalog-files",
+    path: "/w/acme/catalog/main/raw/landing",
+    ready: "main.raw.landing",
+    at: NOW,
+    part: "[role=tabpanel] input[type=file]",
+    overrides: VOLUME_PAGE,
+  },
+  {
+    name: "catalog-deleted",
+    path: "/w/acme/catalog/__deleted",
+    ready: "Recently deleted",
+    at: NOW,
+    overrides: DROPPED_PAGE,
+  },
+  { name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW },
+  {
+    name: "catalog-connect",
+    path: "/w/acme/catalog/__connect?connection=con_crm",
+    ready: "Register a database",
+    at: NOW,
+    part: "[id$='-schemas']",
+    overrides: EXTERNAL,
+  },
+  {
+    name: "catalog-connection",
+    path: "/w/acme/catalog/__connections/con_crm",
+    ready: "crm_pg",
+    at: NOW,
+    part: "table",
+    overrides: EXTERNAL,
+  },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
-  {
-    name: "job-compare",
-    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
-    ready: "Compare runs",
-    at: NOW,
-  },
   { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
   { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
   {
@@ -122,6 +192,20 @@ const PAGES: Screen[] = [
     reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
   },
   { name: "notebook", path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices" },
+  { name: "dashboards", path: "/w/acme/dashboards", ready: "Dashboards", at: NOW, overrides: salesPage() },
+  { name: "dashboard", path: SALES_PAGE, ready: "Sales", at: NOW, overrides: salesPage() },
+  {
+    name: "dashboard-history",
+    path: HISTORY_PAGE,
+    ready: "Sales",
+    at: NOW,
+    part: "#db-history .k-diff >> nth=0",
+    overrides: historyPage(),
+  },
+  { name: "dashboard-edit", path: `${SALES_PAGE}/edit`, ready: "Edit Sales", at: NOW, overrides: editPage() },
+  { name: "alerts", path: "/w/acme/alerts", ready: "Alerts", at: NOW, overrides: alertPages() },
+  { name: "alert", path: LATE_PAGE, ready: "Late orders", at: NOW, overrides: alertPages({ query_changed: true }, 3) },
+  { name: "alert-edit", path: `${LATE_PAGE}/edit`, ready: "Edit Late orders", at: NOW, overrides: alertPages() },
   { name: "projects", path: "/w/acme/projects", ready: "Projects", at: NOW },
   { name: "project-target", path: "/w/acme/projects/sales/targets/prod", ready: "sales, target prod", at: NOW },
   {

@@ -343,7 +343,7 @@ pub fn program_tls(
 
 /// The member's admin address: its host (from `address`) and, for `kubernetes`, its Service's fixed
 /// [`ADMIN_PORT`]; for `local`, the reference's `admin_port`.
-fn admin_address(
+pub(crate) fn admin_address(
     address: Option<&str>,
     reference: Option<&BackendRef>,
 ) -> Result<String, BackendError> {
@@ -396,6 +396,7 @@ impl Specs for PlatformSpecs {
             org_id: key.org_id,
             workspace_id: key.workspace_id,
             compute_id: key.compute_id,
+            owner_id: compute.owner_principal,
             size: MemberSize {
                 name: size.name.clone(),
                 cpu_millis: size.cpu.saturating_mul(1000),

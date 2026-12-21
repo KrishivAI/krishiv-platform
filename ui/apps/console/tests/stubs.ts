@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The API a signed-in page reads, stubbed for Playwright (api/openapi.stub.json shapes): me, the workspaces, the
-// capability report, the version, recent objects, search, the onboarding steps (all done, so Home stays Home) and
-// the stream. The stream is held open and sends nothing, as a quiet live stream does, so the frame shows no stale
-// line; a page with it open never reaches `networkidle`, so `settled` waits for the frame's reads and `idle` for
-// the API to go quiet instead.
+// capability report and the version. A route that no row serves yet has no answer here, as on the server, so a page
+// that calls one fails its tests (src/lib/api/served.test.ts holds the list). `settled` waits for the frame's reads
+// and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
+import { auditAnswer } from "./stubs-audit";
 import { projectAnswer } from "./stubs-projects";
 
 export const ME = {
@@ -19,13 +20,13 @@ export const ME = {
   version: 1,
 };
 
-export const WORKSPACES = {
-  items: [
-    { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" },
-    { id: "ws_01jde6x3rgf8xsrbaebxn7q37c", name: "beta" },
-  ],
+export const ORGANIZATION = {
+  id: "org_01jde6x3rgf8xsrbaebxn7q33a",
+  name: "Acme Data",
+  region: "eu-central",
+  created_at: "2026-11-02T09:00:00Z",
+  version: 1,
 };
-
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -35,12 +36,25 @@ export const WORKSPACE = {
   created_at: "2026-11-01T09:00:00Z",
 };
 
+export const WORKSPACES = {
+  items: [
+    WORKSPACE,
+    {
+      id: "ws_01jde6x3rgf8xsrbaebxn7q37c",
+      name: "beta",
+      endpoint_label: "beta-2m9q",
+      state: "active",
+      version: 1,
+      created_at: "2026-11-20T09:00:00Z",
+    },
+  ],
+};
+
 /** Each workspace setting the settings page edits: the defaults of tenancy section 5, two of them set. */
 export const SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
     [
-      { key: "compute.default", value: "cmp-1", version: 2 },
-      { key: "statement.read_threshold_bytes", value: 10_000_000_000, version: 0 },
+      { key: "compute.default", value: "cmp-2", version: 2 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
       { key: "results.download_max_rows", value: 500_000, version: 4 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
@@ -88,17 +102,15 @@ export const CAPABILITIES = {
   closed: [],
 };
 
+/** An admin whose menu has Audit, with the id the member list gives Asha Rao. */
+export const AUDIT_OVERRIDES = {
+  "GET /api/v1/me": { json: { ...ME, id: "usr_01jde6x3rgf8xsrbaebxn7q35a" } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "audit"] },
+  },
+};
+
 export const VERSION = { platform: "0.1.0", api: "1" };
-
-export const RECENT = {
-  items: [
-    { type: "table", id: "t-1", name: "orders", context: "main.sales", path: "/w/acme/catalog/main/sales/orders" },
-  ],
-};
-
-export const SEARCH = {
-  items: [{ type: "file", id: "f-1", name: "orders report", context: "Files", path: "/w/acme/files/f-1" }],
-};
 
 /** `GET /api/v1/auth/methods` (`SignInMethods`): no person's name or host on a public route. */
 export const AUTH_METHODS = {
@@ -133,6 +145,92 @@ export const deviceRequest = () => ({
   requested_at: "2026-11-28T18:21:00Z",
   expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
 });
+
+/** What an MCP client asks for on the consent page. */
+export const CLIENT_CONSENT = {
+  client_name: "Desk assistant",
+  redirect_uri: "http://127.0.0.1:43117/callback",
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  workspace_name: "Acme analytics",
+};
+
+/** `GET …/usage` by person, as an admin reads it. */
+export const USAGE = {
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  from: "2026-10-29T17:41:00Z",
+  to: "2026-11-28T17:41:00Z",
+  group_by: ["person"],
+  basis: "hours",
+  scope: "workspace",
+  is_final: false,
+  idle_basis: "own",
+  job_attribution: { task_kinds: [] as string[] },
+  other_keys: [] as string[],
+  not_metered_computes: [] as { id: string; name: string }[],
+  cores_missing_sizes: [] as string[],
+  cost_missing_sizes: [] as string[],
+  totals: {
+    queries: 18_240,
+    wall_ns: 1.0728e15,
+    cpu_ns: 3.2184e15,
+    bytes_scanned: 3_408_486_046_105,
+    compute_hours: 412.5,
+    core_hours: 6_600,
+    cost: 825_000,
+  },
+  groups: [
+    {
+      kind: "value",
+      person: "sp_nightly",
+      person_name: "nightly-stats",
+      person_kind: "service",
+      queries: 2_880,
+      wall_ns: 7.7148e14,
+      cpu_ns: 2.31e15,
+      bytes_scanned: 2_089_072_092_774,
+      compute_hours: 214.25,
+      core_hours: 3428,
+      cost: 428500,
+    },
+    {
+      kind: "value",
+      person: "usr_asha",
+      person_name: "Asha Rao",
+      person_kind: "person",
+      queries: 15_000,
+      wall_ns: 3.0132e14,
+      cpu_ns: 9.08e14,
+      bytes_scanned: 1_319_413_953_331,
+      compute_hours: 83.7,
+      core_hours: 1339.2,
+      cost: 167400,
+    },
+    {
+      kind: "value",
+      person: "usr_meera",
+      person_name: "Meera Kapoor",
+      person_kind: "person",
+      queries: 360,
+      wall_ns: 4.2e10,
+      cpu_ns: 4.0e11,
+      bytes_scanned: 734_003_200,
+      compute_hours: 0.05,
+      core_hours: 0.8,
+      cost: 100,
+    },
+    {
+      kind: "idle",
+      queries: 0,
+      wall_ns: 0,
+      cpu_ns: 0,
+      bytes_scanned: 0,
+      compute_hours: 114.5,
+      core_hours: 1832,
+      cost: 229000,
+    },
+  ],
+  truncated: false,
+};
 
 /** The computes pages' clock: the stubs' times are written against it (`page.clock.setFixedTime(NOW)`). */
 export const NOW = "2026-11-28T17:41:00Z";
@@ -305,27 +403,6 @@ export const WORKLOAD = {
       scan_window_resets_at: "2026-11-28T18:00:00Z",
     }),
   ],
-};
-
-const advised = (rank: number, column_name: string, column_queries: number, partitions: number, pruned: number) => ({
-  rank,
-  column_name,
-  column_queries,
-  partitions,
-  pruned_fraction: pruned,
-});
-
-/** etl-m's partition advice (system.partition_advice): one table with two candidates, one with one. */
-export const ADVICE = {
-  items: [
-    {
-      table_name: "lake.sales.orders",
-      table_queries: 120,
-      columns: [advised(2, "region", 40, 12, 0.31), advised(1, "order_date", 96, 365, 0.78)],
-    },
-    { table_name: "lake.fleet.readings", table_queries: 44, columns: [advised(1, "device_id", 30, 9000, 0.0004)] },
-  ],
-  truncated: false,
 };
 
 export const SESSIONS = {
@@ -650,6 +727,93 @@ export const TEAMS = {
   ],
 };
 
+const budget = (id: string, name: string, scope: object, more: object = {}) => ({
+  id,
+  name,
+  scope,
+  scope_state: "active",
+  unit: "core_hours",
+  amount: 4000,
+  thresholds: [50, 80, 100],
+  forecast: true,
+  anomaly: true,
+  destination_ids: [],
+  created_at: "2026-11-02T09:00:00Z",
+  version: 1,
+  ...more,
+});
+/** `GET …/budgets` of acme as an admin reads it: one budget of each scope, one for each way a month can stand. */
+export const BUDGETS = {
+  items: [
+    budget(
+      "bud_etl",
+      "etl-m in money",
+      { kind: "compute", id: "cmp-1" },
+      { scope_name: "etl-m", unit: "cost", amount: 500_000 },
+    ),
+    budget(
+      "bud_nightly",
+      "Nightly project",
+      { kind: "tag", key: "project", value: "nightly" },
+      { scope_state: "not_declared", amount: 900 },
+    ),
+    budget(
+      "bud_team",
+      "Team data-eng",
+      { kind: "team", id: "team_01jde6x3rgf8xsrbaebxn7q36b" },
+      { scope_name: "data-eng", amount: 2000, version: 3 },
+    ),
+    budget("bud_all", "Whole workspace", { kind: "workspace" }, { amount: 12_000 }),
+  ],
+};
+const budgetStatus = (budget_id: string, more: object) => ({
+  budget_id,
+  month: "2026-11",
+  state: "ok",
+  cores_missing_sizes: [] as string[],
+  cost_missing_sizes: [] as string[],
+  alerts: [] as object[],
+  ...more,
+});
+const budgetAlert = (kind: string, at: string, more: object = {}) => ({
+  month: "2026-11",
+  kind,
+  sent: false,
+  at,
+  ...more,
+});
+/** `GET …/budgets/{budget}/status` of each: no rate for a size, on its way over, over, and under. */
+export const BUDGET_STATUS = [
+  budgetStatus("bud_etl", {
+    state: "incomplete",
+    cost_missing_sizes: ["M"],
+    alerts: [budgetAlert("incomplete", "2026-11-03T00:20:00Z")],
+  }),
+  budgetStatus("bud_nightly", {
+    spent: 851,
+    forecast: 932,
+    forecast_date: "2026-11-30",
+    alerts: [
+      budgetAlert("forecast", "2026-11-27T00:20:00Z"),
+      budgetAlert("threshold", "2026-11-25T11:05:00Z", { threshold: 80 }),
+      budgetAlert("anomaly", "2026-11-18T00:20:00Z", { day: "2026-11-17" }),
+      budgetAlert("threshold", "2026-11-17T08:40:00Z", { threshold: 50 }),
+    ],
+  }),
+  budgetStatus("bud_team", {
+    spent: 2140,
+    forecast: 2260,
+    alerts: [budgetAlert("threshold", "2026-11-26T15:30:00Z", { threshold: 100 })],
+  }),
+  budgetStatus("bud_all", { spent: 5880, forecast: 6310 }),
+];
+/** `GET /api/v1/org/cost-tags`. */
+export const COST_TAGS = {
+  keys: [{ key: "project", description: "The project a job or a compute belongs to." }, { key: "cost_center" }],
+  built_in: ["query_tag"],
+  version: 2,
+};
+
 const teamMember = (p: { id: string; name: string; email: string }, added_at: string) => ({
   id: p.id,
   principal: { id: p.id, kind: "person", name: p.name },
@@ -748,11 +912,17 @@ export const WS_ROLES = {
   ],
 };
 
-/** `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants?object=table/main.ops.readings`: a direct, an inherited and a role row, one warning. */
+/** `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants?object=table/main.ops.readings`: a direct row with an end, an inherited and a role row, one warning. */
 export const GRANTS = {
   owner: WS_MEMBERS.items[0]?.principal,
   items: [
-    { grantee: bound("data-eng", []).principal, verb: "WRITE", kind: "", source: "direct" },
+    {
+      grantee: bound("data-eng", []).principal,
+      verb: "WRITE",
+      kind: "",
+      source: "direct",
+      expires_at: "2026-12-31T17:00:30Z",
+    },
     {
       grantee: bound("analytics", []).principal,
       verb: "READ",
@@ -801,42 +971,198 @@ export const addedPerson = (sent: { name: string; email: string }) => ({
 
 // The catalog tree: two catalogs; main has two schemas; sales holds a table named with a reserved word
 // (inserted quoted), a view and a function (a leaf).
+const CATALOG_ROW = { owner: "usr_asha", created_at: "2026-11-02T09:00:00Z", version: 1 };
 export const CATALOGS = {
   items: [
-    { id: "cat_main", name: "main", kind: "managed", role: "workspace", comment: null },
-    { id: "cat_samples", name: "samples", kind: "system", role: "system", comment: null },
+    { id: "cat_main", name: "main", kind: "managed", comment: "The workspace's own tables.", ...CATALOG_ROW },
+    { id: "cat_samples", name: "samples", kind: "foreign", comment: null, ...CATALOG_ROW },
   ],
 };
 export const SCHEMAS: Record<string, unknown> = {
   cat_main: {
     items: [
-      { id: "sch_sales", catalog: "cat_main", name: "sales", personal_of: null, comment: null },
-      { id: "sch_ops", catalog: "cat_main", name: "ops", personal_of: null, comment: null },
+      { id: "sch_sales", catalog_id: "cat_main", name: "sales", personal_of: null, comment: null, ...CATALOG_ROW },
+      { id: "sch_ops", catalog_id: "cat_main", name: "ops", personal_of: null, comment: null, ...CATALOG_ROW },
     ],
   },
   cat_samples: { items: [] },
 };
+
+/** The secrets Asha owns or may use (`GET /api/v1/w/{ws}/secrets`): no answer holds a value. */
+export const SECRETS = {
+  items: [
+    {
+      id: "sec_git",
+      schema_id: "sch_sales",
+      name: "git_token",
+      full_name: "main.sales.git_token",
+      kind: "git_credential",
+      host: "github.com",
+      owner: "usr_asha",
+      comment: "Reads the sales repository.",
+      current_version: 2,
+      rotated_at: "2026-11-20T09:00:00Z",
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-20T09:00:00Z",
+      version: 4,
+    },
+    {
+      id: "sec_pg",
+      schema_id: "sch_ops",
+      name: "pg_password",
+      full_name: "main.ops.pg_password",
+      kind: "generic",
+      host: null,
+      owner: "usr_ben",
+      comment: null,
+      current_version: 1,
+      rotated_at: null,
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-02T09:00:00Z",
+      version: 1,
+    },
+  ],
+} satisfies components["schemas"]["SecretList"];
+const object = (id: string, kind: string, name: string, details: Record<string, unknown> = {}) => ({
+  id,
+  schema_id: "sch_sales",
+  kind,
+  name,
+  full_name: `main.sales.${name}`,
+  comment: null,
+  updated_at: "2026-12-10T09:00:00Z",
+  details,
+  ...CATALOG_ROW,
+});
 export const OBJECTS: Record<string, unknown> = {
   sch_sales: {
     items: [
-      { id: "tbl_order", schema: "sch_sales", kind: "table", name: "order", format: "iceberg", version: '"1"' },
-      { id: "vw_daily", schema: "sch_sales", kind: "view", name: "daily totals", version: '"1"' },
-      { id: "fun_tax", schema: "sch_sales", kind: "function", name: "tax", version: '"1"' },
+      object("tbl_order", "table", "order", { format: "iceberg" }),
+      object("vw_daily", "view", "daily totals"),
+      object("fun_tax", "function", "tax"),
     ],
   },
   sch_ops: { items: [] },
 };
+// `GET …/catalogs/{cat}` and `GET …/schemas/{sch}` by id: the list rows above.
+export const CATALOG_BY_ID: Record<string, unknown> = Object.fromEntries(CATALOGS.items.map((c) => [c.id, c]));
+export const SCHEMA_BY_ID: Record<string, unknown> = Object.fromEntries(
+  Object.values(SCHEMAS).flatMap((l) => (l as { items: { id: string }[] }).items.map((x) => [x.id, x])),
+);
 export const OBJECT_ORDER = {
   id: "tbl_order",
-  schema: "sch_sales",
+  schema_id: "sch_sales",
   kind: "table",
   name: "order",
-  format: "iceberg",
-  version: '"1"',
+  full_name: "main.sales.order",
+  owner: "usr_asha",
+  comment: "One row per order.",
+  created_at: "2026-11-02T09:00:00Z",
+  updated_at: "2026-12-10T09:00:00Z",
+  version: 1,
+  details: { format: "iceberg", managed: true, location: "s3://acme-data/main/sales/order", size_bytes: 2_500_000 },
   columns: [
-    { name: "order_id", type: "bigint", nullable: false },
-    { name: "amount", type: "decimal(12,2)", nullable: true },
+    { name: "order_id", type: "bigint", nullable: false, comment: "The order's key.", masked: false },
+    { name: "amount", type: "decimal(12,2)", nullable: true, comment: null, masked: false },
   ],
+};
+
+/** The answers a catalog page needs beside the tree: the lookup of its name, and what the object itself reads. */
+export const lookedUp = (id: string, kind: string, full_name: string): Overrides => ({
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: { items: [{ id, kind, full_name }] } },
+});
+/** A schema's page for a person with MANAGE on it: its grants and the grant form show. */
+export const SCHEMA_PAGE: Overrides = {
+  ...lookedUp("sch_sales", "schema", "main.sales"),
+  "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
+};
+export const VOLUME_PAGE: Overrides = {
+  ...lookedUp("vol_landing", "volume", "main.raw.landing"),
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/vol_landing": {
+    json: {
+      ...OBJECT_ORDER,
+      id: "vol_landing",
+      kind: "volume",
+      name: "landing",
+      full_name: "main.raw.landing",
+      comment: null,
+      details: { managed: true },
+      columns: [],
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_landing/files": {
+    json: {
+      files: [
+        {
+          file_id: "fil_1",
+          path: "readme.txt",
+          size: 2048,
+          version: 1,
+          modified_at: "2026-11-27T09:30:00Z",
+        },
+      ],
+      folders: ["incoming/"],
+    },
+  },
+};
+/** A dropped schema with a table dropped with it, and a table on its own whose name was taken since. */
+export const DROPPED_PAGE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": {
+    json: {
+      retention_days: 7,
+      items: [
+        ["sch_old", "schema", "main.archive", "cat_main", null, 1, false],
+        ["tbl_old", "table", "main.archive.orders", "sch_old", "sch_old", 0, false],
+        ["tbl_tmp", "table", "main.ops.tmp", "sch_ops", null, 0, true],
+      ].map(([id, kind, name, parent_id, within, children, name_taken]) => ({
+        id,
+        kind,
+        name,
+        dropped_at: "2026-11-27T09:30:00Z",
+        dropped_by: "usr_asha",
+        dropped_by_name: "Asha Rao",
+        purge_after: "2026-12-04T09:30:00Z",
+        parent_id,
+        parent_dropped: within !== null,
+        within,
+        children,
+        grants: 1,
+        name_taken,
+        purge_rows: Number(children) + 1,
+        purge_bytes: 2048,
+      })),
+    },
+  },
+};
+
+/** A connection that was tested and holds a session. */
+export const EXTERNAL: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm": {
+    json: {
+      id: "con_crm",
+      name: "crm_pg",
+      kind: "postgres",
+      options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
+      secret_ref: "main.app.crm_pw",
+      owner: "usr_asha",
+      created_at: NOW,
+      version: 1,
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm/capabilities": {
+    json: {
+      checked_at: NOW,
+      server_version: "16.4",
+      can_query: { ok: true },
+      can_replicate: { ok: false, reason: "Logical decoding is off.", fix: "Set wal_level to logical." },
+      can_fresh_read: { ok: false },
+      can_sync: { ok: false },
+      warnings: ["This user can write to every table."],
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm/sessions": {
+    json: { items: [{ compute: "etl-m", kind: "read", slots: 2, granted_at: NOW }] },
+  },
 };
 
 // The Queries pages against the served `GET …/queries` (`QueryRecord`): two live and five ended, Asha's own
@@ -1011,16 +1337,6 @@ export const CAPABILITIES_CREATE_COMPUTE = {
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
 
-const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
-
-/** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default. */
-export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boolean; sample?: string } = {}) => ({
-  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
-  steps: STEPS.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T09:30:00Z" : null })),
-  sample: { state: extra.sample ?? "absent", operation: null },
-  dismissed: extra.dismissed ?? false,
-});
-
 /** Every request to the API, in order, for the tests that check what was sent. */
 /** The notebook page (): a file id, its `.ipynb` with a Markdown, a SQL and a Python cell, the person's notebook
  * session, and the relay's read of it (the console's proposed envelope, `#lib/notebooks/calls.ts`). */
@@ -1105,37 +1421,20 @@ export type Stubs = {
   /** The frame's reads have been answered (me, workspaces, version; in a workspace also its capabilities and the
    * compute picker's list), and the fonts loaded. */
   settled: () => Promise<void>;
-  /** No API request (the stream aside) has been open for 500 ms, no loading skeleton (`aria-busy`) is on the page,
-   * and the fonts loaded: `networkidle` without it. */
+  /** No API request has been open for 500 ms, no loading skeleton (`aria-busy`) is on the page, and the fonts
+   * loaded. */
   idle: () => Promise<void>;
 };
 
 /** Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204). */
 export type Overrides = Record<string, { status?: number; json?: unknown }>;
 
-/** Holds the live streams open, as `stubApi` does, until `send` answers those of `path` (`/api/v1/org/events`) with one
- * event, waiting first for one to be open; each stream then ends and the console opens a new one, held again. Call it after `stubApi`, whose stream
- * route it then takes over (the streams it holds are not in `sent`). */
-export async function liveEvents(page: Page) {
-  const held: Route[] = [];
-  await page.route(/\/api\/v1\/(w\/[^/]+|org|me)\/events(\?|$)/, (route) => {
-    held.push(route);
-  });
-  return {
-    send: async (path: string, event: { type: string; subject: { type: string; id: string } }) => {
-      const of = () => held.filter((r) => new URL(r.request().url()).pathname === path);
-      // `settled()` waits for the frame's reads only: the page opens its stream after them, so wait for it here.
-      await expect.poll(() => of().length, { message: `a stream of ${path} is open` }).toBeGreaterThan(0);
-      const mine = of();
-      held.splice(0, held.length, ...held.filter((r) => !mine.includes(r)));
-      const body = `id: 1\ndata: ${JSON.stringify({ id: "1", ...event })}\n\n`;
-      // A stream the console has since closed refuses the answer: only the open one reads it.
-      await Promise.allSettled(
-        mine.map((r) => r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body })),
-      );
-    },
-  };
-}
+/** The page's clock at NOW, its timers still running; call it before the page loads, then `nextPoll` to let the
+ * console read again what it watches. */
+export const runningClock = (page: Page) => page.clock.install({ time: new Date(NOW) });
+
+/** Passes the half minute after which an open page reads what it watches again (`WATCH_POLL_MS`). */
+export const nextPoll = (page: Page) => page.clock.fastForward(31_000);
 
 /** A job's run as a job's list holds it (`recent_runs`), `i` days before NOW. */
 const recentRun = (job: string, i: number, state: string) => ({
@@ -1247,45 +1546,6 @@ export const FIRES_PREVIEW = {
   }),
 };
 
-/** `GET …/runs/run_211/comparison?with=run_212`: version 3 changed a statement of extract, so it failed. */
-const compared = (state: string, extra: Record<string, unknown> = {}) => ({
-  task_kind: "sql",
-  state,
-  repair_pass: 0,
-  attempt: 1,
-  replayed: false,
-  duration_ms: 44_000,
-  bytes_scanned: 1_288_490_189,
-  rows_read: 48_210,
-  rows_written: 1_912,
-  ...extra,
-});
-export const COMPARISON = {
-  a: fullRun(211, "succeeded", { trigger_kind: "manual", job_version: 2, parameters: { day: "2026-11-26" } }),
-  b: fullRun(212, "failed", { parameters: { day: "2026-11-27" } }),
-  parameters: [{ field: "day", a: "2026-11-26", b: "2026-11-27" }],
-  definition: [
-    {
-      field: "tasks.extract.statements",
-      a: ["SELECT region,\n  try_divide(sum(temp_c), count(*)) AS avg_temp\nFROM main.ops.readings_daily"],
-      b: ["SELECT region,\n  sum(temp_c) / count(*) AS avg_temp\nFROM main.ops.readings_daily"],
-    },
-  ],
-  tasks: [
-    {
-      task_key: "aggregate",
-      a: compared("succeeded", { task_kind: "python", bytes_scanned: null, rows_read: null, rows_written: null }),
-      b: null,
-    },
-    {
-      task_key: "extract",
-      a: compared("succeeded"),
-      b: compared("failed", { attempt: 2, duration_ms: 41_000, rows_written: null }),
-    },
-    { task_key: "prepare", a: compared("succeeded"), b: compared("succeeded", { duration_ms: 43_000 }) },
-  ],
-};
-
 /** `GET …/runs/run_212`: the failed run of `JOB_RUNS`. */
 export const RUN_212 = fullRun(212, "failed");
 
@@ -1337,6 +1597,8 @@ export const JOB_RUNS = {
 };
 
 const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
+/** The Admin area's frame also reads the organization, for its name. */
+const ADMIN_READ = "/api/v1/org";
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
 const WORKSPACE_READS = [
   "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities",
@@ -1352,8 +1614,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
+  const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
-    FRAME_READS.every((p) => answered.has(p)) && (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p)));
+    FRAME_READS.every((p) => answered.has(p)) &&
+    (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p))) &&
+    (!onAdminPage() || answered.has(ADMIN_READ));
   const answer = (url: URL) => {
     answered.add(url.pathname);
     if (url.searchParams.get("usable") === "1") answered.add(PICKER_READ);
@@ -1365,7 +1630,6 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     const url = new URL(request.url());
     const method = request.method();
     sent.push({ method, path: url.pathname, request });
-    if (/^\/api\/v1\/(w\/[^/]+|org|me)\/events$/.test(url.pathname)) return; // a stream: held open, quiet
     open++;
     try {
       await reply(route, method, url);
@@ -1428,6 +1692,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       answer(url);
       return;
     }
+    if (method === "DELETE" && isAgentDelete(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
     // A service principal and its tokens: a delete is a 204; a name another has (any case) is a 409.
     if (method === "DELETE" && /^\/api\/v1\/org\/service-principals\/[^/]+(\/tokens\/[^/]+)?$/.test(url.pathname)) {
       await route.fulfill({ status: 204 });
@@ -1435,6 +1704,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       return;
     }
     if (method === "DELETE" && /^\/api\/v1\/w\/[^/]+\/notebook-presence\/[^/]+$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
+    if (method === "DELETE" && /^\/api\/v1\/w\/[^/]+\/budgets\/[^/]+$/.test(url.pathname)) {
       await route.fulfill({ status: 204 });
       answer(url);
       return;
@@ -1482,7 +1756,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found", support_id: "stub-404" } },
       });
     } else {
-      await route.fulfill({ json });
+      await route.fulfill({ status: method === "POST" && isAgentMade(url.pathname) ? 201 : 200, json });
     }
     answer(url);
   }
@@ -1524,28 +1798,25 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     switch (path) {
       case "/api/v1/me":
         return ME;
+      case "/api/v1/org":
+        return ORGANIZATION;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":
         return VERSION;
-      case "/api/v1/me/recent":
-        return RECENT;
       case "/api/v1/auth/methods":
         return AUTH_METHODS;
       case "/api/v1/auth/setup/c0de":
         return setupLink();
       case "/api/v1/auth/invitations/c0de":
         return INVITATION;
+      case "/api/v1/me/client-consent":
+        return CLIENT_CONSENT;
       case "/api/v1/me/device-requests/WDJB-MJHT":
         return deviceRequest();
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities":
         return CAPABILITIES;
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
-        return onboarding();
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search":
-        return url.searchParams.get("q") === "orders" ? SEARCH : { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":
@@ -1562,6 +1833,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return TEAMS;
       case "/api/v1/org/service-principals":
         return SERVICE_PRINCIPALS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
+        return SECRETS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs":
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":
@@ -1582,8 +1855,6 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return (url.searchParams.get("job") ?? "job_").startsWith("job_") ? JOB_RUNS : undefined;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
         return FIRES_PREVIEW;
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_211/comparison":
-        return url.searchParams.get("with") === "run_212" ? COMPARISON : undefined;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":
         return RUN_212;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
@@ -1591,6 +1862,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     }
     const project = projectAnswer(path, url.searchParams);
     if (project) return project;
+    const audit = auditAnswer(path, url.searchParams);
+    if (audit) return audit;
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).
     const record = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/queries\/([^/:]+)$/.exec(path);
     const found = record && QUERIES.find((r) => r.query_id === decodeURIComponent(record[1] ?? ""));
@@ -1599,6 +1872,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     if (schemas) return SCHEMAS[schemas[1] ?? ""];
     const objects = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/schemas\/([^/]+)\/objects$/.exec(path);
     if (objects) return OBJECTS[objects[1] ?? ""];
+    const catalog = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/catalogs\/([^/:]+)$/.exec(path);
+    if (catalog && CATALOG_BY_ID[catalog[1] ?? ""]) return CATALOG_BY_ID[catalog[1] ?? ""];
+    const schema = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/schemas\/([^/:]+)$/.exec(path);
+    if (schema && SCHEMA_BY_ID[schema[1] ?? ""]) return SCHEMA_BY_ID[schema[1] ?? ""];
     const one = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/([^/:]+)(\/[a-z]+)?$/.exec(path);
     const compute = one && COMPUTES.items.find((c) => c.name === one[1]);
     if (compute) {
@@ -1611,11 +1888,9 @@ function answerFor(method: string, url: URL, request: Request): unknown {
           return EVENTS;
         case "/workload":
           return WORKLOAD;
-        case "/advice":
-          return ADVICE;
         case "/capabilities":
           return {
-            views: { sessions: { available: true }, workload: { available: true }, advisor: { available: true } },
+            views: { sessions: { available: true }, workload: { available: true } },
           };
       }
     }
@@ -1670,6 +1945,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       created_at: NOW,
     };
   }
+  const agent = agentAnswer(method, path, request);
+  if (agent) return agent;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
       id: "sp_01jde6x3rgf8xsrbaebxn7q3az",
@@ -1747,11 +2024,32 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
+  if (path === "/api/v1/org" && method === "PATCH")
+    return { ...ORGANIZATION, ...request.postDataJSON(), version: ORGANIZATION.version + 1 };
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
-    return method === "POST" || url.searchParams.get("object") === "table/main.ops.readings" ? GRANTS : undefined;
+    return method === "POST" ||
+      ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
+      ? GRANTS
+      : undefined;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
+    return url.searchParams.get("group_by") === "person"
+      ? USAGE
+      : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
+  if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
+  const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
+  if (budgetPath) {
+    const found = BUDGETS.items.find((b) => b.id === budgetPath[1]);
+    if (!budgetPath[1]) return method === "POST" ? budget("bud_made", "", {}, request.postDataJSON()) : BUDGETS;
+    if (budgetPath[2]) return BUDGET_STATUS.find((b) => b.budget_id === budgetPath[1]);
+    if (!found || method !== "PATCH") return found;
+    return { ...found, ...request.postDataJSON(), version: found.version + 1 };
+  }
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches" && !url.searchParams.has("table"))
+    return { items: [] };
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain")
     return explained(request.postDataJSON());
   if (method === "PATCH" && path === "/api/v1/me") return { ...ME, ...request.postDataJSON(), version: 2 };
@@ -1772,9 +2070,6 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-sessions")
     return NOTEBOOK_SESSION;
   if (method === "GET" && path === NB_VERSIONS_PATH) return NB_VERSIONS;
-  // The SQL editor's completion and parse-error call (a page test answers it itself): nothing to offer, no error.
-  if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:complete")
-    return { from: 0, items: [], parse_error: null };
   if (method === "POST" && (path === "/api/v1/auth/sign-out" || path === "/api/v1/me/sessions:revoke-all")) return {};
   return undefined;
 }

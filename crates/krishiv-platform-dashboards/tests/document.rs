@@ -104,7 +104,7 @@ fn a_text_panel_takes_no_query_and_a_chart_needs_one() {
         Err(DocumentError::SourceViz("note".to_owned()))
     );
     let mut chart_without_rows = panel("chart", 0, 0, 4, 2);
-    chart_without_rows.source = PanelSource::None;
+    chart_without_rows.source = PanelSource::None {};
     assert_eq!(
         dashboard(vec![chart_without_rows]).validate(),
         Err(DocumentError::SourceViz("chart".to_owned()))
@@ -241,5 +241,31 @@ fn a_panel_needs_a_statement() {
             "{} bytes",
             bad.len()
         );
+    }
+}
+
+#[test]
+fn a_form_without_fields_refuses_an_unknown_one() {
+    for (good, bad) in [
+        (
+            r#"{"type": "table"}"#,
+            r#"{"type": "table", "colour": "red"}"#,
+        ),
+        (
+            r#"{"type": "none"}"#,
+            r#"{"type": "none", "sql": "SELECT 1"}"#,
+        ),
+        (
+            r#"{"type": "text"}"#,
+            r#"{"type": "text", "values": ["a"]}"#,
+        ),
+    ] {
+        let reads = |text: &str| match text {
+            t if t.contains("table") => serde_json::from_str::<Viz>(t).is_ok(),
+            t if t.contains("none") => serde_json::from_str::<PanelSource>(t).is_ok(),
+            t => serde_json::from_str::<VariableKind>(t).is_ok(),
+        };
+        assert!(reads(good), "{good}");
+        assert!(!reads(bad), "{bad}");
     }
 }
