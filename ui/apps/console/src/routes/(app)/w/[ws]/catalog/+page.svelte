@@ -3,7 +3,7 @@
 <!-- Catalog explorer, `/w/{ws}/catalog`: the catalogs the person may USE (hidden means absent:
      hidden means absent), each a link to its page, and "Go to" by dotted name through the lookup (alias rules are
      the server's), so a known table is one name away. Recently deleted and
-     Branches are linked from here. -->
+     Branches are linked from here; Branches only once the server serves them. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -11,6 +11,7 @@
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { lookupQuery, nameParts, PAGE_PREFIX } from "#lib/catalog/objects.ts";
+  import { branchesQuery } from "#lib/catalog/branches.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
@@ -33,6 +34,12 @@
     connections.isError &&
       !connections.isFetchNextPageError &&
       !(connections.error instanceof ApiError && connections.error.status === 404),
+  );
+  // Branches are linked once the server answers its list: one without the branch routes yet answers 404, and a
+  // link would lead to an error page. The same entry is the one the Branches page reads first.
+  const branches = createInfiniteQuery(() => ({ ...branchesQuery(ws), retry: false }));
+  const branchesServed = $derived(
+    branches.isSuccess || (branches.isError && !(branches.error instanceof ApiError && branches.error.status === 404)),
   );
   const pathOf = (parts: string[]) => parts.map(encodeURIComponent).join("/");
 
@@ -60,9 +67,11 @@
 <div class="k-page">
   <div class="k-page-head">
     <h1>{m.explorerTitle()}</h1>
-    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__branches" })}>
-      {m.tabBranches()}
-    </a>
+    {#if branchesServed}
+      <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__branches" })}>
+        {m.tabBranches()}
+      </a>
+    {/if}
     <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" })}>
       {m.deletedTitle()}
     </a>
