@@ -17,8 +17,8 @@
 //! the privilege the caller lacked (`CREATE TAG` or `MANAGE`); the access check records the hidden `404`.
 //!
 //! A `PATCH` locks the tag row first, so it and an assignment (which takes the row `FOR SHARE`, [`crate::tag_assignment_routes`]) are
-//! ordered: removing a value that an assignment names is `409 KRISHIV_TAG_VALUE_IN_USE`, with the count. A `PATCH`
-//! that changes nothing writes nothing more.
+//! ordered: removing a value that an assignment names, or giving the first values to a tag that is assigned without
+//! one, is `409 KRISHIV_TAG_VALUE_IN_USE`, with the count. A `PATCH` that changes nothing writes nothing more.
 //!
 //! A `DELETE` takes the tag's assignments (the foreign key cascades) and its grants ([`purge_grants`]) with its
 //! row, in one transaction. As with a purged securable, no permission version is raised and no `grant.*` record or
@@ -222,6 +222,11 @@ fn checked_description(description: Option<&str>) -> Result<Option<String>, ApiE
         Some(text) if text.chars().count() > MAX_DESCRIPTION => Err(ApiError::invalid_fields(
             "The description is too long.",
             vec![problem("description", "more than 2,000 characters")],
+        )),
+        // Postgres text holds no U+0000; a line break or a tab is fine in free text.
+        Some(text) if text.contains('\0') => Err(ApiError::invalid_fields(
+            "The description is not valid.",
+            vec![problem("description", "holds a U+0000 character")],
         )),
         Some(text) => Ok(Some(text.to_owned())),
     }
@@ -761,27 +766,44 @@ async fn insert_tag(
         .ok_or_else(|| failure(&StoreError::Schema("a tag has no answer".to_owned())))
 }
 
-/// Sets the locked tag `row`'s values and description; `409` when a removed value is in use. Answers the tag after.
+/// Sets the locked tag `row`'s values and description; `409` when an assignment would be left with a value the tag
+/// no longer takes: a removed one, or none once the tag has allowed values. Answers the tag after.
 async fn update_tag(
     tx: &mut TenantTx,
     row: &Row,
     values: &[String],
     description: Option<&str>,
 ) -> Result<Tag, ApiError> {
-    let removed: Vec<&String> = row.2.iter().filter(|v| !values.contains(v)).collect();
-    if !removed.is_empty() {
+    // What assignments may hold now and not after; a tag without allowed values has the empty value on each.
+    let mut dropped: Vec<&str> = row
+        .2
+        .iter()
+        .filter(|v| !values.contains(v))
+        .map(String::as_str)
+        .collect();
+    let first_values = row.2.is_empty() && !values.is_empty();
+    if first_values {
+        dropped.push("");
+    }
+    if !dropped.is_empty() {
         let used: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM tag_assignments WHERE tag_id = $1 AND value = ANY($2)",
         )
         .bind(row.0)
-        .bind(&removed)
+        .bind(&dropped)
         .fetch_one(&mut **tx)
         .await
         .map_err(db)?;
         if used > 0 {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
-                format!("{used} assignments name a value the change removes."),
+                if first_values {
+                    format!(
+                        "{used} assignments have no value, and the change makes the tag take one."
+                    )
+                } else {
+                    format!("{used} assignments name a value the change removes.")
+                },
             )
             .with_class(TAG_VALUE_IN_USE, None)
             .with_hint("Change or remove those assignments first."));

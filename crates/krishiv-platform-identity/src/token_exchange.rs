@@ -570,13 +570,8 @@ pub(crate) async fn exchange(
         }
     };
 
-    let mut tx = match open(api, org_id).await {
-        Ok(tx) => tx,
-        Err(e) => {
-            api.exchange_limits().refund(counted);
-            return Err(e);
-        }
-    };
+    // From here a return without a token, or a request dropped at an await, gives the try back (`Counted`).
+    let mut tx = open(api, org_id).await?;
     let made = token::create_exchange(
         &mut tx,
         org_id,
@@ -586,28 +581,20 @@ pub(crate) async fn exchange(
         found.reactivated_us,
     )
     .await
-    .map_err(credential_failure);
-    let made = match made {
-        Ok(Some(made)) => made,
-        Ok(None) => {
-            api.exchange_limits().refund(counted);
-            commit(tx).await?;
-            record_refusal(
-                api,
-                org_id,
-                from,
-                support,
-                &principal_text,
-                Why::Changed,
-                Some(&issuer),
-            )
-            .await?;
-            return Err(refused());
-        }
-        Err(e) => {
-            api.exchange_limits().refund(counted);
-            return Err(e);
-        }
+    .map_err(credential_failure)?;
+    let Some(made) = made else {
+        commit(tx).await?;
+        record_refusal(
+            api,
+            org_id,
+            from,
+            support,
+            &principal_text,
+            Why::Changed,
+            Some(&issuer),
+        )
+        .await?;
+        return Err(refused());
     };
     let token_text = made.made.id.to_string();
     let rule_text = TrustRuleId::from_uuid(rule.id).to_string();
@@ -639,14 +626,11 @@ pub(crate) async fn exchange(
         name: None,
     });
     record.details = &details;
-    if let Err(e) = write_record(&mut tx, &record).await {
-        api.exchange_limits().refund(counted);
-        return Err(store_failure(&e));
-    }
-    if let Err(e) = commit(tx).await {
-        api.exchange_limits().refund(counted);
-        return Err(e);
-    }
+    write_record(&mut tx, &record)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    commit(tx).await?;
+    counted.keep();
     api.limits().peer_refund(auth::TOKEN.path, from.address);
     Ok(ApiJson(IssuedToken {
         access_token: made.made.text,

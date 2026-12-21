@@ -490,42 +490,65 @@ impl ExchangeLimits {
         }
     }
 
-    /// Counts an exchange for `principal`; the [`Counted`] names it for [`ExchangeLimits::refund`].
+    /// Counts an exchange for `principal`, until the [`Counted`] is dropped without [`Counted::keep`].
     ///
     /// # Errors
     /// [`Refused`] ([`Reason::Exchanged`]) when the window is full; nothing is counted then.
-    pub fn take(&self, principal: uuid::Uuid) -> Result<Counted, Refused> {
+    pub fn take(&self, principal: uuid::Uuid) -> Result<Counted<'_>, Refused> {
         self.take_at(principal, Instant::now())
     }
 
-    pub(crate) fn take_at(&self, principal: uuid::Uuid, now: Instant) -> Result<Counted, Refused> {
+    pub(crate) fn take_at(
+        &self,
+        principal: uuid::Uuid,
+        now: Instant,
+    ) -> Result<Counted<'_>, Refused> {
         self.principals
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take(principal, now)
-            .map(|()| Counted { principal, at: now })
+            .map(|()| Counted {
+                limits: self,
+                principal,
+                at: now,
+                kept: false,
+            })
             .map_err(|retry_after| Refused {
                 reason: Reason::Exchanged,
                 retry_after,
             })
     }
+}
 
-    /// The exchange counted as `counted` made no token (the service principal or the rule changed meanwhile, or
-    /// the store failed): that try is taken back, and no other request's.
-    pub fn refund(&self, counted: Counted) {
-        self.principals
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .refund_at(&counted.principal, counted.at);
+/// One exchange counted by [`ExchangeLimits::take`]. Dropping it takes that try back, and no other request's: the
+/// exchange made no token (the service principal or the rule changed meanwhile, the store failed, or the caller
+/// went away and the request was dropped). [`Counted::keep`] leaves it counted.
+#[derive(Debug)]
+#[must_use = "a counted exchange is taken back when this is dropped"]
+pub struct Counted<'a> {
+    limits: &'a ExchangeLimits,
+    principal: uuid::Uuid,
+    at: Instant,
+    kept: bool,
+}
+
+impl Counted<'_> {
+    /// The exchange made its token: the try stays counted until its window ends.
+    pub fn keep(mut self) {
+        self.kept = true;
     }
 }
 
-/// One exchange counted by [`ExchangeLimits::take`]: its principal and when it was counted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[must_use = "a counted exchange that makes no token is refunded"]
-pub struct Counted {
-    principal: uuid::Uuid,
-    at: Instant,
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        if !self.kept {
+            self.limits
+                .principals
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .refund_at(&self.principal, self.at);
+        }
+    }
 }
 
 fn address_key(email: &str) -> AddressKey {
@@ -783,37 +806,40 @@ mod tests {
         );
     }
 
+    /// Takes a try of `principal` at `now` and keeps it, as an exchange that made its token does.
+    fn kept(limits: &ExchangeLimits, principal: uuid::Uuid, now: Instant) -> Result<(), Reason> {
+        limits
+            .take_at(principal, now)
+            .map(Counted::keep)
+            .map_err(|r| r.reason)
+    }
+
     #[test]
-    fn an_exchange_counts_per_principal_and_a_refund_gives_it_back() {
+    fn an_exchange_counts_per_principal_and_a_dropped_one_is_given_back() {
         let limits = ExchangeLimits::new(Limit {
             tries: 2,
             window: MINUTE,
         });
         let (me, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
         let now = Instant::now();
-        let first = limits.take_at(me, now).map_err(|r| r.reason);
+        let first = limits.take_at(me, now);
         assert!(first.is_ok());
-        assert!(limits.take_at(me, now).is_ok());
-        let refused = limits.take_at(me, now).map_err(|r| r.reason);
+        assert_eq!(kept(&limits, me, now), Ok(()));
         assert_eq!(
-            refused,
+            kept(&limits, me, now),
             Err(Reason::Exchanged),
             "the third of one principal"
         );
         assert_eq!(Reason::Exchanged.as_str(), "principal");
-        assert!(limits.take_at(other, now).is_ok(), "another principal");
-        if let Ok(first) = first {
-            limits.refund(first);
-        }
-        assert!(limits.take_at(me, now).is_ok(), "a refund gives one back");
-        assert!(
-            limits.take_at(me, now + MINUTE).is_ok(),
-            "the window passed"
-        );
+        assert_eq!(kept(&limits, other, now), Ok(()), "another principal");
+        drop(first);
+        assert_eq!(kept(&limits, me, now), Ok(()), "a drop gives one back");
+        assert_eq!(kept(&limits, me, now), Err(Reason::Exchanged), "only one");
+        assert_eq!(kept(&limits, me, now + MINUTE), Ok(()), "the window passed");
     }
 
     #[test]
-    fn a_refund_takes_back_only_its_own_exchange() {
+    fn a_dropped_exchange_takes_back_only_its_own_try() {
         let limits = ExchangeLimits::new(Limit {
             tries: 2,
             window: MINUTE,
@@ -823,19 +849,23 @@ mod tests {
         let second = Duration::from_secs(1);
         // A is counted, then B, then A fails: B's try stays, so the window holds B and the next one only.
         let a = limits.take_at(me, start);
-        assert!(limits.take_at(me, start + second).is_ok(), "B");
-        if let Ok(a) = a {
-            limits.refund(a);
-        }
-        assert!(
-            limits.take_at(me, start + 2 * second).is_ok(),
+        assert!(a.is_ok(), "A");
+        assert_eq!(kept(&limits, me, start + second), Ok(()), "B");
+        drop(a);
+        assert_eq!(
+            kept(&limits, me, start + 2 * second),
+            Ok(()),
             "C, in A's place"
         );
         // A minute after A, B and C are still in the window: D must wait.
-        let d = limits.take_at(me, start + MINUTE).map_err(|r| r.reason);
-        assert_eq!(d, Err(Reason::Exchanged), "B and C fill the window");
-        assert!(
-            limits.take_at(me, start + second + MINUTE).is_ok(),
+        assert_eq!(
+            kept(&limits, me, start + MINUTE),
+            Err(Reason::Exchanged),
+            "B and C fill the window"
+        );
+        assert_eq!(
+            kept(&limits, me, start + second + MINUTE),
+            Ok(()),
             "B left the window"
         );
     }

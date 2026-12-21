@@ -550,6 +550,7 @@ async fn a_key_in_use_is_409_compared_as_names_are_and_bad_fields_are_400() -> T
         json!({"key": "k", "allowed_values": [""]}),
         json!({"key": "k", "allowed_values": (0..101).map(|i| i.to_string()).collect::<Vec<_>>()}),
         json!({"key": "k", "description": "d".repeat(2001)}),
+        json!({"key": "k", "description": "a\0b"}),
     ] {
         let (status, answer) = w.create(w.admin, bad.clone()).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {answer}");
@@ -683,6 +684,32 @@ async fn a_value_in_use_stays_and_a_change_of_nothing_writes_nothing() -> TestRe
             ("tag.update".to_owned(), "allowed".to_owned()),
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tag_with_assignments_of_no_value_takes_no_values() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    let id = uuid_of(&tag)?;
+    w.assign(id, "").await?;
+    let (status, answer) = w
+        .patch(w.admin, &tag, json!({"allowed_values": ["email"]}))
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(class(&answer), TAG_VALUE_IN_USE);
+    assert!(
+        answer.to_string().contains("1 assignments have no value"),
+        "{answer}"
+    );
+    // Another change of the tag is free, and so is the first value of a tag that is on nothing.
+    let (status, answer) = w.patch(w.admin, &tag, json!({"description": "x"})).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let unused = w.made("cost", &[]).await?;
+    let (status, answer) = w
+        .patch(w.admin, &unused, json!({"allowed_values": ["a"]}))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
     Ok(())
 }
 

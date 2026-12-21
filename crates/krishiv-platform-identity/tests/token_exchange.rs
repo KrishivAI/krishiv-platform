@@ -221,7 +221,7 @@ impl World {
         format!("{CONSOLE}/org/{}", OrgId::from_uuid(self.org))
     }
 
-    /// A rule of the service principal; its id. The clock is set a little past the database's `now()`, so that a
+    /// A rule of the service principal; its id. The clock is set 2 s past the row's own `created_at`, so that a
     /// token made after it is not from before the rule.
     async fn rule(
         &self,
@@ -233,9 +233,10 @@ impl World {
     ) -> Result<Uuid, Box<dyn Error>> {
         let id = Uuid::new_v4();
         let mut tx = self.db.store.organization(self.org).await?;
-        sqlx::query(
+        let made_us: i64 = sqlx::query_scalar(
             "INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, keys, scope, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             RETURNING (extract(epoch FROM created_at) * 1000000)::bigint",
         )
         .bind(self.org)
         .bind(id)
@@ -246,11 +247,11 @@ impl World {
         .bind(keys)
         .bind(scope)
         .bind(self.asha)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
         self.clock
-            .set(Timestamp::now() + SignedDuration::from_secs(2));
+            .set(Timestamp::from_microsecond(made_us)? + SignedDuration::from_secs(2));
         Ok(id)
     }
 
@@ -545,16 +546,17 @@ async fn scope_and_deactivation() -> TestResult {
         .await?
         .map_err(|r| format!("reactivated: {r:?}"))?;
     // The reactivation's time 10 s ahead, so that the token above, issued 2 s ahead, is from before it.
-    sqlx::query(
-        "UPDATE principals SET reactivated_at = now() + interval '10 seconds' WHERE org_id = $1 AND id = $2",
+    let reactivated_us: i64 = sqlx::query_scalar(
+        "UPDATE principals SET reactivated_at = now() + interval '10 seconds' WHERE org_id = $1 AND id = $2 \
+         RETURNING (extract(epoch FROM reactivated_at) * 1000000)::bigint",
     )
     .bind(w.org)
     .bind(w.sp.as_uuid())
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
     w.clock
-        .set(Timestamp::now() + SignedDuration::from_secs(12));
+        .set(Timestamp::from_microsecond(reactivated_us)? + SignedDuration::from_secs(2));
     let (status, body) = w.exchange(&w.body(&subject, &json!({}))).await?;
     assert_eq!(
         (status, class(&body)),
@@ -704,7 +706,8 @@ async fn a_limited_exchange_is_refused_and_recorded() -> TestResult {
     let key = Key::new("k1")?;
     let limits = ExchangeLimits::new(Limit {
         tries: 1,
-        window: std::time::Duration::from_secs(60),
+        // The limiter runs on the monotonic clock: a day, so that no stall between the two exchanges ends it.
+        window: std::time::Duration::from_secs(24 * 60 * 60),
     });
     let w = World::with_limits(&[&key], limits).await?;
     w.rule("github", GITHUB, &repository("acme/app"), None, "read")

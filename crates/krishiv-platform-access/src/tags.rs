@@ -66,7 +66,8 @@ pub struct NewTag {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TagPatch {
-    /// Every allowed value after the call. A value in use by an assignment cannot be removed (`409`).
+    /// Every allowed value after the call. A value in use by an assignment cannot be removed, and a
+    /// tag that is assigned without a value cannot be given its first values (`409`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub allowed_values: Option<Vec<String>>,
@@ -136,7 +137,7 @@ pub static TAG_UPDATE: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "update_tag",
     summary: "Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment \
-              uses is `409 KRISHIV_TAG_VALUE_IN_USE`.",
+              uses, or giving the first values to a tag assigned without one, is `409 KRISHIV_TAG_VALUE_IN_USE`.",
     request: Some(schema::<TagPatch>),
     answers: &[Answer::json(200, "The tag.", schema::<Tag>)],
 });
