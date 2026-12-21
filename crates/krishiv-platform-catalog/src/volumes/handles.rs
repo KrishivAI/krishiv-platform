@@ -201,6 +201,7 @@ pub(crate) async fn cut_capped(
         token,
         replace_head: cut.replace_head,
         source: None,
+        put_back: false,
         lifetime: cut.lifetime.min(cap),
     };
     insert(conn, &location, &writes).await
@@ -208,7 +209,8 @@ pub(crate) async fn cut_capped(
 
 /// Cuts the handle of a copy from a version of `file_id`, live or deleted, whose token is `token`: `platformd`
 /// fills its staging object from the store key `source`, so its commit takes one with no checksum. The caller has
-/// locked the volume and the file.
+/// locked the volume and the file. A `put_back` handle (a Git put-back's write, set only by
+/// [`crate::volumes::put_back`]) is not checked against the schema's quota; its bytes still count.
 pub(super) async fn cut_copy(
     conn: &mut PgConnection,
     file_id: Uuid,
@@ -216,6 +218,7 @@ pub(super) async fn cut_copy(
     token: Uuid,
     location: &str,
     source: &str,
+    put_back: bool,
 ) -> Result<Handle, HandleError> {
     let writes = Writes {
         file_id,
@@ -223,6 +226,57 @@ pub(super) async fn cut_copy(
         token,
         replace_head: false,
         source: Some(source),
+        put_back,
+        lifetime: COPY_LIFETIME,
+    };
+    insert(conn, location, &writes).await
+}
+
+/// [`cut_copy`] for a file not yet at `path`: its row is made headless, as a first write's cut makes it.
+/// [`HandleError::Changed`] when the path has a file. The caller has locked the volume.
+pub(super) async fn cut_new_copy(
+    conn: &mut PgConnection,
+    volume_id: Uuid,
+    path: &FilePath,
+    principal_id: Uuid,
+    location: &str,
+    source: &str,
+    put_back: bool,
+) -> Result<Handle, HandleError> {
+    if !path.visible() {
+        return Err(HandleError::PathReserved);
+    }
+    sqlx::query(
+        "INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token, created_by) \
+         SELECT org_id, workspace_id, $2, object_id, $3, $4, $5 FROM volumes WHERE object_id = $1 \
+         ON CONFLICT (org_id, workspace_id, volume_id, path) WHERE deleted_at IS NULL DO NOTHING",
+    )
+    .bind(volume_id)
+    .bind(Uuid::now_v7())
+    .bind(path.as_str())
+    .bind(Uuid::new_v4())
+    .bind(principal_id)
+    .execute(&mut *conn)
+    .await?;
+    let (file_id, token, version_seq): (Uuid, Uuid, i64) = sqlx::query_as(
+        "SELECT id, version_token, version_seq FROM volume_files \
+         WHERE volume_id = $1 AND path = $2 AND deleted_at IS NULL FOR SHARE",
+    )
+    .bind(volume_id)
+    .bind(path.as_str())
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(HandleError::Changed)?;
+    if version_seq > 0 {
+        return Err(HandleError::Changed);
+    }
+    let writes = Writes {
+        file_id,
+        principal_id,
+        token,
+        replace_head: false,
+        source: Some(source),
+        put_back,
         lifetime: COPY_LIFETIME,
     };
     insert(conn, location, &writes).await
@@ -235,6 +289,7 @@ struct Writes<'a> {
     token: Uuid,
     replace_head: bool,
     source: Option<&'a str>,
+    put_back: bool,
     lifetime: Duration,
 }
 
@@ -248,9 +303,9 @@ async fn insert(
     let lifetime = i64::try_from(writes.lifetime.as_micros()).unwrap_or(0);
     let expires_at_micros: i64 = sqlx::query_scalar(
         "INSERT INTO file_write_handles (org_id, workspace_id, id, file_id, principal_id, if_version, replace_head, \
-                                         staging_key, expires_at, source_object, created_by) \
+                                         staging_key, expires_at, source_object, put_back, created_by) \
          SELECT org_id, workspace_id, $1, id, $3, $4, $5, $6, clock_timestamp() + $7 * interval '1 microsecond', \
-                $8, $3 \
+                $8, $9, $3 \
          FROM volume_files WHERE id = $2 \
          RETURNING (extract(epoch FROM expires_at) * 1000000)::bigint",
     )
@@ -262,6 +317,7 @@ async fn insert(
     .bind(&staging_key)
     .bind(lifetime)
     .bind(writes.source)
+    .bind(writes.put_back)
     .fetch_one(conn)
     .await?;
     Ok(Handle {
@@ -397,7 +453,7 @@ async fn commit_onto(
         "UPDATE file_write_handles SET state = 'committed', ended_at = clock_timestamp(), staged_etag = $2, \
                 size = $3, updated_at = clock_timestamp(), version = version + 1 \
          WHERE id = $1 AND state = 'open' AND expires_at > clock_timestamp() \
-         RETURNING principal_id, if_version, replace_head, git_operation_id, staging_key",
+         RETURNING principal_id, if_version, replace_head, git_operation_id, staging_key, put_back",
     )
     .bind(handle_id)
     .bind(staged.etag)
@@ -432,7 +488,10 @@ async fn commit_onto(
         0
     };
     let adding = staged.size.saturating_sub(replaced);
-    schema.admit(adding)?;
+    // A put-back gives back what a lost Git operation took: a refusal would leave it pending for ever.
+    if !handle.try_get::<bool, _>("put_back")? {
+        schema.admit(adding)?;
+    }
     if replaces {
         // A rename's or a delete's row brings no bytes: the version before it is the one replaced.
         sqlx::query(
