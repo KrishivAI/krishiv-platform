@@ -197,11 +197,12 @@ pub struct Executor<'a, B, S, C> {
     pub metrics: &'a Metrics,
 }
 
-/// The `bill_reason` of a member's first interval, from's rules in [`billing`]: the pass's starts are not
-/// replacements yet (the replace path, passes `true`). The compute's stop that the start ended is passed as
-/// `None` until the start path records it on the claim row.
-fn first_bill_reason(cause: StartCause) -> &'static str {
-    BillReason::first(billing::start_kind(cause, None), false).as_str()
+/// The `bill_reason` of a member's first interval, from's rules in [`billing`]. A member that is ready and does not
+/// take sessions is a replace's new member (every other start is inserted taking them): its time up to the switch is
+/// an overlap. The compute's stop that the start ended is passed as `None` until the start path records it on the
+/// claim row.
+fn first_bill_reason(cause: StartCause, replacement: bool) -> BillReason {
+    BillReason::first(billing::start_kind(cause, None), replacement)
 }
 
 /// The text of a `local_users_exhausted` end, naming the setting and its range.
@@ -1575,12 +1576,13 @@ where
         match t.interval {
             IntervalEffect::None => {}
             IntervalEffect::Open => {
+                let reason = first_bill_reason(row.start_cause, !row.accepts_new);
                 f.open_interval(&OpenInterval {
                     member: &row,
                     compute_name: &snap.compute.name,
                     started_at: row.ready_at.unwrap_or(now),
-                    billable: true,
-                    bill_reason: first_bill_reason(row.start_cause),
+                    billable: reason.billable(),
+                    bill_reason: reason.as_str(),
                     first: Some(FirstInterval {
                         start_kind: billing::start_kind(row.start_cause, None).as_str(),
                         start_path: StartRoute::Cold.as_str(),
@@ -1679,10 +1681,21 @@ mod tests {
 
     #[test]
     fn a_first_interval_is_billed_by_the_billing_rules() {
-        assert_eq!(first_bill_reason(StartCause::CrashRestart), "crash_restart");
+        assert_eq!(
+            first_bill_reason(StartCause::CrashRestart, false).as_str(),
+            "crash_restart"
+        );
         for cause in StartCause::ALL {
             if cause != StartCause::CrashRestart {
-                assert_eq!(first_bill_reason(cause), "normal", "{cause}");
+                assert_eq!(
+                    first_bill_reason(cause, false).as_str(),
+                    "normal",
+                    "{cause}"
+                );
+                // Beside a serving member: the time up to the switch is an overlap, not billed.
+                let beside = first_bill_reason(cause, true);
+                assert_eq!(beside.as_str(), "replace_overlap", "{cause}");
+                assert!(!beside.billable());
             }
         }
     }

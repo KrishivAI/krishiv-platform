@@ -1,1 +1,2 @@
 - Internal: the replace decision for a compute whose size or engine changes: start a member beside, test it, switch, drain, undo; pure and table-tested, not wired into the pass yet (KB1-g, part A).
+- Internal: the replace switch is one transaction (who takes sessions, both billing cuts), and a member started beside a serving one opens a non-billed overlap interval (KB1-g, part B).
