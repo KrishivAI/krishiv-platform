@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (extract(epoch FROM max(decided_at)) * 1000000)::bigint FROM compute_auto_decisions WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND knob = $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "int8",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e2545b5cb9b39222883b97195cf23f6c94c58d2b95b76664db8cb4900c2d0033"
+}

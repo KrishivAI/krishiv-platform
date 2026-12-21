@@ -24,8 +24,8 @@
   revoke there. Draft: the routes are not served yet.
 - Added: console, an external Postgres database (`/w/{ws}/catalog/__connect`, "+ New"): pick or create a connection
   (it names a secret, never a password), test it and give the database a catalog name. A connection's page shows what
-  the test found, its limits and open sessions; the database's schemas, tables and columns are listed live in the
-  Catalog and in the SQL editor's tree. Draft: the routes are not served yet.
+  the test found, its limits and open sessions; the database's schemas and tables are listed live in the
+  Catalog and in the SQL editor's tree, and a table's page lists its columns. Draft: the routes are not served yet.
 - Changed: console, the console's own pages under the Catalog start with `__` (`__deleted`, `__connect`), a
   prefix the catalog already reserves at every level, so no name a person can create is taken.
 - Internal: console skeletons of the Catalog explorer, object pages, the catalog API's

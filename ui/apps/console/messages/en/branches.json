@@ -14,6 +14,8 @@
   "nameReserved": "This name is reserved. Choose another one.",
   "daysInvalid": "Enter a whole number from 1 to 90.",
   "exists": "A branch with this name exists. Choose another one.",
+  "existsNamed": "A branch named {name} exists. Choose another name.",
+  "reservedNamed": "The name {name} is reserved. Choose another name.",
   "tooMany": "This workspace has as many branches as it can hold. Discard one first.",
   "createForbidden": "You cannot create a branch of the whole workspace. Ask an admin of this workspace for the right to create branches.",
   "createForbiddenTable": "You need to be able to read this table to branch it.",

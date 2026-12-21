@@ -4,6 +4,8 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
+import { alertPages, LATE_PAGE } from "./alerts-stubs";
+import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   CAPABILITIES_CREATE_COMPUTE,
   DROPPED_PAGE,
@@ -183,6 +185,20 @@ const PAGES: Screen[] = [
     reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
   },
   { name: "notebook", path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices" },
+  { name: "dashboards", path: "/w/acme/dashboards", ready: "Dashboards", at: NOW, overrides: salesPage() },
+  { name: "dashboard", path: SALES_PAGE, ready: "Sales", at: NOW, overrides: salesPage() },
+  {
+    name: "dashboard-history",
+    path: HISTORY_PAGE,
+    ready: "Sales",
+    at: NOW,
+    part: "#db-history .k-diff >> nth=0",
+    overrides: historyPage(),
+  },
+  { name: "dashboard-edit", path: `${SALES_PAGE}/edit`, ready: "Edit Sales", at: NOW, overrides: editPage() },
+  { name: "alerts", path: "/w/acme/alerts", ready: "Alerts", at: NOW, overrides: alertPages() },
+  { name: "alert", path: LATE_PAGE, ready: "Late orders", at: NOW, overrides: alertPages({ query_changed: true }, 3) },
+  { name: "alert-edit", path: `${LATE_PAGE}/edit`, ready: "Edit Late orders", at: NOW, overrides: alertPages() },
   { name: "projects", path: "/w/acme/projects", ready: "Projects", at: NOW },
   { name: "project-target", path: "/w/acme/projects/sales/targets/prod", ready: "sales, target prod", at: NOW },
   {

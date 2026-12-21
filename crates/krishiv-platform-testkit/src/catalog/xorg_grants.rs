@@ -70,6 +70,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "DELETE",
         why: "housekeeping's sweep of ended ceremonies, per organization",
     },
+    XorgGrant {
+        table: "oauth_consents",
+        privilege: "DELETE",
+        why: "housekeeping's sweep of ended consents to MCP clients, per organization",
+    },
     // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
     XorgGrant {
         table: "idempotency_keys",
@@ -87,6 +92,12 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "query_history",
         privilege: "INSERT (<content>)",
         why: "the ingest loop's rows and its replace of a row",
+    },
+    XorgGrant {
+        table: "query_diagnoses_due",
+        privilege: "INSERT",
+        why: "the statement housekeeping's platform end queues a failed or cancelled query's diagnosis in its \
+              record_ends statement (OP-1 piece 6)",
     },
     XorgGrant {
         table: "ingest_positions",
@@ -365,6 +376,62 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "console_statements",
         privilege: "UPDATE (updated_at)",
         why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
+    },
+    // The secrets' store's key rotation (CT-T6s; the secrets' store note, sections 5 and 7.2), per organization.
+    XorgGrant {
+        table: "org_keys",
+        privilege: "INSERT",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (retired_at)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (retiring_at)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (root_key_ref)",
+        why: "a root key rotation's new root_key_ref (the secrets' store note, section 7.1)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (seals)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (state)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (wrapped)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (wraps)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "secret_versions",
+        privilege: "UPDATE (dk)",
+        why: "the rewrap batch (the secrets' store note, section 7.2)",
+    },
+    XorgGrant {
+        table: "secret_versions",
+        privilege: "UPDATE (dk_nonce)",
+        why: "the rewrap batch (the secrets' store note, section 7.2)",
+    },
+    XorgGrant {
+        table: "secret_versions",
+        privilege: "UPDATE (org_key_version)",
+        why: "the rewrap batch (the secrets' store note, section 7.2)",
     },
     XorgGrant {
         table: "sandbox_intervals",

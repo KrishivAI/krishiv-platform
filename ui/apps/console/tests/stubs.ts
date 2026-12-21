@@ -39,7 +39,7 @@ export const WORKSPACE = {
 export const SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
     [
-      { key: "compute.default", value: "cmp-1", version: 2 },
+      { key: "compute.default", value: "cmp-2", version: 2 },
       { key: "statement.read_threshold_bytes", value: 10_000_000_000, version: 0 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
       { key: "results.download_max_rows", value: 500_000, version: 4 },
@@ -1970,6 +1970,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       ? USAGE
       : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals }] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches" && !url.searchParams.has("table"))
+    return { items: [] };
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain")
     return explained(request.postDataJSON());
   if (method === "PATCH" && path === "/api/v1/me") return { ...ME, ...request.postDataJSON(), version: 2 };

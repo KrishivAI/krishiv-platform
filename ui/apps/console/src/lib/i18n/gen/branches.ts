@@ -21,6 +21,8 @@ export const nameInvalid = (): string => msg("branches", "nameInvalid", "Use 1 t
 export const nameReserved = (): string => msg("branches", "nameReserved", "This name is reserved. Choose another one.");
 export const daysInvalid = (): string => msg("branches", "daysInvalid", "Enter a whole number from 1 to 90.");
 export const exists = (): string => msg("branches", "exists", "A branch with this name exists. Choose another one.");
+export const existsNamed = (values: { name: string | number }): string => msg("branches", "existsNamed", "A branch named {name} exists. Choose another name.", values);
+export const reservedNamed = (values: { name: string | number }): string => msg("branches", "reservedNamed", "The name {name} is reserved. Choose another name.", values);
 export const tooMany = (): string => msg("branches", "tooMany", "This workspace has as many branches as it can hold. Discard one first.");
 export const createForbidden = (): string => msg("branches", "createForbidden", "You cannot create a branch of the whole workspace. Ask an admin of this workspace for the right to create branches.");
 export const createForbiddenTable = (): string => msg("branches", "createForbiddenTable", "You need to be able to read this table to branch it.");

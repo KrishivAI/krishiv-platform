@@ -82,10 +82,19 @@
   let whoSelect: HTMLSelectElement | undefined = $state();
   let kindInput: HTMLInputElement | undefined = $state();
   let grantEnd: EndField | undefined = $state();
-  type Change = { grantee: string; name: string; verb: string; kind: string };
+  /** A change, with the object it was asked on: a write that waits keeps it, whatever the page shows by then. */
+  type Change = {
+    ws: string;
+    object: string;
+    filter: string;
+    grantee: string;
+    name: string;
+    verb: string;
+    kind: string;
+  };
   /** An end to set with a change; `null` takes it away, none leaves the row's as it is. */
   type Ending = Change & { end?: string | null };
-  const change = ({ grantee, verb, kind }: Change) => ({
+  const change = ({ object, grantee, verb, kind }: Change) => ({
     object,
     grantee,
     verbs: [verb],
@@ -94,7 +103,7 @@
   const add = async ({ end, ...c }: Ending) =>
     body(
       await api.POST("/api/v1/w/{ws}/grants", {
-        params: { path: { ws } },
+        params: { path: { ws: c.ws } },
         body: { ...change(c), ...(end === undefined ? {} : { expires_at: end }) },
       }),
     );
@@ -128,6 +137,9 @@
       const end = grantEnd ? grantEnd.read() : null;
       if (end === undefined) return;
       give.mutate({
+        ws,
+        object,
+        filter,
         grantee: who,
         name: members.data?.find((mb) => mb.id === who)?.name ?? who,
         verb,
@@ -141,7 +153,7 @@
   let revokeOpen = $state(false);
   const revoke = createMutation(() => ({
     mutationFn: async (c: Change) => {
-      await api.DELETE("/api/v1/w/{ws}/grants", { params: { path: { ws } }, body: change(c) });
+      await api.DELETE("/api/v1/w/{ws}/grants", { params: { path: { ws: c.ws } }, body: change(c) });
     },
     onMutate: unsay,
     onSuccess: (_: void, c: Change) => {
@@ -153,6 +165,9 @@
     },
   }));
   const changeOf = (g: Grant): Change => ({
+    ws,
+    object,
+    filter,
     grantee: g.grantee.id,
     name: nameOf(g.grantee),
     verb: g.verb,
@@ -168,9 +183,11 @@
   let rowEnd: EndField | undefined = $state();
   const setEnd = createMutation(() => ({
     // The write makes a grant that is not there, so the list is read again first: a row that someone removed, or that
-    // ended while the dialog was open, is not given back. `undefined`: nothing was written.
+    // ended while the dialog was open, is not given back. A removal or end between that read and the write can still
+    // be undone: closing it needs a conditional write in the API (a known limit). `undefined`: nothing was written.
     mutationFn: async (c: Ending) => {
-      const row = directRow((await grants.refetch({ throwOnError: true })).data, c);
+      const there = await client.fetchQuery({ ...grantsQuery(c.ws, c.object, c.filter), staleTime: 0 });
+      const row = directRow(there, c);
       return row && !ended(row.expires_at, Date.now()) ? add(c) : undefined;
     },
     onMutate: unsay,

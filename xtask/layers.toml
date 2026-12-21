@@ -59,12 +59,16 @@ krishiv-platform-backend-common = 1
 # The notebook file (`.ipynb`): read, checked and written; no store, no network. The relay and the jobs runner use it.
 krishiv-notebook-format = 1
 krishiv-platform-catalog = 3
+# The secrets module (TA3.6, O16): envelope, file root, the read path.
+krishiv-platform-secrets = 3
 krishiv-platform-tenancy = 3
 # Test-only (publish = false): product crates take it as a dev-dependency only.
 krishiv-platform-testkit = 4
 krishiv-platform-computes = 3
 krishiv-platform-jobs = 3
 krishiv-platform-projects = 3
+# Notebook sessions, kernels, tickets and editing presence.
+krishiv-platform-notebooks = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3

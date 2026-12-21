@@ -13,6 +13,7 @@
 mod audit;
 pub mod clock;
 mod error;
+pub mod flags;
 mod id;
 pub mod log;
 mod money;
@@ -26,17 +27,19 @@ pub mod secret_match;
 mod support;
 
 pub use audit::{
-    AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, AuditRecords, audit_action,
+    AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, AuditRecordId, AuditRecords,
+    NotAnAuditRecordId, audit_action,
 };
 pub use error::{
     ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem, Hidden, HiddenObject,
 };
 pub use id::{
-    AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, GrantId, ID_ALPHABET,
-    ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, OidcProviderId, OperationId,
-    OrgId, PersonId, PlatformId, ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId,
-    ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, TriggerId, VolumeId,
-    WebhookId, WorkspaceId, has_id_form,
+    AgentCredentialId, AlertId, BranchId, CatalogId, ComputeId, ContextItemId, CredentialId,
+    DashboardId, FileId, GrantId, ID_ALPHABET, ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError,
+    IdKind, JobId, KernelId, McpClientId, NotebookSessionId, OidcProviderId, OperationId, OrgId,
+    PersonId, PlatformId, ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId,
+    SavedQueryId, ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, TriggerId,
+    VolumeId, WebhookId, WorkspaceId, has_id_form,
 };
 pub use money::{
     CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,

@@ -7,6 +7,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
+  import { ApiError } from "#lib/api/client.ts";
   import ForeignView from "#lib/catalog/ForeignView.svelte";
   import { addressName, addressParts, lookupQuery } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/external.ts";
@@ -25,12 +26,14 @@
     retry: false,
   }));
   const found = $derived(lookup.data?.items[0]);
+  // No visible catalog of that name is the lookup's 404: a retry cannot change it.
+  const missing = $derived(lookup.error instanceof ApiError && lookup.error.status === 404);
 </script>
 
 <svelte:head><title>{parts.at(-1)} · {ws} · {f.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head"><h1>{parts.join(".")}</h1></div>
-  {#if !known || (lookup.isSuccess && !found)}
+  {#if !known || missing || (lookup.isSuccess && !found)}
     <Empty title={m.dbNothing()} body={m.dbNothingBody()} icon="db" />
   {:else if lookup.isPending}
     <Loading />

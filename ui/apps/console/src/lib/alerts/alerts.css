@@ -1,0 +1,80 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The alert pages: the strip of evaluations and the form. A state is told by its shape as well as its colour. */
+
+/* A gap, not margins: the code box, the diff and the fact list set their own margin to 0, which `.stack` loses to. */
+.al-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.al-stack > * {
+  margin-block: 0;
+}
+
+.al-form {
+  max-width: 880px;
+}
+.al-form fieldset {
+  border: 0;
+  margin-inline: 0;
+  padding: 0;
+  min-width: 0;
+}
+.al-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  align-items: start;
+  gap: var(--space-3);
+}
+.al-text {
+  display: grid;
+  gap: var(--space-2);
+}
+.al-text p {
+  margin: 0;
+  max-width: 72ch;
+}
+.al-diff .gap {
+  color: var(--muted);
+}
+
+.al-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.al-dot {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}
+.al-dot--ok {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+.al-dot--triggered {
+  border-color: var(--err);
+  border-radius: 1px;
+  background: var(--err);
+}
+.al-dot--error {
+  border-color: var(--warn);
+  border-radius: 1px;
+  background: var(--warn);
+  transform: rotate(45deg) scale(0.8);
+}
+@media (forced-colors: active) {
+  .al-dot {
+    forced-color-adjust: none;
+  }
+}
+/* A notice's box is as wide as the page; its text lines stay readable. */
+.al-note > span {
+  max-width: 72ch;
+}

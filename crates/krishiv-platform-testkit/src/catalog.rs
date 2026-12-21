@@ -12,7 +12,8 @@
 //!   [`XORG_SELECT`], and the owner's policies of [`OWNER_POLICIES`]), its tenancy
 //!   columns `NOT NULL` and leading its primary key; a table is a workspace table when its `tenancy` policy reads
 //!   `krishiv.workspace_id`, not because it has a `workspace_id` column, and a table with a `NOT NULL`
-//!   `workspace_id` whose `tenancy` policy does not read it fails (made as an organization table by mistake); a
+//!   `workspace_id` whose `tenancy` policy does not read it fails (made as an organization table by mistake),
+//!   unless it is on [`ORDINARY_WORKSPACE_ID`]; a
 //!   table on [`POSITIONED`] has `position_apply`'s grants and pair too (its own content columns folded), and no
 //!   other table has the pair;
 //! - an install-wide table whose row-security state, grants (a positioned one's content columns folded) or
@@ -144,6 +145,18 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
             (XORG, "SELECT (expires_at)"),
         ],
     },
+    // The secrets' store's start check of install-level roots (the secrets' store note, section 3): `platformd`
+    // reads it at start; the root's first configuration writes a row, the old root's removal deletes it.
+    InstallWide {
+        table: "root_key_checks",
+        row_security: false,
+        grants: &[
+            (APP, "SELECT"),
+            (XORG, "SELECT"),
+            (XORG, "INSERT"),
+            (XORG, "DELETE"),
+        ],
+    },
     InstallWide {
         table: "signing_keys",
         row_security: false,
@@ -261,9 +274,10 @@ pub const INSTALL_POLICIES: &[(&str, &[ListedPolicy])] = &[(
 )];
 
 /// Organization tables with a `workspace_id` that is an ordinary column, not a tenancy one (`api.md` section 3: the
-/// outbox's events of a workspace and of the organization share one table, and a stream filters by it). Any other
-/// table with a `workspace_id` column is a workspace table.
-pub const ORDINARY_WORKSPACE_ID: &[&str] = &["outbox"];
+/// outbox's events of a workspace and of the organization share one table, and a stream filters by it; a consent names
+/// the one workspace its tokens are for, and signing out everywhere ends a person's consents in all of them at once).
+/// Any other table with a `workspace_id` column is a workspace table.
+pub const ORDINARY_WORKSPACE_ID: &[&str] = &["outbox", "oauth_consents"];
 
 /// The tenant tables the migration owner reads (and forced row security applies to it): each has, besides the
 /// helper's two, exactly [`OWNER_READ_POLICY`]. No other table has a policy for the owner but
@@ -304,6 +318,11 @@ pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
     ),
     // `query_history_end()` reads the live row's content as the owner.
     ("query_live", &[("owner_select", "r", OWNER, WS_COND, "")]),
+    // `query_history_end()` and `query_history_rewrite()` queue a diagnosis as the owner (OP-1 piece 6).
+    (
+        "query_diagnoses_due",
+        &[("owner_insert", "a", OWNER, "", WS_COND)],
+    ),
 ];
 
 /// The restrictive policies on a tenant table, exactly: each narrows `tenancy` for the application role. `grants`: a
@@ -336,6 +355,29 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("audit_records", "at"),
     ("org_audit_records", "at"),
 ];
+
+/// A tenant table on which the application role has less than the helper's `SELECT, INSERT, UPDATE, DELETE`: the
+/// table privileges it lost, and the columns it may still update.
+#[derive(Debug, Clone, Copy)]
+pub struct AppNarrowed {
+    /// The tenant table.
+    pub table: &'static str,
+    /// The table privileges revoked from the application role.
+    pub revoked: &'static [&'static str],
+    /// The columns it keeps `UPDATE` on.
+    pub updates: &'static [&'static str],
+    /// Why.
+    pub why: &'static str,
+}
+
+/// The application role's narrowed tenant tables, exactly.
+pub const APP_NARROWED: &[AppNarrowed] = &[AppNarrowed {
+    table: "org_keys",
+    revoked: &["UPDATE", "DELETE"],
+    updates: &["seals", "wraps"],
+    why: "a key's bytes, state and root change only in the rotation housekeeping, and a key goes only with its \
+          organization (the secrets' store note, sections 5, 7.2)",
+}];
 
 /// [`XORG_GRANTS`] and the lists kept in files of their own.
 fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
@@ -499,6 +541,33 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
 /// secret or its hash: no secret column, SH1-1; a table whose loop needs only some columns); every other table's
 /// is `{table}`.
 pub const XORG_SELECT: &[(&str, &[&str])] = &[
+    // The alert evaluator's find step: which alerts are due or running, and never a document, statement or number.
+    ("alerts", &["org_id", "workspace_id"]),
+    (
+        "alert_states",
+        &[
+            "org_id",
+            "workspace_id",
+            "alert_id",
+            "next_due_at",
+            "started_at",
+        ],
+    ),
+    ("alert_evaluations", &["org_id", "workspace_id"]),
+    // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
+    // retire step (the secrets' store note, sections 3, 5, 7.2).
+    (
+        "secret_versions",
+        &[
+            "org_id",
+            "workspace_id",
+            "secret_id",
+            "version",
+            "org_key_version",
+            "dk_nonce",
+            "dk",
+        ],
+    ),
     // With its row key's identifiers: the ingest loop's replace deletes a row by its key (audit section 4).
     (
         "query_history",
@@ -533,6 +602,24 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "member_id",
         ],
     ),
+    // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
+    ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
+    // The diagnosis task's search for workspaces with due rows; `tries` puts a workspace whose rows keep failing
+    // behind the others.
+    (
+        "query_diagnoses_due",
+        &["org_id", "workspace_id", "due_at", "tries"],
+    ),
+    // The diagnosis task's search for workspaces whose first pass is not done.
+    (
+        "query_diagnoses_first_pass",
+        &["org_id", "workspace_id", "done_at"],
+    ),
+    // The alert evaluator's search for workspaces with enabled rules (OP-1 piece 5); the purge's `WHERE` on the
+    // other two.
+    ("alert_rules", &["org_id", "workspace_id", "enabled"]),
+    ("alert_rule_state", &["org_id", "workspace_id"]),
+    ("alert_events", &["org_id", "workspace_id"]),
     (
         "audit_records",
         &["org_id", "workspace_id", "at", "position"],
@@ -542,6 +629,14 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ("oidc_providers", &["org_id", "id"]),
     ("sessions", &["org_id", "id", "principal_id", "expires_at"]),
     ("sign_in_steps", &["org_id", "principal_id", "expires_at"]),
+    (
+        "notebook_sessions",
+        &["org_id", "workspace_id", "id", "last_used_at", "ended_at"],
+    ),
+    (
+        "notebook_kernels",
+        &["org_id", "workspace_id", "session_id", "state", "since"],
+    ),
     (
         "passkey_ceremonies",
         &["org_id", "principal_id", "expires_at"],
@@ -575,6 +670,9 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "device_requests",
         &["org_id", "id", "principal_id", "expires_at"],
     ),
+    ("oauth_clients", &["org_id", "id", "registered_at"]),
+    ("oauth_consents", &["org_id", "principal_id", "expires_at"]),
+    ("oauth_refresh_tokens", &["org_id", "consent_id"]),
     (
         "invitations",
         &["org_id", "principal_id", "expires_at", "used_at"],
@@ -859,10 +957,13 @@ async fn tables(
         // it anyway) a `workspace_id` column decides, so the key checks still run.
         let ws_policy = row.try_get::<Option<bool>, _>("ws_policy")?;
         let workspace = ws_policy.unwrap_or(row.try_get::<bool, _>("has_ws")?);
-        // A workspace key cannot hold a null workspace (`tenancy.md` section 4 rule 1); the one organization table
-        // with a `workspace_id` (the outbox) has it nullable. So a `NOT NULL` one under an organization policy is a
-        // workspace table made with the wrong kind: every workspace of the organization would read every other's.
-        if ws_policy == Some(false) && row.try_get::<bool, _>("ws_not_null")? {
+        // A workspace key cannot hold a null workspace (`tenancy.md` section 4 rule 1). So a `NOT NULL` one under an
+        // organization policy is a workspace table made with the wrong kind, and every workspace of the organization
+        // would read every other's, unless the table is listed as one where that is meant.
+        if ws_policy == Some(false)
+            && row.try_get::<bool, _>("ws_not_null")?
+            && !ORDINARY_WORKSPACE_ID.contains(&name.as_str())
+        {
             found.push(format!(
                 "{name}: a NOT NULL workspace_id under a tenancy policy that does not read krishiv.workspace_id"
             ));
@@ -1043,6 +1144,10 @@ async fn tables(
                 (None, Some("workspace_id")) if workspace => found.push(format!(
                     "{name}: a foreign key to {target} without workspace_id"
                 )),
+                // The ordinary `workspace_id` of a listed target still names a workspace: pairing it is allowed (the
+                // row then follows one of its own workspace), though not required.
+                (Some("workspace_id"), None)
+                    if ORDINARY_WORKSPACE_ID.contains(&target.as_str()) => {}
                 (Some(t), want) if want != Some(t) => found.push(format!(
                     "{name}: a foreign key pairs workspace_id with {target}.{t}, not {}",
                     want.map_or_else(
@@ -1480,6 +1585,17 @@ async fn policies_and_roles(
 /// of the cross-organization role's table `SELECT`, and its entries of [`XORG_GRANTS`] and [`XORG_COLUMN_GRANTS`].
 fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet<(String, String)> {
     let mut out = helper.clone();
+    for narrowed in APP_NARROWED.iter().filter(|n| n.table == table) {
+        for privilege in narrowed.revoked {
+            out.remove(&(APP.to_owned(), (*privilege).to_owned()));
+        }
+        out.extend(
+            narrowed
+                .updates
+                .iter()
+                .map(|c| (APP.to_owned(), format!("UPDATE ({c})"))),
+        );
+    }
     if let Some((_, columns)) = XORG_SELECT.iter().find(|(t, _)| *t == table) {
         out.remove(&(XORG.to_owned(), "SELECT".to_owned()));
         out.extend(

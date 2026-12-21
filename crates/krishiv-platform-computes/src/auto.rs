@@ -182,6 +182,62 @@ pub struct Values {
     pub concurrency: Option<u32>,
 }
 
+/// The fields of [`Bounds`] this version reads.
+pub(crate) const BOUNDS_FIELDS: &[&str] = &[
+    "idle_timeout_min_s",
+    "idle_timeout_max_s",
+    "concurrency_min",
+    "concurrency_max",
+];
+
+/// The fields of [`Values`] this version reads.
+pub(crate) const VALUES_FIELDS: &[&str] = &["idle_timeout", "concurrency"];
+
+/// A stored object with only the `fields` this version knows; `None` for anything that is not an object (serde would
+/// read a struct from an array too), which the read refuses.
+fn known_fields(stored: &Value, fields: &[&str]) -> Option<Value> {
+    stored.as_object().map(|map| {
+        Value::Object(
+            map.iter()
+                .filter(|(k, _)| fields.contains(&k.as_str()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        )
+    })
+}
+
+/// Why Auto changed a knob: the stored `reason` word of a decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// `idle_timeout`: three unused stops, shorter.
+    Unused,
+    /// `idle_timeout`: a returned stop, longer.
+    Returned,
+    /// `idle_timeout`: Auto's value was above the install's lowered maximum.
+    InstallMax,
+    /// `concurrency`: queries waited for a slot while the slots were full, higher.
+    QueueWait,
+    /// `concurrency`: queries spilled in every slice, lower (or a raise held).
+    Spill,
+    /// `concurrency`: queries were aborted out of memory, lower (or a raise held).
+    Oom,
+}
+
+impl Reason {
+    /// The stored word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unused => "idle_unused",
+            Self::Returned => "idle_returned",
+            Self::InstallMax => "install_max",
+            Self::QueueWait => "queue_wait",
+            Self::Spill => "spill",
+            Self::Oom => "oom",
+        }
+    }
+}
+
 /// A compute's mode with all that Auto keeps on its row.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Auto {
@@ -193,36 +249,56 @@ pub struct Auto {
     pub pinned: BTreeSet<Knob>,
     /// Auto's own values.
     pub values: Values,
+    /// Words of the `pinned` column that this version does not know (a later release's knob), kept and written back:
+    /// this version does not move those knobs anyway.
+    pub unknown_pinned: Vec<String>,
 }
 
 impl Auto {
-    /// From the four columns of `computes`.
+    /// From the four columns of `computes`. What this version does not know does not fail the read, so a rolling
+    /// upgrade to a release with a new mode, knob or bound leaves the older process's list, Home and pass working
+    /// (review of #43, P3 1): an unknown mode is `fixed` (nothing moves), an unknown pin is kept in
+    /// [`Auto::unknown_pinned`], and unknown fields of the bounds and of Auto's values are left out.
     ///
     /// # Errors
-    /// A word or an object that this version does not know.
+    /// A known field of the bounds or values with a value of the wrong type, or a column that is not an object.
     pub fn from_columns(
         mode: &str,
         bounds: &Value,
         pinned: &[String],
         values: &Value,
     ) -> Result<Self, ParseError> {
+        let mut known = BTreeSet::new();
+        let mut unknown_pinned = Vec::new();
+        for word in pinned {
+            match Knob::parse(word) {
+                Ok(knob) => {
+                    known.insert(knob);
+                }
+                Err(_) => unknown_pinned.push(word.clone()),
+            }
+        }
         Ok(Self {
-            mode: Mode::parse(mode)?,
-            bounds: Bounds::deserialize(bounds)
-                .map_err(|_| ParseError::new("auto_bounds", &bounds.to_string()))?,
-            pinned: pinned
-                .iter()
-                .map(|w| Knob::parse(w))
-                .collect::<Result<_, _>>()?,
-            values: Values::deserialize(values)
-                .map_err(|_| ParseError::new("auto_values", &values.to_string()))?,
+            mode: Mode::parse(mode).unwrap_or(Mode::Fixed),
+            bounds: known_fields(bounds, BOUNDS_FIELDS)
+                .and_then(|v| Bounds::deserialize(v).ok())
+                .ok_or_else(|| ParseError::new("auto_bounds", &bounds.to_string()))?,
+            pinned: known,
+            values: known_fields(values, VALUES_FIELDS)
+                .and_then(|v| Values::deserialize(v).ok())
+                .ok_or_else(|| ParseError::new("auto_values", &values.to_string()))?,
+            unknown_pinned,
         })
     }
 
-    /// The words of the `pinned` column.
+    /// The words of the `pinned` column, with the ones this version does not know.
     #[must_use]
     pub fn pinned_words(&self) -> Vec<String> {
-        self.pinned.iter().map(|k| k.as_str().to_owned()).collect()
+        self.pinned
+            .iter()
+            .map(|k| k.as_str().to_owned())
+            .chain(self.unknown_pinned.iter().cloned())
+            .collect()
     }
 
     /// Whether Auto may move `knob`.
@@ -418,10 +494,33 @@ mod tests {
         assert_eq!(a.values.idle_timeout, Some(120));
         assert_eq!(a.pinned_words(), ["idle_timeout", "concurrency"]);
         let none = json!({});
-        assert!(Auto::from_columns("cost", &none, &[], &none).is_err());
-        assert!(Auto::from_columns("auto", &none, &["size".to_owned()], &none).is_err());
-        assert!(Auto::from_columns("auto", &json!({ "x": 1 }), &[], &none).is_err());
-        assert!(Auto::from_columns("auto", &none, &[], &json!({ "x": 1 })).is_err());
+        assert!(
+            Auto::from_columns("auto", &json!({ "concurrency_max": "4" }), &[], &none).is_err()
+        );
+        assert!(Auto::from_columns("auto", &none, &[], &json!([1])).is_err());
+        Ok(())
+    }
+
+    /// A later release's mode, knob or bound does not fail an older process's read (review of #43, P3 1).
+    #[test]
+    fn what_this_version_does_not_know_is_read_as_doing_nothing() -> Result<(), ParseError> {
+        let none = json!({});
+        let later = Auto::from_columns("cost", &none, &[], &json!({ "idle_timeout": 120 }))?;
+        assert_eq!(later.mode, Mode::Fixed);
+        assert!(!later.moves(Knob::IdleTimeout));
+        assert_eq!(later.idle_timeout(Some(600)), Some(600));
+        let pins = vec!["memory".to_owned(), "concurrency".to_owned()];
+        let a = Auto::from_columns(
+            "auto",
+            &json!({ "concurrency_max": 4, "memory_max_bytes": 1 }),
+            &pins,
+            &json!({ "concurrency": 3, "memory": 1 }),
+        )?;
+        assert_eq!(a.bounds.concurrency_max, Some(4));
+        assert_eq!(a.values.concurrency, Some(3));
+        assert!(!a.moves(Knob::Concurrency));
+        assert!(a.moves(Knob::IdleTimeout));
+        assert_eq!(a.pinned_words(), ["concurrency", "memory"]);
         Ok(())
     }
 }

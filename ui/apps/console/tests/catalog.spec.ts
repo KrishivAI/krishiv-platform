@@ -366,6 +366,8 @@ test.describe("Recently deleted filters", () => {
     const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
     const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
     await open(page, "/w/acme/catalog/__deleted");
+    // The first load's reads have landed before the route counts reads, so only the reload's reads are counted.
+    await page.waitForLoadState("networkidle");
     const tokens: (string | null)[] = [];
     await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
       const token = new URL(route.request().url()).searchParams.get("page_token");
