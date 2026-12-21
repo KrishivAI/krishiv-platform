@@ -805,13 +805,19 @@ impl Sql {
     }
 }
 
-/// The `WHERE` conditions every read shares: visibility and the filters but time.
+/// The `WHERE` conditions every read shares: visibility, a known member and the filters but time.
+///
+/// A row without a member is not read: `/api/v1` (v0.1.0) promises `member_id` on every query. Such a row is a
+/// job's query between the runner's hold and the engine's first record, normally seconds.
 fn common(sql: &mut Sql, seen: &Seen, filters: &Filters, phase: QueryPhase) -> Vec<String> {
     let own = sql.list(seen.own.clone());
     let managed = sql.list(seen.managed.clone());
-    let mut conditions = vec![format!(
-        "(principal_id = ANY({own}) OR actor_id = ANY({own}) OR compute_id = ANY({managed}))"
-    )];
+    let mut conditions = vec![
+        format!(
+            "(principal_id = ANY({own}) OR actor_id = ANY({own}) OR compute_id = ANY({managed}))"
+        ),
+        "member_id IS NOT NULL".to_owned(),
+    ];
     if let Some(person) = &filters.person {
         let p = sql.text(Some(person.clone()));
         conditions.push(format!("(principal_id = {p} OR actor_id = {p})"));
