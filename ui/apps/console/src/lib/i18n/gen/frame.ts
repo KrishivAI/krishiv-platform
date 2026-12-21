@@ -53,6 +53,8 @@ export const menuHome = (): string => msg("frame", "menuHome", "Home");
 export const menuCatalog = (): string => msg("frame", "menuCatalog", "Catalog");
 export const menuSql = (): string => msg("frame", "menuSql", "SQL");
 export const menuFiles = (): string => msg("frame", "menuFiles", "Files");
+export const menuDashboards = (): string => msg("frame", "menuDashboards", "Dashboards");
+export const menuAlerts = (): string => msg("frame", "menuAlerts", "Alerts");
 export const menuJobs = (): string => msg("frame", "menuJobs", "Jobs");
 export const menuPipelines = (): string => msg("frame", "menuPipelines", "Pipelines");
 export const menuComputes = (): string => msg("frame", "menuComputes", "Computes");

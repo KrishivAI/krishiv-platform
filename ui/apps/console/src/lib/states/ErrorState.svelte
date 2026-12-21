@@ -72,6 +72,8 @@
   {/if}
   {#if api?.supportId}<SupportId id={api.supportId} />{/if}
   {#if onRetry}
-    <div><button class="k-btn" onclick={onRetry}>{retryLabel ?? (changed ? m.reload() : m.retry())}</button></div>
+    <div>
+      <button class="k-btn" type="button" onclick={onRetry}>{retryLabel ?? (changed ? m.reload() : m.retry())}</button>
+    </div>
   {/if}
 </div>
