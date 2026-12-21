@@ -38,7 +38,10 @@ CREATE TABLE trust_rules (
     PRIMARY KEY (org_id, id),
     -- What an exchange token's row points at: a token is never of another principal than its rule.
     UNIQUE (org_id, id, principal_id),
-    FOREIGN KEY (org_id, principal_id) REFERENCES principals (org_id, id)
+    -- A principal's rules go with it. This release's delete removes them first; the cascade is for the previous
+    -- release, which runs on this schema during a rollout and knows no rules, so its delete of a principal that has
+    -- some still succeeds.
+    FOREIGN KEY (org_id, principal_id) REFERENCES principals (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX trust_rules_principal ON trust_rules (org_id, principal_id);
 SELECT tenancy_apply('trust_rules', 'organization');

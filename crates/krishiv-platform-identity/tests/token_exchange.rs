@@ -303,8 +303,10 @@ impl World {
     async fn records(&self) -> Result<Vec<(String, Value)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows: Vec<(String, Value)> = sqlx::query_as(
-            "SELECT outcome, details FROM org_audit_records WHERE action = 'token.exchange' ORDER BY at, id",
+            "SELECT outcome, details FROM org_audit_records \
+             WHERE org_id = $1 AND action = 'token.exchange' ORDER BY at, id",
         )
+        .bind(self.org)
         .fetch_all(&mut *tx)
         .await?;
         tx.rollback().await?;
@@ -313,10 +315,12 @@ impl World {
 
     async fn exchange_tokens(&self) -> Result<i64, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
-        let (n,): (i64,) =
-            sqlx::query_as("SELECT count(*) FROM api_tokens WHERE kind = 'exchange'")
-                .fetch_one(&mut *tx)
-                .await?;
+        let (n,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM api_tokens WHERE org_id = $1 AND kind = 'exchange'",
+        )
+        .bind(self.org)
+        .fetch_one(&mut *tx)
+        .await?;
         tx.rollback().await?;
         Ok(n)
     }
@@ -721,5 +725,41 @@ async fn a_limited_exchange_is_refused_and_recorded() -> TestResult {
         "{details}"
     );
     assert_eq!(details["issuer"], GITHUB, "{details}");
+    Ok(())
+}
+
+/// The previous release runs on this schema during a rollout and deletes a service principal without knowing of
+/// rules: the delete still succeeds, and the principal's rules and exchange tokens go with it.
+#[tokio::test]
+async fn a_principal_deleted_by_the_previous_release_takes_its_rules() -> TestResult {
+    let key = Key::new("k1")?;
+    let w = World::new(&[&key]).await?;
+    w.rule("github", GITHUB, &repository("acme/app"), None, "run")
+        .await?;
+    let subject = key.sign(&w.github())?;
+    let (status, body) = w.exchange(&w.body(&subject, &json!({}))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The previous release's delete, which knows no rules: the tokens, then the principal.
+    let mut tx = w.db.store.organization(w.org).await?;
+    for statement in [
+        "DELETE FROM api_tokens WHERE org_id = $1 AND principal_id = $2",
+        "DELETE FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'service'",
+    ] {
+        sqlx::query(statement)
+            .bind(w.org)
+            .bind(w.sp.as_uuid())
+            .execute(&mut *tx)
+            .await?;
+    }
+    let (rules,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM trust_rules WHERE org_id = $1 AND principal_id = $2")
+            .bind(w.org)
+            .bind(w.sp.as_uuid())
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    assert_eq!(rules, 0);
+    assert_eq!(w.exchange_tokens().await?, 0);
     Ok(())
 }

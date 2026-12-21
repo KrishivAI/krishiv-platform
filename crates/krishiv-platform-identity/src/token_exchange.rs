@@ -553,24 +553,27 @@ pub(crate) async fn exchange(
         .await?;
         return Err(wider_scope());
     }
-    if let Err(limited) = api.exchange_limits().take(principal_id) {
-        record_refusal(
-            api,
-            org_id,
-            from,
-            support,
-            &principal_text,
-            Why::Limited,
-            Some(&issuer),
-        )
-        .await?;
-        return Ok(limited.into_response());
-    }
+    let counted = match api.exchange_limits().take(principal_id) {
+        Ok(counted) => counted,
+        Err(limited) => {
+            record_refusal(
+                api,
+                org_id,
+                from,
+                support,
+                &principal_text,
+                Why::Limited,
+                Some(&issuer),
+            )
+            .await?;
+            return Ok(limited.into_response());
+        }
+    };
 
     let mut tx = match open(api, org_id).await {
         Ok(tx) => tx,
         Err(e) => {
-            api.exchange_limits().refund(principal_id);
+            api.exchange_limits().refund(counted);
             return Err(e);
         }
     };
@@ -587,7 +590,7 @@ pub(crate) async fn exchange(
     let made = match made {
         Ok(Some(made)) => made,
         Ok(None) => {
-            api.exchange_limits().refund(principal_id);
+            api.exchange_limits().refund(counted);
             commit(tx).await?;
             record_refusal(
                 api,
@@ -602,7 +605,7 @@ pub(crate) async fn exchange(
             return Err(refused());
         }
         Err(e) => {
-            api.exchange_limits().refund(principal_id);
+            api.exchange_limits().refund(counted);
             return Err(e);
         }
     };
@@ -637,11 +640,11 @@ pub(crate) async fn exchange(
     });
     record.details = &details;
     if let Err(e) = write_record(&mut tx, &record).await {
-        api.exchange_limits().refund(principal_id);
+        api.exchange_limits().refund(counted);
         return Err(store_failure(&e));
     }
     if let Err(e) = commit(tx).await {
-        api.exchange_limits().refund(principal_id);
+        api.exchange_limits().refund(counted);
         return Err(e);
     }
     api.limits().peer_refund(auth::TOKEN.path, from.address);
