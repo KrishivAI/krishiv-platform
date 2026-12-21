@@ -17,6 +17,7 @@
 //! - [`listen`]: wake-ups from `LISTEN` for a loop that crosses organizations, with its own timer beside them.
 //! - [`owned`]: the kinds of object a principal owns, which modules register and identity lists and moves.
 //! - [`records`]: the records tables' housekeeping work (the denial counter sweeps, the day partitions).
+//! - [`settings`]: the workspace settings that more than one module reads.
 //! - [`table_stats`]: the removal of old table statistics.
 //! - [`webhooks`]: what holds the outbox's rows back for a webhook endpoint that is behind.
 
@@ -34,6 +35,7 @@ pub mod owned;
 pub mod queue;
 pub mod records;
 pub mod roles;
+pub mod settings;
 mod store;
 pub mod table_stats;
 pub mod webhooks;
