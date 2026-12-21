@@ -467,6 +467,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         records: AuditRecords::DeniedOnly,
         ..action("table.read", &[])
     },
+    action("table.stats.mute", &["mute_table_stats"]),
+    action("table.stats.unmute", &["unmute_table_stats"]),
     action("team.create", &["create_team"]),
     action("team.delete", &["delete_team"]),
     action("team.member_add", &["add_team_member"]),
