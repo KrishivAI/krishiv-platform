@@ -6,10 +6,12 @@ import { expect, it } from "vitest";
 import { flags, setFlags } from "#lib/flags.ts";
 import { keys } from "#lib/query.ts";
 import {
+  carried,
   changes,
   defaultOf,
   filterFlags,
   type Flag,
+  type FlagValue,
   placeOf,
   refreshFlags,
   stateOf,
@@ -67,6 +69,15 @@ it("a change sends only what differs, and null for what goes back to the declare
   expect(changes(f, false, "Mine")).toEqual({ default: false });
   expect(changes(f, null, "")).toEqual({ default: null, description: null });
   expect(changes(flag("a"), false, "")).toEqual({ default: false });
+});
+
+it("a form carried to a newer flag saves only what was typed", () => {
+  const was = flag("a", { default: false, description: "Old" });
+  const is = flag("a", { default: true, description: "Theirs", version: 2 });
+  const value = carried<FlagValue | null>(false, was.default ?? null, is.default ?? null);
+  expect(changes(is, value, carried("Mine", "Old", "Theirs"))).toEqual({ description: "Mine" });
+  expect(changes(is, value, carried("Old", "Old", "Theirs"))).toBeUndefined();
+  expect(carried<FlagValue | null>(null, false, true)).toBeNull();
 });
 
 it("a rule's place is the organization or the workspace's name, else its id", () => {

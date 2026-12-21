@@ -17,6 +17,7 @@
   import { objectHistory, searchOf } from "#lib/audit/model.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import {
+    carried,
     changes,
     type Flag,
     FLAG_EVENTS,
@@ -70,7 +71,7 @@
   let done = $state("");
   let stale = $state(false);
   // Each opening of a form has its own number; a save closes only the form it was sent from.
-  let opened = 0;
+  let opened = $state(0);
 
   type Change =
     | { kind: "update"; update: FlagUpdate }
@@ -125,7 +126,7 @@
       stale = true;
       try {
         const fresh = await client.fetchQuery({ ...flagQuery(flag.key), staleTime: 0 });
-        if (base?.key === fresh.key) base = fresh;
+        if (base?.key === fresh.key) rebase(base, fresh);
       } catch {
         // Not read again: the next save sends the old version and is refused the same way.
       }
@@ -133,6 +134,22 @@
     // Awaited, so the buttons stay off until the version the next change needs is read.
     onSettled: () => refreshFlags(client),
   }));
+
+  /** The open form on the flag as it is now: a field left alone follows it, and what was typed stays. */
+  function rebase(from: Flag, fresh: Flag) {
+    base = fresh;
+    if (form?.kind === "edit") {
+      chosen = carried(chosen, from.default ?? null, fresh.default ?? null);
+      description = carried(description, from.description ?? "", fresh.description ?? "");
+    } else if (form) {
+      // A place that got its value meanwhile is no longer one to choose: the form changes that value.
+      const at = form.rule?.scope_id ?? place;
+      const rule = fresh.rules.find((r) => r.scope_id === at);
+      if (!rule) return;
+      if (form.rule) chosen = carried(chosen, form.rule.value, rule.value);
+      form = { kind: "rule", rule };
+    }
+  }
 
   async function open(next: Form) {
     if (!f) return;
@@ -154,9 +171,10 @@
     first?.focus();
   }
 
-  /** Where a value can still be set: a place that has one is changed in its own row. */
+  /** Where a value can still be set: a place that has one is changed in its own row. An open form keeps the places it
+   * was opened with. */
   const places = $derived.by(() => {
-    const taken = new Set((f?.rules ?? []).map((r) => r.scope_id));
+    const taken = new Set(((form?.kind === "rule" ? base : f)?.rules ?? []).map((r) => r.scope_id));
     const org = organization.data ? [{ id: organization.data.id, name: m.wholeOrganization(), scope: "org" }] : [];
     return [...org, ...names.map((w) => ({ id: w.id, name: w.name, scope: "workspace" }))].filter(
       (p) => !taken.has(p.id),
@@ -200,10 +218,12 @@
   let removing = $state(false);
   let clearing = $state(false);
   let cleared = $state<FlagRule | undefined>();
+  // The flag as it was when the question was asked: a change made while it is open is refused, not written over.
+  let asked = $state<Flag | undefined>();
 
-  function act(change: Change, said: string) {
+  function act(flag: Flag | undefined, change: Change, said: string) {
     archiving = removing = clearing = false;
-    if (f) write.mutate({ flag: f, change, said });
+    if (flag) write.mutate({ flag, change, said });
   }
 
   // Another flag's page (same route, no remount): nothing of the one left carries over.
@@ -211,7 +231,7 @@
   $effect(() => {
     if (key === holder) return;
     holder = key;
-    form = base = cleared = undefined;
+    form = base = cleared = asked = undefined;
     done = "";
     stale = archiving = removing = clearing = false;
     untrack(() => write.reset());
@@ -274,17 +294,35 @@
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() with the query string behind it -->
         <a class="k-btn" href={resolve("/(app)/org/audit") + searchOf(objectHistory("flag", f.key))}>{m.history()}</a>
         {#if state === "undeclared"}
-          <button class="k-btn" disabled={write.isPending} onclick={() => (removing = true)}>{m.remove()}</button>
+          <button
+            class="k-btn"
+            disabled={write.isPending}
+            onclick={() => {
+              asked = f;
+              removing = true;
+            }}
+          >
+            {m.remove()}
+          </button>
         {:else if state === "archived"}
           <button
             class="k-btn"
             disabled={write.isPending}
-            onclick={() => act({ kind: "update", update: { state: "active" } }, m.restored({ flag: f.key }))}
+            onclick={() => act(f, { kind: "update", update: { state: "active" } }, m.restored({ flag: f.key }))}
           >
             {m.restore()}
           </button>
         {:else}
-          <button class="k-btn" disabled={write.isPending} onclick={() => (archiving = true)}>{m.archive()}</button>
+          <button
+            class="k-btn"
+            disabled={write.isPending}
+            onclick={() => {
+              asked = f;
+              archiving = true;
+            }}
+          >
+            {m.archive()}
+          </button>
         {/if}
       </div>
     </div>
@@ -384,7 +422,11 @@
               </div>
             {/if}
             {@render valueField(f, false)}
-            {#key rule}<EndField bind:this={endField} initial={rule?.expires_at ?? undefined} help={m.endHelp} />{/key}
+            {#key opened}<EndField
+                bind:this={endField}
+                initial={rule?.expires_at ?? undefined}
+                help={m.endHelp}
+              />{/key}
             {@render buttons()}
           </form>
         {/if}
@@ -436,6 +478,7 @@
                           disabled={write.isPending}
                           aria-label={m.clearName({ place: where })}
                           onclick={() => {
+                            asked = f;
                             cleared = r;
                             clearing = true;
                           }}
@@ -457,7 +500,7 @@
       bind:open={archiving}
       title={m.archiveTitle({ flag: f.key })}
       action={m.archive()}
-      onconfirm={() => act({ kind: "update", update: { state: "archived" } }, m.archived({ flag: f.key }))}
+      onconfirm={() => act(asked, { kind: "update", update: { state: "archived" } }, m.archived({ flag: f.key }))}
     >
       <p>{m.archiveBody({ value: shipped })}</p>
     </Confirm>
@@ -466,7 +509,7 @@
       title={m.removeTitle({ flag: f.key })}
       action={m.remove()}
       danger
-      onconfirm={() => act({ kind: "remove" }, "")}
+      onconfirm={() => act(asked, { kind: "remove" }, "")}
     >
       <p>{m.removeBody()}</p>
     </Confirm>
@@ -478,7 +521,7 @@
         title={m.clearTitle({ place: where })}
         action={m.clear()}
         danger
-        onconfirm={() => act({ kind: "clear", rule }, m.ruleCleared({ place: where }))}
+        onconfirm={() => act(asked, { kind: "clear", rule }, m.ruleCleared({ place: where }))}
       >
         <p>{m.clearBody()}</p>
       </Confirm>

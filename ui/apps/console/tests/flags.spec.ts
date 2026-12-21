@@ -181,6 +181,63 @@ test("a change someone else made first is said, what was typed stays, and the ne
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status")).toHaveText("new_editor is saved.");
   expect(await versionOf(stubs, "PATCH", `${LIST}/new_editor`)).toBe('"8"');
+  // The default was left alone: the one set meanwhile is not written back.
+  expect(bodies(stubs, "PATCH", `${LIST}/new_editor`).at(-1)).toEqual({ description: "Mine" });
+});
+
+test("a value's form follows what someone else changed, except what was typed", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, "/org/flags/new_editor", overrides);
+  const rule = `${LIST}/new_editor/rules/workspace/${ACME}`;
+  await page.getByRole("button", { name: "Change the value for acme" }).click();
+  await page.getByRole("combobox", { name: "Value" }).selectOption("Off");
+  overrides[`PUT ${rule}`] = { status: 412, json: ERROR("version_conflict") };
+  const theirs = { scope: "workspace", scope_id: ACME, value: true, expires_at: "2027-02-20T08:00:00Z" };
+  overrides[`GET ${LIST}/new_editor`] = { json: { ...EDITOR, version: 8, rules: [theirs] } };
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed new_editor in the meantime.");
+  delete overrides[`PUT ${rule}`];
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("new_editor is Off for acme.");
+  expect(bodies(stubs, "PUT", rule).at(-1)).toEqual({ value: false, expires_at: "2027-02-20T08:00:00Z" });
+  expect(await versionOf(stubs, "PUT", rule)).toBe('"8"');
+});
+
+test("a place that got a value while the form was open is changed on the next save", async ({ page }) => {
+  const overrides: Overrides = { [`GET ${LIST}/new_editor`]: { json: { ...EDITOR, rules: [] } } };
+  const stubs = await open(page, "/org/flags/new_editor", overrides);
+  const rule = `${LIST}/new_editor/rules/org/${ORG}`;
+  await page.getByRole("button", { name: "Set a value" }).click();
+  overrides[`PUT ${rule}`] = { status: 412, json: ERROR("version_conflict") };
+  const theirs = { scope: "org", scope_id: ORG, value: false, expires_at: null };
+  overrides[`GET ${LIST}/new_editor`] = { json: { ...EDITOR, version: 8, rules: [theirs] } };
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed new_editor in the meantime.");
+  await expect(page.getByRole("combobox", { name: "Where" })).toHaveCount(0);
+  delete overrides[`PUT ${rule}`];
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("new_editor is On for Whole organization.");
+  expect(bodies(stubs, "PUT", rule).at(-1)).toEqual({ value: true, expires_at: null });
+  expect(await versionOf(stubs, "PUT", rule)).toBe('"8"');
+});
+
+test("a removal is on the flag as it was when it was asked, not as read again since", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, "/org/flags/new_editor", overrides);
+  await page.getByRole("button", { name: "Remove the value for acme" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const [org, acme] = EDITOR.rules;
+  overrides[`GET ${LIST}/new_editor`] = {
+    json: { ...EDITOR, version: 8, description: "Theirs", rules: [org, { ...acme, value: false }] },
+  };
+  // The tab comes back to the front a minute later: the flag is read again under the open question.
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("Theirs")).toBeAttached();
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect.poll(() => sentTo(stubs, "DELETE", `${LIST}/new_editor/rules/workspace/${ACME}`).length).toBe(1);
+  expect(await versionOf(stubs, "DELETE", `${LIST}/new_editor/rules/workspace/${ACME}`)).toBe('"7"');
 });
 
 test("a flag no longer declared can only be removed", async ({ page }) => {

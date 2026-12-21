@@ -61,6 +61,10 @@ export function changes(f: Flag, chosen: FlagValue | null, description: string):
   return Object.keys(update).length > 0 ? update : undefined;
 }
 
+/** A field of a form whose flag was read again: what was typed stays, and one left as it was follows the new value,
+ * so saving it does not write the old one back. */
+export const carried = <T>(typed: T, was: T, is: T): T => (typed === was ? is : typed);
+
 /** A rule's place: the organization, or a workspace by its name (its id when it is not in the list). */
 export function placeOf(
   rule: Pick<FlagRule, "scope" | "scope_id">,

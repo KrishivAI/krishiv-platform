@@ -6,6 +6,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
+  import { onDestroy } from "svelte";
   import { isListed, isNotServed, workspaceHidden } from "#lib/frame/absence.ts";
   import { setFlags } from "#lib/flags.ts";
   import AreaFrame from "#lib/frame/AreaFrame.svelte";
@@ -20,6 +21,7 @@
   const values = createQuery(() => ({ ...workspaceFlagsQuery(ws), retry: false }));
   // Before the pages render, so a page never shows one workspace the flags of another.
   $effect.pre(() => setFlags(values.data));
+  onDestroy(() => setFlags(undefined));
 
   $effect(() => {
     if (caps.isSuccess || (isNotServed(caps.error) && listed)) rememberWorkspace(ws);
