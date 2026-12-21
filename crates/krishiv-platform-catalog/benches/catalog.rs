@@ -229,6 +229,7 @@ fn prefix() -> Prefix {
     Prefix {
         workspace_id: Uuid::from_u128(0x0193_1d2c_6b7a_7c00_8000_0000_0000_0001),
         catalog_id: Uuid::from_u128(0x0193_1d2c_6b7a_7c00_8000_0000_0000_0002),
+        branch_id: None,
     }
 }
 
@@ -342,6 +343,7 @@ const ETAG_INPUTS: EtagInputs<'static> = EtagInputs {
     permission_version: 1_042,
     policy_version: 7,
     key_bucket: Some(1_765_900_800),
+    branch_id: None,
 };
 
 /// A load's `ETag`, and the `If-None-Match` comparison.

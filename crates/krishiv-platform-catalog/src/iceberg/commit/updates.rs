@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::iceberg::commit::location::TableLocation;
 use crate::iceberg::commit::metadata::TableMetadata;
+use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::error::IcebergError;
 
 /// The highest table format version this catalog writes.
@@ -700,6 +701,43 @@ fn upgrade_format_version(meta: &mut TableMetadata, version: i64) -> Result<(), 
     Ok(())
 }
 
+/// Refuses, with a `409` the client retries on fresh metadata, a snapshot numbered for an older version of the table: its
+/// sequence number or its first row id was given out since the client read it. The refs a commit asserts do not say so,
+/// because a commit to another ref moves both numbers. Iceberg's reference catalog answers the same way (its
+/// `RetryableValidationException`).
+///
+/// # Errors
+/// [`CommitFailed`], naming the number.
+pub fn check_numbers(stored: &TableMetadata, updates: &[Update]) -> Result<(), CommitFailed> {
+    let of = |map: &Map<String, Value>, key: &str| map.get(key).and_then(Value::as_i64);
+    let table = stored.as_map();
+    let format = of(table, "format-version").unwrap_or(1);
+    for update in updates {
+        let Update::AddSnapshot { snapshot } = update else {
+            continue;
+        };
+        let last = of(table, "last-sequence-number").unwrap_or(0);
+        if format > 1
+            && of(snapshot, "parent-snapshot-id").is_some()
+            && let Some(number) = of(snapshot, "sequence-number").filter(|n| *n <= last)
+        {
+            return Err(CommitFailed(format!(
+                "snapshot sequence number {number} is not after the table's {last}"
+            )));
+        }
+        if format >= ROW_LINEAGE_VERSION
+            && let (Some(first), Some(next)) =
+                (of(snapshot, "first-row-id"), of(table, "next-row-id"))
+            && first < next
+        {
+            return Err(CommitFailed(format!(
+                "snapshot first-row-id {first} is behind the table's next-row-id {next}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn add_snapshot(
     meta: &mut TableMetadata,
     snapshot: &Map<String, Value>,
@@ -1032,6 +1070,30 @@ mod tests {
         );
         // The base is untouched (in memory only).
         assert_eq!(base().current_snapshot_id(), Some(1));
+    }
+
+    #[test]
+    fn a_number_given_out_meanwhile_is_a_conflict() {
+        let add = |parent: Value, seq: i64, first: i64| {
+            updates(
+                json!([{"action": "add-snapshot", "snapshot": {"snapshot-id": 3, "timestamp-ms": 1,
+                "parent-snapshot-id": parent, "sequence-number": seq, "first-row-id": first}}]),
+            )
+        };
+        let refused =
+            |meta: &TableMetadata, u: &[Update]| check_numbers(meta, u).err().map(|e| e.0);
+        let v2 = base();
+        assert_eq!(refused(&v2, &add(json!(1), 2, 0)), None);
+        assert!(
+            refused(&v2, &add(json!(1), 1, 0)).is_some_and(|m| m.contains("sequence number 1"))
+        );
+        // As Iceberg: a snapshot with no parent may have any number.
+        assert_eq!(refused(&v2, &add(Value::Null, 1, 0)), None);
+        let mut v3 = base();
+        set(&mut v3, "format-version", json!(3));
+        set(&mut v3, "next-row-id", json!(10));
+        assert_eq!(refused(&v3, &add(json!(1), 2, 10)), None);
+        assert!(refused(&v3, &add(json!(1), 2, 9)).is_some_and(|m| m.contains("first-row-id 9")));
     }
 
     #[test]
