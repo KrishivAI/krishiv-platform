@@ -661,7 +661,7 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("find a table by name: Go to reads GET …/lookup once and opens the name it resolved to", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog", LOOKUP);
-    await page.getByLabel("Go to").fill("main.sales.order");
+    await page.getByLabel("Go to", { exact: true }).fill("main.sales.order");
     await page.getByRole("button", { name: "Open" }).click();
     await expect(page).toHaveURL("/w/acme/catalog/main/sales/order");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("main.sales.order");
@@ -673,7 +673,7 @@ test.describe("Catalog explorer and object pages", () => {
     await open(page, "/w/acme/catalog", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": refusal(404, "not_found"),
     });
-    await page.getByLabel("Go to").fill("main.secret.t");
+    await page.getByLabel("Go to", { exact: true }).fill("main.secret.t");
     await page.getByRole("button", { name: "Open" }).click();
     await expect(page.getByRole("alert")).toHaveText("No main.secret.t, or it is not visible to you.");
     await expect(page).toHaveURL("/w/acme/catalog");
