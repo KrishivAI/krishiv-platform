@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// Feature flags: the list with its search and states; a flag's default and description, Archive and Restore, the
+// values set for the organization or a workspace, each on If-Match with a 412 said; a flag no longer declared can
+// only be removed; no access for a member who is not an admin; and a workspace page works without its flags.
+import { expect, test, type Page } from "@playwright/test";
+import { ERROR } from "./auth-helpers";
+import { NOW, stubApi, type Overrides } from "./stubs";
+import { FLAGS } from "./stubs-flags";
+
+const LIST = "/api/v1/org/flags";
+const ORG = "org_01jde6x3rgf8xsrbaebxn7q33a";
+const ACME = "ws_01jde6x3rgf8xsrbaebxn7q37a";
+const EDITOR = FLAGS.find((f) => f.key === "new_editor")!;
+
+async function open(page: Page, path: string, overrides: Overrides = {}) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await stubs.settled();
+  return stubs;
+}
+
+type Stubs = Awaited<ReturnType<typeof open>>;
+const sentTo = (stubs: Stubs, method: string, path: string) =>
+  stubs.sent.filter((s) => s.method === method && s.path === path);
+const bodies = (stubs: Stubs, method: string, path: string) =>
+  sentTo(stubs, method, path).map((s) => s.request.postDataJSON());
+const versionOf = (stubs: Stubs, method: string, path: string) =>
+  sentTo(stubs, method, path).at(-1)?.request.headerValue("If-Match");
+
+test("the list shows each flag's state, default and in how many places it is set", async ({ page }) => {
+  await open(page, "/org/flags");
+  const rows = page.getByRole("region", { name: "Feature flags" }).getByRole("row");
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(1).getByRole("cell")).toHaveText([
+    "catalog_layout",
+    "How the catalog lists its objects",
+    "Active",
+    "wide",
+    "",
+  ]);
+  // Archived: the default Krishiv ships, not the one the organization had set.
+  await expect(rows.nth(2).getByRole("cell").nth(2)).toHaveText("Archived");
+  await expect(rows.nth(2).getByRole("cell").nth(3)).toHaveText("On");
+  await expect(rows.nth(3).getByRole("cell").nth(4)).toHaveText("2 places");
+  await expect(rows.nth(4).getByRole("cell").nth(2)).toHaveText("No longer used");
+  await expect(rows.nth(3).getByRole("link")).toHaveAttribute("href", "/org/flags/new_editor");
+});
+
+test("the search reads names and descriptions, and a state keeps its own", async ({ page }) => {
+  await open(page, "/org/flags");
+  const links = page.getByRole("region", { name: "Feature flags" }).getByRole("link");
+  const search = page.getByRole("searchbox", { name: "Find a flag" });
+  await search.fill("STATISTICS");
+  await expect(links).toHaveText(["fast_preview"]);
+  await search.fill("");
+  await page.getByRole("button", { name: "Active 2" }).click();
+  await expect(links).toHaveText(["catalog_layout", "new_editor"]);
+  await search.fill("nothing");
+  await expect(page.getByText("No flag matches")).toBeVisible();
+});
+
+test("no flags is said; a member who is not an admin is told who manages them", async ({ page }) => {
+  const overrides: Overrides = { [`GET ${LIST}`]: { json: { items: [] } } };
+  await open(page, "/org/flags", overrides);
+  await expect(page.getByText("No feature flags")).toBeVisible();
+  overrides[`GET ${LIST}`] = { status: 403, json: ERROR("forbidden") };
+  overrides[`GET ${LIST}/new_editor`] = { status: 403, json: ERROR("forbidden") };
+  await page.reload();
+  await expect(page.getByText("Only organization admins manage feature flags")).toBeVisible();
+  await page.goto("/org/flags/new_editor");
+  await expect(page.getByText("Only organization admins manage feature flags")).toBeVisible();
+});
+
+test("an unknown flag is said, with the way back", async ({ page }) => {
+  await open(page, "/org/flags/gone", { [`GET ${LIST}/gone`]: { status: 404, json: ERROR("not_found") } });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("No such feature flag");
+  await expect(page.getByRole("link", { name: "All feature flags" })).toHaveAttribute("href", "/org/flags");
+});
+
+test("Edit sends only what changed, on If-Match; as shipped is null", async ({ page }) => {
+  const stubs = await open(page, "/org/flags/catalog_layout");
+  await page.getByRole("button", { name: "Edit" }).click();
+  const value = page.getByRole("combobox", { name: "Default" });
+  await expect(value).toBeFocused();
+  await expect(value.getByRole("option")).toHaveText(["As shipped (compact)", "compact", "wide"]);
+  // Nothing changed: the form closes and nothing is sent.
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(value).toHaveCount(0);
+  expect(sentTo(stubs, "PATCH", `${LIST}/catalog_layout`)).toHaveLength(0);
+  await page.getByRole("button", { name: "Edit" }).click();
+  await value.selectOption("As shipped (compact)");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("catalog_layout is saved.");
+  expect(bodies(stubs, "PATCH", `${LIST}/catalog_layout`)).toEqual([{ default: null }]);
+  expect(await versionOf(stubs, "PATCH", `${LIST}/catalog_layout`)).toBe('"2"');
+});
+
+test("a description over 500 characters is refused before it is sent", async ({ page }) => {
+  const stubs = await open(page, "/org/flags/new_editor");
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("textbox", { name: "Description" }).fill("a".repeat(501));
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Use at most 500 characters.")).toBeVisible();
+  expect(sentTo(stubs, "PATCH", `${LIST}/new_editor`)).toHaveLength(0);
+});
+
+test("Archive asks first and says the default that applies; Restore does not ask", async ({ page }) => {
+  const stubs = await open(page, "/org/flags/new_editor");
+  await page.getByRole("button", { name: "Archive" }).click();
+  const dialog = page.getByRole("dialog", { name: "Archive new_editor?" });
+  await expect(dialog).toContainText("the default Krishiv ships: Off");
+  await dialog.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByRole("status")).toHaveText("new_editor is archived.");
+  expect(bodies(stubs, "PATCH", `${LIST}/new_editor`)).toEqual([{ state: "archived" }]);
+  await page.goto("/org/flags/fast_preview");
+  await expect(page.getByText("Archived: every workspace has the default Krishiv ships, On.")).toBeVisible();
+  await page.getByRole("button", { name: "Restore" }).click();
+  await expect(page.getByRole("status")).toHaveText("fast_preview is active again.");
+  expect(bodies(stubs, "PATCH", `${LIST}/fast_preview`)).toEqual([{ state: "active" }]);
+});
+
+test("the values name their place and end; one is changed with its end kept, and removed after asking", async ({
+  page,
+}) => {
+  const stubs = await open(page, "/org/flags/new_editor");
+  const rows = page.getByRole("region", { name: "Where new_editor is set" }).getByRole("row");
+  await expect(rows.nth(1).getByRole("cell").nth(0)).toHaveText("Whole organization");
+  await expect(rows.nth(1).getByRole("cell").nth(2)).toContainText("Ended");
+  await expect(rows.nth(2).getByRole("cell").nth(0)).toHaveText("acme");
+  await expect(rows.nth(2).getByRole("cell").nth(1)).toHaveText("On");
+  await page.getByRole("button", { name: "Change the value for acme" }).click();
+  const value = page.getByRole("combobox", { name: "Value" });
+  await expect(value).toBeFocused();
+  await value.selectOption("Off");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("new_editor is Off for acme.");
+  const rule = `${LIST}/new_editor/rules/workspace/${ACME}`;
+  expect(bodies(stubs, "PUT", rule)).toEqual([{ value: false, expires_at: "2027-01-15T08:00:00Z" }]);
+  expect(await versionOf(stubs, "PUT", rule)).toBe('"7"');
+  await page.getByRole("button", { name: "Remove the value for Whole organization" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("status")).toHaveText("The value for Whole organization is removed.");
+  expect(sentTo(stubs, "DELETE", `${LIST}/new_editor/rules/org/${ORG}`)).toHaveLength(1);
+});
+
+test("Set a value offers only the places without one, and sends no end when none is given", async ({ page }) => {
+  const stubs = await open(page, "/org/flags/catalog_layout", {
+    [`GET ${LIST}/catalog_layout`]: {
+      json: { ...FLAGS[0], rules: [{ scope: "workspace", scope_id: ACME, value: "compact", expires_at: null }] },
+    },
+  });
+  await page.getByRole("button", { name: "Set a value" }).click();
+  const place = page.getByRole("combobox", { name: "Where" });
+  await expect(place).toBeFocused();
+  await expect(place.getByRole("option").first()).toHaveText("Whole organization");
+  await expect(place.getByRole("option", { name: "acme", exact: true })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Value" }).selectOption("wide");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("catalog_layout is wide for Whole organization.");
+  expect(bodies(stubs, "PUT", `${LIST}/catalog_layout/rules/org/${ORG}`)).toEqual([
+    { value: "wide", expires_at: null },
+  ]);
+});
+
+test("a change someone else made first is said, what was typed stays, and the next save is on the new version", async ({
+  page,
+}) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, "/org/flags/new_editor", overrides);
+  await page.getByRole("button", { name: "Edit" }).click();
+  const text = page.getByRole("textbox", { name: "Description" });
+  await text.fill("Mine");
+  overrides[`PATCH ${LIST}/new_editor`] = { status: 412, json: ERROR("version_conflict") };
+  overrides[`GET ${LIST}/new_editor`] = { json: { ...EDITOR, version: 8, default: true } };
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed new_editor in the meantime.");
+  await expect(text).toHaveValue("Mine");
+  delete overrides[`PATCH ${LIST}/new_editor`];
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("new_editor is saved.");
+  expect(await versionOf(stubs, "PATCH", `${LIST}/new_editor`)).toBe('"8"');
+});
+
+test("a flag no longer declared can only be removed", async ({ page }) => {
+  const stubs = await open(page, "/org/flags/old_menu");
+  await expect(page.getByText("no longer uses the flag")).toBeVisible();
+  for (const name of ["Edit", "Set a value", "Archive"])
+    await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove flag" }).click();
+  await page.getByRole("dialog", { name: "Remove old_menu?" }).getByRole("button", { name: "Remove flag" }).click();
+  await expect(page).toHaveURL("/org/flags");
+  expect(sentTo(stubs, "DELETE", `${LIST}/old_menu`)).toHaveLength(1);
+  expect(await versionOf(stubs, "DELETE", `${LIST}/old_menu`)).toBe('"3"');
+});
+
+test("a workspace page reads its flags once, and works when they cannot be read", async ({ page }) => {
+  const path = `/api/v1/w/${ACME}/flags`;
+  const stubs = await open(page, "/w/acme/computes", { [`GET ${path}`]: { status: 500, json: ERROR("internal") } });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
+  expect(sentTo(stubs, "GET", path)).toHaveLength(1);
+});
