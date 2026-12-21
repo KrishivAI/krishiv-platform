@@ -38,7 +38,7 @@ use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
     HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
     PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId,
-    WorkspaceId,
+    VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -79,6 +79,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("statement", "statement"),
     ("team", "team"),
     ("token", "token"),
+    ("vol", "volume"),
     ("webhook", "webhook"),
     ("ws", "workspace"),
 ];
@@ -378,6 +379,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "statement" => id::<StatementId>(text),
         "team" => id::<TeamId>(text),
         "token" => id::<TokenId>(text),
+        "vol" => id::<VolumeId>(text),
         "ws" => id::<WorkspaceId>(text),
         _ => None,
     }

@@ -3,21 +3,38 @@
 //! The object store `platformd` is given by the install (the compose form's MinIO): `KRISHIV_OBJECT_STORE_URL`
 //! (the endpoint, `http(s)://host[:port]`), `KRISHIV_OBJECT_STORE_BUCKET` and
 //! `KRISHIV_OBJECT_STORE_CREDENTIALS_FILE` (a mounted secret holding `{"access_key_id","secret_access_key"}`, as
-//! `install.sh` writes it). `KRISHIV_OBJECT_STORE_REGION` is optional (`us-east-1`, the region MinIO signs for).
+//! `install.sh` writes it). `KRISHIV_OBJECT_STORE_REGION` is optional (`us-east-1`, the region MinIO signs for), and
+//! so is `KRISHIV_OBJECT_STORE_PUBLIC_URL`: the store's address outside the install's network (the first one may be
+//! a container's name). A signature covers the host, so a URL given to a browser is signed for the public address,
+//! and the console's `connect-src` names the same one (`serve` adds it, `Console::connect_to`). Where people could not reach that address there is none
+//! ([`ObjectStoreConfig::public_address`]), and no URL is given.
+//!
+//! An `https` store is checked against the public certificate roots only: one with a certificate of the operator's own
+//! authority cannot be used yet.
+//!
+//! `KRISHIV_OBJECT_STORE_MAKE_BUCKET` is `true` only where the store is the install's own (`compose.yml`): `serve`
+//! then makes the bucket. Everywhere else the bucket and its rules are the administrator's, and a missing one is an
+//! error to see, not to repair.
 //!
 //! The settings are read and checked at start, so a missing or malformed one stops `serve` before any bind. With
-//! none of the three set there is no object store (the folder form). Nothing here reaches the store yet: the
-//! storage backend takes this configuration when it is mounted.
+//! none of the three set there is no object store (the folder form). The volumes' files
+//! live in it ([`crate::volume_files`]); the managed tables stay on the storage root.
 
 use std::fmt;
+use std::net::IpAddr;
 use std::path::Path;
 
 use crate::serve::ServeError;
 
 /// The endpoint's variable.
 pub const URL: &str = "KRISHIV_OBJECT_STORE_URL";
+/// The variable of the store's address as browsers and the CLI reach it; optional
+/// ([`ObjectStoreConfig::public_address`] has the default).
+pub const PUBLIC_URL: &str = "KRISHIV_OBJECT_STORE_PUBLIC_URL";
 /// The bucket's variable.
 pub const BUCKET: &str = "KRISHIV_OBJECT_STORE_BUCKET";
+/// The variable that lets `serve` make the bucket (`true` or `false`, the default).
+pub const MAKE_BUCKET: &str = "KRISHIV_OBJECT_STORE_MAKE_BUCKET";
 /// The variable naming the credentials file (a mounted secret).
 pub const CREDENTIALS_FILE: &str = "KRISHIV_OBJECT_STORE_CREDENTIALS_FILE";
 /// The optional signing region's variable.
@@ -30,8 +47,12 @@ pub const DEFAULT_REGION: &str = "us-east-1";
 pub struct ObjectStoreConfig {
     /// `http(s)://host[:port]`, without a final `/`.
     pub endpoint: String,
+    /// [`PUBLIC_URL`] as it is set, in the same form. What URLs are signed for is [`Self::public_address`].
+    pub public_endpoint: Option<String>,
     /// The bucket (path-style).
     pub bucket: String,
+    /// Whether `serve` makes the bucket when it is not there ([`MAKE_BUCKET`]).
+    pub make_bucket: bool,
     /// The region requests are signed for.
     pub region: String,
     /// The key's id.
@@ -45,7 +66,9 @@ impl fmt::Debug for ObjectStoreConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ObjectStoreConfig")
             .field("endpoint", &self.endpoint)
+            .field("public_endpoint", &self.public_endpoint)
             .field("bucket", &self.bucket)
+            .field("make_bucket", &self.make_bucket)
             .field("region", &self.region)
             .finish_non_exhaustive()
     }
@@ -56,8 +79,8 @@ impl ObjectStoreConfig {
     /// [`CREDENTIALS_FILE`] is set.
     ///
     /// # Errors
-    /// [`ServeError::Config`] naming the variable when one of the three is set and another is not, the endpoint
-    /// or bucket is malformed, or the credentials file is unreadable or not the expected JSON object. The message
+    /// [`ServeError::Config`] naming the variable when one of the three is set and another is not, the endpoint,
+    /// bucket or [`MAKE_BUCKET`] is malformed, or the credentials file is unreadable or not the expected JSON object. The message
     /// never quotes the file's content.
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ServeError> {
         let (url, bucket, file) = (var(URL), var(BUCKET), var(CREDENTIALS_FILE));
@@ -77,8 +100,14 @@ impl ObjectStoreConfig {
             set(bucket, BUCKET)?,
             set(file, CREDENTIALS_FILE)?,
         );
-        let endpoint = endpoint(&url)
-            .ok_or_else(|| config(format!("{URL}: `{url}` is not http(s)://host[:port]")))?;
+        let address = |name: &str, url: &str| {
+            endpoint(url).ok_or_else(|| config(format!("{name} is not http(s)://host[:port]")))
+        };
+        let endpoint = address(URL, &url)?;
+        let public_endpoint = match var(PUBLIC_URL) {
+            Some(public) => Some(address(PUBLIC_URL, &public)?),
+            None => None,
+        };
         let bucket_ok = (3..=63).contains(&bucket.len())
             && bucket
                 .bytes()
@@ -88,6 +117,15 @@ impl ObjectStoreConfig {
                 "{BUCKET}: `{bucket}` is not 3 to 63 lower-case letters, digits, `-` or `.`"
             )));
         }
+        let make_bucket = match var(MAKE_BUCKET).as_deref() {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(other) => {
+                return Err(config(format!(
+                    "{MAKE_BUCKET}: `{other}` is not true or false"
+                )));
+            }
+        };
         let region = match var(REGION) {
             Some(r) if r.is_empty() => return Err(config(format!("{REGION} is empty"))),
             Some(r) => r,
@@ -96,12 +134,63 @@ impl ObjectStoreConfig {
         let (access_key_id, secret_access_key) = credentials(&file)?;
         Ok(Some(Self {
             endpoint,
+            public_endpoint,
             bucket,
+            make_bucket,
             region,
             access_key_id,
             secret_access_key,
         }))
     }
+
+    /// The address pre-signed URLs name on an install whose console is at `console_url`: [`PUBLIC_URL`], else
+    /// [`URL`] unless only the install's own network knows that name (one without a dot, as a container's, or one
+    /// of a cluster). `None` when people cannot reach it, which is also a loopback address, set or not, while the
+    /// console is opened from other machines.
+    #[must_use]
+    pub fn public_address(&self, console_url: &str) -> Option<&str> {
+        let address = match &self.public_endpoint {
+            Some(set) => set,
+            None if private_name(host(&self.endpoint)) => return None,
+            None => &self.endpoint,
+        };
+        (!is_loopback(host(address)) || is_loopback(host(console_url))).then_some(address)
+    }
+}
+
+/// The host of `http(s)://host[:port]`, without an IPv6 address's brackets.
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    if let Some((v6, _)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        return v6;
+    }
+    rest.split_once(':').map_or(rest, |(host, _)| host)
+}
+
+/// Whether `host` is this machine alone. The unspecified address is counted in: it names no other machine.
+fn is_loopback(host: &str) -> bool {
+    match host.parse::<IpAddr>() {
+        Ok(ip) => {
+            let ip = ip.to_canonical();
+            ip.is_loopback() || ip.is_unspecified()
+        }
+        Err(_) => {
+            let name = host.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost")
+        }
+    }
+}
+
+/// Whether `host` is a name that only a container network or a cluster resolves.
+fn private_name(host: &str) -> bool {
+    if host.parse::<IpAddr>().is_ok() || is_loopback(host) {
+        return false;
+    }
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    !name.contains('.')
+        || [".svc", ".cluster.local", ".internal"]
+            .iter()
+            .any(|end| name.ends_with(end))
 }
 
 /// `http(s)://host[:port]` with an optional final `/` removed, or `None`.
@@ -110,8 +199,10 @@ fn endpoint(url: &str) -> Option<String> {
     let host = rest.strip_suffix('/').unwrap_or(rest);
     let ok = matches!(scheme, "http" | "https")
         && !host.is_empty()
-        && !host.contains(['/', '?', '#', '@'])
-        && !host.contains(char::is_whitespace);
+        // Host characters only: the address is also written into the console's policy header.
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_:[]".contains(&b));
     ok.then(|| format!("{scheme}://{host}"))
 }
 
