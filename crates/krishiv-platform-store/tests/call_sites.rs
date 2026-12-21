@@ -10,6 +10,12 @@ use std::path::{Path, PathBuf};
 
 /// `(file relative to the repository root, what it calls)`. Library and binary code only; tests are not listed.
 const ALLOWED: &[(&str, &str)] = &[
+    // `platformd doctor` reads `schema_compat`, the one row that belongs to no organization, in a transaction
+    // it rolls back (CLI-n).
+    (
+        "crates/krishiv-platform-store/src/doctor.rs",
+        ".cross_organization()",
+    ),
     // The housekeeping loop crosses organizations by design (TN1-4): its claims, fenced steps and
     // registration run as the cross-organization role.
     (
