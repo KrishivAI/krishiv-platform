@@ -164,6 +164,12 @@ impl AdminClient {
 
     /// `ListQueries` of the running and queued queries: whether any is there.
     ///
+    /// Every listed query counts as work, whatever its `statement_class` (CG-1): the engine's `SESSION` class holds
+    /// `CACHE TABLE`, which scans, and `READ` holds `SHOW` and `DESCRIBE`, which do not, so the class cannot tell
+    /// metadata from work. The health calls ([`Self::ready`], [`Self::version`]) and the session list run no query and
+    /// are never counted, and an open session that runs nothing is in no list. Leaving metadata statements out waits
+    /// for the engine to report a query's kind (K2-E1).
+    ///
     /// # Errors
     /// The engine's refusal of the call, or no answer.
     pub async fn busy(&self) -> Result<bool, CallError> {

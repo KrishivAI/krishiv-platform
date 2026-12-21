@@ -178,6 +178,8 @@ A failing step is an issue for the owner of the PR in its row.
 | 10 | a person outside the team cannot read its budget | CO-1 |
 | 11 | a statement that runs past the compute's time_limit_seconds ends with KRISHIV_QUERY_TIMEOUT, and the compute reports the limit locked | RT2-d (needs an engine 0.3+ member in the journey stack) |
 | 12 | statements past the compute's concurrency wait in its queue and start in turn; one past max_queued is refused with KRISHIV_RESOURCE_GROUP_QUEUE_FULL | RT2-d (needs an engine member in the journey stack) |
+| 13 | a compute woken by a signed-in client that only sends health calls and catalog browsing stays up for its idle timeout, its session survives that time, then it stops with IdleStop | RT2-e (needs an engine member in the journey stack) |
+| 14 | SHOW and DESCRIBE statements alone do not keep a compute past its idle timeout, while a CACHE TABLE does | K2-E1 (engine: a query's kind) |
 
 ## J21 Operate (Sat 01-23)
 

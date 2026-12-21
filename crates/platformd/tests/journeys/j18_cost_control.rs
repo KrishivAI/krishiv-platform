@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! J18 Cost control: attribution by query_tag and team, budgets and alerts checked at the end of a statement, and the
-//! compute's statement time limit and queue. Checkpoint: Sat 01-23.
+//! compute's statement time limit and queue, and only real work keeping a compute up (CG-1). Checkpoint: Sat 01-23.
 
 use super::common::{Step, pending};
 
@@ -101,5 +101,23 @@ fn s12_statements_over_concurrency_queue_then_are_refused() -> Step {
     pending(
         "RT2-d",
         "statements past the compute's concurrency wait in its queue and start in turn; one past max_queued is refused with KRISHIV_RESOURCE_GROUP_QUEUE_FULL",
+    )
+}
+
+#[test]
+#[ignore = "RT2-e: needs a running engine member in the journey stack"]
+fn s13_probes_keep_a_compute_only_for_its_idle_timeout() -> Step {
+    pending(
+        "RT2-e",
+        "a compute woken by a signed-in client that only sends health calls and catalog browsing stays up for its idle timeout, its session survives that time, then it stops with IdleStop",
+    )
+}
+
+#[test]
+#[ignore = "K2-E1: the engine does not report a query's kind (work or metadata)"]
+fn s14_metadata_statements_do_not_keep_a_compute_up() -> Step {
+    pending(
+        "K2-E1",
+        "SHOW and DESCRIBE statements alone do not keep a compute past its idle timeout, while a CACHE TABLE does",
     )
 }
