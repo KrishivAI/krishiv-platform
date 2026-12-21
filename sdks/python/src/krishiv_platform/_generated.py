@@ -615,6 +615,13 @@ class CreatedToken(TypedDict):
     token: Required["Token"]
 
 
+class CreatedTrustRule(TypedDict):
+    """A trust rule just made."""
+
+    rule: Required["TrustRule"]
+    warning: NotRequired[str]
+
+
 class Webhook(TypedDict):
     """An endpoint as the API answers it."""
 
@@ -1204,6 +1211,19 @@ class NewToken(TypedDict):
     workspaces: NotRequired[list["WorkspaceId"]]
 
 
+class NewTrustRule(TypedDict):
+    """The body that makes a trust rule."""
+
+    claims: Required[dict[str, str]]
+    expires_at: NotRequired[str]
+    issuer: NotRequired[str]
+    never_expires: NotRequired[bool]
+    provider: Required[Literal["github", "gitlab", "kubernetes"]]
+    scope: NotRequired[Literal["read", "run", "write"]]
+    token_minutes: NotRequired[int]
+    workspaces: NotRequired[list["WorkspaceId"]]
+
+
 class NewWebhook(TypedDict):
     """The body of a create."""
 
@@ -1640,7 +1660,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch", "trust rule"], str]]
 
 
 class RestoreVersion(TypedDict):
@@ -1955,6 +1975,22 @@ class TransferAgent(TypedDict):
     """`POST /org/agents/{agent}:transfer`."""
 
     owner: Required["AgentOwner"]
+
+
+class TrustRule(TypedDict):
+    """A trust rule as a list shows it."""
+
+    claims: Required[dict[str, str]]
+    created_at: Required[str]
+    created_by: Required["PrincipalRef"]
+    expires_at: NotRequired[str]
+    id: Required["TrustRuleId"]
+    issuer: Required[str]
+    last_used_at: NotRequired[str]
+    provider: Required["TrustProvider"]
+    scope: Required["TokenScope"]
+    token_minutes: Required[int]
+    workspaces: Required[list["WorkspaceId"]]
 
 
 class UndropAnswer(TypedDict):
@@ -2287,6 +2323,10 @@ TokenKind: TypeAlias = Union[Literal["personal", "service", "cli", "exchange"], 
 
 TokenScope: TypeAlias = Union[Literal["read", "run", "write"], str]
 
+TrustProvider: TypeAlias = Union[Literal["github", "gitlab", "kubernetes"], str]
+
+TrustRuleId: TypeAlias = str
+
 UsageBasis: TypeAlias = Union[Literal["queries", "hours"], str]
 
 UsageScope: TypeAlias = Union[Literal["workspace", "own"], str]
@@ -2375,6 +2415,7 @@ __all__ = [
     "CreateNotebookSession",
     "CreateSavedQuery",
     "CreatedToken",
+    "CreatedTrustRule",
     "CreatedWebhook",
     "Credential",
     "CredentialId",
@@ -2460,6 +2501,7 @@ __all__ = [
     "NewPasskey",
     "NewPerson",
     "NewToken",
+    "NewTrustRule",
     "NewWebhook",
     "NotMetered",
     "NotebookHandover",
@@ -2575,6 +2617,9 @@ __all__ = [
     "TokenRequest",
     "TokenScope",
     "TransferAgent",
+    "TrustProvider",
+    "TrustRule",
+    "TrustRuleId",
     "UndropAnswer",
     "UndropRequest",
     "UpdateDashboard",
@@ -2640,6 +2685,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_team": ("POST", "/api/v1/org/teams"),
+    "create_trust_rule": ("POST", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
     "create_webhook": ("POST", "/api/v1/w/{ws}/webhooks"),
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
@@ -2663,6 +2709,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
+    "delete_trust_rule": ("DELETE", "/api/v1/org/service-principals/{service_principal}/trust-rules/{rule}"),
     "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
@@ -2757,6 +2804,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_table_commits": ("GET", "/api/v1/w/{ws}/tables/{id}/commits"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
+    "list_trust_rules": ("GET", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
     "list_webhook_deliveries": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}/deliveries"),
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),

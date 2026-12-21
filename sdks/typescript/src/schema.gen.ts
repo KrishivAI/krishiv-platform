@@ -1100,6 +1100,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/service-principals/{service_principal}/trust-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A service principal's trust rules, oldest first, with who made them and when an exchange last used them. */
+        get: operations["list_trust_rules"];
+        put?: never;
+        /** Makes a trust rule: what a GitHub Actions, GitLab CI or Kubernetes token must show to be exchanged for a token of this service principal. A console session only; another issuer than github.com's or gitlab.com's, a Kubernetes rule and a rule without an end need an organization admin. At most 20 per service principal. */
+        post: operations["create_trust_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/service-principals/{service_principal}/trust-rules/{rule}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deletes a trust rule and the tokens it issued. */
+        delete: operations["delete_trust_rule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/service-principals/{service_principal}:deactivate": {
         parameters: {
             query?: never;
@@ -3752,6 +3787,16 @@ export interface components {
             /** @description The token. */
             token: components["schemas"]["Token"];
         };
+        /** @description A trust rule just made. */
+        CreatedTrustRule: {
+            /** @description The rule. */
+            rule: components["schemas"]["TrustRule"];
+            /**
+             * @description What the maker should know: for a GitHub rule on `environment`, that the environment needs deployment
+             *     branch rules.
+             */
+            warning?: string;
+        };
         /** @description The answer of a create: the endpoint and its signing secret, which no later answer carries. */
         CreatedWebhook: components["schemas"]["Webhook"] & {
             /** @description The key of the `Krishiv-Signature` header. */
@@ -4744,6 +4789,46 @@ export interface components {
              */
             workspaces?: components["schemas"]["WorkspaceId"][];
         };
+        /** @description The body that makes a trust rule. */
+        NewTrustRule: {
+            /** @description The claims the outside token must show, all of them, as exact strings. */
+            claims: {
+                [key: string]: string;
+            };
+            /**
+             * Format: date-time
+             * @description When the rule ends (RFC 3339), at most the organization's `token.max_days` on; that longest lifetime when
+             *     absent.
+             */
+            expires_at?: string;
+            /**
+             * @description The outside token's `iss`: GitHub's always; `https://gitlab.com` for `gitlab` when absent; required for
+             *     `kubernetes`. An issuer other than github.com's or gitlab.com's needs an organization admin.
+             */
+            issuer?: string;
+            /** @description The rule has no end; an organization admin only, and not with `expires_at`. */
+            never_expires?: boolean;
+            /**
+             * @description Who issues the outside token.
+             * @enum {string}
+             */
+            provider: "github" | "gitlab" | "kubernetes";
+            /**
+             * @description The most an issued token may do; `read` when absent.
+             * @enum {string}
+             */
+            scope?: "read" | "run" | "write";
+            /**
+             * Format: int32
+             * @description An issued token's life in minutes, 5 to 60; 15 when absent.
+             */
+            token_minutes?: number;
+            /**
+             * @description The workspaces an issued token is limited to; empty or absent for every workspace the service principal may
+             *     use.
+             */
+            workspaces?: components["schemas"]["WorkspaceId"][];
+        };
         /** @description The body of a create. */
         NewWebhook: {
             /** @description The event types to send, as `compute.state`. */
@@ -5479,7 +5564,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan" | "branch") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule") | string;
         };
         /** @description `POST …:restore`. */
         RestoreVersion: {
@@ -6061,6 +6146,55 @@ export interface components {
             /** @description The new owner. */
             owner: components["schemas"]["AgentOwner"];
         };
+        /** @description Who issues the outside token. */
+        TrustProvider: ("github" | "gitlab" | "kubernetes") | string;
+        /** @description A trust rule as a list shows it. */
+        TrustRule: {
+            /**
+             * @description The claims the outside token must show, as exact strings; GitLab's protected claims included where the
+             *     rule had them added.
+             */
+            claims: {
+                [key: string]: string;
+            };
+            /**
+             * Format: date-time
+             * @description When it was made (RFC 3339).
+             */
+            created_at: string;
+            /** @description The person who made it; no name once that person is gone. */
+            created_by: components["schemas"]["PrincipalRef"];
+            /**
+             * Format: date-time
+             * @description When it ends (RFC 3339); absent for a rule without an end.
+             */
+            expires_at?: string;
+            /** @description Its id. */
+            id: components["schemas"]["TrustRuleId"];
+            /** @description The outside token's `iss`. */
+            issuer: string;
+            /**
+             * Format: date-time
+             * @description When an exchange last used it (RFC 3339).
+             */
+            last_used_at?: string;
+            /** @description Who issues the outside token. */
+            provider: components["schemas"]["TrustProvider"];
+            /** @description The most an issued token may do. */
+            scope: components["schemas"]["TokenScope"];
+            /**
+             * Format: int32
+             * @description An issued token's life in minutes.
+             */
+            token_minutes: number;
+            /** @description The workspaces an issued token is limited to; empty for every workspace. */
+            workspaces: components["schemas"]["WorkspaceId"][];
+        };
+        /**
+         * @description A trust rule id.
+         * @example trl_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        TrustRuleId: string;
         /** @description `POST /{catalogs|schemas|objects}/{id}:undrop` answer: what came back. */
         UndropAnswer: {
             /**
@@ -9833,6 +9967,136 @@ export interface operations {
                 service_principal: string;
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
                 token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_trust_rules: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                service_principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["TrustRule"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_trust_rule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                service_principal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTrustRule"];
+            };
+        };
+        responses: {
+            /** @description The rule. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedTrustRule"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_trust_rule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                service_principal: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                rule: string;
             };
             cookie?: never;
         };

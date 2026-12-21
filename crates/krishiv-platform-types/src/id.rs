@@ -337,6 +337,9 @@ ids! {
     ProjectPlanId => "pln", "project plan";
     /// A zero-copy branch (the catalog's `branches`; the prefix is ours, C2).
     BranchId => "br", "branch";
+    /// A trust rule of a service principal: what an outside token must show to be exchanged for one of its tokens
+    /// (ID2-1; the prefix is ours).
+    TrustRuleId => "trl", "trust rule";
 }
 
 #[cfg(test)]

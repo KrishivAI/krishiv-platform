@@ -55,6 +55,8 @@ pub mod tenancy;
 pub mod throttle;
 pub mod time_zone_names;
 pub mod token;
+pub mod trust_rule;
+pub mod trust_rule_routes;
 pub mod verifier;
 pub mod webauthn_schema;
 pub mod workspace;

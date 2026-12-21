@@ -39,7 +39,7 @@ pub use id::{
     IdError, IdKind, JobId, KernelId, McpClientId, NotebookSessionId, OidcProviderId, OperationId,
     OrgId, PersonId, PlatformId, ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId,
     SavedQueryId, ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, TriggerId,
-    VolumeId, WebhookId, WorkspaceId, has_id_form,
+    TrustRuleId, VolumeId, WebhookId, WorkspaceId, has_id_form,
 };
 pub use money::{
     CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,
