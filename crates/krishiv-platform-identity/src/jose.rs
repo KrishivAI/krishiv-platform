@@ -477,7 +477,7 @@ fn check_claims(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use aws_lc_rs::rand::SystemRandom;
     use aws_lc_rs::rsa::KeySize;
     use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair as _};
@@ -873,7 +873,7 @@ pub(crate) mod tests {
     }
 
     /// A fresh RSA public key as a JWK.
-    pub(crate) fn rsa_jwk(bits: KeySize) -> Result<Value, Box<dyn std::error::Error>> {
+    fn rsa_jwk(bits: KeySize) -> Result<Value, Box<dyn std::error::Error>> {
         let pair = aws_lc_rs::rsa::KeyPair::generate(bits)?;
         let (n, e) = pkcs1(pair.public_key().as_ref()).ok_or("an RSA public key")?;
         Ok(

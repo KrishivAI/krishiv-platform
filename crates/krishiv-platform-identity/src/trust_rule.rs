@@ -1149,7 +1149,13 @@ mod tests {
     #[test]
     fn pasted_keys_are_a_kubernetes_rule_s_public_keys_only()
     -> Result<(), Box<dyn std::error::Error>> {
-        let key = crate::jose::tests::rsa_jwk(aws_lc_rs::rsa::KeySize::Rsa2048)?;
+        use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING)?;
+        let point = pair.public_key().as_ref();
+        let key = serde_json::json!({"kty": "EC", "crv": "P-256", "kid": "k1", "use": "sig",
+            "x": URL_SAFE_NO_PAD.encode(&point[1..33]), "y": URL_SAFE_NO_PAD.encode(&point[33..65])});
         let mut new = rule(
             TrustProvider::Kubernetes,
             &[("sub", "system:serviceaccount:a:b")],
