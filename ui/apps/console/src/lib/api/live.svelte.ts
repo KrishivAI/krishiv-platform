@@ -56,7 +56,9 @@ export class Live {
     // A hidden tab asks nothing; when it is shown again the queries read themselves, as they are stale by then.
     if (document.visibilityState !== "visible") return;
     const topics = [...this.#topics.keys()];
-    // Before the queries ask again: a rename frees the old name for another workspace.
+    // Before the queries ask again: a rename frees the old name for another workspace. A page that watches a
+    // `workspace.*` topic (settings watches `workspace.renamed`) so resolves the name once a tick, every
+    // WATCH_POLL_MS: one small read, accepted for 0.2, until the server pushes the rename.
     if (topics.some(isWorkspaceTopic)) {
       workspaceIds.forget();
       void this.#lookUpId();
