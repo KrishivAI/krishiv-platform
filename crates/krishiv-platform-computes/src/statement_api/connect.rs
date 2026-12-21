@@ -179,11 +179,19 @@ impl ConnectEngine {
     }
 
     fn client(&self, target: &Target) -> Result<EngineClient, NoAnswer> {
+        self.client_of(target.member_id, &target.address)
+    }
+
+    /// The client of the member at `address`.
+    pub(super) fn client_of(
+        &self,
+        member_id: Uuid,
+        address: &str,
+    ) -> Result<EngineClient, NoAnswer> {
         let tls = match &self.0.tls {
-            Some(source) => Some(source(target.member_id)?),
+            Some(source) => Some(source(member_id)?),
             None => None,
         };
-        let address = target.address.as_str();
         cached(&mut lock(&self.0.clients), address, tls, |tls| {
             EngineClient::connect_lazy(address, tls)
         })
@@ -362,7 +370,7 @@ fn not_confirmed() -> Submitted {
 }
 
 /// The session is gone or was never opened (`INVALID_HANDLE.SESSION_NOT_FOUND`, `.SESSION_CLOSED`, ...).
-fn session_unknown(e: &EngineError) -> bool {
+pub(super) fn session_unknown(e: &EngineError) -> bool {
     e.class
         .as_deref()
         .is_some_and(|c| c.starts_with("INVALID_HANDLE.SESSION_"))
@@ -445,7 +453,11 @@ impl ConnectEngine {
     /// or (long parameters leave it out there) the one the engine kept under the `errorId`.
     /// A refusal of the session's mode has the platform's own class and words; one of a place in the engine's files
     /// keeps its class.
-    async fn failure(client: &EngineClient, ids: Ids<'_>, e: EngineError) -> EngineFailure {
+    pub(super) async fn failure(
+        client: &EngineClient,
+        ids: Ids<'_>,
+        e: EngineError,
+    ) -> EngineFailure {
         let mut failure = Self::engine_failure(client, ids, e).await;
         if failure.class == "KRISHIV_MCP_STATEMENT_NOT_ALLOWED" {
             READ_ONLY.clone_into(&mut failure.class);

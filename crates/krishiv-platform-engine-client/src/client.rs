@@ -459,7 +459,7 @@ impl EngineClient {
         parameters: &Parameters,
         reattachable: bool,
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
-        self.execute(ids, root(sql_relation(sql, parameters)), reattachable)
+        self.execute(ids, root(sql_relation(sql, parameters)), reattachable, &[])
             .await
     }
 
@@ -490,8 +490,8 @@ impl EngineClient {
         Ok(answer.server_side_session_id)
     }
 
-    /// `ExecutePlan` of one statement as a `SqlCommand`, reattachable, its `:name` markers bound to `parameters`. The
-    /// engine runs a command at once and takes an operation id for it only once. **A query it only analyzes**: the
+    /// `ExecutePlan` of one statement as a `SqlCommand`, reattachable, its `:name` markers bound to `parameters`,
+    /// under `tags` (a tag holds no comma). The engine runs a command at once and takes an operation id for it only once. **A query it only analyzes**: the
     /// answer then holds the query ([`is_query`]), and [`EngineClient::execute_query`] runs it.
     ///
     /// # Errors
@@ -501,6 +501,7 @@ impl EngineClient {
         ids: Ids<'_>,
         sql: &str,
         parameters: &Parameters,
+        tags: &[String],
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
         let plan = Plan {
             root: None,
@@ -510,7 +511,7 @@ impl EngineClient {
                 }),
             }),
         };
-        self.execute(ids, plan, true).await
+        self.execute(ids, plan, true, tags).await
     }
 
     /// `ExecutePlan` of a query with `parameters`, reattachable: the second half of [`EngineClient::execute_command`].
@@ -522,8 +523,9 @@ impl EngineClient {
         ids: Ids<'_>,
         sql: &str,
         parameters: &Parameters,
+        tags: &[String],
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
-        self.execute(ids, root(sql_relation(sql, parameters)), true)
+        self.execute(ids, root(sql_relation(sql, parameters)), true, tags)
             .await
     }
 
@@ -545,7 +547,7 @@ impl EngineClient {
                 }),
             }),
         };
-        self.execute(ids, root(relation), false).await
+        self.execute(ids, root(relation), false, &[]).await
     }
 
     /// Asks the engine for a session of the ids' mode with a call that carries no plan (`GetStatus`; an unknown
@@ -566,6 +568,7 @@ impl EngineClient {
         ids: Ids<'_>,
         plan: Plan,
         reattachable: bool,
+        tags: &[String],
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
         // An observed session was confirmed when it was opened, and the plan reaches no other one.
         if ids.observed.is_none() {
@@ -585,6 +588,7 @@ impl EngineClient {
             client_type: Some(CLIENT_TYPE.to_owned()),
             request_options,
             operation_id: Some(ids.operation_id.to_owned()),
+            tags: tags.to_vec(),
             client_observed_server_side_session_id: ids.observed(),
         };
         self.streaming("ExecutePlan", ids, request).await
