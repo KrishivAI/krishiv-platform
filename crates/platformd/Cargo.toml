@@ -44,6 +44,7 @@ sqlx = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower = { workspace = true, features = ["util"] }
 toml = { workspace = true }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
@@ -57,7 +58,7 @@ krishiv-platform-types = { workspace = true }
 rustls = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
 tower = { workspace = true, features = ["util"] }
 

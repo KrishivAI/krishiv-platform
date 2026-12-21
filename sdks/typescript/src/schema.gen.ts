@@ -108,6 +108,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/mcp-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeems an MCP client's code, or its refresh token, for an access token of one workspace's MCP address. A refresh token is good once; a second use ends the sign-in. */
+        post: operations["issue_mcp_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/methods": {
         parameters: {
             query?: never;
@@ -994,6 +1011,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/quotas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's quotas. */
+        get: operations["get_organization_quotas"];
+        /** Sets the organization's quotas (the open edition; elsewhere they are the plan's). */
+        put: operations["set_organization_quotas"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/role-bindings": {
         parameters: {
             query?: never;
@@ -1747,6 +1782,42 @@ export interface paths {
         /** Asks the compute to stop (MANAGE): `202` with the operation; its members drain when the reconcile loop runs; only `:start` starts it again. */
         post: operations["stop_compute"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the workspace's context items: all of them for a workspace admin, and for any other member the published ones whose tables they may all see. A page can hold fewer items than asked for, or none, and still name a next page. */
+        get: operations["list_context_items"];
+        put?: never;
+        /** Adds a context item: a business term, how two tables join, or a verified query. It is a draft unless `published` is true. The tables it names must exist; their columns are not checked. */
+        post: operations["create_context_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/context/{item}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replaces a context item. Its kind cannot change. */
+        put: operations["update_context_item"];
+        post?: never;
+        /** Deletes a context item. */
+        delete: operations["delete_context_item"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2602,6 +2673,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/tables/{id}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The table's statistics trend: the numbers of each commit that moved the head of `main`, newest first, and its `muted_at`. Needs `READ` on the table, as its commits do. */
+        get: operations["get_table_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/tables/{id}/stats/mute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it. */
+        put: operations["mute_table_stats"];
+        post?: never;
+        /** Puts a muted table back under the freshness and volume checks. Unmuting a table that is not muted changes nothing. Needs ownership of the table or `MANAGE` on it. */
+        delete: operations["unmute_table_stats"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/usage": {
         parameters: {
             query?: never;
@@ -3378,6 +3484,13 @@ export interface components {
         };
         /** @description Why a console page is closed; an open value. */
         ClosedReason: ("role" | "phase") | string;
+        /** @description Columns of one table. */
+        ColumnsOf: {
+            /** @description The columns, in the join's order. */
+            columns: string[];
+            /** @description The table. */
+            table: components["schemas"]["TableId"];
+        };
         /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
         CommitItem: {
             /** @description When. */
@@ -3673,6 +3786,53 @@ export interface components {
             /** @description The token, for the compute's Spark Connect or Flight SQL endpoint. */
             token: components["schemas"]["Secret"];
         };
+        /** @description What a context item holds. */
+        ContextDocument: {
+            /** @description What it means here. */
+            definition: string;
+            kind: "term" | string;
+            /** @description Other names for it. */
+            synonyms?: string[];
+        } | {
+            /** @description The side that refers. */
+            from: components["schemas"]["ColumnsOf"];
+            kind: "relationship" | string;
+            /** @description What the join means: "the date the order shipped". */
+            role: string;
+            /** @description The side referred to. */
+            to: components["schemas"]["ColumnsOf"];
+        } | {
+            kind: "verified_query" | string;
+            /** @description The question. */
+            question: string;
+            /** @description The statement. */
+            sql: string;
+        };
+        /** @description One item of the workspace's context. */
+        ContextItem: {
+            /** @description What it holds. */
+            document: components["schemas"]["ContextDocument"];
+            /** @description `ctx_...`. */
+            id: components["schemas"]["ContextItemId"];
+            /** @description Unique among the workspace's items of its kind. */
+            name: string;
+            /** @description Whether tools answer it. */
+            published: boolean;
+            /** @description Where it comes from, as its author states it. A context tool answers it with `id` and `version`. */
+            source: string;
+            /** @description The tables it is about. */
+            tables: components["schemas"]["TableId"][];
+            /**
+             * Format: int64
+             * @description For `If-Match`.
+             */
+            version: number;
+        };
+        /**
+         * @description A context item id.
+         * @example ctx_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        ContextItemId: string;
         /** @description One declared cost tag key. */
         CostTagKey: {
             /** @description What the key is for, at most 200 characters; may be empty. */
@@ -4577,6 +4737,50 @@ export interface components {
          * @example mcpc_01jde6x3rgf8xsrbaebxn7q34x
          */
         McpClientId: string;
+        /** @description An MCP client's tokens (RFC 6749 section 5.1). */
+        McpToken: {
+            /** @description The access token, good at one workspace's MCP address. */
+            access_token: components["schemas"]["Secret"];
+            /**
+             * Format: int64
+             * @description Seconds until the access token ends.
+             */
+            expires_in: number;
+            /** @description Buys the next pair, once. */
+            refresh_token: components["schemas"]["Secret"];
+            /** @description `Bearer`. */
+            token_type: string;
+        };
+        /** @description Why no token was issued (RFC 6749 section 5.2). */
+        McpTokenError: {
+            /**
+             * @description The code a program branches on: `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_target`,
+             *     `unsupported_grant_type`, `temporarily_unavailable` or `server_error`.
+             */
+            error: string;
+            /** @description The reason, for a person. */
+            error_description: string;
+        };
+        /**
+         * @description `POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that
+         *     a missing one is answered as the RFC says; a field not named here is ignored.
+         */
+        McpTokenRequest: {
+            /** @description The client's id, as registered. */
+            client_id?: string;
+            /** @description For `authorization_code`. */
+            code?: components["schemas"]["Secret"];
+            /** @description For `authorization_code`: the PKCE verifier. */
+            code_verifier?: components["schemas"]["Secret"];
+            /** @description `authorization_code` or `refresh_token`. */
+            grant_type?: string;
+            /** @description For `authorization_code`: the address the code was sent to. */
+            redirect_uri?: string;
+            /** @description For `refresh_token`. */
+            refresh_token?: components["schemas"]["Secret"];
+            /** @description The MCP address of the workspace the token is for. */
+            resource?: string;
+        };
         /** @description The caller, as `GET /api/v1/me` answers. */
         Me: {
             /** @description The address; a person's only. */
@@ -4639,6 +4843,13 @@ export interface components {
             name: string;
             /** @description The principal. */
             principal: components["schemas"]["PrincipalRef"];
+        };
+        /** @description `PUT` and `DELETE /tables/{id}/stats/mute` answer: the table's mute after the call. */
+        MuteAnswer: {
+            /** @description The table's id. */
+            id: string;
+            /** @description When the table was muted (RFC 3339), `null` after an unmute. */
+            muted_at?: string | null;
         };
         /** @description The body that makes or renames a team or a service principal (a merge patch for a rename). */
         Named: {
@@ -5078,6 +5289,27 @@ export interface components {
         OrgNamed: {
             /** @description The organization's name: 1 to 100 characters after surrounding space is dropped, no control or format characters. */
             name: string;
+        };
+        /** @description The body that sets the organization's limits. */
+        OrgQuotaValues: {
+            /**
+             * Format: int64
+             * @description The vCPUs running at once; `null` removes the limit.
+             */
+            compute_vcpus: number | null;
+        };
+        /** @description The organization's limits; `null` is no limit. */
+        OrgQuotas: {
+            /**
+             * Format: int64
+             * @description The vCPUs running at once, over every workspace.
+             */
+            compute_vcpus: number | null;
+            /**
+             * Format: int64
+             * @description Raised by every change, `0` while nothing is set; the `ETag`.
+             */
+            version: number;
         };
         /** @description The caller's organization. */
         Organization: {
@@ -5930,6 +6162,57 @@ export interface components {
         };
         /** @description `statements.reason`. */
         StatementsUnavailable: ("no_member" | "engine_has_no_statements" | "engine_lacks_compute_audience" | "job_compute" | "registered") | string;
+        /** @description One commit of a [`TableStats`]: the numbers its snapshot's summary gave, each `null` when it gave none. */
+        StatsItem: {
+            /**
+             * Format: int64
+             * @description Rows the commit added.
+             */
+            added_records?: number | null;
+            /** @description When. */
+            committed_at: string;
+            /**
+             * Format: int64
+             * @description Rows the commit deleted.
+             */
+            deleted_records?: number | null;
+            /**
+             * Format: int64
+             * @description The commit's sequence number on the table (`commit_log.seq`): the list's order.
+             */
+            id: number;
+            /** @description `true` when the summary's numbers contradict each other, so they are not to be trusted. */
+            inconsistent: boolean;
+            /**
+             * @description `forward` or `rollback` for a commit that only moved the head to a snapshot the table had; `null` for a new
+             *     snapshot.
+             */
+            moved?: string | null;
+            /** @description The Iceberg operation of the snapshot (`append`, `overwrite`, `delete`, `replace`). */
+            operation?: string | null;
+            /** @description The snapshot the head of `main` points at (its decimal id as a string). */
+            snapshot_id: string;
+            /**
+             * Format: int64
+             * @description Bytes of the data files after the commit.
+             */
+            total_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description Equality-delete rows after the commit.
+             */
+            total_equality_deletes?: number | null;
+            /**
+             * Format: int64
+             * @description Position-delete rows after the commit.
+             */
+            total_position_deletes?: number | null;
+            /**
+             * Format: int64
+             * @description Rows in the table after the commit.
+             */
+            total_records?: number | null;
+        };
         /** @description The request's support id: its W3C trace id, also in the `X-Request-Id` header. */
         SupportId: string;
         /** @description `POST /org/agents/{agent}:suspend`. */
@@ -5955,6 +6238,19 @@ export interface components {
             state: components["schemas"]["HealthState"];
             /** @description The version. */
             version: components["schemas"]["VersionFacts"];
+        };
+        /**
+         * @description A table id.
+         * @example tbl_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        TableId: string;
+        /** @description `GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted. */
+        TableStats: {
+            /** @description The commits that moved the head of `main`, newest first. */
+            items: components["schemas"]["StatsItem"][];
+            /** @description When the table was muted (RFC 3339), `null` for a table that is not. */
+            muted_at?: string | null;
+            next_page_token?: components["schemas"]["PageToken"] | null;
         };
         /** @description A team. */
         Team: {
@@ -6376,6 +6672,42 @@ export interface components {
         };
         /** @description A workspace's state. */
         WorkspaceState: ("creating" | "active" | "deleted") | string;
+        /** @description `POST /w/{ws}/context`, and `PUT /w/{ws}/context/{item}` with `If-Match`: the whole item. */
+        WriteContextItem: {
+            /** @description What a context item holds. */
+            document: {
+                /** @description What it means here. */
+                definition: string;
+                /** @enum {string} */
+                kind: "term";
+                /** @description Other names for it. */
+                synonyms?: string[];
+            } | {
+                /** @description The side that refers. */
+                from: components["schemas"]["ColumnsOf"];
+                /** @enum {string} */
+                kind: "relationship";
+                /** @description What the join means: "the date the order shipped". */
+                role: string;
+                /** @description The side referred to. */
+                to: components["schemas"]["ColumnsOf"];
+            } | {
+                /** @enum {string} */
+                kind: "verified_query";
+                /** @description The question. */
+                question: string;
+                /** @description The statement. */
+                sql: string;
+            };
+            /** @description Unique among the workspace's items of its kind. */
+            name: string;
+            /** @description Whether members and tools read it. */
+            published?: boolean;
+            /** @description Where it comes from: a document, a dashboard, a person. */
+            source: string;
+            /** @description The tables it is about ([`ContextDocument::tables`]). The author vouches that a verified query's are all here. */
+            tables?: components["schemas"]["TableId"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -6603,6 +6935,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    issue_mcp_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["McpTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description The tokens. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpToken"];
+                };
+            };
+            /** @description An error: `error` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTokenError"];
                 };
             };
         };
@@ -9420,6 +9789,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OneUseCode"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_organization_quotas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The quotas. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgQuotas"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_organization_quotas: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgQuotaValues"];
+            };
+        };
+        responses: {
+            /** @description The quotas. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgQuotas"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -12724,6 +13172,185 @@ export interface operations {
             };
         };
     };
+    list_context_items: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The context items. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["ContextItem"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_context_item: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteContextItem"];
+            };
+        };
+        responses: {
+            /** @description The context item. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextItem"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_context_item: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteContextItem"];
+            };
+        };
+        responses: {
+            /** @description The context item. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextItem"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_context_item: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_dashboards: {
         parameters: {
             query?: {
@@ -15981,6 +16608,185 @@ export interface operations {
                 };
             };
             /** @description The caller sees the table but has no `READ` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_table_stats: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of statistics. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableStats"];
+                };
+            };
+            /** @description The caller sees the table but has no `READ` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    mute_table_stats: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The table's mute. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MuteAnswer"];
+                };
+            };
+            /** @description The caller sees the table but neither owns it nor has `MANAGE` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    unmute_table_stats: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The table's mute. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MuteAnswer"];
+                };
+            };
+            /** @description The caller sees the table but neither owns it nor has `MANAGE` on it. */
             403: {
                 headers: {
                     /** @description The request's support id. */

@@ -165,6 +165,9 @@ const NAME: &[AuditField] = &[AuditField {
     secret: false,
 }];
 
+/// The change of a quota.
+const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
+
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
     plain("idle_timeout"),
@@ -189,6 +192,15 @@ const WEBHOOK: &[AuditField] = &[
     plain("events"),
     plain("state"),
     plain("owner"),
+];
+
+/// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
+/// the text.
+const CONTEXT_ITEM: &[AuditField] = &[
+    plain("name"),
+    plain("source"),
+    plain("tables"),
+    plain("published"),
 ];
 
 /// What a change of an alert rule may say: each field as JSON text.
@@ -331,6 +343,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
+    action("context_item.create", &["create_context_item"]),
+    action("context_item.delete", &["delete_context_item"]),
+    changing(
+        "context_item.update",
+        &["update_context_item"],
+        CONTEXT_ITEM,
+    ),
     changing("cost_tag.declare", &["declare_cost_tags"], COST_TAG_KEYS),
     action("credential.delete", &["delete_my_credential"]),
     action(
@@ -363,6 +382,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
     action("mcp_statement.run", &["mcp_run_statement"]),
+    action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
     action("network.connection.refused", &[]),
     action("notebook_session.create", &["create_notebook_session"]),
@@ -392,6 +412,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("organization.recover", &[]),
     action("organization.setup", &["setup"]),
     changing("organization.update", &["update_organization"], NAME),
+    changing(
+        "organization_quota.set",
+        &["set_organization_quotas"],
+        QUOTA,
+    ),
     action("person.accept", &["accept_invitation"]),
     action("person.add", &["add_person"]),
     action("person.deactivate", &["deactivate_person"]),
@@ -422,6 +447,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("schema.purge", &["purge_schema"]),
     action("schema.undrop", &["undrop_schema"]),
     action("schema.update", &["patch_schema"]),
+    action("secret.create", &["create_secret"]),
+    action("secret.rotate", &["rotate_secret"]),
+    action("secret.update", &["patch_secret"]),
     action("service_principal.create", &["create_service_principal"]),
     action(
         "service_principal.deactivate",
@@ -456,6 +484,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         records: AuditRecords::DeniedOnly,
         ..action("table.read", &[])
     },
+    action("table.stats.mute", &["mute_table_stats"]),
+    action("table.stats.unmute", &["unmute_table_stats"]),
     action("team.create", &["create_team"]),
     action("team.delete", &["delete_team"]),
     action("team.member_add", &["add_team_member"]),

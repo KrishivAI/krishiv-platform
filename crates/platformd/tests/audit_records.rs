@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 119;
+const OPERATIONS: usize = 125;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -632,7 +632,7 @@ const WITHOUT_FAILED: [&str; 29] = [
 /// rename) and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
 /// `branch_routes` tests hold the records of their allowed and refused calls. A failed call of one (a stale
 /// `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and this list goes.
-const CATALOG: [&str; 10] = [
+const CATALOG: [&str; 12] = [
     "create_branch",
     "create_catalog",
     "create_schema",
@@ -640,9 +640,11 @@ const CATALOG: [&str; 10] = [
     "drop_catalog",
     "drop_object",
     "drop_schema",
+    "mute_table_stats",
     "patch_catalog",
     "patch_schema",
     "rename_object",
+    "unmute_table_stats",
 ];
 
 /// Catalog rows of the first workspace for the catalog's calls, made in SQL and dropped through the trash. Each pair
@@ -906,6 +908,16 @@ async fn every_operation_run() -> TestResult {
         .await?;
     run.fails("update_organization", stale("", json!({"name": "Acme"})))
         .await?;
+    run.made(
+        "set_organization_quotas",
+        with("", json!({"compute_vcpus": 64})),
+    )
+    .await?;
+    run.fails(
+        "set_organization_quotas",
+        stale("", json!({"compute_vcpus": 8})),
+    )
+    .await?;
     // Nothing answers at a name under `.invalid`, so the test's checks do not pass.
     let idp = || {
         json!({"name": "Okta", "issuer": "https://idp.invalid", "client_id": "krishiv",
@@ -1173,6 +1185,27 @@ async fn every_operation_run() -> TestResult {
         .await?;
     run.made("install_samples", to("")).await?;
 
+    // What the workspace wrote about its tables: a second item of the name is refused, and so is a change from an
+    // old version.
+    let term = |definition: &str| {
+        json!({
+            "name": "Churn", "source": "the data team", "published": true,
+            "document": {"kind": "term", "definition": definition},
+        })
+    };
+    let item = run
+        .made("create_context_item", with("", term("Customers who left.")))
+        .await?;
+    let item = text(&item, "id")?;
+    run.fails("create_context_item", with("", term("Another meaning.")))
+        .await?;
+    run.made("update_context_item", with(&item, term("Who left.")))
+        .await?;
+    run.fails("update_context_item", stale(&item, term("Who stayed.")))
+        .await?;
+    run.fails("delete_context_item", stale(&item, Value::Null))
+        .await?;
+    run.made("delete_context_item", to(&item)).await?;
     // The saved queries and the dashboards.
     let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
     let board = |title: &str| json!({"version": 1, "title": title, "panels": []});

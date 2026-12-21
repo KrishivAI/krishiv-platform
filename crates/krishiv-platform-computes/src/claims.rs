@@ -182,6 +182,8 @@ impl FromStr for StartCause {
 /// The compute row as the loop reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComputeRow {
+    /// `owner_principal`.
+    pub owner_principal: Uuid,
     /// `name` (copied into history rows).
     pub name: String,
     /// `kind`.
@@ -731,7 +733,7 @@ impl Fenced {
     pub async fn snapshot(&mut self, now: Timestamp) -> Result<Option<Snapshot>, StoreError> {
         let k = self.claim.key;
         let Some(c) = sqlx::query!(
-            "SELECT name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, mode, \
+            "SELECT owner_principal, name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, mode, \
                     auto_bounds, pinned, auto_values, desired_state, \
                     stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", \
                     generation \
@@ -748,6 +750,7 @@ impl Fenced {
         let auto = Auto::from_columns(&c.mode, &c.auto_bounds, &c.pinned, &c.auto_values)
             .map_err(|e| StoreError::Refused(format!("computes: {e}")))?;
         let compute = ComputeRow {
+            owner_principal: c.owner_principal,
             name: c.name,
             kind: c.kind,
             profile: Profile::parse(&c.profile)

@@ -535,6 +535,7 @@ impl Specs for PlatformSpecs {
             org_id: key.org_id,
             workspace_id: key.workspace_id,
             compute_id: key.compute_id,
+            owner_id: compute.owner_principal,
             size: MemberSize {
                 name: size.name.clone(),
                 cpu_millis: size.cpu.saturating_mul(1000),

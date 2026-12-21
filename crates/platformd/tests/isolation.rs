@@ -39,6 +39,7 @@ use krishiv_platform_api::{
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes;
+use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
@@ -341,6 +342,10 @@ const CLASSES: &[(&str, Class)] = &[
         Class::NotServed("organization read, TN1-1 part c"),
     ),
     (
+        "/api/v1/org/quotas",
+        Class::NotServed("organization quotas, the tenancy module"),
+    ),
+    (
         "/api/v1/org/workspaces",
         Class::NotServed("workspace list, TN1-1 part a"),
     ),
@@ -410,6 +415,10 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
     ("/api/v1/w/{ws}/dropped", Class::Workspace),
+    (
+        "/api/v1/w/{ws}/secrets",
+        Class::NotServed("secrets, CR1-T: the store and the handlers of the secrets' routes"),
+    ),
     ("/api/v1/w/{ws}/usage", Class::Workspace),
     ("/api/v1/w/{ws}/budgets", Class::Workspace),
     ("/api/v1/w/{ws}/budgets/{budget}", Class::Budget),
@@ -422,6 +431,8 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/objects/{id}", Class::Securable),
     ("/api/v1/w/{ws}/lookup", Class::Securable),
     ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
+    ("/api/v1/w/{ws}/context", Class::Workspace),
+    ("/api/v1/w/{ws}/tables/{id}/stats", Class::Securable),
     ("/api/v1/w/{ws}/branches", Class::Workspace),
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
 ];
@@ -437,6 +448,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
+    entries.extend(krishiv_platform_catalog::context::routes::entries());
     entries
 }
 
@@ -668,6 +680,12 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
+            "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                             operation) \
+             VALUES ($1, $2, $4, 1, 1, 2, $4::text)",
+            vec![table],
+        ),
+        (
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
@@ -836,6 +854,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let browse = platformd::trash::browse_routes(db.store.clone(), Arc::new(NoFiles));
     let router = mount_browse(router, &browse)?;
     let router = mount_branches(router, &platformd::trash::branch_routes(db.store.clone()))?;
+    let router = mount_context(router, &platformd::context_items(db.store.clone()))?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
 
@@ -882,6 +901,16 @@ async fn world() -> Result<World, Box<dyn Error>> {
             .send(s, "PUT", "/api/v1/org/cost-tags", Some(keys))
             .await?;
         assert_eq!(status, StatusCode::OK, "PUT cost tags: {answer}");
+        // A context item has no id in its answer but its own, so its source names the workspace it belongs to.
+        let uri = format!("/api/v1/w/{}/context", s.ws_id());
+        let term = json!({
+            "name": "Churn",
+            "source": format!("the handbook of {}", s.ws_id()),
+            "published": true,
+            "document": {"kind": "term", "definition": "Customers who left in the month."},
+        });
+        let (status, answer) = w.send(s, "POST", &uri, Some(term)).await?;
+        assert_eq!(status, StatusCode::CREATED, "POST {uri}: {answer}");
     }
     let budgets = [w.team_budget(&w.a).await?, w.team_budget(&w.b).await?];
     [w.a.budget, w.b.budget] = budgets;
@@ -1186,7 +1215,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 11, "the workspace GETs served");
+    assert_eq!(tested, 12, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1219,7 +1248,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
                 .any(|(q, c)| p == q && *c == Class::Securable)
         })
         .collect();
-    assert_eq!(paths.len(), 8, "the securables' GETs served");
+    assert_eq!(paths.len(), 9, "the securables' GETs served");
     let uri = |path: &str, ws: &str, [catalog, schema, table, branch]: [Uuid; 4]| {
         let uri = path
             .replace("{ws}", ws)

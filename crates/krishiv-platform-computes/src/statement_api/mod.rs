@@ -24,7 +24,7 @@
 //! `422 idempotency_mismatch`). A run without the header gets a fresh key: it can never be repeated.
 //!
 //! **No rows are kept**: a page goes from the engine to the answer; the row keeps the cursor. The engine's
-//! message is answered, never stored ([`EngineFailure::message`]); one of a submit the engine refused is held in
+//! message is answered, never stored (`EngineFailure::message`); one of a submit the engine refused is held in
 //! this process's memory for some minutes, because the engine keeps nothing of it and the console's run does not
 //! wait.
 //!
@@ -38,6 +38,7 @@
 mod connect;
 mod engine;
 mod housekeeping;
+mod mcp;
 mod params;
 mod read;
 mod refusals;
@@ -76,6 +77,7 @@ pub use engine::{
     StatementSigner, Submission, Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
+pub use mcp::{McpRefused, McpRows, McpStatement, run_read_only};
 pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
 #[cfg(feature = "bench")]
 #[doc(hidden)]

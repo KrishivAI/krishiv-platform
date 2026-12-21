@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE console_statements s SET state = 'failed', error_class = $3, error = $4, finished_at = to_timestamp($5::bigint / 1000000.0), updated_at = to_timestamp($5::bigint / 1000000.0), expires_at = greatest(s.expires_at, to_timestamp($6::bigint / 1000000.0)) WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') AND coalesce(s.submitted_at, s.created_at) <= to_timestamp($7::bigint / 1000000.0) RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, (SELECT m.address FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS \"act_as_statement!\", (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+  "query": "UPDATE console_statements s SET state = 'failed', error_class = $3, error = $4, finished_at = to_timestamp($5::bigint / 1000000.0), updated_at = to_timestamp($5::bigint / 1000000.0), expires_at = greatest(s.expires_at, to_timestamp($6::bigint / 1000000.0)) WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') AND s.origin <> 'mcp' AND coalesce(s.submitted_at, s.created_at) <= to_timestamp($7::bigint / 1000000.0) RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, (SELECT m.address FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS \"act_as_statement!\", (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
   "describe": {
     "columns": [
       {
@@ -166,5 +166,5 @@
       true
     ]
   },
-  "hash": "17b501b5d627ba50f9f8aca332ef7d4cee3bbc71cfc646fa193ccb62e7ab06a1"
+  "hash": "2b438b63ffc7679ac4ba5a7028a0829387ba3ae7ecb2b8ef59fd27f07701f3d3"
 }

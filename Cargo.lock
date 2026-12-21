@@ -2422,6 +2422,7 @@ dependencies = [
  "hmac",
  "http-body",
  "jiff 0.2.46",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-ext",
  "krishiv-platform-ext-tests",
@@ -2506,7 +2507,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tower",
- "tracing",
  "uuid",
 ]
 

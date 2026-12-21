@@ -13,7 +13,7 @@ use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::start::{AskError, Asked, Outside, ask_stop};
 use krishiv_platform_computes::statements::{
     self, End, ErrorDetail, FOLLOW_BATCH, FOLLOW_EVERY, ForStatement, HOUSEKEEPING_PERIOD,
-    HeldOperation, Inserted, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, NotRun,
+    HeldOperation, Inserted, MCP_LIFE, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, NotRun,
     OUTCOME_UNKNOWN, Origin, Owner, PENDING_BATCH, RESUBMIT_WINDOW, RESULT_LIFE, Reattach,
     Reattached, STATEMENT_TIME_LIMIT, Sqlstate, Statement, StatementError, StatementHousekeeping,
     StatementState, Submitting, TIME_LIMIT, TIME_LIMIT_MESSAGE, statements_work,
@@ -789,7 +789,7 @@ async fn housekeeping_moves_from_workspace_to_workspace_and_past_a_batch() -> Te
 }
 
 #[tokio::test]
-async fn a_reattach_that_finds_an_end_ends_the_row_so_and_not_started_only_for_mcp() -> TestResult {
+async fn a_reattach_that_finds_an_end_ends_the_row_so_but_never_as_not_started() -> TestResult {
     let db = TestDb::new().await?;
     let k = compute(&db, "s8").await?;
     let o = owner(&k, Uuid::new_v4());
@@ -834,9 +834,120 @@ async fn a_reattach_that_finds_an_end_ends_the_row_so_and_not_started_only_for_m
         (console.state, console.error_class.as_deref()),
         (StatementState::Failed, Some(OUTCOME_UNKNOWN))
     );
+    Ok(())
+}
+
+/// Records which rows it was asked about and which it was told to stop.
+#[derive(Default)]
+struct Stops {
+    asked: std::sync::Mutex<Vec<Uuid>>,
+    stopped: std::sync::Mutex<Vec<HeldOperation>>,
+}
+
+impl Stops {
+    fn ask(&self, id: Uuid) {
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(id);
+    }
+}
+
+impl Reattach for Stops {
+    fn reattach<'a>(&'a self, statement: &'a HeldOperation) -> BoxFuture<'a, Reattached> {
+        self.ask(statement.id);
+        Box::pin(async { Reattached::Unknown })
+    }
+
+    fn follow<'a>(&'a self, statement: &'a HeldOperation) -> BoxFuture<'a, Option<End>> {
+        self.ask(statement.id);
+        Box::pin(async { None })
+    }
+
+    fn release(&self, _removed: Vec<HeldOperation>) {}
+
+    fn stop(&self, ended: Vec<HeldOperation>) {
+        self.stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(ended);
+    }
+}
+
+#[tokio::test]
+async fn an_mcp_row_left_open_is_ended_and_stopped_after_its_life_and_never_followed() -> TestResult
+{
+    let db = TestDb::new().await?;
+    let k = compute(&db, "mcplife").await?;
+    let o = owner(&k, Uuid::new_v4());
+    let m = member(&db, &k, "running").await?;
+    let t0 = at(0)?;
+    let mcp = |key: &str| NewStatement {
+        origin: Origin::Mcp {
+            jti: "j".to_owned(),
+        },
+        ..new_statement(&k, key, 1, t0)
+    };
+    let (waiting, submitting, running, ended) = (
+        mcp("waiting"),
+        mcp("submitting"),
+        mcp("running"),
+        mcp("ended"),
+    );
+    for s in [&waiting, &submitting, &running, &ended] {
+        statements::insert(&db.store, &o, s).await?;
+    }
+    statements::submitting(&db.store, &o, submitting.id, m, SessionMode::Read, t0).await?;
+    for s in [&running, &ended] {
+        statements::submitted(&db.store, &o, s.id, m, None, t0).await?;
+    }
+    statements::finish(&db.store, &o, ended.id, &End::Succeeded, t0).await?;
+
+    let stops = Arc::new(Stops::default());
+    let work = StatementHousekeeping::new(stops.clone());
+    let life = t0.checked_add(MCP_LIFE)?;
+    housekeeping(
+        &db,
+        &work,
+        life.checked_sub(SignedDuration::from_micros(1))?,
+    )
+    .await?;
     assert_eq!(
-        read(&db, &o, mcp.id).await?.state,
-        StatementState::NotStarted
+        read(&db, &o, running.id).await?.state,
+        StatementState::Running,
+        "its route still answers"
+    );
+
+    housekeeping(&db, &work, life).await?;
+    for (s, state) in [
+        (&waiting, StatementState::NotStarted),
+        (&submitting, StatementState::Cancelled),
+        (&running, StatementState::Cancelled),
+    ] {
+        let row = read(&db, &o, s.id).await?;
+        assert_eq!((row.state, row.finished_at), (state, Some(life)));
+    }
+    assert_eq!(
+        read(&db, &o, ended.id).await?.state,
+        StatementState::Succeeded
+    );
+    let mut stopped: Vec<Uuid> = stops
+        .stopped
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    stopped.sort_unstable();
+    let mut on_a_member = vec![submitting.id, running.id];
+    on_a_member.sort_unstable();
+    assert_eq!(stopped, on_a_member);
+    assert!(
+        stops
+            .asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
     );
     Ok(())
 }

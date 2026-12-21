@@ -8,7 +8,7 @@
 //! **Never the compute's endpoint:** every call names one member ([`Target`]), the one the row recorded, since after
 //! a replace's switch the endpoint would reach a member that never saw the operation.
 //!
-//! **The engine's message** ([`EngineFailure::message`]) is answered to the statement's owner while the member
+//! **The engine's message** (`EngineFailure::message`) is answered to the statement's owner while the member
 //! holds the result and is **never stored**; the row keeps the class, the SQLSTATE and the position
 //! ([`crate::statements::ErrorDetail`]).
 
@@ -216,6 +216,9 @@ pub struct PageLimits {
     pub bytes: u64,
     /// A row over this is never sent (`KRISHIV_STATEMENT_ROW_TOO_LARGE`).
     pub row_bytes: u64,
+    /// How long one read waits for a running statement's rows before it answers with those it has; an engine may
+    /// wait less ([`PAGE_WAIT`](super::PAGE_WAIT)).
+    pub wait: Duration,
 }
 
 /// The console's page bounds: 10,000 rows or 16 MiB, a single row up to 64 MiB.
@@ -223,6 +226,7 @@ pub const CONSOLE_PAGE: PageLimits = PageLimits {
     rows: 10_000,
     bytes: 16 << 20,
     row_bytes: 64 << 20,
+    wait: super::connect::PAGE_WAIT,
 };
 
 /// One result column.
