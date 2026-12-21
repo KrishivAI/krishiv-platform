@@ -33,6 +33,7 @@ pub mod run_as;
 pub mod serve;
 pub mod settings_file;
 pub mod setup;
+mod signer_keys;
 mod statement_access;
 pub mod status;
 pub mod system_health;
