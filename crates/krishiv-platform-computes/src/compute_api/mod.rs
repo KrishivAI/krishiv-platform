@@ -38,6 +38,7 @@ mod audit;
 mod create;
 mod decisions;
 mod edit;
+mod enforce;
 mod policies;
 mod read;
 mod setup;
@@ -73,6 +74,7 @@ pub use create::{
     KRISHIV_COMPUTE_NAME_TAKEN,
 };
 pub use decisions::{AutoDecision, AutoDecisionList};
+pub use enforce::{ComputeComplianceList, ComputeNonCompliance};
 pub use policies::{ComputePolicy, ComputePolicyCreate, ComputePolicyList, ComputePolicyPatch};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
@@ -404,6 +406,25 @@ pub static POLICY_LIST: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `GET /api/v1/w/{ws}/compute-policies/compliance`.
+pub static POLICY_COMPLIANCE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/compute-policies/compliance",
+    WORKSPACE_MANAGE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "list_compute_policy_compliance",
+    summary: "The workspace's computes that do not meet their owner's compute policies.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The computes that break a policy, with what each breaks.",
+        schema::<enforce::ComputeComplianceList>,
+    )],
+});
+
 /// `POST /api/v1/w/{ws}/compute-policies`.
 pub static POLICY_CREATE: RouteEntry = RouteEntry::new(
     Method::Post,
@@ -482,6 +503,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &SIZES,
         &DECISIONS,
         &POLICY_LIST,
+        &POLICY_COMPLIANCE,
         &POLICY_CREATE,
         &POLICY_GET,
         &POLICY_PATCH,
@@ -510,6 +532,7 @@ where
         .mount(&SIZES, sizes::list)?
         .mount(&DECISIONS, decisions::list)?
         .mount(&POLICY_LIST, policies::list)?
+        .mount(&POLICY_COMPLIANCE, enforce::compliance)?
         .mount(&POLICY_CREATE, policies::create)?
         .mount(&POLICY_GET, policies::get)?
         .mount(&POLICY_PATCH, policies::patch)?

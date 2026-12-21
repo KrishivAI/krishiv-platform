@@ -2157,6 +2157,22 @@
         ],
         "type": "object"
       },
+      "ComputeComplianceList": {
+        "description": "The computes that break their owner's policy.",
+        "properties": {
+          "items": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ComputeNonCompliance"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ComputeCreate": {
         "additionalProperties": false,
         "description": "The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields).",
@@ -2380,6 +2396,37 @@
         ],
         "description": "`mode`.",
         "x-krishiv-open": true
+      },
+      "ComputeNonCompliance": {
+        "description": "A compute that breaks its owner's policy.",
+        "properties": {
+          "compute_id": {
+            "description": "The compute's id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "owner_principal": {
+            "description": "Its owner's principal id.",
+            "type": "string"
+          },
+          "violations": {
+            "description": "What it breaks: `size`, `profile`, `idle_too_short`, `idle_too_long` or `never_stops`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "compute_id",
+          "name",
+          "owner_principal",
+          "violations"
+        ],
+        "type": "object"
       },
       "ComputePatch": {
         "additionalProperties": false,
@@ -21885,6 +21932,67 @@
           }
         },
         "summary": "Makes the policy of a team or a principal; `409` when it has one.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/compute-policies/compliance": {
+      "get": {
+        "operationId": "list_compute_policy_compliance",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeComplianceList"
+                }
+              }
+            },
+            "description": "The computes that break a policy, with what each breaks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's computes that do not meet their owner's compute policies.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"

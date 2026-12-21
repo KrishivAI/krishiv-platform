@@ -464,6 +464,12 @@ class Compute(TypedDict):
     workload: NotRequired[Union[str, None]]
 
 
+class ComputeComplianceList(TypedDict):
+    """The computes that break their owner's policy."""
+
+    items: Required[list["ComputeNonCompliance"]]
+
+
 class ComputeCreate(TypedDict):
     """The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields)."""
 
@@ -500,6 +506,15 @@ class ComputeList(TypedDict):
 
     items: Required[list["Compute"]]
     next_page_token: NotRequired[Union[str, None]]
+
+
+class ComputeNonCompliance(TypedDict):
+    """A compute that breaks its owner's policy."""
+
+    compute_id: Required[str]
+    name: Required[str]
+    owner_principal: Required[str]
+    violations: Required[list[str]]
 
 
 class ComputePatch(TypedDict):
@@ -2478,10 +2493,12 @@ __all__ = [
     "ClosedReason",
     "CommitItem",
     "Compute",
+    "ComputeComplianceList",
     "ComputeCreate",
     "ComputeLimits",
     "ComputeList",
     "ComputeMode",
+    "ComputeNonCompliance",
     "ComputePatch",
     "ComputePolicy",
     "ComputePolicyCreate",
@@ -2869,6 +2886,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
+    "list_compute_policy_compliance": ("GET", "/api/v1/w/{ws}/compute-policies/compliance"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),

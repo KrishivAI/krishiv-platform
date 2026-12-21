@@ -3347,3 +3347,82 @@ mod auto_loop {
         Ok(())
     }
 }
+
+#[tokio::test]
+async fn a_policy_refuses_a_create_past_it_and_the_compliance_list_names_what_breaks_one()
+-> TestResult {
+    let w = World::new().await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES ($1, $2, 'person', 'Asha', 'asha', 'asha@example.com', 'asha@example.com')",
+    )
+    .bind(w.org)
+    .bind(w.principal)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind, sizes_allowed, max_computes) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'person', ARRAY['XS'], 1)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.principal)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    // A size the policy does not list is refused, naming the field and the class; nothing is written.
+    let (status, _, refused) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "big", "size": "S" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(class(&refused), "KRISHIV_COMPUTE_POLICY_VIOLATION");
+    // One that it lists is made; a second is past `max_computes`.
+    let (status, _, made) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "one", "size": "XS" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (status, _, second) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "two", "size": "XS" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{second}");
+    assert_eq!(class(&second), "KRISHIV_COMPUTE_POLICY_VIOLATION");
+
+    // Nobody breaks the policy yet; a policy made stricter afterwards leaves the compute running but listed.
+    let uri = format!(
+        "/api/v1/w/{}/compute-policies/compliance",
+        WorkspaceId::from_uuid(w.ws)
+    );
+    let (status, _, none) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{none}");
+    assert_eq!(none["items"], serde_json::json!([]));
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET sizes_allowed = ARRAY['S'] WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let (status, _, listed) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["items"][0]["name"], "one");
+    assert_eq!(
+        listed["items"][0]["violations"],
+        serde_json::json!(["size"])
+    );
+    Ok(())
+}

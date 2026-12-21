@@ -143,6 +143,12 @@ const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/compute-policies/compliance",
+        Class::NotServed(
+            "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/compute-policies/{policy}",
         Class::NotServed(
             "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",

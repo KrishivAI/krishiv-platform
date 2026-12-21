@@ -1666,6 +1666,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/compute-policies/compliance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's computes that do not meet their owner's compute policies. */
+        get: operations["list_compute_policy_compliance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/compute-policies/{policy}": {
         parameters: {
             query?: never;
@@ -3610,6 +3627,11 @@ export interface components {
             /** @description The workload class a module set, or null. */
             workload?: string | null;
         };
+        /** @description The computes that break their owner's policy. */
+        ComputeComplianceList: {
+            /** @description Oldest first. */
+            items: components["schemas"]["ComputeNonCompliance"][];
+        };
         /** @description The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields). */
         ComputeCreate: {
             auto?: components["schemas"]["AutoBounds"] | null;
@@ -3689,6 +3711,17 @@ export interface components {
         };
         /** @description `mode`. */
         ComputeMode: ("auto" | "fixed") | string;
+        /** @description A compute that breaks its owner's policy. */
+        ComputeNonCompliance: {
+            /** @description The compute's id. */
+            compute_id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description Its owner's principal id. */
+            owner_principal: string;
+            /** @description What it breaks: `size`, `profile`, `idle_too_short`, `idle_too_long` or `never_stops`. */
+            violations: string[];
+        };
         /**
          * @description A `PATCH` body as the document writes it: a JSON merge patch (RFC 7396) of the editable fields. A field left
          *     out keeps its value; `null` removes `idle_timeout` (always on) and `flight_sql_url`, and `limits: null` removes
@@ -12772,6 +12805,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComputePolicy"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_compute_policy_compliance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The computes that break a policy, with what each breaks. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeComplianceList"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

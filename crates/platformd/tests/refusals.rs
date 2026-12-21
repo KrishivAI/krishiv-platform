@@ -68,6 +68,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_compute_policy", [403, 403, 404, 404]),
     ("get_compute_policy", [403, 403, 404, 404]),
     ("list_compute_policies", [403, 403, 404, 200]),
+    ("list_compute_policy_compliance", [403, 403, 404, 200]),
     ("update_compute_policy", [403, 403, 404, 404]),
     ("create_catalog", [403, 403, 404, 201]),
     ("create_agent", [403, 403, 403, 201]),
