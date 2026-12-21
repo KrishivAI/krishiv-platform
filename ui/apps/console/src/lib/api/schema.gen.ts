@@ -2965,6 +2965,59 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/webhooks": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The webhooks of the workspace, by name. */
+    get: operations["list_webhooks"];
+    put?: never;
+    /** Adds a webhook. The signing secret is in this answer only. */
+    post: operations["create_webhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/webhooks/{webhook}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Removes a webhook and its delivery records. */
+    delete: operations["delete_webhook"];
+    options?: never;
+    head?: never;
+    /** Changes a webhook, or pauses and resumes it with `state`. */
+    patch: operations["update_webhook"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/webhooks/{webhook}/deliveries": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The attempts to send events to a webhook, newest first; they are kept 7 days. */
+    get: operations["list_webhook_deliveries"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/secrets": {
     parameters: {
       query?: never;
@@ -6997,6 +7050,89 @@ export interface components {
       id: string;
       /** @description Its name. */
       name: string;
+    };
+    /** @description An endpoint as the API answers it. */
+    Webhook: {
+      /** @description When it was made. */
+      created_at: string;
+      /** @description The event types it gets. */
+      events: string[];
+      /** @description `whk_...`. */
+      id: string;
+      /** @description Its name, unique in the workspace. */
+      name: string;
+      /** @description The principal whose view decides what is sent: `usr_...` or `sp_...`. */
+      owner: string;
+      /** @description `active`, `paused` or `failing`. */
+      state: string;
+      /** @description Why the server stopped it: `owner_gone` or `retries_exhausted`. */
+      state_reason?: string | null;
+      /** @description When it last changed. */
+      updated_at: string;
+      /** @description The address events are sent to. */
+      url: string;
+      /**
+       * Format: int64
+       * @description The version, also the `ETag`.
+       */
+      version: number;
+    };
+    WebhookList: {
+      items: components["schemas"]["Webhook"][];
+      next_page_token?: string;
+    };
+    /** @description The body of a create. */
+    NewWebhook: {
+      /** @description The event types to send, as `compute.state`. */
+      events: string[];
+      /** @description 1 to 63 letters, digits, `-` and `_`, beginning with a letter. */
+      name: string;
+      /** @description An `https` address. */
+      url: string;
+    };
+    /** @description The answer of a create: the endpoint and its signing secret, which no later answer carries. */
+    CreatedWebhook: components["schemas"]["Webhook"] & {
+      /** @description The key of the `Krishiv-Signature` header. */
+      signing_secret: string;
+    };
+    /** @description The body of a change; a field left out is kept. */
+    WebhookChange: {
+      /** @description The event types to send from now on. */
+      events?: string[] | null;
+      /** @description A new name. */
+      name?: string | null;
+      /** @description A new owner, a member of the workspace: `usr_...` or `sp_...`. */
+      owner?: string | null;
+      /** @description `paused` stops sending; `active` resumes, from where it stopped. */
+      state?: string | null;
+      /** @description A new address. */
+      url?: string | null;
+    };
+    /** @description One attempt to send an event. */
+    WebhookDelivery: {
+      /** @description When it was made. */
+      at: string;
+      /**
+       * Format: int32
+       * @description 1 for the first attempt.
+       */
+      attempt: number;
+      /**
+       * Format: int64
+       * @description How long the attempt took.
+       */
+      duration_ms: number;
+      /** @description The event's id, as the `Krishiv-Event-Id` header carries it. */
+      event_id: string;
+      /**
+       * Format: int32
+       * @description The receiver's HTTP status; none when it gave no answer.
+       */
+      status?: number | null;
+    };
+    WebhookDeliveryList: {
+      items: components["schemas"]["WebhookDelivery"][];
+      next_page_token?: string;
     };
     /**
      * @description Whether what the budget counts is still there.
@@ -15824,6 +15960,186 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_webhooks: {
+    parameters: {
+      query?: {
+        /** @description At most this many. */
+        page_size?: string;
+        /** @description From the last page. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebhookList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_webhook: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NewWebhook"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CreatedWebhook"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_webhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description The version the page last showed (TA4.5). */
+        "If-Match": string;
+      };
+      path: {
+        ws: string;
+        webhook: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  update_webhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description The version the page last showed (TA4.5). */
+        "If-Match": string;
+      };
+      path: {
+        ws: string;
+        webhook: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WebhookChange"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Webhook"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_webhook_deliveries: {
+    parameters: {
+      query?: {
+        /** @description At most this many. */
+        page_size?: string;
+        /** @description From the last page. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        webhook: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebhookDeliveryList"];
         };
       };
       /** @description The error object (TA4.6). */

@@ -988,6 +988,44 @@ export const SCHEMAS: Record<string, unknown> = {
   cat_samples: { items: [] },
 };
 
+/** The workspace's webhooks: one that sends, one the retries stopped, one paused because its owner left. */
+const webhookRow = { owner: "usr_asha", created_at: "2026-11-02T09:00:00Z", updated_at: "2026-11-20T09:00:00Z" };
+export const WEBHOOKS = {
+  items: [
+    {
+      id: "whk_deploys",
+      name: "deploys",
+      url: "https://hooks.acme.example/krishiv",
+      events: ["run.state", "table.committed"],
+      state: "active",
+      state_reason: null,
+      version: 3,
+      ...webhookRow,
+    },
+    {
+      id: "whk_pager",
+      name: "pager",
+      url: "https://pager.acme.example/in/etl",
+      events: ["run.state", "beta.signal"],
+      state: "failing",
+      state_reason: "retries_exhausted",
+      version: 7,
+      ...webhookRow,
+    },
+    {
+      id: "whk_audit",
+      name: "audit_feed",
+      url: "https://audit.acme.example/events",
+      events: ["grant.changed", "grant.revoked", "role.changed"],
+      state: "paused",
+      state_reason: "owner_gone",
+      version: 2,
+      ...webhookRow,
+      owner: "usr_left",
+    },
+  ],
+};
+
 /** The secrets Asha owns or may use (`GET /api/v1/w/{ws}/secrets`): no answer holds a value. */
 export const SECRETS = {
   items: [
@@ -1835,6 +1873,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return SERVICE_PRINCIPALS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
         return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/webhooks":
+        return WEBHOOKS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs":
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":

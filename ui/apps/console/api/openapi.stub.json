@@ -16079,6 +16079,283 @@
         }
       }
     },
+    "/api/v1/w/{ws}/webhooks": {
+      "get": {
+        "operationId": "list_webhooks",
+        "summary": "The webhooks of the workspace, by name.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "description": "At most this many.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "description": "From the last page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_webhook",
+        "summary": "Adds a webhook. The signing secret is in this answer only.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWebhook"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedWebhook"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/webhooks/{webhook}": {
+      "patch": {
+        "operationId": "update_webhook",
+        "summary": "Changes a webhook, or pauses and resumes it with `state`.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "webhook",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The version the page last showed (TA4.5).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Webhook"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_webhook",
+        "summary": "Removes a webhook and its delivery records.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "webhook",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The version the page last showed (TA4.5).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "OK"
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/webhooks/{webhook}/deliveries": {
+      "get": {
+        "operationId": "list_webhook_deliveries",
+        "summary": "The attempts to send events to a webhook, newest first; they are kept 7 days.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "webhook",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "description": "At most this many.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "description": "From the last page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{ws}/secrets": {
       "get": {
         "operationId": "list_secrets",
@@ -25090,6 +25367,189 @@
         },
         "required": ["id", "name"],
         "type": "object"
+      },
+      "Webhook": {
+        "description": "An endpoint as the API answers it.",
+        "properties": {
+          "created_at": {
+            "description": "When it was made.",
+            "type": "string"
+          },
+          "events": {
+            "description": "The event types it gets.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "`whk_...`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, unique in the workspace.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The principal whose view decides what is sent: `usr_...` or `sp_...`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`active`, `paused` or `failing`.",
+            "type": "string"
+          },
+          "state_reason": {
+            "description": "Why the server stopped it: `owner_gone` or `retries_exhausted`.",
+            "type": ["string", "null"]
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The address events are sent to.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, also the `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["id", "name", "url", "events", "state", "owner", "version", "created_at", "updated_at"],
+        "type": "object"
+      },
+      "WebhookList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Webhook"
+            }
+          },
+          "next_page_token": {
+            "type": "string"
+          }
+        }
+      },
+      "NewWebhook": {
+        "additionalProperties": false,
+        "description": "The body of a create.",
+        "properties": {
+          "events": {
+            "description": "The event types to send, as `compute.state`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "1 to 63 letters, digits, `-` and `_`, beginning with a letter.",
+            "type": "string"
+          },
+          "url": {
+            "description": "An `https` address.",
+            "type": "string"
+          }
+        },
+        "required": ["name", "url", "events"],
+        "type": "object"
+      },
+      "CreatedWebhook": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Webhook",
+            "description": "The endpoint."
+          },
+          {
+            "properties": {
+              "signing_secret": {
+                "description": "The key of the `Krishiv-Signature` header.",
+                "type": "string"
+              }
+            },
+            "required": ["signing_secret"],
+            "type": "object"
+          }
+        ],
+        "description": "The answer of a create: the endpoint and its signing secret, which no later answer carries."
+      },
+      "WebhookChange": {
+        "additionalProperties": false,
+        "description": "The body of a change; a field left out is kept.",
+        "properties": {
+          "events": {
+            "description": "The event types to send from now on.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "name": {
+            "description": "A new name.",
+            "type": ["string", "null"]
+          },
+          "owner": {
+            "description": "A new owner, a member of the workspace: `usr_...` or `sp_...`.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "`paused` stops sending; `active` resumes, from where it stopped.",
+            "type": ["string", "null"]
+          },
+          "url": {
+            "description": "A new address.",
+            "type": ["string", "null"]
+          }
+        },
+        "type": "object"
+      },
+      "WebhookDelivery": {
+        "description": "One attempt to send an event.",
+        "properties": {
+          "at": {
+            "description": "When it was made.",
+            "type": "string"
+          },
+          "attempt": {
+            "description": "1 for the first attempt.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "description": "How long the attempt took.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "event_id": {
+            "description": "The event's id, as the `Krishiv-Event-Id` header carries it.",
+            "type": "string"
+          },
+          "status": {
+            "description": "The receiver's HTTP status; none when it gave no answer.",
+            "format": "int32",
+            "type": ["integer", "null"]
+          }
+        },
+        "required": ["event_id", "attempt", "duration_ms", "at"],
+        "type": "object"
+      },
+      "WebhookDeliveryList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookDelivery"
+            }
+          },
+          "next_page_token": {
+            "type": "string"
+          }
+        }
       },
       "ScopeState": {
         "description": "Whether what the budget counts is still there.",

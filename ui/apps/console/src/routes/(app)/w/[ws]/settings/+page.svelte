@@ -8,6 +8,7 @@
      in phase 1 and is not shown. -->
 <script lang="ts">
   import { SECRETS_SERVED } from "#lib/secrets/served.ts";
+  import { WEBHOOKS_SERVED } from "#lib/webhooks/served.ts";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -243,11 +244,18 @@
         <h1>{m.title()}</h1>
         <p class="sub">{m.intro({ ws })}</p>
       </div>
-      {#if SECRETS_SERVED}
+      {#if SECRETS_SERVED || WEBHOOKS_SERVED}
         <div class="actions">
-          <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>
-            <Icon name="key" />{m.openSecrets()}
-          </a>
+          {#if SECRETS_SERVED}
+            <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>
+              <Icon name="key" />{m.openSecrets()}
+            </a>
+          {/if}
+          {#if WEBHOOKS_SERVED}
+            <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/webhooks", { ws })}>
+              <Icon name="bell" />{m.openWebhooks()}
+            </a>
+          {/if}
         </div>
       {/if}
     </div>
