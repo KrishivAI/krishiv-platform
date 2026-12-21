@@ -15,6 +15,7 @@ axum = { workspace = true, features = ["json", "query"] }
 flate2 = { workspace = true }
 hmac = { workspace = true }
 jiff = { workspace = true }
+krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-store = { workspace = true }

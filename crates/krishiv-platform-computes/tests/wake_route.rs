@@ -248,6 +248,50 @@ async fn a_wake_starts_the_compute_once_with_its_record_and_repeats_for_30_s() -
 }
 
 #[tokio::test]
+async fn a_wake_past_the_vcpu_quota_is_refused() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsq").await?;
+    no_vcpus(&db, key).await?;
+    let mut api = wake_api(db.store.clone(), Arc::new(Causes::default()) as _);
+    api.window = WINDOW;
+    let router = router(api)?;
+    let id = key.compute_id.to_string();
+    let name = format!("{COMPUTE_LABEL}.wsq.local.krishiv.test");
+
+    let (_, answer) = call(&router, Some("krishiv-router"), &id, &body(&name)).await?;
+    assert_eq!(
+        answer["error"]["class"], "KRISHIV_COMPUTE_QUOTA_EXCEEDED",
+        "{answer}"
+    );
+    let (desired, records) = state(&db, key).await?;
+    assert_eq!(desired, "stopped");
+    assert_eq!(
+        records[0].1.as_deref(),
+        Some("KRISHIV_COMPUTE_QUOTA_EXCEEDED")
+    );
+    Ok(())
+}
+
+/// A limit of no vCPUs for `key`'s organization, and a size the limit knows.
+async fn no_vcpus(db: &TestDb, key: ComputeKey) -> TestResult {
+    let mut tx = db.store.organization(key.org_id).await?;
+    sqlx::query(
+        "INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+         VALUES ($1, $1, 'compute_vcpus', 0, 'vcpus')",
+    )
+    .bind(key.org_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    sqlx::query("UPDATE computes SET size = 'S'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_refusal_answers_409_with_a_failed_record_and_is_not_remembered() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wsb").await?;

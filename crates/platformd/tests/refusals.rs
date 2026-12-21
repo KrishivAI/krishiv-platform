@@ -79,6 +79,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
     ("create_team", [403, 403, 403, 201]),
+    ("create_context_item", [403, 403, 404, 201]),
     ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
@@ -102,6 +103,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_team", [403, 403, 403, 412]),
+    ("delete_context_item", [403, 403, 404, 404]),
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
@@ -137,6 +139,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_org_operation", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
+    ("get_organization_quotas", [200, 200, 200, 200]),
     ("get_person", [403, 403, 403, 200]),
     ("get_query", [404, 404, 404, 200]),
     ("get_saved_query", [404, 404, 404, 404]),
@@ -190,6 +193,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_table_commits", [404, 404, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
+    ("list_context_items", [200, 200, 404, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspace_agents", [200, 200, 404, 200]),
@@ -226,6 +230,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("search_audit", [200, 200, 404, 200]),
     ("search_org_audit", [403, 403, 403, 200]),
     ("set_org_role_binding", [403, 403, 403, 200]),
+    ("set_organization_quotas", [403, 403, 403, 412]),
     ("set_role_binding", [403, 403, 404, 200]),
     ("set_workspace_setting", [403, 403, 404, 412]),
     ("start_compute", [403, 202, 404, 202]),
@@ -252,6 +257,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_saved_query", [404, 404, 404, 404]),
     ("update_service_principal", [403, 403, 403, 412]),
     ("update_team", [403, 403, 403, 412]),
+    ("update_context_item", [403, 403, 404, 404]),
     ("update_webhook", [403, 403, 404, 404]),
     ("update_workspace", [403, 403, 404, 412]),
 ];
@@ -647,6 +653,8 @@ impl World {
         );
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
+        // As a webhook: a context item that is not there.
+        self.name("item", Uuid::new_v4());
         // The same for a dashboard, a saved query and the number of one of their versions.
         self.name("dashboard", DashboardId::from_uuid(Uuid::new_v4()));
         self.name("saved_query", SavedQueryId::from_uuid(Uuid::new_v4()));
@@ -784,6 +792,10 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_context_item" | "update_context_item" => json!({
+                "name": "Churn", "source": "the data team", "published": true,
+                "document": {"kind": "term", "definition": "Customers who left."},
+            }),
             "create_agent" => json!({
                 "name": "second", "owner": {"kind": "person", "id": person}, "purpose": "Walk",
             }),
@@ -821,6 +833,7 @@ impl World {
                 "client_secret_ref": "env:WALK",
             }),
             "update_oidc_provider" => json!({"name": "Renamed"}),
+            "set_organization_quotas" => json!({"compute_vcpus": 64}),
             "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
             "create_my_token" | "create_service_token" => json!({"name": "second"}),
             "undrop_catalog" | "undrop_schema" | "undrop_object" | "deactivate_person" => json!({}),
