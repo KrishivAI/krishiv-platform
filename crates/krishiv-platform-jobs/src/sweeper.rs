@@ -12,7 +12,7 @@
 //! - **The queries no engine event told of.** [`Sweeper::end_queries`] ends the live row that the executor wrote for a
 //!   statement ([`job_query`]), once the statement or its attempt is over and the compute's event files are read past
 //!   that end, or [`READ_WAIT`] later. A row's attempt is written with it and ends when its holder dies, so no row is
-//!   left. The executor ends the row of a statement that the engine refused or failed in its own step ([`end_refused`]); an
+//!   left. The executor ends the row of a statement that the engine refused or failed in its own step (`end_refused`); an
 //!   engine event that comes later replaces either end.
 //!
 //! Every copy sweeps. Two that sweep at once end a run once, and a close can be repeated.
