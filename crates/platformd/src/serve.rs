@@ -81,6 +81,7 @@ use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_access::tag_routes::{TagObject, TagRoutes, mount_tags};
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::console::{Console, ConsoleError};
@@ -1015,12 +1016,17 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::compute_token::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
     // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
-    let grants = GrantRoutes::new(store.clone());
+    // Governed tags (ID2-3a) add theirs.
+    let grants = GrantRoutes::new(store.clone()).with(
+        krishiv_platform_access::decision::Kind::Tag,
+        Arc::new(TagObject),
+    );
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
+    let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
     let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     let router = krishiv_platform_tenancy::mount(router, &workspace_names())?;

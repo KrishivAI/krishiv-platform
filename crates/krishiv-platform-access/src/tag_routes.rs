@@ -1,0 +1,997 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The governed-tag routes of [`crate::tags`] (design `platform-id2-governed-tags.md` section 1, row ID2-3a):
+//! `GET`/`POST /api/v1/w/{ws}/tags` and `GET`/`PATCH`/`DELETE /api/v1/w/{ws}/tags/{tag}`.
+//!
+//! **Seeing a tag** needs `USE` on it: its owner, a workspace admin and a grantee of `USE` (or of a verb that
+//! covers it) see it; anyone else gets the `404` of a tag that is not there. A list holds only the tags the caller
+//! sees, by `(key, id)`, decided in the list's own transaction.
+//!
+//! **Making one** needs `CREATE TAG` on the workspace, decided again under the workspace's permission lock and the
+//! caller's principal lock (as [`GrantRoutes::manage_in`] does for `MANAGE`), so a right lost since the route's
+//! gate read it writes nothing. The caller owns the new tag. A key that another tag of the workspace has, compared
+//! as the catalog compares names, is `409 KRISHIV_TAG_EXISTS`.
+//!
+//! **Changing or deleting one** needs `MANAGE` on it ([`GrantRoutes::manage_in`]). A caller who cannot see the tag
+//! gets the hidden `404`; one who sees it without `MANAGE` gets `403`. The routes record their own refusals, naming
+//! the privilege the caller lacked (`CREATE TAG` or `MANAGE`); the access check records the hidden `404`.
+//!
+//! A `PATCH` locks the tag row first, so it and an assignment (which takes the row `FOR SHARE`, row ID2-3b) are
+//! ordered: removing a value that an assignment names is `409 KRISHIV_TAG_VALUE_IN_USE`, with the count. A `PATCH`
+//! that changes nothing writes nothing more.
+//!
+//! A `DELETE` takes the tag's assignments (the foreign key cascades) and its grants ([`purge_grants`]) with its
+//! row, in one transaction. As with a purged securable, no permission version is raised and no `grant.*` record or
+//! event is written: nothing can be decided on a tag that has no row. The `tag.delete` record carries the counts.
+//!
+//! Each allowed change writes one record (`tag.create`, `tag.update`, `tag.delete`); one that was allowed and then
+//! failed writes one `failed` record ([`Attempt`]).
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use axum::Extension;
+use axum::extract::{Path, RawQuery};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::{
+    ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError, RouteEntry, page,
+};
+use krishiv_platform_store::records::audit::{
+    AuditRecord, Object, Outcome as RecordOutcome, Party, RecordTable,
+};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::clock::{Clock, SystemClock};
+use krishiv_platform_types::names::{name_key, nfc};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
+    PrincipalKind, PrincipalRef, TagId, WorkspaceId,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::check::workspace_node;
+use crate::decide::failure;
+use crate::decision::{Kind, Node, Outcome, Verb};
+use crate::grant_read::{Named, principal_refs};
+use crate::grant_routes::{
+    GrantRoutes, ListedFuture, ObjectPath, PathFuture, action, denial_minute, hidden,
+    principal_party, problem, signed_in, workspace_named, workspace_of, write_denied,
+};
+use crate::purge::purge_grants;
+use crate::read::{decide_many_in, lock_permissions, lock_principal};
+use crate::tags::{self, NewTag, Tag, TagPatch};
+
+/// The class of a `POST` whose key another tag of the workspace has.
+pub const TAG_EXISTS: &str = "KRISHIV_TAG_EXISTS";
+
+/// The class of a `PATCH` that removes a value an assignment names.
+pub const TAG_VALUE_IN_USE: &str = "KRISHIV_TAG_VALUE_IN_USE";
+
+/// The most allowed values a tag has.
+const MAX_VALUES: usize = 100;
+
+/// The longest key or value, in characters.
+const MAX_WORD: usize = 255;
+
+/// The longest description, in characters.
+const MAX_DESCRIPTION: usize = 2000;
+
+/// A tag row's columns, as the answer reads them.
+macro_rules! columns {
+    () => {
+        "id, key, allowed_values, description, owner_id, created_by, \
+         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
+         to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
+    };
+}
+
+/// A tag row: id, key, allowed values, description, owner, maker, made, changed.
+type Row = (
+    Uuid,
+    String,
+    Vec<String>,
+    Option<String>,
+    Uuid,
+    Uuid,
+    String,
+    String,
+);
+
+/// A listed row: the key's comparison form (the page token's first part), then the [`Row`] columns.
+type ListedRow = (
+    String,
+    Uuid,
+    String,
+    Vec<String>,
+    Option<String>,
+    Uuid,
+    Uuid,
+    String,
+    String,
+);
+
+/// The routes' state: the store and the clock denials are counted by.
+#[derive(Debug, Clone)]
+pub struct TagRoutes {
+    store: Store,
+    clock: Arc<dyn Clock>,
+}
+
+/// `?page_size=&page_token=`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListQuery {
+    page_size: Option<u32>,
+    page_token: Option<PageToken>,
+}
+
+fn bad_token() -> ApiError {
+    ApiError::invalid_fields(
+        "The page token is not one this server wrote.",
+        vec![FieldProblem {
+            field: "page_token".to_owned(),
+            problem: "is not valid".to_owned(),
+        }],
+    )
+}
+
+fn db(error: sqlx::Error) -> ApiError {
+    failure(&StoreError::from(error))
+}
+
+/// The tag `wire` names, or `None` for text that is no tag id.
+fn tag_of(wire: &str) -> Option<Uuid> {
+    wire.parse::<TagId>().ok().map(|t| t.as_uuid())
+}
+
+/// The path a tag is decided on: the workspace, then the tag with its owner.
+fn tag_nodes(workspace: Uuid, tag: Uuid, owner: Uuid) -> [Node; 2] {
+    [
+        workspace_node(workspace),
+        Node {
+            kind: Kind::Tag,
+            id: tag.to_string(),
+            owner: Some(owner),
+        },
+    ]
+}
+
+/// Whether `text` holds a control character.
+fn has_control(text: &str) -> bool {
+    text.chars().any(char::is_control)
+}
+
+/// The key in NFC, or the field's problem.
+fn checked_key(key: &str) -> Result<String, ApiError> {
+    let key = nfc(key);
+    let bad =
+        |why: &str| ApiError::invalid_fields("The key is not valid.", vec![problem("key", why)]);
+    let length = key.chars().count();
+    if length == 0 || length > MAX_WORD {
+        return Err(bad("must be 1 to 255 characters"));
+    }
+    if has_control(&key) || key.contains(['=', '/']) {
+        return Err(bad("holds a control character, '=' or '/'"));
+    }
+    if key.trim() != key {
+        return Err(bad("starts or ends with a space"));
+    }
+    if name_key(&key).is_empty() {
+        return Err(bad("has no character a key compares by"));
+    }
+    Ok(key)
+}
+
+/// The allowed values in NFC, in the order given, or the field's problem.
+fn checked_values(values: &[String]) -> Result<Vec<String>, ApiError> {
+    let bad = |why: &str| {
+        ApiError::invalid_fields(
+            "The allowed values are not valid.",
+            vec![problem("allowed_values", why)],
+        )
+    };
+    if values.len() > MAX_VALUES {
+        return Err(bad("more than 100 values"));
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(values.len());
+    for value in values {
+        let value = nfc(value);
+        let length = value.chars().count();
+        if length == 0 || length > MAX_WORD {
+            return Err(bad("a value must be 1 to 255 characters"));
+        }
+        if has_control(&value) {
+            return Err(bad("a value holds a control character"));
+        }
+        if !seen.insert(value.clone()) {
+            return Err(bad("a value is given twice"));
+        }
+        out.push(value);
+    }
+    Ok(out)
+}
+
+/// The description, or the field's problem; an empty one is none.
+fn checked_description(description: Option<&str>) -> Result<Option<String>, ApiError> {
+    match description {
+        None | Some("") => Ok(None),
+        Some(text) if text.chars().count() > MAX_DESCRIPTION => Err(ApiError::invalid_fields(
+            "The description is too long.",
+            vec![problem("description", "more than 2,000 characters")],
+        )),
+        Some(text) => Ok(Some(text.to_owned())),
+    }
+}
+
+/// The `403` of a refused write.
+fn denied() -> ApiError {
+    ApiError::new(
+        ErrorCode::PermissionDenied,
+        "You do not have the access this needs.",
+    )
+    .with_hint("Ask the tag's owner or an admin of the workspace.")
+}
+
+/// A refusal a write records itself ([the module](self)).
+struct Refusal<'a> {
+    caller: Caller,
+    recorder: &'a Recorder,
+    workspace: Uuid,
+    entry: &'static RouteEntry,
+    /// The object refused and its wire id.
+    object: (&'static str, &'a str),
+    privilege: &'static str,
+}
+
+impl TagRoutes {
+    /// The routes over `store`.
+    #[must_use]
+    pub fn new(store: Store) -> Self {
+        Self {
+            store,
+            clock: Arc::new(SystemClock),
+        }
+    }
+
+    /// Counts denials in the minutes of `clock` ([`SystemClock`] by default; a test pins it).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    async fn begin(&self, caller: Caller, workspace: Uuid) -> Result<TenantTx, ApiError> {
+        self.store
+            .workspace(caller.org_id, workspace)
+            .await
+            .map_err(|e| failure(&e))
+    }
+
+    /// Writes the denied record of `refusal`, in a transaction of its own.
+    async fn refused(&self, refusal: &Refusal<'_>) -> Result<(), ApiError> {
+        let mut tx = self.begin(refusal.caller, refusal.workspace).await?;
+        let principal = principal_party(&mut tx, refusal.caller.principal_id).await?;
+        let mut record = AuditRecord::new(
+            Uuid::new_v4(),
+            RecordTable::Workspace,
+            action(refusal.entry),
+            RecordOutcome::Denied {
+                chain: None,
+                reason_class: Some(ErrorCode::PermissionDenied.as_str()),
+            },
+        );
+        record.principal = Some(Party {
+            id: &principal.0,
+            name: None,
+            kind: principal.1,
+        });
+        record.object = Some(Object {
+            kind: refusal.object.0,
+            id: Some(refusal.object.1),
+            name: None,
+        });
+        record.privilege = Some(refusal.privilege);
+        refusal.recorder.fill(&mut record);
+        write_denied(&mut tx, &record, denial_minute(self.clock.as_ref())).await?;
+        tx.commit().await.map_err(|e| failure(&e))
+    }
+
+    /// `GET …/tags`.
+    async fn list(
+        &self,
+        caller: Caller,
+        workspace: Uuid,
+        raw: Option<&str>,
+        query: ListQuery,
+    ) -> Result<Response, ApiError> {
+        let size = usize::try_from(PageSize::new(query.page_size)?.get()).unwrap_or(usize::MAX);
+        let filters = page::filters_of(raw);
+        let mut after = match &query.page_token {
+            None => None,
+            Some(token) => {
+                let key = page::decode(token, &filters, jiff::Timestamp::now())?;
+                let norm = key.first().and_then(Value::as_str).map(str::to_owned);
+                let id = key
+                    .get(1)
+                    .and_then(Value::as_str)
+                    .and_then(|s| Uuid::parse_str(s).ok());
+                match (norm, id) {
+                    (Some(norm), Some(id)) => Some((norm, id)),
+                    _ => return Err(bad_token()),
+                }
+            }
+        };
+        let mut tx = self.begin(caller, workspace).await?;
+        // Rows the caller sees, each with its compare key; one more than a page tells there is a next one.
+        let mut kept: Vec<(String, Row)> = Vec::with_capacity(size + 1);
+        let batch = i64::try_from(size + 1).unwrap_or(i64::MAX);
+        while kept.len() <= size {
+            let rows = next_rows(&mut tx, after.as_ref(), batch).await?;
+            let short = rows.len() < usize::try_from(batch).unwrap_or(usize::MAX);
+            let paths: Vec<[Node; 2]> = rows
+                .iter()
+                .map(|(_, row)| tag_nodes(workspace, row.0, row.4))
+                .collect();
+            let refs: Vec<&[Node]> = paths.iter().map(<[Node; 2]>::as_slice).collect();
+            let decided = decide_many_in(&mut tx, workspace, caller.principal_id, Verb::Use, &refs)
+                .await
+                .map_err(|e| failure(&e))?;
+            if let Some((norm, row)) = rows.last() {
+                after = Some((norm.clone(), row.0));
+            }
+            for (row, decision) in rows.into_iter().zip(decided) {
+                if decision.outcome == Outcome::Allowed {
+                    kept.push(row);
+                }
+            }
+            if short {
+                break;
+            }
+        }
+        let more = kept.len() > size;
+        kept.truncate(size);
+        let rows: Vec<Row> = kept.iter().map(|(_, row)| row.clone()).collect();
+        let items = answers(&mut tx, rows).await?;
+        tx.commit().await.map_err(|e| failure(&e))?;
+        let next_page_token = kept.last().filter(|_| more).map(|(norm, row)| {
+            page::encode(
+                vec![
+                    Value::String(norm.clone()),
+                    Value::String(row.0.to_string()),
+                ],
+                &filters,
+                jiff::Timestamp::now(),
+            )
+        });
+        let answer = Page {
+            items,
+            next_page_token,
+        };
+        Ok((StatusCode::OK, axum::Json(answer)).into_response())
+    }
+
+    /// `GET …/tags/{tag}`.
+    async fn get(&self, caller: Caller, workspace: Uuid, wire: &str) -> Result<Response, ApiError> {
+        let tag = tag_of(wire).ok_or_else(ApiError::not_found)?;
+        let mut tx = self.begin(caller, workspace).await?;
+        let row = read_row(&mut tx, tag, false)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+        let nodes = tag_nodes(workspace, tag, row.4);
+        let decided = decide_many_in(
+            &mut tx,
+            workspace,
+            caller.principal_id,
+            Verb::Use,
+            &[&nodes],
+        )
+        .await
+        .map_err(|e| failure(&e))?;
+        if decided.first().map(|d| d.outcome) != Some(Outcome::Allowed) {
+            return Err(ApiError::not_found());
+        }
+        let answer = answers(&mut tx, vec![row])
+            .await?
+            .pop()
+            .ok_or_else(ApiError::not_found)?;
+        tx.commit().await.map_err(|e| failure(&e))?;
+        Ok((StatusCode::OK, axum::Json(answer)).into_response())
+    }
+
+    /// `POST …/tags`.
+    async fn create(
+        &self,
+        caller: Caller,
+        recorder: &Recorder,
+        workspace: Uuid,
+        body: NewTag,
+    ) -> Result<Response, ApiError> {
+        let key = checked_key(&body.key)?;
+        let values = checked_values(&body.allowed_values)?;
+        let description = checked_description(body.description.as_deref())?;
+        let mut tx = self.begin(caller, workspace).await?;
+        lock_permissions(&mut tx, workspace)
+            .await
+            .map_err(|e| failure(&e))?;
+        lock_principal(&mut tx, caller.principal_id)
+            .await
+            .map_err(|e| failure(&e))?;
+        let nodes = [workspace_node(workspace)];
+        let decided = decide_many_in(
+            &mut tx,
+            workspace,
+            caller.principal_id,
+            Verb::Create(Kind::Tag),
+            &[&nodes],
+        )
+        .await
+        .map_err(|e| failure(&e))?;
+        match decided.first().map_or(Outcome::Hidden, |d| d.outcome) {
+            Outcome::Allowed => {}
+            Outcome::Hidden => return Err(ApiError::not_found()),
+            Outcome::Denied | Outcome::Inactive(_) => {
+                drop(tx);
+                let wire = WorkspaceId::from_uuid(workspace).to_string();
+                self.refused(&Refusal {
+                    caller,
+                    recorder,
+                    workspace,
+                    entry: &tags::TAG_CREATE,
+                    object: ("workspace", &wire),
+                    privilege: "CREATE TAG",
+                })
+                .await?;
+                return Err(denied());
+            }
+        }
+        let id = Uuid::new_v4();
+        let wire = TagId::from_uuid(id).to_string();
+        let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+        let made = insert_tag(
+            attempt.tx(),
+            caller,
+            workspace,
+            &NewRow {
+                id,
+                key: &key,
+                values: &values,
+                description: description.as_deref(),
+            },
+        )
+        .await;
+        let details = [("key", key.as_str())];
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: "tag",
+                id: Some(&wire),
+                name: Some(&key),
+            },
+            changes: &[],
+            details: &details,
+            compute_id: None,
+        };
+        let made = match made {
+            Ok(tag) => recorder
+                .record(attempt.tx(), &tags::TAG_CREATE, &on)
+                .await
+                .map(|()| (StatusCode::CREATED, axum::Json(tag)).into_response()),
+            Err(error) => Err(HttpError(error)),
+        };
+        attempt
+            .end(recorder, &tags::TAG_CREATE, &on, made)
+            .await
+            .map_err(|e| e.0)
+    }
+
+    /// Takes the locks of a change to the tag `wire` and decides `MANAGE` on it: the tag's row, locked, when the
+    /// caller may change it. A refusal is recorded here.
+    async fn managed(
+        &self,
+        mut tx: TenantTx,
+        caller: Caller,
+        recorder: &Recorder,
+        (workspace, wire): (Uuid, &str),
+        entry: &'static RouteEntry,
+    ) -> Result<(TenantTx, Row), ApiError> {
+        let tag = tag_of(wire).ok_or_else(ApiError::not_found)?;
+        let Some(owner) = read_row(&mut tx, tag, false).await?.map(|row| row.4) else {
+            return Err(ApiError::not_found());
+        };
+        let nodes = tag_nodes(workspace, tag, owner);
+        match GrantRoutes::manage_in(&mut tx, caller, workspace, &nodes).await? {
+            Outcome::Allowed => {}
+            Outcome::Hidden => return Err(hidden(Kind::Tag, wire)),
+            Outcome::Denied | Outcome::Inactive(_) => {
+                drop(tx);
+                let wire = TagId::from_uuid(tag).to_string();
+                self.refused(&Refusal {
+                    caller,
+                    recorder,
+                    workspace,
+                    entry,
+                    object: ("tag", &wire),
+                    privilege: "MANAGE",
+                })
+                .await?;
+                return Err(denied());
+            }
+        }
+        // The row as it is under the lock: a change that ran while this one waited is seen.
+        let row = read_row(&mut tx, tag, true)
+            .await?
+            .ok_or_else(ApiError::not_found)?;
+        Ok((tx, row))
+    }
+
+    /// `PATCH …/tags/{tag}`.
+    async fn update(
+        &self,
+        caller: Caller,
+        recorder: &Recorder,
+        (workspace, wire): (Uuid, &str),
+        body: TagPatch,
+    ) -> Result<Response, ApiError> {
+        let values = body
+            .allowed_values
+            .as_deref()
+            .map(checked_values)
+            .transpose()?;
+        let description = body
+            .description
+            .as_deref()
+            .map(|d| checked_description(Some(d)))
+            .transpose()?;
+        let tx = self.begin(caller, workspace).await?;
+        let (tx, row) = self
+            .managed(tx, caller, recorder, (workspace, wire), &tags::TAG_UPDATE)
+            .await?;
+        let wire = TagId::from_uuid(row.0).to_string();
+        let new_values = values.unwrap_or_else(|| row.2.clone());
+        let new_description = description.unwrap_or_else(|| row.3.clone());
+        let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+        let made = update_tag(attempt.tx(), &row, &new_values, new_description.as_deref()).await;
+        let mut changed = Vec::new();
+        if new_values != row.2 {
+            changed.push("allowed_values");
+        }
+        if new_description != row.3 {
+            changed.push("description");
+        }
+        let fields = changed.join(",");
+        let details = [("key", row.1.as_str()), ("fields", fields.as_str())];
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: "tag",
+                id: Some(&wire),
+                name: Some(&row.1),
+            },
+            changes: &[],
+            details: &details,
+            compute_id: None,
+        };
+        let made = match made {
+            Ok(tag) if changed.is_empty() => Ok((StatusCode::OK, axum::Json(tag)).into_response()),
+            Ok(tag) => recorder
+                .record(attempt.tx(), &tags::TAG_UPDATE, &on)
+                .await
+                .map(|()| (StatusCode::OK, axum::Json(tag)).into_response()),
+            Err(error) => Err(HttpError(error)),
+        };
+        attempt
+            .end(recorder, &tags::TAG_UPDATE, &on, made)
+            .await
+            .map_err(|e| e.0)
+    }
+
+    /// `DELETE …/tags/{tag}`.
+    async fn delete(
+        &self,
+        caller: Caller,
+        recorder: &Recorder,
+        (workspace, wire): (Uuid, &str),
+    ) -> Result<Response, ApiError> {
+        let tx = self.begin(caller, workspace).await?;
+        let (tx, row) = self
+            .managed(tx, caller, recorder, (workspace, wire), &tags::TAG_DELETE)
+            .await?;
+        let wire = TagId::from_uuid(row.0).to_string();
+        let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+        let made = delete_tag(attempt.tx(), caller.org_id, workspace, row.0).await;
+        let (assignments, grants) = made.as_ref().map_or((0, 0), |counts| *counts);
+        let (assignments, grants) = (assignments.to_string(), grants.to_string());
+        let details = [
+            ("key", row.1.as_str()),
+            ("assignments", assignments.as_str()),
+            ("grants", grants.as_str()),
+        ];
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: "tag",
+                id: Some(&wire),
+                name: Some(&row.1),
+            },
+            changes: &[],
+            details: &details,
+            compute_id: None,
+        };
+        let made = match made {
+            Ok(_) => recorder
+                .record(attempt.tx(), &tags::TAG_DELETE, &on)
+                .await
+                .map(|()| StatusCode::NO_CONTENT.into_response()),
+            Err(error) => Err(HttpError(error)),
+        };
+        attempt
+            .end(recorder, &tags::TAG_DELETE, &on, made)
+            .await
+            .map_err(|e| e.0)
+    }
+}
+
+/// The next `limit` tags after `after` by `(key_norm, id)`, each with its compare key.
+async fn next_rows(
+    tx: &mut TenantTx,
+    after: Option<&(String, Uuid)>,
+    limit: i64,
+) -> Result<Vec<(String, Row)>, ApiError> {
+    const SQL: &str = concat!(
+        "SELECT key_norm, ",
+        columns!(),
+        " FROM tags WHERE $1::text IS NULL OR (key_norm, id) > ($1, $2) ORDER BY key_norm, id LIMIT $3"
+    );
+    let read: Vec<ListedRow> = sqlx::query_as(SQL)
+        .bind(after.map(|(norm, _)| norm.as_str()))
+        .bind(after.map_or(Uuid::nil(), |(_, id)| *id))
+        .bind(limit)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(db)?;
+    Ok(read
+        .into_iter()
+        .map(
+            |(norm, id, key, values, description, owner, by, at, updated)| {
+                (norm, (id, key, values, description, owner, by, at, updated))
+            },
+        )
+        .collect())
+}
+
+/// The tag `id`'s row, `FOR UPDATE` when `lock`.
+async fn read_row(tx: &mut TenantTx, id: Uuid, lock: bool) -> Result<Option<Row>, ApiError> {
+    const READ: &str = concat!("SELECT ", columns!(), " FROM tags WHERE id = $1");
+    const LOCK: &str = concat!("SELECT ", columns!(), " FROM tags WHERE id = $1 FOR UPDATE");
+    sqlx::query_as(if lock { LOCK } else { READ })
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db)
+}
+
+/// The answers of `rows`, in their order, each principal named.
+async fn answers(tx: &mut TenantTx, rows: Vec<Row>) -> Result<Vec<Tag>, ApiError> {
+    let ids: BTreeSet<Uuid> = rows.iter().flat_map(|row| [row.4, row.5]).collect();
+    let refs = principal_refs(tx, &ids).await.map_err(|e| failure(&e))?;
+    // A principal removed since keeps its id: a person's, the kind a removed one most likely was.
+    let named = |id: Uuid| {
+        refs.get(&id).cloned().unwrap_or_else(|| PrincipalRef {
+            kind: PrincipalKind::Person,
+            id: PersonId::from_uuid(id).to_string(),
+            name: None,
+        })
+    };
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, key, allowed_values, description, owner, by, created_at, updated_at)| Tag {
+                id: TagId::from_uuid(id).to_string(),
+                key,
+                allowed_values,
+                description,
+                owner: named(owner),
+                created_by: named(by),
+                created_at,
+                updated_at,
+            },
+        )
+        .collect())
+}
+
+/// A tag to insert.
+struct NewRow<'a> {
+    id: Uuid,
+    key: &'a str,
+    values: &'a [String],
+    description: Option<&'a str>,
+}
+
+/// Inserts `tag`, owned and made by the caller, and answers it.
+async fn insert_tag(
+    tx: &mut TenantTx,
+    caller: Caller,
+    workspace: Uuid,
+    tag: &NewRow<'_>,
+) -> Result<Tag, ApiError> {
+    let inserted = sqlx::query(
+        "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, allowed_values, description, owner_id, \
+                           created_by) \
+         VALUES (current_setting('krishiv.org_id')::uuid, $1, $2, $3, $4, $5, $6, $7, $7)",
+    )
+    .bind(workspace)
+    .bind(tag.id)
+    .bind(tag.key)
+    .bind(name_key(tag.key))
+    .bind(tag.values)
+    .bind(tag.description)
+    .bind(caller.principal_id)
+    .execute(&mut **tx)
+    .await;
+    if let Err(error) = inserted {
+        let taken = error
+            .as_database_error()
+            .is_some_and(|e| e.constraint() == Some("tags_key"));
+        if taken {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "Another tag of the workspace has this key.",
+            )
+            .with_class(TAG_EXISTS, None)
+            .with_hint("Pick another key, or change the tag that has it."));
+        }
+        return Err(db(error));
+    }
+    let row = read_row(tx, tag.id, false).await?.ok_or_else(|| {
+        failure(&StoreError::Schema(
+            "an inserted tag is not read".to_owned(),
+        ))
+    })?;
+    answers(tx, vec![row])
+        .await?
+        .pop()
+        .ok_or_else(|| failure(&StoreError::Schema("a tag has no answer".to_owned())))
+}
+
+/// Sets the locked tag `row`'s values and description; `409` when a removed value is in use. Answers the tag after.
+async fn update_tag(
+    tx: &mut TenantTx,
+    row: &Row,
+    values: &[String],
+    description: Option<&str>,
+) -> Result<Tag, ApiError> {
+    let removed: Vec<&String> = row.2.iter().filter(|v| !values.contains(v)).collect();
+    if !removed.is_empty() {
+        let used: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM tag_assignments WHERE tag_id = $1 AND value = ANY($2)",
+        )
+        .bind(row.0)
+        .bind(&removed)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db)?;
+        if used > 0 {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                format!("{used} assignments name a value the change removes."),
+            )
+            .with_class(TAG_VALUE_IN_USE, None)
+            .with_hint("Change or remove those assignments first."));
+        }
+    }
+    if values == row.2.as_slice() && description == row.3.as_deref() {
+        return answers(tx, vec![row.clone()])
+            .await?
+            .pop()
+            .ok_or_else(|| failure(&StoreError::Schema("a tag has no answer".to_owned())));
+    }
+    sqlx::query(
+        "UPDATE tags SET allowed_values = $2, description = $3, version = version + 1, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(row.0)
+    .bind(values)
+    .bind(description)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    let row = read_row(tx, row.0, false)
+        .await?
+        .ok_or_else(|| failure(&StoreError::Schema("an updated tag is not read".to_owned())))?;
+    answers(tx, vec![row])
+        .await?
+        .pop()
+        .ok_or_else(|| failure(&StoreError::Schema("a tag has no answer".to_owned())))
+}
+
+/// Deletes the locked tag `id` with its assignments and grants; the counts of both.
+async fn delete_tag(
+    tx: &mut TenantTx,
+    org: Uuid,
+    workspace: Uuid,
+    id: Uuid,
+) -> Result<(i64, i64), ApiError> {
+    let assignments: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM tag_assignments WHERE tag_id = $1")
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(db)?;
+    let grants: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM grants WHERE object_type = 'tag' AND object_id COLLATE \"C\" = $1",
+    )
+    .bind(id.to_string())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(db)?;
+    purge_grants(tx, org, workspace, id)
+        .await
+        .map_err(|e| failure(&e))?;
+    sqlx::query("DELETE FROM tags WHERE id = $1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(db)?;
+    Ok((assignments, grants))
+}
+
+/// The kind `tag` for the grant routes: a tag of the route's workspace, by its `tag_…` id.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TagObject;
+
+impl ObjectPath for TagObject {
+    fn path<'a>(
+        &'a self,
+        store: &'a Store,
+        org: Uuid,
+        workspace: Uuid,
+        id: &'a str,
+    ) -> PathFuture<'a> {
+        Box::pin(async move {
+            let Some(tag) = tag_of(id) else {
+                return Ok(None);
+            };
+            let mut tx = store.workspace(org, workspace).await?;
+            let owner: Option<Uuid> = sqlx::query_scalar("SELECT owner_id FROM tags WHERE id = $1")
+                .bind(tag)
+                .fetch_optional(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            Ok(owner.map(|owner| {
+                let [_, node] = tag_nodes(workspace, tag, owner);
+                vec![
+                    workspace_named(workspace),
+                    Named {
+                        node,
+                        wire: TagId::from_uuid(tag).to_string(),
+                    },
+                ]
+            }))
+        })
+    }
+
+    fn listed<'a>(
+        &'a self,
+        store: &'a Store,
+        org: Uuid,
+        workspace: Uuid,
+        ids: &'a [String],
+    ) -> ListedFuture<'a> {
+        Box::pin(async move {
+            let wanted: Vec<Uuid> = ids
+                .iter()
+                .filter_map(|id| Uuid::parse_str(id).ok())
+                .collect();
+            if wanted.is_empty() {
+                return Ok(vec![None; ids.len()]);
+            }
+            let mut tx = store.workspace(org, workspace).await?;
+            let read: Vec<(Uuid, String, Uuid)> =
+                sqlx::query_as("SELECT id, key, owner_id FROM tags WHERE id = ANY($1)")
+                    .bind(&wanted)
+                    .fetch_all(&mut *tx)
+                    .await?;
+            tx.commit().await?;
+            Ok(ids
+                .iter()
+                .map(|id| {
+                    let id = Uuid::parse_str(id).ok()?;
+                    let (tag, key, owner) = read.iter().find(|(tag, _, _)| *tag == id)?;
+                    let [_, node] = tag_nodes(workspace, *tag, *owner);
+                    Some(crate::grant_routes::Listed {
+                        path: vec![
+                            workspace_named(workspace),
+                            Named {
+                                node,
+                                wire: TagId::from_uuid(*tag).to_string(),
+                            },
+                        ],
+                        name: key.clone(),
+                    })
+                })
+                .collect())
+        })
+    }
+}
+
+/// Mounts the five entries of [`tags`] on `router`, answered from `routes`.
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount_tags<S>(router: ApiRouter<S>, routes: &TagRoutes) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let (a, b, c, d, e) = (
+        routes.clone(),
+        routes.clone(),
+        routes.clone(),
+        routes.clone(),
+        routes.clone(),
+    );
+    router
+        .mount(
+            &tags::TAGS,
+            move |caller: Option<Extension<Caller>>,
+                  Path(ws): Path<String>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<ListQuery>| async move {
+                let caller = signed_in(caller)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                a.list(caller, ws, raw.as_deref(), query)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &tags::TAG_CREATE,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path(ws): Path<String>,
+                  ApiJson(body): ApiJson<NewTag>| async move {
+                let caller = signed_in(caller)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                b.create(caller, &recorder, ws, body)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &tags::TAG,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, tag)): Path<(String, String)>| async move {
+                let caller = signed_in(caller)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                c.get(caller, ws, &tag).await.map_err(HttpError)
+            },
+        )?
+        .mount(
+            &tags::TAG_UPDATE,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, tag)): Path<(String, String)>,
+                  ApiJson(body): ApiJson<TagPatch>| async move {
+                let caller = signed_in(caller)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                d.update(caller, &recorder, (ws, &tag), body)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &tags::TAG_DELETE,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, tag)): Path<(String, String)>| async move {
+                let caller = signed_in(caller)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                e.delete(caller, &recorder, (ws, &tag))
+                    .await
+                    .map_err(HttpError)
+            },
+        )
+}

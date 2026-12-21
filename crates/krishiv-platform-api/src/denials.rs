@@ -37,7 +37,7 @@ use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
     HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId,
+    PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TagId, TeamId, TokenId,
     WorkspaceId,
 };
 use uuid::Uuid;
@@ -77,6 +77,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
+    ("tag", "tag"),
     ("team", "team"),
     ("token", "token"),
     ("webhook", "webhook"),
@@ -376,6 +377,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "agent" | "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),
+        "tag" => id::<TagId>(text),
         "team" => id::<TeamId>(text),
         "token" => id::<TokenId>(text),
         "ws" => id::<WorkspaceId>(text),

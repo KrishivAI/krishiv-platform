@@ -340,6 +340,9 @@ ids! {
     /// A trust rule of a service principal: what an outside token must show to be exchanged for one of its tokens
     /// (ID2-1; the prefix is ours).
     TrustRuleId => "trl", "trust rule";
+    /// A governed tag of a workspace: a key with its allowed values, assigned to securables and their columns (ID2-3;
+    /// the prefix is ours).
+    TagId => "tag", "tag";
 }
 
 #[cfg(test)]

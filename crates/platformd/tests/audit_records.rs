@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 127;
+const OPERATIONS: usize = 130;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -571,7 +571,7 @@ const WITHOUT_ALLOWED: [&str; 11] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 30] = [
+const WITHOUT_FAILED: [&str; 31] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -595,6 +595,8 @@ const WITHOUT_FAILED: [&str; 30] = [
     "delete_notebook_session",
     // `404` for a token that is not the service principal's; else only an error of ours.
     "delete_service_token",
+    // `404` for a tag that is not there or hidden; else only an error of ours.
+    "delete_tag",
     // `404` for a rule that is not the service principal's; else only an error of ours.
     "delete_trust_rule",
     // As `approve_device_request`.
@@ -1222,6 +1224,32 @@ async fn every_operation_run() -> TestResult {
     run.fails("delete_context_item", stale(&item, Value::Null))
         .await?;
     run.made("delete_context_item", to(&item)).await?;
+    // A governed tag: a second tag of the key is refused, and so is a change that removes a value in use.
+    let pii = json!({"key": "pii", "allowed_values": ["email", "phone"]});
+    let tag = run.made("create_tag", with("", pii.clone())).await?;
+    let tag = text(&tag, "id")?;
+    run.fails("create_tag", with("", pii)).await?;
+    run.made(
+        "update_tag",
+        with(&tag, json!({"description": "Personal data."})),
+    )
+    .await?;
+    let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
+    sqlx::query(
+        "INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, value, assigned_by) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 'table', 'people', 'phone', $1 FROM tags \
+         WHERE key = 'pii'",
+    )
+    .bind(run.w.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    run.fails(
+        "update_tag",
+        with(&tag, json!({"allowed_values": ["email"]})),
+    )
+    .await?;
+    run.made("delete_tag", to(&tag)).await?;
     // The saved queries and the dashboards.
     let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
     let board = |title: &str| json!({"version": 1, "title": title, "panels": []});

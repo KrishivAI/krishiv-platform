@@ -29,7 +29,7 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     DashboardId, OidcProviderId, OperationId, PersonId, PlatformId as _, SavedQueryId, SessionId,
-    TeamId, TokenId, WebhookId, WorkspaceId,
+    TagId, TeamId, TokenId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -87,6 +87,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_schema", [404, 403, 404, 201]),
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
+    ("create_tag", [403, 403, 404, 201]),
     ("create_team", [403, 403, 403, 201]),
     ("create_trust_rule", [403, 403, 403, 201]),
     ("create_context_item", [403, 403, 404, 201]),
@@ -112,6 +113,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_saved_query", [404, 404, 404, 404]),
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
+    ("delete_tag", [404, 404, 404, 204]),
     ("delete_team", [403, 403, 403, 412]),
     ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_context_item", [403, 403, 404, 404]),
@@ -161,6 +163,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_statement_result", [404, 404, 404, 409]),
     ("get_system_health", [403, 403, 403, 200]),
     ("get_table_stats", [404, 404, 404, 200]),
+    ("get_tag", [404, 404, 404, 200]),
     ("get_team", [403, 403, 403, 200]),
     ("get_usage", [200, 200, 404, 200]),
     ("get_webhook", [403, 403, 404, 404]),
@@ -202,6 +205,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_service_tokens", [403, 403, 403, 200]),
     ("list_shared", [200, 200, 404, 200]),
     ("list_table_commits", [404, 404, 404, 200]),
+    ("list_tags", [200, 200, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
     ("list_trust_rules", [403, 403, 403, 200]),
@@ -268,6 +272,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_person", [403, 403, 403, 412]),
     ("update_saved_query", [404, 404, 404, 404]),
     ("update_service_principal", [403, 403, 403, 412]),
+    ("update_tag", [404, 404, 404, 200]),
     ("update_team", [403, 403, 403, 412]),
     ("update_context_item", [403, 403, 404, 404]),
     ("update_webhook", [403, 403, 404, 404]),
@@ -663,6 +668,14 @@ impl World {
             "budget",
             made["id"].as_str().ok_or_else(|| made.to_string())?,
         );
+        // A governed tag of the admin's: the member and the viewer have no `USE` on it.
+        let tag = self
+            .plant(
+                "INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'planted', 'planted', $3, $3) RETURNING id",
+            )
+            .await?;
+        self.name("tag", TagId::from_uuid(tag));
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
         // As a webhook: a context item that is not there.
@@ -820,6 +833,8 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_tag" => json!({"key": "walked", "allowed_values": ["a"]}),
+            "update_tag" => json!({"description": "changed"}),
             "create_context_item" | "update_context_item" => json!({
                 "name": "Churn", "source": "the data team", "published": true,
                 "document": {"kind": "term", "definition": "Customers who left."},
