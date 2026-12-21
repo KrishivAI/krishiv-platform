@@ -46,6 +46,9 @@ pub enum SecretError {
         /// The value's length.
         len: usize,
     },
+    /// An empty value: there is nothing to keep.
+    #[error("a secret's value is empty")]
+    EmptyValue,
     /// A tag did not verify (`KRISHIV_SECRET_UNREADABLE`, 500; an alert): a wrong root, a tampered row or a bug.
     #[error("KRISHIV_SECRET_UNREADABLE: the {level} of {subject} version {version} did not open")]
     Unreadable {
@@ -62,6 +65,12 @@ pub enum SecretError {
     /// The root's service is down (`KRISHIV_SECRET_KEY_UNAVAILABLE`, 503).
     #[error("KRISHIV_SECRET_KEY_UNAVAILABLE: the root key of organization {0} is unavailable")]
     KeyUnavailable(Uuid),
+    /// An install-level root does not open its check (`KRISHIV_ROOT_KEY_MISMATCH`): the start is refused.
+    #[error("KRISHIV_ROOT_KEY_MISMATCH: the configured root key is not the one of {0}")]
+    RootKeyMismatch(String),
+    /// An install-level root refused or did not answer the start check.
+    #[error("the root key {0} did not answer its check")]
+    RootKeyUnavailable(String),
     /// A stored row does not have the shape the schema promises (a missing key, a bad ref).
     #[error("secrets store row: {0}")]
     BadRow(&'static str),

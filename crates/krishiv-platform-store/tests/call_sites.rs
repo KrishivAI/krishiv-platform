@@ -10,6 +10,21 @@ use std::path::{Path, PathBuf};
 
 /// `(file relative to the repository root, what it calls)`. Library and binary code only; tests are not listed.
 const ALLOWED: &[(&str, &str)] = &[
+    // The secrets' store as the cross-organization role, which may change an organization key's state and move a
+    // data key to another version but reads no value: rotation and retirement, the start check of the install's
+    // roots, and the housekeeping that finds what is still under an old key. Each write names its organization.
+    (
+        "crates/krishiv-platform-secrets/src/keys.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-secrets/src/checks.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-secrets/src/rewrap.rs",
+        ".cross_organization()",
+    ),
     // The housekeeping loop crosses organizations by design (TN1-4): its claims, fenced steps and
     // registration run as the cross-organization role.
     (
