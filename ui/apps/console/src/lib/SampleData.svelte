@@ -1,13 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The sample-data button for a server that does not serve `GET …/onboarding`: the setup page shows it in place of
-     the steps. The install's own operation says how it goes; a `409` without a class of its own means the sample is
+<!-- The sample-data button, on Home. The install's own operation says how it goes; a `409` without a class of its own means the sample is
      there already. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/onboarding.ts";
-  import { operationQuery, SAMPLE_QUERY, sampleInstallState } from "#lib/onboarding.ts";
+  import { operationQuery, SAMPLE_QUERY, sampleInstallState } from "#lib/sample.ts";
   import { keys } from "#lib/query.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -44,5 +43,5 @@
   {/if}
   <p class="help">{m.sampleNote()}</p>
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- consolePath (nav.ts) made the address -->
-  <div><a class="k-btn" href={editor}>{m.queryEditor()}</a></div>
+  <p><a href={editor}>{m.queryEditor()}</a></p>
 </section>

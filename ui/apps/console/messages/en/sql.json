@@ -56,11 +56,6 @@
     "one": "{count} credit",
     "other": "{count} credits"
   },
-  "estimateTitle": "This statement reads about {bytes}",
-  "estimateBody": "It scans {files} files, more than this workspace's {threshold} limit for running without asking. Run it anyway?",
-  "estimateRun": "Run anyway",
-  "estimateCancel": "Don't run",
-  "estimating": "Checking how much this reads…",
   "savedOk": "Saved",
   "savedTitle": "Saved to My files",
   "notSavedYet": "Not saved yet",

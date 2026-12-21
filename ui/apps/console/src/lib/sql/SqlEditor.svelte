@@ -3,9 +3,7 @@
 <!-- The SQL text (UI16): CodeMirror 6 mounted in a shadow root, so its stylesheet is a
      constructed one the page's `style-src 'self'` does not govern (U2: in the light DOM its theme is not applied).
      Colours are the page's custom properties, which cross the shadow boundary, so both themes keep their contrast.
-     Ctrl/Cmd Enter runs; a failed run marks its line. The view is created once; the text is read on demand.
-     With `complete`, names are offered as you type and the text's first parse error is underlined after a pause
-     (both from the control call `…/statements:complete`; a failed call shows nothing). -->
+     Ctrl/Cmd Enter runs; a failed run marks its line. The view is created once; the text is read on demand. -->
 <script lang="ts">
   import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
   import {
@@ -30,7 +28,6 @@
   import { tags } from "@lezer/highlight";
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
   import { untrack } from "svelte";
-  import type { StatementCompletion } from "./model.ts";
 
   let {
     initial,
@@ -39,7 +36,6 @@
     onRun,
     onChange,
     onSelection,
-    complete,
   }: {
     initial: string;
     label: string;
@@ -48,15 +44,13 @@
     onChange?: (text: string) => void;
     /** Whether some text is selected now (Run becomes "Run selection"). */
     onSelection?: (selected: boolean) => void;
-    /** Completion and the parse error for `text` with the cursor at `cursor`; null when the call failed. */
-    complete?: (text: string, cursor: number, signal: AbortSignal) => Promise<StatementCompletion | null>;
   } = $props();
 
   let host = $state<HTMLDivElement>();
   let view = $state.raw<EditorView>();
   // Read-only follows the computes the person may use, which load after the page: reconfigured, never remounted.
   const editable = new Compartment();
-  // The SQL language, completion and the parse-error mark load just after the editor shows (their own chunk: the
+  // The SQL language loads just after the editor shows (their own chunk: the
   // editor's first paint stays inside its budget, U5); the text is plain for that moment.
   const language = new Compartment();
   // Undo history: emptied when a file's text replaces the editor's.
@@ -96,12 +90,6 @@
       backgroundColor: "color-mix(in srgb, var(--accent) 28%, transparent)",
     },
     // CodeMirror's wavy line is an SVG `data:` image, which `img-src` refuses: a text decoration instead.
-    ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy var(--err)" },
-    ".cm-lintPoint-error:after": { borderBottomColor: "var(--err)" },
-    ".cm-tooltip": { backgroundColor: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)" },
-    ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--accent)", color: "var(--bg)" },
-    ".cm-completionDetail": { color: "var(--muted)", fontStyle: "normal", marginLeft: "1em" },
-    ".cm-diagnostic-error": { borderLeftColor: "var(--err)" },
     ".cm-k-error": { backgroundColor: "var(--err-bg)", boxShadow: "inset 3px 0 0 var(--err)" },
   });
 
@@ -182,7 +170,7 @@
     if (!v) return;
     let live = true;
     void import("./assist.ts").then((a) => {
-      if (live) v.dispatch({ effects: language.reconfigure(a.sqlSupport(() => complete)) });
+      if (live) v.dispatch({ effects: language.reconfigure(a.sqlSupport()) });
     });
     return () => {
       live = false;

@@ -661,7 +661,7 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("find a table by name: Go to reads GET …/lookup once and opens the name it resolved to", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog", LOOKUP);
-    await page.getByLabel("Go to").fill("main.sales.order");
+    await page.getByLabel("Go to", { exact: true }).fill("main.sales.order");
     await page.getByRole("button", { name: "Open" }).click();
     await expect(page).toHaveURL("/w/acme/catalog/main/sales/order");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("main.sales.order");
@@ -673,7 +673,7 @@ test.describe("Catalog explorer and object pages", () => {
     await open(page, "/w/acme/catalog", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": refusal(404, "not_found"),
     });
-    await page.getByLabel("Go to").fill("main.secret.t");
+    await page.getByLabel("Go to", { exact: true }).fill("main.secret.t");
     await page.getByRole("button", { name: "Open" }).click();
     await expect(page.getByRole("alert")).toHaveText("No main.secret.t, or it is not visible to you.");
     await expect(page).toHaveURL("/w/acme/catalog");
@@ -855,9 +855,6 @@ test.describe("Catalog explorer and object pages", () => {
   const RUN = { id: "st-9", state: "running", compute: "default", submitted_at: NOW };
   const SAMPLE = {
     ...LOOKUP,
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:estimate": {
-      json: { estimate: { bytes: 2_400_000, files: 3 } },
-    },
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements": { json: RUN },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-9": {
       json: { ...RUN, state: "succeeded", row_count: 2, credits: 0.0123 },
@@ -877,14 +874,14 @@ test.describe("Catalog explorer and object pages", () => {
   };
   const sampleTab = (page: Page) => page.getByRole("tab", { name: "Sample" }).click();
 
-  test("Sample: the cost comes first; nothing runs until asked, then LIMIT 100 on the person's compute", async ({
+  test("Sample: the compute comes first; nothing runs until asked, then LIMIT 100 on the person's compute", async ({
     page,
   }) => {
     const stubs = await open(page, ORDER_PAGE, SAMPLE);
     await sampleTab(page);
     const panel = page.getByRole("tabpanel");
     await expect(panel.getByText("SELECT * FROM main.sales.`order` LIMIT 100")).toBeVisible();
-    await expect(panel.getByText("Reads about 2.3 MiB from 3 files on default.")).toBeVisible();
+    await expect(panel.getByText("Runs on default. No estimate of what it reads.")).toBeVisible();
     expect(stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements")).toHaveLength(0);
     await panel.getByRole("button", { name: "Run sample" }).click();
     const grid = panel.getByRole("table", { name: "Sample" });
@@ -898,9 +895,9 @@ test.describe("Catalog explorer and object pages", () => {
     ]);
   });
 
-  test("Sample: a stopped compute is not estimated; the button says it starts it first", async ({ page }) => {
+  test("Sample: on a stopped compute the button says it starts it first", async ({ page }) => {
     const stopped = COMPUTES.items.filter((c) => c.name === "default").map((c) => ({ ...c, state: "stopped" }));
-    const stubs = await open(page, ORDER_PAGE, {
+    await open(page, ORDER_PAGE, {
       ...SAMPLE,
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: stopped } },
     });
@@ -910,9 +907,6 @@ test.describe("Catalog explorer and object pages", () => {
       panel.getByText("default is stopped. Sampling starts it first, and it is billed while it runs."),
     ).toBeVisible();
     await expect(panel.getByRole("button", { name: "Start default and sample" })).toBeVisible();
-    expect(
-      stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:estimate"),
-    ).toHaveLength(0);
   });
 
   test("Sample: a failed run shows the engine's sentence", async ({ page }) => {
