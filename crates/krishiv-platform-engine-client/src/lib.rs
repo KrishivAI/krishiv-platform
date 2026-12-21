@@ -21,6 +21,7 @@ pub mod client;
 pub mod codec;
 #[cfg(feature = "fake")]
 pub mod fake;
+pub mod load;
 pub mod params;
 pub mod proto;
 

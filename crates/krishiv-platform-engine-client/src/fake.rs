@@ -34,7 +34,7 @@ use crate::proto::{
     GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest, InterruptResponse,
     KillSessionRequest, KillSessionResponse, ListQueriesRequest, ListQueriesResponse,
     ListSessionsRequest, ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
-    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, QueryContext,
+    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext,
     ReattachExecuteRequest, Relation, ReleaseExecuteRequest, ReleaseExecuteResponse,
     ReleaseSessionRequest, ReleaseSessionResponse, ReplaceResourceGroupConfigRequest,
     ReplaceResourceGroupConfigResponse, ResultComplete, RpcStatus, SparkThrowable,
@@ -160,6 +160,8 @@ pub struct State {
     pub queries: Vec<String>,
     /// The `SQL` relation of every ExecutePlan that sent one, with its parameters.
     pub relations: Vec<crate::proto::Sql>,
+    /// The plan of every `ExecutePlan` that carries neither a text nor a catalog call: a table load's.
+    pub loads: Vec<Plan>,
     /// `last_response_id` of every reattach.
     pub reattaches: Vec<Option<String>>,
     /// A reattach after this response id is taken and never answered, as a stalled engine's.
@@ -416,12 +418,17 @@ impl Fake {
         st.sessions.insert(r.session_id.clone());
         let own = st.server_id(&r.session_id);
         let plan = r.plan.unwrap_or_default();
-        let command = plan.command.and_then(|c| c.sql_command);
+        let command = plan.command.as_ref().and_then(|c| c.sql_command.as_ref());
         let is_command = command.is_some();
         let root = command
-            .and_then(|c| c.input)
-            .or(plan.root)
+            .and_then(|c| c.input.clone())
+            .or_else(|| plan.root.clone())
             .unwrap_or_default();
+        let load = !is_command && root.sql.is_none() && root.catalog.is_none();
+        let query = match &root.sql {
+            Some(sql) => sql.query.clone(),
+            None => format!("{plan:?}"),
+        };
         if let Some(known) = st.ops.get_mut(&op) {
             if known.released {
                 return Err(engine_error(
@@ -431,7 +438,7 @@ impl Fake {
                 ));
             }
             // The engine runs a command's operation id once, whatever a repeat says.
-            if is_command || root.sql.as_ref().is_none_or(|sql| sql.query != known.text) {
+            if is_command || query != known.text {
                 return Err(engine_error(
                     "INVALID_HANDLE.OPERATION_ALREADY_EXISTS",
                     "HY000",
@@ -455,9 +462,12 @@ impl Fake {
             st.relations.push(sql.clone());
         }
         let sql = root.sql;
-        let query = sql.as_ref().map(|s| s.query.clone()).unwrap_or_default();
-        st.queries.push(query.clone());
-        st.tags.push(r.tags);
+        if load {
+            st.loads.push(plan);
+        } else {
+            st.queries.push(query.clone());
+            st.tags.push(r.tags);
+        }
         if let Some(class) = st.refuse_text.get(&query) {
             return Err(engine_error(class, "HY000", "refused\n== SQL ==\nthe text"));
         }
@@ -506,7 +516,7 @@ impl Fake {
             let relation = Relation {
                 // A query is only analyzed and comes back; a command's rows are an arm the client skips.
                 sql: sql.filter(|_| query.starts_with("SELECT")),
-                catalog: None,
+                ..Relation::default()
             };
             let mut first = response(&op, "r1", None);
             first.result_complete = None;

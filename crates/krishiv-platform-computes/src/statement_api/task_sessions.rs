@@ -344,7 +344,8 @@ impl ConnectSessions {
                     return Ended::Engine(client, e);
                 }
                 Some(CallError::NotConfirmed(_)) => return Ended::NotConfirmed,
-                Some(CallError::Engine(_) | CallError::NoAnswer(_)) | None => {}
+                Some(CallError::Engine(_) | CallError::NoAnswer(_) | CallError::OtherSession)
+                | None => {}
             }
             sleep(AGAIN).await;
         }
@@ -373,7 +374,7 @@ impl ConnectSessions {
                 text(&e.message),
             ),
             CallError::NotConfirmed(_) => not_confirmed(),
-            CallError::NoAnswer(_) => return EngineAnswer::NoAnswer,
+            CallError::NoAnswer(_) | CallError::OtherSession => return EngineAnswer::NoAnswer,
         };
         EngineAnswer::Failed { class, message }
     }
@@ -505,7 +506,9 @@ impl ConnectSessions {
                     member_id,
                 });
             }
-            Ok(Err(CallError::NoAnswer(_))) | Err(_) => return OpenAnswer::NoAnswer,
+            Ok(Err(CallError::NoAnswer(_) | CallError::OtherSession)) | Err(_) => {
+                return OpenAnswer::NoAnswer;
+            }
             // The id was closed for good.
             Ok(Err(CallError::Engine(e))) if session_unknown(&e) => return OpenAnswer::Gone,
             // Another member may take it.

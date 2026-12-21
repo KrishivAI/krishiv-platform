@@ -28,8 +28,8 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    DashboardId, OidcProviderId, OperationId, PersonId, PlatformId as _, SavedQueryId, SessionId,
-    TeamId, TokenId, WebhookId, WorkspaceId,
+    DashboardId, FileWriteHandleId, OidcProviderId, OperationId, PersonId, PlatformId as _,
+    SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -47,8 +47,12 @@ const CONSOLE_URL: &str = "https://console.krishiv.test";
 /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
 /// admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or removed. Their
 /// 409 is the state of what the walk planted. A 400 or 404 for all four is a route of the caller's own: a passkey or a
-/// device request that was never begun, and a token that a console session does not have.)
+/// device request that was never begun, and a token that a console session does not have. The volume file routes are
+/// not mounted in this World, so their 404s are the router's own and prove nothing about access: their refusals, with
+/// an own-volume positive control, are in `isolation.rs` (`the_other_organizations_volume_files_are_absent`) and
+/// `audit_records.rs`.)
 const ANSWERS: &[(&str, [u16; 4])] = &[
+    ("abort_file_upload", [404, 404, 404, 404]),
     ("add_grants", [403, 403, 404, 200]),
     ("add_member", [403, 403, 404, 201]),
     ("add_org_grants", [403, 403, 403, 200]),
@@ -62,6 +66,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("cancel_org_operation", [403, 403, 403, 409]),
     ("cancel_run", [404, 404, 404, 200]),
     ("cancel_statement", [404, 404, 404, 200]),
+    ("complete_file_upload", [404, 404, 404, 404]),
     ("create_agent", [403, 403, 403, 201]),
     ("create_agent_credential", [404, 404, 404, 201]),
     ("create_alert_rule", [403, 403, 404, 201]),
@@ -95,6 +100,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_compute", [403, 403, 404, 412]),
     ("delete_context_item", [403, 403, 404, 404]),
     ("delete_dashboard", [404, 404, 404, 404]),
+    ("delete_file", [404, 404, 404, 404]),
     ("delete_flag", [403, 403, 403, 404]),
     ("delete_flag_rule", [403, 403, 403, 404]),
     ("delete_job", [404, 404, 404, 412]),
@@ -130,6 +136,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_dashboard", [404, 404, 404, 404]),
     ("get_dashboard_version", [404, 404, 404, 404]),
     ("get_device_request", [404, 404, 404, 404]),
+    ("get_file_upload", [404, 404, 404, 404]),
     ("get_flag", [403, 403, 403, 404]),
     ("get_home", [200, 200, 404, 200]),
     ("get_job", [404, 404, 404, 200]),
@@ -176,6 +183,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_dashboard_versions", [404, 404, 404, 404]),
     ("list_dashboards", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),
+    ("list_file_versions", [404, 404, 404, 404]),
+    ("list_files", [404, 404, 404, 404]),
     ("list_flags", [403, 403, 403, 200]),
     ("list_grants", [200, 200, 404, 200]),
     ("list_job_fires", [200, 200, 404, 200]),
@@ -210,6 +219,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_workspace_agents", [200, 200, 404, 200]),
     ("list_workspaces", [200, 200, 200, 200]),
     ("lookup_name", [404, 404, 404, 200]),
+    ("move_file", [404, 404, 404, 404]),
     ("mute_table_stats", [404, 404, 404, 200]),
     ("patch_catalog", [404, 403, 404, 412]),
     ("patch_object", [404, 404, 404, 412]),
@@ -221,6 +231,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("purge_schema", [404, 404, 404, 202]),
     ("reactivate_person", [403, 403, 403, 200]),
     ("reactivate_service_principal", [403, 403, 403, 200]),
+    ("read_file", [404, 404, 404, 404]),
     ("regenerate_my_recovery_codes", [409, 409, 409, 409]),
     ("reinvite_person", [403, 403, 403, 200]),
     ("release_notebook_presence", [404, 404, 404, 404]),
@@ -232,6 +243,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("rename_object", [404, 404, 404, 412]),
     ("repair_run", [404, 404, 404, 202]),
     ("restart_compute", [403, 403, 404, 409]),
+    ("restore_file", [404, 404, 404, 404]),
     ("restore_dashboard", [404, 404, 404, 404]),
     ("restore_saved_query", [404, 404, 404, 404]),
     ("restore_workspace", [403, 403, 403, 200]),
@@ -250,6 +262,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("set_role_binding", [403, 403, 404, 200]),
     ("set_workspace_setting", [403, 403, 404, 412]),
     ("start_compute", [403, 202, 404, 202]),
+    ("start_file_upload", [404, 404, 404, 404]),
     ("stop_compute", [403, 403, 404, 202]),
     ("stop_kernel", [404, 404, 404, 404]),
     ("suspend_agent", [404, 404, 404, 200]),
@@ -595,6 +608,9 @@ impl World {
             "aud_20261212_00000000-0000-0000-0000-000000000000",
         );
         self.name("key", "run_code");
+        self.name("vol", VolumeId::from_uuid(Uuid::new_v4()));
+        self.name("path", "data/a.csv");
+        self.name("handle", FileWriteHandleId::from_uuid(Uuid::new_v4()));
         self.name("flag", "old.flag");
         self.name("scope", "workspace");
         self.name("scope_id", &ws);

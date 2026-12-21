@@ -156,7 +156,7 @@ pub(super) async fn lab_with_a_writer() -> Result<(Lab, Uuid), Box<dyn Error>> {
 }
 
 /// Runs `text` as `who`, who may: it succeeds.
-async fn succeeds(lab: &Lab, who: Uuid, text: &str) -> TestResult {
+pub(super) async fn succeeds(lab: &Lab, who: Uuid, text: &str) -> TestResult {
     let end = lab.writing(who, text).await?;
     if matches!(end, Outcome::Ended(Progress::Succeeded { .. })) {
         return Ok(());
