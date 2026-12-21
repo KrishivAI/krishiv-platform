@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
+import { REPLAY_SERVED } from "#lib/jobs/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -48,6 +49,8 @@ const WAITING: Record<string, readonly string[]> = {
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],
+  // Replay from a task: `jobs/served.ts` keeps its button off the run page.
+  "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
   "JB1-10": [
     "GET /w/{}/projects",
     "GET /w/{}/projects/{}/targets/{}",
@@ -147,6 +150,10 @@ describe("the routes the console calls", () => {
       ).toEqual([]);
       expect(SERVED[part], part).toBe(routes.every((c) => served.has(c)));
     }
+  });
+
+  it("open Replay on a finished run exactly when the server answers it", () => {
+    expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
   });
 
   it("belong to no page the menu opens while they wait", () => {

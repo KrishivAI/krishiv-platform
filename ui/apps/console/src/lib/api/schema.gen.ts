@@ -2072,6 +2072,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/runs/{run}:repair": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Runs the tasks of a finished run that did not succeed again, with every task after them (RUN on its job); the other tasks keep their results. The run is `queued` again, in its next repair pass. Refused while the run is not over, and when no task could run. Answers `202` with the run. */
+    post: operations["repair_run"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/runs/{run}:replay": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Starts a new run of the job's current version at `from_task` (RUN on the run's job): that task and every task after it run, and the tasks before it keep their results and values of this run. Refused while this run is not over, and when a task whose result is needed was changed since. Answers `202` with the new run. Not yet served. */
+    post: operations["replay_run"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/projects": {
     parameters: {
       query?: never;
@@ -5709,6 +5743,8 @@ export interface components {
       trigger_kind: string;
       /** @description Why it waits, when it does ([`crate::model::WaitReason`]). */
       wait_reason?: string | null;
+      /** @description The run this one replays (`run_…`), which may since be removed; `None` for a run that is no replay. */
+      replay_of?: string | null;
     };
     /** @description One page of a list answer. */
     RunList: {
@@ -5743,6 +5779,8 @@ export interface components {
       task_key: string;
       /** @description Its kind ([`crate::model::TaskKind`]). */
       task_kind: string;
+      /** @description Its result was taken from the run that this run replays: nothing ran here. */
+      replayed?: boolean;
     };
     /** @description The attempts of a run. */
     AttemptList: {
@@ -7007,6 +7045,29 @@ export interface components {
     StatementPosition: {
       line: number;
       column?: number;
+    };
+    /** @description `POST /runs/{run}:repair`. */
+    RepairRun: {
+      /**
+       * @description The keys of the tasks to repair; left out, every task that did not succeed. A named task that succeeded runs only
+       *     when it comes after a repaired one. Tasks that never started always run.
+       */
+      tasks?: string[] | null;
+      /** @description The job version the repaired tasks run. */
+      version?: components["schemas"]["RepairVersion"];
+    };
+    /**
+     * @description The job version a repair runs.
+     * @enum {string}
+     */
+    RepairVersion: "current" | "original";
+    /**
+     * @description `POST /runs/{run}:replay`: a new run that starts at a chosen task, with the results and values of the tasks before it.
+     *     Refused when one of those tasks was changed since.
+     */
+    ReplayRun: {
+      /** @description The key of the task to start at; the tasks after it run too. */
+      from_task: string;
     };
   };
   responses: never;
@@ -13407,6 +13468,100 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  repair_run: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RepairRun"];
+      };
+    };
+    responses: {
+      /** @description The queued run. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Run"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  replay_run: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ReplayRun"];
+      };
+    };
+    responses: {
+      /** @description The queued run. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Run"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

@@ -10,6 +10,7 @@ export const jobKeys = {
   jobFires: (ws: string, job?: string) => ["w", ws, "run", "job", "list", "fires", job ?? ""] as const,
   job: (ws: string, job: string) => ["w", ws, "run", "job", "one", job] as const,
   jobVersions: (ws: string, job: string) => ["w", ws, "run", "job", "versions", job] as const,
+  jobVersion: (ws: string, job: string, n: number) => ["w", ws, "run", "job", "version", job, n] as const,
   // The next fires of a schedule being typed (`GET …/jobs/fires/preview`): no event changes them, time does.
   firePreview: (ws: string, expression: string, zone: string) =>
     ["w", ws, "fires", "preview", zone, expression] as const,
