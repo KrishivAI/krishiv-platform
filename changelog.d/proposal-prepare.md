@@ -1,0 +1,1 @@
+- Internal: what the platform derives from a filed proposal (`krishiv_platform_agent::prepare`): the target, the object and verb an approver must hold (read from the operation's own path parameter), where the payload is held, its SHA-256 and the repeat key; a payload over 1 MiB or a summary that is not one line is refused. Not used by `platformd serve` yet.
