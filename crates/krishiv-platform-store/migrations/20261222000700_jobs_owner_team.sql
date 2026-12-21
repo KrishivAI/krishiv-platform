@@ -8,7 +8,7 @@
 -- that comes between meets this key and gets the same answer.
 --
 -- A run copies both when it is inserted and holds no foreign key: a run outlives its job and its team, and a job changed
--- after a run does not change that run. `usage_hours` reads the run's copy.
+-- after a run does not change that run.
 SET lock_timeout = '5s';
 
 ALTER TABLE jobs

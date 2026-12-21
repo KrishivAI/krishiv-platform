@@ -48,6 +48,7 @@ use crate::jobs::{
     workspace_of,
 };
 use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
+use crate::new_run::{self, NewRun, Start};
 use crate::outcome;
 use crate::repair::REPAIR_RUN;
 use crate::scheduler::{ACTIVE, Actor, Holder, event, insert_root_attempts};
@@ -445,28 +446,24 @@ impl Jobs {
             .execute(&mut *tx)
             .await
             .map_err(sql_error)?;
-            let id = Uuid::now_v7();
-            let id: Uuid = sqlx::query_scalar(
-            "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
-                               actor_principal, run_as_principal, parameters, idempotency_key, queued_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, clock_timestamp()) \
-             RETURNING id",
-        )
-        .bind(caller.org_id)
-        .bind(ws)
-        .bind(id)
-        .bind(row.id)
-        .bind(&row.name)
-        .bind(row.version_id)
-        .bind(RunState::Queued.as_str())
-        .bind(TriggerKind::Manual.as_str())
-        .bind(caller.principal_id)
-        .bind(row.run_as)
-        .bind(serde_json::to_value(&parameters).map_err(|_| internal("run parameters do not serialize"))?)
-        .bind(&key)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(sql_error)?;
+            let new = NewRun {
+                org_id: caller.org_id,
+                workspace_id: ws,
+                job_id: row.id,
+                job_name: &row.name,
+                job_version_id: row.version_id,
+                run_as: row.run_as,
+                parameters: serde_json::to_value(&parameters)
+                    .map_err(|_| internal("run parameters do not serialize"))?,
+                start: Start::Manual {
+                    actor: caller.principal_id,
+                    idempotency_key: key.as_deref(),
+                },
+            };
+            let id = new_run::insert(&mut tx, new)
+                .await
+                .map_err(store_error)?
+                .ok_or_else(|| internal("a run started by hand was not inserted"))?;
             // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
             let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"

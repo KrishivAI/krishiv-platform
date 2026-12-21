@@ -32,6 +32,7 @@ pub mod migrate;
 pub mod onboarding;
 pub mod outbox;
 pub mod owned;
+pub mod owner_team;
 pub mod queue;
 pub mod records;
 pub mod roles;

@@ -3,7 +3,9 @@
 //! The workspace settings that more than one module reads: the key and default each shares with
 //! the settings routes, and its reader.
 
+use krishiv_platform_types::{PlatformId as _, TeamId};
 use sqlx::PgConnection;
+use uuid::Uuid;
 
 /// The key of a personal schema's byte limit; its value is a byte count, or `null` for none.
 pub const PERSONAL_QUOTA_KEY: &str = "schema.personal_quota_bytes";
@@ -24,4 +26,43 @@ pub async fn personal_quota(conn: &mut PgConnection) -> Result<Option<i64>, sqlx
     .fetch_optional(conn)
     .await?;
     Ok(set.unwrap_or(Some(DEFAULT_PERSONAL_QUOTA_BYTES)))
+}
+
+/// The key of the team that an object gets when it is created without one; its value is a team's id, or `null`.
+pub const OWNER_TEAM_DEFAULT_KEY: &str = "owner_team.default";
+
+/// The key that says whether a job must have an owner team; its value is a boolean, `false` where it is not set.
+pub const OWNER_TEAM_REQUIRED_KEY: &str = "owner_team.required";
+
+/// The default owner team of the transaction's workspace.
+///
+/// # Errors
+/// The database failed, or the stored value is not a team's id.
+pub async fn owner_team_default(conn: &mut PgConnection) -> Result<Option<Uuid>, sqlx::Error> {
+    let set: Option<Option<String>> =
+        sqlx::query_scalar("SELECT value::jsonb #>> '{}' FROM workspace_settings WHERE key = $1")
+            .bind(OWNER_TEAM_DEFAULT_KEY)
+            .fetch_optional(conn)
+            .await?;
+    set.flatten()
+        .map(|text| {
+            text.parse::<TeamId>()
+                .map(|id| id.as_uuid())
+                .map_err(|e| sqlx::Error::Decode(Box::new(e)))
+        })
+        .transpose()
+}
+
+/// Whether the transaction's workspace wants every job to have an owner team.
+///
+/// # Errors
+/// The database failed, or the stored value is not a boolean.
+pub async fn owner_team_required(conn: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    let set: Option<bool> = sqlx::query_scalar(
+        "SELECT (value::jsonb #>> '{}')::boolean FROM workspace_settings WHERE key = $1",
+    )
+    .bind(OWNER_TEAM_REQUIRED_KEY)
+    .fetch_optional(conn)
+    .await?;
+    Ok(set.unwrap_or(false))
 }

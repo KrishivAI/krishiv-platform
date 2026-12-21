@@ -1031,6 +1031,74 @@ async fn a_team_bound_to_the_organization_admin_role_is_not_deleted() -> TestRes
 }
 
 #[tokio::test]
+async fn a_team_that_costs_are_charged_to_is_not_deleted() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let (team, team_id) = w.team(&t, "Data").await?;
+    let uri = format!("{BASE}/{team}");
+    let (sales, gone) = (w.workspace("sales").await?, w.workspace("gone").await?);
+    for ws in [sales, gone] {
+        w.exec(
+            Some(ws),
+            "INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, \
+                               created_by, owner_team_id) \
+             VALUES ($1, $2, gen_random_uuid(), 'secret', 'secret', $3, $3, $3, $4)",
+            &[w.org, ws, w.asha, team_id],
+        )
+        .await?;
+    }
+    let mut tx = w.db.store.workspace(w.org, sales).await?;
+    sqlx::query(
+        "INSERT INTO workspace_settings (org_id, workspace_id, key, value) \
+         VALUES ($1, $2, 'owner_team.default', $3)",
+    )
+    .bind(w.org)
+    .bind(sales)
+    .bind(json!(team).to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let refused = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(PRINCIPAL_IN_USE));
+    assert_eq!(
+        refused.body.pointer("/error/message"),
+        Some(&json!(
+            "Costs are charged to this team: 2 jobs and 1 workspace default."
+        ))
+    );
+    // Counts only: whoever deletes a team may not see the workspaces.
+    let text = refused.body.to_string();
+    assert!(
+        !text.contains("secret") && !text.contains("sales"),
+        "{text}"
+    );
+    assert_eq!(w.failed("team.delete").await?, 1);
+
+    // The default alone holds the team, until its workspace is deleted.
+    for ws in [sales, gone] {
+        w.exec(
+            Some(ws),
+            "DELETE FROM jobs WHERE org_id = $1 AND workspace_id = $2",
+            &[w.org, ws],
+        )
+        .await?;
+    }
+    let refused = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    w.exec(
+        None,
+        "UPDATE workspaces SET state = 'deleting', deleted_at = now() WHERE org_id = $1 AND id = $2",
+        &[w.org, sales],
+    )
+    .await?;
+    let deleted = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_read_token_reads_and_changes_nothing() -> TestResult {
     let w = World::new().await?;
     let write = w.token(TokenScope::Write).await?;

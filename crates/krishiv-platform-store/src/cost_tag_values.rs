@@ -205,6 +205,39 @@ pub async fn admit(
         .collect())
 }
 
+/// Any time in each month that a value may still count in: the current one and those with an hour that is not final.
+const OPEN_MONTHS: &str = "SELECT (extract(epoch FROM m.month AT TIME ZONE 'UTC') * 1000000)::bigint \
+     FROM (SELECT date_trunc('month', now() AT TIME ZONE 'UTC') AS month \
+           UNION SELECT date_trunc('month', h.hour_start AT TIME ZONE 'UTC') FROM usage_hour_state h \
+                 WHERE h.org_id = $1 AND h.workspace_id = $2 AND h.state = 'provisional') m \
+     ORDER BY 1";
+
+/// Admits the tags that are set on a compute or a job, in the current month and in every month with an hour that will
+/// be split again.
+///
+/// # Errors
+/// The database's.
+pub async fn admit_object(
+    tx: &mut TenantTx,
+    org: Uuid,
+    workspace: Uuid,
+    tags: &Tags,
+) -> Result<(), StoreError> {
+    if tags.is_empty() {
+        return Ok(());
+    }
+    let months: Vec<i64> = sqlx::query_scalar(OPEN_MONTHS)
+        .bind(org)
+        .bind(workspace)
+        .fetch_all(&mut **tx)
+        .await?;
+    for at in months {
+        let place = Place { org, workspace, at };
+        admit(tx, place, tags, &BTreeSet::new()).await?;
+    }
+    Ok(())
+}
+
 /// Those of `pairs` that are admitted, and whether for an object or a budget.
 async fn known(
     tx: &mut TenantTx,
