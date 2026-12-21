@@ -375,6 +375,10 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/org/service-principals/{service_principal}/tokens",
         Class::NotServed("service principals, ID1-5"),
     ),
+    (
+        "/api/v1/org/service-principals/{service_principal}/trust-rules",
+        Class::NotServed("service principals, ID1-5"),
+    ),
     ("/api/v1/org/agents", Class::Org),
     ("/api/v1/org/agents/{agent}", Class::Agent),
     ("/api/v1/org/agents/{agent}/credentials", Class::Agent),

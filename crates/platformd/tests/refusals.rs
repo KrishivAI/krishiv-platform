@@ -43,6 +43,15 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE_URL: &str = "https://console.krishiv.test";
 
+/// A trust rule any manager of a service principal may make.
+fn trust_rule() -> Value {
+    json!({
+        "provider": "github",
+        "claims": {"repository_id": "1", "repository_owner_id": "2", "ref": "refs/heads/main"},
+        "scope": "run",
+    })
+}
+
 /// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no workspace,
 /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
 /// admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or removed. Their
@@ -79,6 +88,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
     ("create_team", [403, 403, 403, 201]),
+    ("create_trust_rule", [403, 403, 403, 201]),
     ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
@@ -102,6 +112,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_team", [403, 403, 403, 412]),
+    ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
@@ -189,6 +200,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_table_commits", [404, 404, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
+    ("list_trust_rules", [403, 403, 403, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspace_agents", [200, 200, 404, 200]),
@@ -692,6 +704,22 @@ impl World {
                 json!({"name": "ci"}),
             )
             .await?;
+        // The second one keeps its rules: the first is deactivated during the walk.
+        self.name("create_trust_rule.service_principal", &service);
+        self.name("delete_trust_rule.service_principal", &service);
+        let rule = self
+            .make(
+                boss,
+                &format!("/org/service-principals/{service}/trust-rules"),
+                trust_rule(),
+            )
+            .await?;
+        self.name(
+            "rule",
+            rule["rule"]["id"]
+                .as_str()
+                .ok_or_else(|| rule.to_string())?,
+        );
         self.name(
             "delete_service_token.token",
             made["id"]
@@ -820,6 +848,7 @@ impl World {
             "update_oidc_provider" => json!({"name": "Renamed"}),
             "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
             "create_my_token" | "create_service_token" => json!({"name": "second"}),
+            "create_trust_rule" => trust_rule(),
             "undrop_catalog" | "undrop_schema" | "undrop_object" | "deactivate_person" => json!({}),
             "create_service_principal"
             | "create_team"

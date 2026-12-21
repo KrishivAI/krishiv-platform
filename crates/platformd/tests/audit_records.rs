@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 119;
+const OPERATIONS: usize = 121;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -571,7 +571,7 @@ const WITHOUT_ALLOWED: [&str; 11] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 29] = [
+const WITHOUT_FAILED: [&str; 30] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -595,6 +595,8 @@ const WITHOUT_FAILED: [&str; 29] = [
     "delete_notebook_session",
     // `404` for a token that is not the service principal's; else only an error of ours.
     "delete_service_token",
+    // `404` for a rule that is not the service principal's; else only an error of ours.
+    "delete_trust_rule",
     // As `approve_device_request`.
     "deny_device_request",
     // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
@@ -1075,6 +1077,20 @@ async fn every_operation_run() -> TestResult {
         .await?;
     let of_robot = format!("{robot}/{}", text(&made["token"], "id")?);
     run.made("delete_service_token", to(&of_robot)).await?;
+    let github = json!({
+        "provider": "github",
+        "claims": {"repository_id": "1", "repository_owner_id": "2", "ref": "refs/heads/main"},
+        "scope": "run",
+    });
+    let made = run
+        .made("create_trust_rule", with(&robot, github.clone()))
+        .await?;
+    let mut endless = github;
+    endless["expires_at"] = json!("2001-01-01T00:00:00Z");
+    run.fails("create_trust_rule", with(&robot, endless))
+        .await?;
+    let rule = format!("{robot}/{}", text(&made["rule"], "id")?);
+    run.made("delete_trust_rule", to(&rule)).await?;
 
     let made = run
         .made("create_team", with("", json!({"name": "Data"})))
