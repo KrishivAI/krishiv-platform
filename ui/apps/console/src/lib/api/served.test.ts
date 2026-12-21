@@ -48,6 +48,12 @@ const WAITING: Record<string, readonly string[]> = {
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],
+  // Trust rules: `trustrules/served.ts` keeps them off the service principal's page.
+  "ID2-1": [
+    "GET /org/service-principals/{}/trust-rules",
+    "POST /org/service-principals/{}/trust-rules",
+    "DELETE /org/service-principals/{}/trust-rules/{}",
+  ],
   // Closed in the menu (`WORKSPACE_PAGES`).
   "JB1-5": [
     "GET /w/{}/jobs",
@@ -97,6 +103,8 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
+  // Governed tags: `tags/served.ts` keeps the page out of reach.
+  "ID2-3a": ["GET /w/{}/tags", "POST /w/{}/tags", "PATCH /w/{}/tags/{}", "DELETE /w/{}/tags/{}"],
   // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the page out of reach.
   "CR1-S handlers": [
     "GET /w/{}/secrets",

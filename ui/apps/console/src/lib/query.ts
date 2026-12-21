@@ -38,6 +38,7 @@ export const keys = {
   servicePrincipals: () => ["org", "service_principal", "list"] as const,
   servicePrincipal: (id: string) => ["org", "service_principal", "one", id] as const,
   serviceTokens: (id: string) => ["org", "token", id] as const,
+  trustRules: (id: string) => ["org", "trust_rule", id] as const,
   // Agents: the list and each agent sit under the events' subject `agent`, the credentials of one
   // under `agent_credential`.
   agentAll: () => ["org", "agent"] as const,

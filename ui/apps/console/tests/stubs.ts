@@ -556,6 +556,40 @@ export const SERVICE_TOKENS = {
   ],
 };
 
+/** Two rules of `ci-deploy`: a GitHub branch, used, and a cluster's workload with pasted keys and no end. */
+export const TRUST_RULES = {
+  items: [
+    {
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3ca",
+      provider: "github",
+      issuer: "https://token.actions.githubusercontent.com",
+      claims: { repository_id: "702913345", repository_owner_id: "1843201", ref: "refs/heads/main" },
+      scope: "run",
+      workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37a"],
+      token_minutes: 15,
+      expires_at: "2027-01-12T09:00:00Z" as string | undefined,
+      created_by: { kind: "user", id: "usr_01jde6x3rgf8xsrbaebxn7q35d", name: "Priya Shah" },
+      created_at: "2026-10-14T09:00:00Z",
+      last_used_at: "2026-11-28T02:00:00Z" as string | undefined,
+      keys_pasted: false,
+    },
+    {
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3cb",
+      provider: "kubernetes",
+      issuer: "https://kubernetes.default.svc.cluster.local",
+      claims: { sub: "system:serviceaccount:etl:nightly" },
+      scope: "read",
+      workspaces: [],
+      token_minutes: 60,
+      expires_at: undefined,
+      created_by: { kind: "user", id: "usr_01jde6x3rgf8xsrbaebxn7q35d", name: "Priya Shah" },
+      created_at: "2026-11-02T09:00:00Z",
+      last_used_at: undefined,
+      keys_pasted: true,
+    },
+  ],
+};
+
 /** The person's credentials: a password, an authenticator app, two passkeys, eight recovery codes left. */
 export const CREDENTIALS = {
   items: [
@@ -1697,8 +1731,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       answer(url);
       return;
     }
-    // A service principal and its tokens: a delete is a 204; a name another has (any case) is a 409.
-    if (method === "DELETE" && /^\/api\/v1\/org\/service-principals\/[^/]+(\/tokens\/[^/]+)?$/.test(url.pathname)) {
+    // A service principal, its tokens and its trust rules: a delete is a 204; a name another has (any case) is a 409.
+    if (
+      method === "DELETE" &&
+      /^\/api\/v1\/org\/service-principals\/[^/]+(\/(tokens|trust-rules)\/[^/]+)?$/.test(url.pathname)
+    ) {
       await route.fulfill({ status: 204 });
       answer(url);
       return;
@@ -1955,7 +1992,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       version: 1,
       created_at: NOW,
     };
-  const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens)?$/.exec(path);
+  const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens|\/trust-rules)?$/.exec(path);
   const sp = spPath && SERVICE_PRINCIPALS.items.find((x) => x.id === spPath[1]);
   if (sp && spPath[2] === undefined && method === "GET") return sp;
   if (sp && spPath[2] === undefined && method === "PATCH")
@@ -1972,6 +2009,24 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       // Not shaped like a real token: the secret scan reads test files too.
       secret: "ksat_example_example_example",
     };
+  if (sp && spPath[2] === "/trust-rules" && method === "GET")
+    return sp.name === "ci-deploy" ? TRUST_RULES : { items: [] };
+  if (sp && spPath[2] === "/trust-rules" && method === "POST") {
+    const sent = request.postDataJSON() as { claims?: Record<string, string> };
+    const rule = {
+      ...TRUST_RULES.items[0],
+      issuer: "https://token.actions.githubusercontent.com",
+      scope: "read",
+      workspaces: [],
+      token_minutes: 15,
+      ...sent,
+      id: "trl_01jde6x3rgf8xsrbaebxn7q3cz",
+      last_used_at: undefined,
+    };
+    return sent.claims?.environment
+      ? { rule, warning: "Give the environment deployment branch rules in GitHub: the platform cannot see them." }
+      : { rule };
+  }
   const teamPath = /^\/api\/v1\/org\/teams\/([^/]+)(\/members)?$/.exec(path);
   const team = teamPath && TEAMS.items.find((t) => t.id === teamPath[1]);
   if (team && teamPath[2] === undefined && method === "GET") return team;

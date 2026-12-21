@@ -9,6 +9,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
+import { TRUST_RULES_SERVED } from "../src/lib/trustrules/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
@@ -91,7 +92,7 @@ const PAGES: {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 20,
+    controls: TRUST_RULES_SERVED ? 26 : 20,
   },
   { path: "/org/agents", ready: "Agents", controls: 22 },
   { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 22 },
