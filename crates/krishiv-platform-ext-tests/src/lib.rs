@@ -8,10 +8,14 @@
 //!   `KRISHIV_PLATFORM_TEST_S3_ENDPOINT` every MinIO test fails with a message that says so.
 //! - [`http`]: a plain-HTTP/1.1 [`S3Transport`](krishiv_platform_ext::storage::S3Transport) for those tests (the
 //!   product's client is `krishiv-platform-outbound`'s).
+//! - The root key suite: [`root_key_suite`] and [`expect_root_error`].
 
 pub mod http;
 pub mod minio;
+mod root_key;
 pub mod suite;
+
+pub use root_key::{SuiteFailure, Want, expect_root_error, root_key_suite};
 
 /// A suite failure: what was checked and what was found.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;

@@ -26,6 +26,9 @@ use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+use krishiv_platform_store::records::audit::{
+    AuditRecord, Outcome, Party, PrincipalKind, RecordTable, write_record,
+};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
@@ -113,7 +116,8 @@ impl World {
             .ok_or("setup makes the default workspace")?;
         made.tx.commit().await?;
         let any: SocketAddr = "127.0.0.1:0".parse()?;
-        let started = start(&ServeConfig {
+        // Its own task: `start` is polled beside this test's future, not under it, so their stack frames do not add up.
+        let config = ServeConfig {
             app: db.options(Role::App),
             cross_org: db.options(Role::CrossOrg),
             position: db.options(Role::Position),
@@ -133,8 +137,8 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
-        })
-        .await?;
+        };
+        let started = tokio::spawn(async move { start(&config).await }).await??;
         let public = started.public_addr()?;
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(started.run(async move {
@@ -182,6 +186,75 @@ impl World {
         Ok(made.text.expose().to_owned())
     }
 
+    /// Ravi, who is of the organization and of none of its workspaces: his id and the text of a token of his.
+    async fn ravi(&mut self) -> Result<(Uuid, String), Box<dyn Error>> {
+        let ravi = Uuid::now_v7();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com', 'active')",
+        )
+        .bind(self.org)
+        .bind(ravi)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let asha = std::mem::replace(&mut self.person, ravi);
+        let his = self.token(TokenScope::Write).await;
+        self.person = asha;
+        Ok((ravi, his?))
+    }
+
+    /// The text of a read-only token of Mira, a second admin of the organization and of the workspace. A refused change
+    /// is refused by the token's scope, whoever holds it; a second holder keeps each one's refusals of a minute under
+    /// the cap of denied records a principal writes.
+    async fn second_reader(&mut self) -> Result<String, Box<dyn Error>> {
+        let mira = Uuid::now_v7();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', 'Mira', 'mira', 'mira@example.com', 'mira@example.com', 'active')",
+        )
+        .bind(self.org)
+        .bind(mira)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)",
+        )
+        .bind(self.org)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'admin', $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let asha = std::mem::replace(&mut self.person, mira);
+        let hers = self.token(TokenScope::Read).await;
+        self.person = asha;
+        hers
+    }
+
     /// The text of a new full session.
     async fn session(&self) -> Result<String, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
@@ -192,6 +265,23 @@ impl World {
         let opened = session::open(&mut tx, self.org, self.person, Stage::Full, &origin).await?;
         tx.commit().await?;
         Ok(opened.text.expose().to_owned())
+    }
+
+    /// Writes a record of `who` in `table`, and gives its id; [`World::new_records`] does not return it.
+    async fn record_of(&mut self, who: Uuid, table: RecordTable) -> Result<String, Box<dyn Error>> {
+        let principal = PersonId::from_uuid(who).to_string();
+        let mut record =
+            AuditRecord::new(Uuid::new_v4(), table, "workspace.update", Outcome::Allowed);
+        record.principal = Some(Party {
+            id: &principal,
+            name: None,
+            kind: PrincipalKind::Person,
+        });
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        write_record(&mut tx, &record).await?;
+        tx.commit().await?;
+        self.seen.insert(record.id);
+        Ok(record.id.to_string())
     }
 
     /// Every record not returned before, oldest first.
@@ -297,28 +387,36 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 87;
+const OPERATIONS: usize = 108;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
     let mut w = World::new().await?;
-    let reader = w.token(TokenScope::Read).await?;
+    // A token that may only read is refused every change; an audited read is refused to who has no role.
+    let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
+    let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
     let all = operations();
     assert_eq!(all.len(), OPERATIONS);
-    for (operation, entry) in all {
+    for (n, (operation, entry)) in all.into_iter().enumerate() {
         let path = w.path(entry, "any");
+        // A workspace's trail is hidden from him with its workspace; the organization's is only refused.
+        let (who, refused) = match entry.audit {
+            Audit::AuditedRead(_) if entry.path.contains("{ws}") => (&his, 404),
+            Audit::AuditedRead(_) => (&his, 403),
+            _ => (&readers[n % readers.len()], 403),
+        };
         let (status, body) = w
             .send(
                 entry.method.as_str(),
                 &path,
-                Some(As::Token(&reader)),
+                Some(As::Token(who)),
                 "",
                 &Value::Null,
             )
             .await?;
         let left = w.of_the_call().await?;
-        if status != 403 || left != [(action(entry).to_owned(), "denied".to_owned())] {
+        if status != refused || left != [(action(entry).to_owned(), "denied".to_owned())] {
             wrong.push(format!("{operation} {path}: {status} {left:?} {body}"));
         }
     }
@@ -351,6 +449,7 @@ impl Run<'_> {
         operation: &'static str,
         call: Call<'_>,
         outcome: &str,
+        answer: Option<u16>,
     ) -> Result<Value, Box<dyn Error>> {
         let entry = *operations().get(operation).ok_or(operation)?;
         let path = self.w.path(entry, call.last);
@@ -369,12 +468,16 @@ impl Run<'_> {
         let records = audit_action(action).ok_or(action)?.records;
         let good = match outcome {
             "allowed" => (200..300).contains(&status),
-            _ => status >= 400,
+            _ => answer.map_or(status >= 400, |expected| status == expected),
         };
         let expected = match records {
             AuditRecords::DeniedOnly => Vec::new(),
+            AuditRecords::ReadOfOthers if outcome == "failed" => Vec::new(),
             // The calls here change one object each; an operation's end is asked for by `ends`.
-            AuditRecords::One | AuditRecords::EachObject | AuditRecords::AcceptAndEnd { .. } => {
+            AuditRecords::One
+            | AuditRecords::ReadOfOthers
+            | AuditRecords::EachObject
+            | AuditRecords::AcceptAndEnd { .. } => {
                 vec![(action.to_owned(), outcome.to_owned())]
             }
         };
@@ -392,13 +495,26 @@ impl Run<'_> {
         call: Call<'_>,
     ) -> Result<Value, Box<dyn Error>> {
         self.allowed.insert(operation);
-        self.call(operation, call, "allowed").await
+        self.call(operation, call, "allowed", None).await
     }
 
     /// A call that is allowed and then fails.
     async fn fails(&mut self, operation: &'static str, call: Call<'_>) -> TestResult {
         self.failed.insert(operation);
-        self.call(operation, call, "failed").await.map(|_| ())
+        self.call(operation, call, "failed", None).await.map(|_| ())
+    }
+
+    /// A call that is allowed and then fails with `status`, so not for another reason.
+    async fn fails_with(
+        &mut self,
+        status: u16,
+        operation: &'static str,
+        call: Call<'_>,
+    ) -> TestResult {
+        self.failed.insert(operation);
+        self.call(operation, call, "failed", Some(status))
+            .await
+            .map(|_| ())
     }
 }
 
@@ -454,7 +570,7 @@ const WITHOUT_ALLOWED: [&str; 10] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 21] = [
+const WITHOUT_FAILED: [&str; 25] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
@@ -476,6 +592,9 @@ const WITHOUT_FAILED: [&str; 21] = [
     "deny_device_request",
     // A question it cannot answer (`400`, `404`) leaves none on purpose: only an answer tells what a principal may do.
     "explain_access",
+    // A read that fails answered nothing and leaves no record.
+    "get_audit_record",
+    "get_org_audit_record",
     // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
     // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
     "purge_object",
@@ -489,6 +608,9 @@ const WITHOUT_FAILED: [&str; 21] = [
     "revoke_my_sessions",
     // `404` for a person who is not there; else only an error of ours.
     "revoke_person_sessions",
+    // As `get_audit_record`.
+    "search_audit",
+    "search_org_audit",
     "set_flag_rule",
     // `404` for a kernel that the caller may not stop; else only an error of ours.
     "stop_kernel",
@@ -498,12 +620,14 @@ const WITHOUT_FAILED: [&str; 21] = [
 ];
 
 /// The catalog's writes over the REST API (drops, schema and catalog create, comment changes of catalogs and schemas,
-/// rename), which have no call here yet. `platformd`'s `browse_routes` tests hold the records of their allowed and
-/// refused calls. A failed call of one (a stale `If-Match`, a name taken) leaves no record yet: when it does, its
-/// calls come here and this list goes.
-const CATALOG: [&str; 8] = [
+/// rename) and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
+/// `branch_routes` tests hold the records of their allowed and refused calls. A failed call of one (a stale
+/// `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and this list goes.
+const CATALOG: [&str; 10] = [
+    "create_branch",
     "create_catalog",
     "create_schema",
+    "discard_branch",
     "drop_catalog",
     "drop_object",
     "drop_schema",
@@ -664,9 +788,29 @@ impl Rows<'_> {
     }
 }
 
-#[tokio::test]
+/// A thread of its own with a big stack: the run starts the whole server in a debug build, and the frames of that
+/// start-up outgrow a test thread's 2 MiB whenever the server gains a mount.
+#[test]
+fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
+    let run = std::thread::Builder::new()
+        .name("every-operation".to_owned())
+        .stack_size(64 << 20)
+        .spawn(|| -> Result<(), String> {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            runtime
+                .block_on(Box::pin(every_operation_run()))
+                .map_err(|e| e.to_string())
+        })?;
+    run.join()
+        .map_err(|_| "the run panicked")?
+        .map_err(Into::into)
+}
+
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]
-async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
+async fn every_operation_run() -> TestResult {
     let mut w = World::new().await?;
     let cookie = w.session().await?;
     let current = w.token(TokenScope::Write).await?;
@@ -798,6 +942,23 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         stale("run_code", json!({"value": false})),
     )
     .await?;
+
+    // What time costs: the declared tag keys and a budget.
+    let keys = |key: &str| json!({"keys": [{"key": key}]});
+    run.made("declare_cost_tags", with("", keys("team")))
+        .await?;
+    run.fails("declare_cost_tags", stale("", keys("project")))
+        .await?;
+    let budget = || json!({"name": "all", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100});
+    let made = run.made("create_budget", with("", budget())).await?;
+    let id = text(&made, "id")?;
+    run.fails("create_budget", with("", budget())).await?;
+    run.made("update_budget", with(&id, json!({"amount": 200})))
+        .await?;
+    run.fails("update_budget", stale(&id, json!({"amount": 300})))
+        .await?;
+    run.fails("delete_budget", stale(&id, Value::Null)).await?;
+    run.made("delete_budget", to(&id)).await?;
 
     // The people, the teams and the service principals.
     let ben = json!({"name": "Ben", "email": "ben@example.com"});
@@ -949,6 +1110,46 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         .await?;
     run.made("install_samples", to("")).await?;
 
+    // The saved queries and the dashboards.
+    let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
+    let board = |title: &str| json!({"version": 1, "title": title, "panels": []});
+    for (operations, first, second) in [
+        (
+            [
+                "create_saved_query",
+                "update_saved_query",
+                "restore_saved_query",
+                "delete_saved_query",
+            ],
+            query("SELECT 1"),
+            query("SELECT 2"),
+        ),
+        (
+            [
+                "create_dashboard",
+                "update_dashboard",
+                "restore_dashboard",
+                "delete_dashboard",
+            ],
+            board("One"),
+            board("Two"),
+        ),
+    ] {
+        let [create, update, restore, delete] = operations;
+        let body = json!({"name": "sales", "document": first});
+        let made = run.made(create, with("", body.clone())).await?;
+        let id = text(&made, "id")?;
+        run.fails_with(409, create, with("", body)).await?;
+        let body = json!({"document": second});
+        run.made(update, with(&id, body.clone())).await?;
+        run.fails_with(412, update, stale(&id, body)).await?;
+        let body = json!({"number": 1});
+        run.made(restore, with(&id, body.clone())).await?;
+        run.fails_with(412, restore, stale(&id, body)).await?;
+        run.fails_with(412, delete, stale(&id, Value::Null)).await?;
+        run.made(delete, to(&id)).await?;
+    }
+
     // The catalog's comment change, and the trash's undrops and purges.
     let lake = Lake::new(run.w).await?;
     run.made("patch_object", with(&lake.notes, json!({"comment": "raw"})))
@@ -1048,6 +1249,28 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     )
     .await?;
 
+    // The trail, and a record of it that is another person's (Ravi's, from above).
+    run.w.new_records().await?;
+    for (table, search, get) in [
+        (RecordTable::Workspace, "search_audit", "get_audit_record"),
+        (
+            RecordTable::Organization,
+            "search_org_audit",
+            "get_org_audit_record",
+        ),
+    ] {
+        let his = run.w.record_of(ravi, table).await?;
+        let listed = run.made(search, to("")).await?;
+        let found = listed["items"]
+            .as_array()
+            .and_then(|all| {
+                all.iter()
+                    .find(|r| r["id"].as_str().is_some_and(|id| id.ends_with(&his)))
+            })
+            .ok_or_else(|| format!("no record of Ravi's: {listed}"))?;
+        assert_eq!(found["principal"]["name"], "Ravi");
+        run.made(get, to(&text(found, "id")?)).await?;
+    }
     // A webhook, put in as the create would: the server here has no secrets store to make its secret.
     let webhook = Uuid::now_v7();
     let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
@@ -1082,6 +1305,23 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.fails("delete_webhook", stale(&webhook, Value::Null))
         .await?;
     run.made("delete_webhook", to(&webhook)).await?;
+
+    // An alert rule.
+    let rule = json!({"name": "Slow", "kind": "query_long", "params": {"seconds": 60}});
+    let made = run.made("create_alert_rule", with("", rule)).await?;
+    let rule = text(&made, "id")?;
+    run.fails(
+        "create_alert_rule",
+        with("", json!({"name": "", "kind": "query_long"})),
+    )
+    .await?;
+    run.made("update_alert_rule", with(&rule, json!({"enabled": false})))
+        .await?;
+    run.fails("update_alert_rule", stale(&rule, json!({"enabled": true})))
+        .await?;
+    run.fails("delete_alert_rule", stale(&rule, Value::Null))
+        .await?;
+    run.made("delete_alert_rule", to(&rule)).await?;
 
     // A flag an earlier release declared.
     let mut tx = run.w.db.store.organization(run.w.org).await?;
@@ -1160,21 +1400,7 @@ async fn a_hidden_object_is_recorded_and_answers_as_one_that_is_not_there() -> T
     assert_eq!(status, 201, "{token}");
     w.new_records().await?;
 
-    // Ravi is of the organization and of none of its workspaces.
-    let ravi = Uuid::now_v7();
-    let mut tx = w.db.store.organization(w.org).await?;
-    sqlx::query(
-        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
-         VALUES ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com', 'active')",
-    )
-    .bind(w.org)
-    .bind(ravi)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    let asha = std::mem::replace(&mut w.person, ravi);
-    let his = w.token(TokenScope::Write).await?;
-    w.person = asha;
+    let (_, his) = w.ravi().await?;
 
     let ws = |id: Uuid| WorkspaceId::from_uuid(id).to_string();
     let (here, nowhere) = (ws(w.ws), ws(Uuid::now_v7()));

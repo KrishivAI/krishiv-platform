@@ -696,7 +696,9 @@ where
 
     /// The idle stop: the compute is stopped with `IdleStop` (wakeable), written against the snapshot's
     /// generation, so any change to the compute since the read (a person's stop, an edit of its idle timeout) wins
-    /// and the stop is not written; the next pass drains its members. No start can be asked in between that this
+    /// and the stop is not written; the next pass drains its members. Auto's value leaves the generation alone, so
+    /// the timeout in effect is read again in the fence and the members are checked against that one: a raise by
+    /// Auto since the snapshot keeps a compute running that the snapshot's shorter timeout would have stopped. No start can be asked in between that this
     /// would override: a start is asked only when no member takes new sessions (`crate::start`), and an idle stop
     /// is planned only while one does.
     ///
@@ -705,12 +707,16 @@ where
     /// older than the timeout (a poll of this pass that answered busy, a later session or a crash wins; Fable
     /// 7f9a3e3 finding 1). The pass's loop also leaves the stop out when a poll of this pass did not answer idle.
     async fn idle_stop(&self, claim: &ComputeClaim, snap: &Snapshot) -> Result<Step, StoreError> {
-        let Some(timeout) = snap.compute.idle_timeout else {
+        if snap.compute.idle_timeout.is_none() {
             return Ok(Step::Next);
-        };
+        }
         let causes = self.specs.refusal_causes(&claim.key).await?;
         let Some(mut f) = self.fence(claim).await? else {
             return Ok(Step::Lost);
+        };
+        let Some(timeout) = f.idle_timeout().await? else {
+            f.commit().await?;
+            return Ok(Step::Next);
         };
         if !f.all_idle(timeout, (self.clock)()).await? {
             f.commit().await?;
@@ -720,7 +726,7 @@ where
             .stop_compute(&mut f, snap, StopReason::IdleStop, causes)
             .await?;
         if step == Step::Next {
-            let after = snap.compute.idle_timeout.map_or(0, |t| t.as_secs());
+            let after = timeout.as_secs();
             f.event(
                 &snap.compute.name,
                 None,

@@ -6,6 +6,8 @@
 //!   tenancy settings already set, and the two named cross-organization entry points.
 //! - [`flags`]: feature flags' rows and a workspace's evaluation.
 //! - [`clock`]: the one clock of decisions, which a test can move.
+//! - [`cost_tag_values`]: which values of a cost tag count under their own name in a month, at most 1,000 from clients.
+//! - [`cost_tags`]: the cost tag keys an organization declares, and the rules for tags on objects and queries.
 //! - [`install`]: the install's identity (organization id, region, cell), written once by `platformd init`.
 //! - [`roles`]: the five database roles and the SQL that makes them.
 //! - [`migrate`](mod@migrate): the embedded, forward-only migrations and the schema's compatibility row.
@@ -19,6 +21,8 @@
 //! - [`webhooks`]: what holds the outbox's rows back for a webhook endpoint that is behind.
 
 pub mod clock;
+pub mod cost_tag_values;
+pub mod cost_tags;
 mod error;
 pub mod flags;
 pub mod install;
@@ -37,5 +41,6 @@ pub mod webhooks;
 pub use error::StoreError;
 pub use listen::{OnPayload, Wakes};
 pub use store::{
-    AUTHORITY_FINGERPRINT_KEY, CrossOrgTx, HousekeepingTx, PositionTx, Store, StoreConfig, TenantTx,
+    AUTHORITY_FINGERPRINT_KEY, CrossOrgTx, HousekeepingTx, PoolFigures, PositionTx, Store,
+    StoreConfig, TenantTx,
 };

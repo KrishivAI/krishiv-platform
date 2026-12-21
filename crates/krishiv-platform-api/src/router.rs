@@ -86,7 +86,8 @@ pub static AUDIT_ACTION_LIST: RouteEntry = RouteEntry::new(
 
 /// The frame's own entries, which every public table includes: [`VERSION`], [`AUDIT_ACTION_LIST`], the operations
 /// resource ([`crate::operation_routes::operation_entries`], mounted by [`crate::operation_routes::mount_operations`]),
-/// the workspace's home ([`crate::home::home_entries`], mounted by [`crate::home::mount_home`]) and the workspace's
+/// the workspace's home ([`crate::home::home_entries`], mounted by [`crate::home::mount_home`]), the workspace's
+/// health ([`crate::health::health_entries`], mounted by [`crate::health::mount_health`]) and the workspace's
 /// usage ([`crate::usage::usage_entries`], mounted by [`crate::usage::mount_usage`]; `platformd` serve mounts it
 /// with the role check answering its admin question).
 /// The public document of the whole platform is generated from the table `platformd` assembles; until it
@@ -96,6 +97,7 @@ pub fn frame_entries() -> Vec<&'static RouteEntry> {
     let mut entries = vec![&VERSION, &AUDIT_ACTION_LIST];
     entries.extend(crate::operation_routes::operation_entries());
     entries.extend(crate::home::home_entries());
+    entries.extend(crate::health::health_entries());
     entries.extend(crate::usage::usage_entries());
     entries
 }

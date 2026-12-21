@@ -145,6 +145,18 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
             (XORG, "SELECT (expires_at)"),
         ],
     },
+    // The secrets' store's start check of install-level roots (the secrets' store note, section 3): `platformd`
+    // reads it at start; the root's first configuration writes a row, the old root's removal deletes it.
+    InstallWide {
+        table: "root_key_checks",
+        row_security: false,
+        grants: &[
+            (APP, "SELECT"),
+            (XORG, "SELECT"),
+            (XORG, "INSERT"),
+            (XORG, "DELETE"),
+        ],
+    },
     InstallWide {
         table: "signing_keys",
         row_security: false,
@@ -306,6 +318,11 @@ pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
     ),
     // `query_history_end()` reads the live row's content as the owner.
     ("query_live", &[("owner_select", "r", OWNER, WS_COND, "")]),
+    // `usage_late_record()`, the trigger on `query_history`, runs as the owner whoever writes the history (CO-1).
+    (
+        "usage_late_records",
+        &[("owner_insert", "a", OWNER, "", WS_COND)],
+    ),
     // `query_history_end()` and `query_history_rewrite()` queue a diagnosis as the owner (OP-1 piece 6).
     (
         "query_diagnoses_due",
@@ -343,6 +360,29 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("audit_records", "at"),
     ("org_audit_records", "at"),
 ];
+
+/// A tenant table on which the application role has less than the helper's `SELECT, INSERT, UPDATE, DELETE`: the
+/// table privileges it lost, and the columns it may still update.
+#[derive(Debug, Clone, Copy)]
+pub struct AppNarrowed {
+    /// The tenant table.
+    pub table: &'static str,
+    /// The table privileges revoked from the application role.
+    pub revoked: &'static [&'static str],
+    /// The columns it keeps `UPDATE` on.
+    pub updates: &'static [&'static str],
+    /// Why.
+    pub why: &'static str,
+}
+
+/// The application role's narrowed tenant tables, exactly.
+pub const APP_NARROWED: &[AppNarrowed] = &[AppNarrowed {
+    table: "org_keys",
+    revoked: &["UPDATE", "DELETE"],
+    updates: &["seals", "wraps"],
+    why: "a key's bytes, state and root change only in the rotation housekeeping, and a key goes only with its \
+          organization (the secrets' store note, sections 5, 7.2)",
+}];
 
 /// [`XORG_GRANTS`] and the lists kept in files of their own.
 fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
@@ -467,8 +507,20 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
     XorgColumnGrant {
         table: "ingest_positions",
         privilege: "UPDATE",
-        columns: &["position", "updated_at", "member_ended_at", "final_at"],
-        why: "the batch's position, the final batch and the interval close (AU-T2)",
+        columns: &[
+            "position",
+            "updated_at",
+            "member_ended_at",
+            "final_at",
+            "read_through",
+        ],
+        why: "the batch's position, the final batch, the interval close (AU-T2) and how far the file was read (CO-1)",
+    },
+    XorgColumnGrant {
+        table: "ingest_gaps",
+        privilege: "UPDATE",
+        columns: &["lost_to"],
+        why: "the first record after a loss ends its stretch (CO-1)",
     },
     XorgColumnGrant {
         table: "sandboxes",
@@ -506,6 +558,33 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
 /// secret or its hash: no secret column, SH1-1; a table whose loop needs only some columns); every other table's
 /// is `{table}`.
 pub const XORG_SELECT: &[(&str, &[&str])] = &[
+    // The alert evaluator's find step: which alerts are due or running, and never a document, statement or number.
+    ("alerts", &["org_id", "workspace_id"]),
+    (
+        "alert_states",
+        &[
+            "org_id",
+            "workspace_id",
+            "alert_id",
+            "next_due_at",
+            "started_at",
+        ],
+    ),
+    ("alert_evaluations", &["org_id", "workspace_id"]),
+    // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
+    // retire step (the secrets' store note, sections 3, 5, 7.2).
+    (
+        "secret_versions",
+        &[
+            "org_id",
+            "workspace_id",
+            "secret_id",
+            "version",
+            "org_key_version",
+            "dk_nonce",
+            "dk",
+        ],
+    ),
     // With its row key's identifiers: the ingest loop's replace deletes a row by its key (audit section 4).
     (
         "query_history",
@@ -540,6 +619,31 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "member_id",
         ],
     ),
+    // The split's job finds the hours that are not final; housekeeping deletes by the hour (CO-1).
+    (
+        "usage_hour_state",
+        &[
+            "org_id",
+            "workspace_id",
+            "compute_id",
+            "member_id",
+            "hour_start",
+            "state",
+        ],
+    ),
+    (
+        "usage_hours",
+        &["org_id", "workspace_id", "id", "hour_start"],
+    ),
+    ("usage_day_sums", &["org_id", "workspace_id", "day"]),
+    ("cost_tag_values", &["org_id", "workspace_id", "month"]),
+    ("usage_late_records", &["org_id", "workspace_id", "id"]),
+    // `cost.budget_evaluate` finds the budgets (CO-1).
+    ("budgets", &["org_id", "workspace_id", "id"]),
+    (
+        "budget_alerts",
+        &["org_id", "workspace_id", "budget_id", "month"],
+    ),
     // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
     ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
     // The diagnosis task's search for workspaces with due rows; `tries` puts a workspace whose rows keep failing
@@ -553,6 +657,11 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "query_diagnoses_first_pass",
         &["org_id", "workspace_id", "done_at"],
     ),
+    // The alert evaluator's search for workspaces with enabled rules (OP-1 piece 5); the purge's `WHERE` on the
+    // other two.
+    ("alert_rules", &["org_id", "workspace_id", "enabled"]),
+    ("alert_rule_state", &["org_id", "workspace_id"]),
+    ("alert_events", &["org_id", "workspace_id"]),
     (
         "audit_records",
         &["org_id", "workspace_id", "at", "position"],
@@ -692,7 +801,11 @@ pub const CROSS_ORG_KEYS: &[CrossOrgKey] = &[CrossOrgKey {
 }];
 
 /// The `SECURITY DEFINER` trigger functions. A trigger needs no `EXECUTE`, so no role holds it.
-pub const DEFINER_TRIGGERS: &[&str] = &["grants_lapsed_key()", "principals_lapsed_grants()"];
+pub const DEFINER_TRIGGERS: &[&str] = &[
+    "grants_lapsed_key()",
+    "principals_lapsed_grants()",
+    "usage_late_record()",
+];
 
 /// The `SECURITY DEFINER` functions, by signature as Postgres prints it, and the one role that may execute each.
 pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
@@ -1518,6 +1631,17 @@ async fn policies_and_roles(
 /// of the cross-organization role's table `SELECT`, and its entries of [`XORG_GRANTS`] and [`XORG_COLUMN_GRANTS`].
 fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet<(String, String)> {
     let mut out = helper.clone();
+    for narrowed in APP_NARROWED.iter().filter(|n| n.table == table) {
+        for privilege in narrowed.revoked {
+            out.remove(&(APP.to_owned(), (*privilege).to_owned()));
+        }
+        out.extend(
+            narrowed
+                .updates
+                .iter()
+                .map(|c| (APP.to_owned(), format!("UPDATE ({c})"))),
+        );
+    }
     if let Some((_, columns)) = XORG_SELECT.iter().find(|(t, _)| *t == table) {
         out.remove(&(XORG.to_owned(), "SELECT".to_owned()));
         out.extend(

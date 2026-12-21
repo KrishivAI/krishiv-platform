@@ -16,6 +16,9 @@
 //!   days, is left out and counted (`krishiv_platform_records_out_of_window_total`; the reason words
 //!   `records_too_old` / `records_clock_ahead`).
 //!
+//! - **How far the file was read, and what was lost** (CO-1) pass through, duplicates or not: an empty or repeated
+//!   batch has no new line, and its `read_through` still counts.
+//!
 //! The database side (the `query_live` and `query_history` writes, the position row, `final_at`) takes the
 //! [`Prepared`] value in one transaction.
 
@@ -91,6 +94,10 @@ pub struct Prepared {
     pub position: Position,
     /// The member's last batch: the transaction sets `ingest_positions.final_at`.
     pub final_batch: bool,
+    /// Everything the member wrote before this time (microseconds, the collector's clock) was read.
+    pub read_through: Option<i64>,
+    /// Segments were lost; the first one after them.
+    pub lost_before: Option<u64>,
     /// What was left out.
     pub counts: IngestCounts,
 }
@@ -176,6 +183,8 @@ pub fn prepare(
         records,
         position,
         final_batch: batch.final_batch,
+        read_through: batch.read_through,
+        lost_before: batch.lost.map(|l| l.generation),
         counts,
     })
 }

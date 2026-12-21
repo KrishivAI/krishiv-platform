@@ -79,13 +79,23 @@ where
     P: Post + Send + 'static,
 {
     tokio::task::spawn_blocking(move || {
+        let now = now_us();
         let step = if finishing {
-            collector.finish()
+            collector.finish(now)
         } else {
-            collector.step()
+            collector.step(now)
         };
         (collector, step)
     })
     .await
     .map_err(|e| TaskError::Panicked(e.to_string()))
+}
+
+/// The machine's clock in microseconds since the epoch (0 before it: nothing then counts as read).
+fn now_us() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_micros()).ok())
+        .unwrap_or(0)
 }

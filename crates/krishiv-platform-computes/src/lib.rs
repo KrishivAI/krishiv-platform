@@ -17,12 +17,16 @@
 pub mod admission;
 pub mod adopt;
 pub mod auto;
+pub mod auto_concurrency;
+pub mod auto_idle;
+pub mod auto_loop;
 pub mod billing;
 pub mod catalog_settings;
 pub mod claims;
 pub mod compute_api;
 pub mod compute_state;
 pub mod engine;
+pub mod health;
 pub mod home;
 pub mod local;
 pub mod member;

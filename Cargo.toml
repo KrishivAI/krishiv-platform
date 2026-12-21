@@ -98,6 +98,7 @@ krishiv-platform-logring = { path = "crates/krishiv-platform-logring" }
 krishiv-platform-compute-conformance = { path = "crates/krishiv-platform-compute-conformance" }
 krishiv-platform-compute-kubernetes = { path = "crates/krishiv-platform-compute-kubernetes" }
 krishiv-platform-computes = { path = "crates/krishiv-platform-computes" }
+krishiv-platform-cost = { path = "crates/krishiv-platform-cost" }
 krishiv-platform-egress = { path = "crates/krishiv-platform-egress" }
 krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client" }
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
@@ -108,6 +109,7 @@ krishiv-platform-dashboards = { path = "crates/krishiv-platform-dashboards" }
 krishiv-platform-notebooks = { path = "crates/krishiv-platform-notebooks" }
 krishiv-platform-projects = { path = "crates/krishiv-platform-projects" }
 krishiv-platform-records = { path = "crates/krishiv-platform-records" }
+krishiv-platform-secrets = { path = "crates/krishiv-platform-secrets" }
 krishiv-platform-sandbox-backend = { path = "crates/krishiv-platform-sandbox-backend" }
 krishiv-platform-sandbox-conformance = { path = "crates/krishiv-platform-sandbox-conformance" }
 krishiv-platform-sandbox-docker = { path = "crates/krishiv-platform-sandbox-docker" }
