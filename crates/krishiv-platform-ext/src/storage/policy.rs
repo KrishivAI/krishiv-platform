@@ -21,7 +21,7 @@
 
 use serde_json::{Value, json};
 
-use super::{AccessMode, KeyMode, Place, Prefix, StorageError};
+use super::{AccessMode, KeyMode, Place, Prefix, Reserved, StorageError};
 
 /// Which STS reads the policy (`krishiv.platform.storage.sts.dialect`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -77,7 +77,15 @@ pub fn session_policy_for(
     let mut statements = match mode {
         AccessMode::Read => read(bucket, prefix, &[]),
         AccessMode::Write => {
-            let mut s = read(bucket, prefix, &["s3:AbortMultipartUpload"]);
+            // An upload's resume lists its parts: on the one staging key alone, so no table's or volume's key has it.
+            let one_staging_key =
+                !prefix.is_folder() && place == Place::VolumeReserved(Reserved::Staging);
+            let extra: &[&str] = if one_staging_key {
+                &["s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+            } else {
+                &["s3:AbortMultipartUpload"]
+            };
+            let mut s = read(bucket, prefix, extra);
             s.extend(create_only(&objects, dialect));
             s
         }
@@ -240,6 +248,27 @@ mod tests {
                 "s3:PutObject"
             ]
         );
+    }
+
+    #[test]
+    fn only_a_key_on_one_staging_key_lists_parts() {
+        let lists = |mode, prefix: &Prefix| {
+            let p = session_policy("lake", mode, prefix).unwrap();
+            actions(&p, "Allow")
+                .iter()
+                .any(|a| a == "s3:ListMultipartUploadParts")
+        };
+        let staged = Prefix::key("o/a/w/b/v/c/.staging/h").unwrap();
+        assert!(lists(AccessMode::Write, &staged));
+        assert!(!lists(AccessMode::Read, &staged));
+        let others = [
+            table(),
+            Prefix::folder("o/a/w/b/v/c").unwrap(),
+            Prefix::key("o/a/w/b/v/c/f/file").unwrap(),
+        ];
+        for other in others {
+            assert!(!lists(AccessMode::Write, &other), "{other}");
+        }
     }
 
     #[test]

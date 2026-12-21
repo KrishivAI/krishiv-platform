@@ -9,8 +9,9 @@
 //! read compared (`head_object`, `copied_etag`, `version_seq`); when a platform commit or copy moved the row
 //! meanwhile it does nothing and the commit goes on, where the token decides.
 
+use krishiv_platform_api::git::{GitFilesError, GitOperations};
 use krishiv_platform_ext::storage::{ObjectStat, Prefix, StorageBackend, StorageError};
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -36,6 +37,9 @@ pub enum CommitError {
     /// The handle's refusal ([`HandleError::Changed`] also after an adoption).
     #[error(transparent)]
     Handle(#[from] HandleError),
+    /// The Git module's check of a tied handle's operation failed.
+    #[error(transparent)]
+    Git(#[from] GitFilesError),
     /// The store of objects failed, or a key was not one.
     #[error(transparent)]
     Storage(#[from] StorageError),
@@ -58,6 +62,7 @@ impl CommitError {
             Self::HandleEmpty => Some("KRISHIV_FILE_HANDLE_EMPTY"),
             Self::TooLarge { .. } => Some("KRISHIV_FILE_TOO_LARGE"),
             Self::Handle(e) => e.class(),
+            Self::Git(e) => e.class(),
             Self::Storage(_) | Self::Store(_) => None,
         }
     }
@@ -273,10 +278,10 @@ pub(crate) async fn adopt_as_head(
             .execute(&mut *conn)
             .await?;
             insert_version(conn, file_id, version_seq, "delete", key, None).await?;
-            // The renames behind it move nothing now.
+            // The renames behind it move nothing now. One that has moved its object still clears the old key.
             sqlx::query(
                 "UPDATE file_versions SET state = 'skipped', updated_at = clock_timestamp(), version = version + 1 \
-                 WHERE file_id = $1 AND kind = 'rename' AND state = 'pending'",
+                 WHERE file_id = $1 AND kind = 'rename' AND state = 'pending' AND source_etag IS NULL",
             )
             .bind(file_id)
             .execute(&mut *conn)
@@ -286,7 +291,7 @@ pub(crate) async fn adopt_as_head(
     Ok(())
 }
 
-/// The adoption's `file_versions` row: an `outside` one with the object's `ETag`, version id and checksum, or a
+/// The adoption's `file_versions` row: an `outside` one with the object's `ETag`, version id, checksum and size, or a
 /// `delete` one with no object. Both are done (`copied`): the store already holds what they record.
 async fn insert_version(
     conn: &mut PgConnection,
@@ -298,8 +303,8 @@ async fn insert_version(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO file_versions (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key, \
-                                    copied_etag, store_version_id, checksum) \
-         SELECT org_id, workspace_id, $2, id, $3, $4, true, 'copied', $5, $6, $7, $8 \
+                                    copied_etag, store_version_id, checksum, size) \
+         SELECT org_id, workspace_id, $2, id, $3, $4, true, 'copied', $5, $6, $7, $8, $9 \
          FROM volume_files WHERE id = $1",
     )
     .bind(file_id)
@@ -310,6 +315,7 @@ async fn insert_version(
     .bind(found.map(|f| f.etag.as_str()))
     .bind(found.and_then(|f| f.version_id.as_deref()))
     .bind(found.and_then(|f| f.checksum_sha256.as_deref()))
+    .bind(found.map(|f| i64::try_from(f.size).unwrap_or(i64::MAX)))
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -365,14 +371,39 @@ pub async fn commit_checked<B: StorageBackend>(
     at: &Target,
     max_size: Option<u64>,
 ) -> Result<Committed, CommitError> {
-    let Target {
-        org_id,
-        workspace_id,
-        file_id,
-        handle_id,
-    } = *at;
-    let mut tx = store.workspace(org_id, workspace_id).await?;
-    let head = head_row(&mut tx, file_id, handle_id)
+    let (tx, committed) = commit_open(store, backend, at, max_size).await?;
+    tx.commit().await?;
+    Ok(committed)
+}
+
+/// [`commit_checked`] with its last transaction still open, so a route stores its answer with the change; dropped,
+/// nothing is committed and the handle stays open.
+///
+/// # Errors
+/// As [`commit_checked`].
+pub async fn commit_open<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    max_size: Option<u64>,
+) -> Result<(TenantTx, Committed), CommitError> {
+    commit_with(store, backend, at, max_size, None).await
+}
+
+/// The reads of a commit before its transaction: read (i) of the staging key, refused over `max_size` bytes, then
+/// read (ii) of the path, whose outside write or delete is adopted in a transaction of its own and refuses the
+/// commit ([`HandleError::Changed`]). What read (i) found.
+///
+/// # Errors
+/// As [`commit_checked`].
+pub(super) async fn reads<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    max_size: Option<u64>,
+) -> Result<StagedObject, CommitError> {
+    let mut tx = store.workspace(at.org_id, at.workspace_id).await?;
+    let head = head_row(&mut tx, at.file_id, at.handle_id)
         .await?
         .ok_or(HandleError::Absent)?;
     tx.commit().await?;
@@ -385,15 +416,51 @@ pub async fn commit_checked<B: StorageBackend>(
     }
     let find = read_path(backend, &head).await?;
     if find != PathFind::Unchanged {
-        let mut tx = store.workspace(org_id, workspace_id).await?;
-        let adopted = adopt(&mut tx, file_id, &head, &find).await?;
+        let mut tx = store.workspace(at.org_id, at.workspace_id).await?;
+        let adopted = adopt(&mut tx, at.file_id, &head, &find).await?;
         tx.commit().await?;
         if adopted {
             return Err(HandleError::Changed.into());
         }
     }
+    Ok(staged)
+}
+
+/// [`commit_open`] that may commit a handle tied to a Git operation, when `git` says the operation lives. With no
+/// `git`, a tied handle has ended.
+pub(super) async fn commit_with<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    max_size: Option<u64>,
+    git: Option<&dyn GitOperations>,
+) -> Result<(TenantTx, Committed), CommitError> {
+    let Target {
+        org_id,
+        workspace_id,
+        file_id,
+        handle_id,
+    } = *at;
+    let staged = reads(store, backend, at, max_size).await?;
     let mut tx = store.workspace(org_id, workspace_id).await?;
+    // The Git row is read first: no transaction takes one after a handle or a file row.
+    let tied: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT git_operation_id FROM file_write_handles WHERE id = $1 AND file_id = $2",
+    )
+    .bind(handle_id)
+    .bind(file_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
+    if let Some(operation) = tied {
+        let live = match git {
+            Some(git) => git.operation_live(&mut tx, operation).await?,
+            None => false,
+        };
+        if !live {
+            return Err(HandleError::Ended.into());
+        }
+    }
     let committed = handles::commit(&mut tx, file_id, handle_id, &staged.as_staged()).await?;
-    tx.commit().await?;
-    Ok(committed)
+    Ok((tx, committed))
 }

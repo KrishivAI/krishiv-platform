@@ -109,8 +109,16 @@ impl Minio {
     /// # Errors
     /// When the store refuses its configuration.
     pub fn store(&self) -> Result<S3Store<TcpTransport>, Error> {
+        self.store_over(TcpTransport)
+    }
+
+    /// As [`Minio::store`], over `transport`.
+    ///
+    /// # Errors
+    /// As [`Minio::store`].
+    pub fn store_over<T: S3Transport>(&self, transport: T) -> Result<S3Store<T>, Error> {
         Ok(S3Store::new(
-            TcpTransport,
+            transport,
             &self.endpoint,
             REGION,
             &self.bucket,

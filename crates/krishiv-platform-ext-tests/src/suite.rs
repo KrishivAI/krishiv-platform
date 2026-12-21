@@ -342,6 +342,7 @@ pub fn staging_request(mode: AccessMode, staging_key: &str) -> Result<KeyRequest
 ///
 /// # Errors
 /// The first check that does not hold.
+#[expect(clippy::too_many_lines, reason = "one upload's life, in order")]
 pub async fn uploads<B: StorageBackend>(backend: &B, s3: bool) -> Result<(), Error> {
     const STAGING: &str = "o/o1/w/w1/v/v1/.staging/h1";
     let staging = key(STAGING)?;
@@ -358,6 +359,17 @@ pub async fn uploads<B: StorageBackend>(backend: &B, s3: bool) -> Result<(), Err
     ensure(
         one.number == 1 && one.etag.starts_with('"') && one.checksum_sha256.len() == 44,
         format!("a part: {one:?}"),
+    )?;
+    let listed = backend.list_parts(&write, &staging, &id).await?;
+    let same = listed.iter().zip([&one, &two]).all(|(got, sent)| {
+        got.number == sent.number
+            && got.etag == sent.etag
+            && got.checksum_sha256.as_ref() == Some(&sent.checksum_sha256)
+    });
+    let sizes: Vec<u64> = listed.iter().map(|p| p.size).collect();
+    ensure(
+        same && sizes == [5 * 1024 * 1024, 4],
+        format!("the parts listed: {listed:?}"),
     )?;
     let backwards = backend
         .complete_upload(&write, &staging, &id, &[two.clone(), one.clone()])
@@ -387,6 +399,11 @@ pub async fn uploads<B: StorageBackend>(backend: &B, s3: bool) -> Result<(), Err
     ensure(
         bytes.len() == first.len() + 4 && bytes.ends_with(b"atail"),
         "the object is the parts in order",
+    )?;
+    let gone = backend.list_parts(&write, &staging, &id).await;
+    ensure(
+        matches!(&gone, Err(StorageError::Refused { status: 404, code, .. }) if code == "NoSuchUpload"),
+        format!("the parts of a completed upload: {gone:?}"),
     )?;
 
     // Create-only: a second upload onto the key is refused when it completes, and the first object stays.
