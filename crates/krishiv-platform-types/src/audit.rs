@@ -141,6 +141,24 @@ const STATE: &[AuditField] = &[AuditField {
     secret: false,
 }];
 
+/// The change of an organization's declared cost tag keys.
+const COST_TAG_KEYS: &[AuditField] = &[AuditField {
+    name: "keys",
+    secret: false,
+}];
+
+/// The fields of a budget. Its scope and unit change only by its create and its delete.
+const BUDGET: &[AuditField] = &[
+    plain("name"),
+    plain("scope"),
+    plain("unit"),
+    plain("amount"),
+    plain("thresholds"),
+    plain("forecast"),
+    plain("anomaly"),
+    plain("destination_ids"),
+];
+
 /// The change of a name.
 const NAME: &[AuditField] = &[AuditField {
     name: "name",
@@ -270,6 +288,20 @@ const fn starting(
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("agent.create", &["create_agent"]),
+    action("agent.delete", &["delete_agent"]),
+    action("agent.resume", &["resume_agent"]),
+    action("agent.suspend", &["suspend_agent"]),
+    action("agent.transfer", &["transfer_agent"]),
+    action("agent.update", &["update_agent"]),
+    action("agent_credential.create", &["create_agent_credential"]),
+    action("agent_credential.delete", &["delete_agent_credential"]),
+    action("agent_membership.create", &["admit_agent"]),
+    action("agent_membership.delete", &["remove_agent"]),
+    action("alert.create", &["create_alert"]),
+    action("alert.delete", &["delete_alert"]),
+    action("alert.evaluate", &["evaluate_alert"]),
+    action("alert.update", &["update_alert"]),
     changing("alert_rule.create", &["create_alert_rule"], ALERT_RULE),
     action("alert_rule.delete", &["delete_alert_rule"]),
     changing("alert_rule.update", &["update_alert_rule"], ALERT_RULE),
@@ -288,6 +320,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     },
     action("branch.create", &["create_branch"]),
     action("branch.discard", &["discard_branch"]),
+    changing("budget.create", &["create_budget"], BUDGET),
+    changing("budget.delete", &["delete_budget"], BUDGET),
+    changing("budget.update", &["update_budget"], BUDGET),
     action("catalog.create", &["create_catalog"]),
     action("catalog.drop", &["drop_catalog"]),
     action("catalog.purge", &["purge_catalog"]),
@@ -312,6 +347,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         &["update_context_item"],
         CONTEXT_ITEM,
     ),
+    changing("cost_tag.declare", &["declare_cost_tags"], COST_TAG_KEYS),
     action("credential.delete", &["delete_my_credential"]),
     action(
         "credential.enrol",
@@ -327,6 +363,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "rename_my_credential",
         ],
     ),
+    action("dashboard.create", &["create_dashboard"]),
+    action("dashboard.delete", &["delete_dashboard"]),
+    action("dashboard.restore", &["restore_dashboard"]),
+    action("dashboard.run", &["run_dashboard"]),
+    action("dashboard.update", &["update_dashboard"]),
     changing("flag.delete", &["delete_flag"], FLAG),
     changing("flag.update", &["update_flag"], FLAG),
     changing("flag_rule.delete", &["delete_flag_rule"], FLAG),
@@ -389,6 +430,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    action("saved_query.create", &["create_saved_query"]),
+    action("saved_query.delete", &["delete_saved_query"]),
+    action("saved_query.restore", &["restore_saved_query"]),
+    action("saved_query.update", &["update_saved_query"]),
     action("schema.create", &["create_schema"]),
     action("schema.drop", &["drop_schema"]),
     action("schema.purge", &["purge_schema"]),

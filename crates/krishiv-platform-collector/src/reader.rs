@@ -6,7 +6,9 @@
 //! across restarts, and deletes the oldest past its file limit. A position is the segment number (the
 //! generation) and the count of whole lines of it already read; a record's id is its generation and its line
 //! number from 1. Only lines ending in `\n` are read: the tail of the open segment may be half written. A
-//! segment removed before it was read is counted in [`Batch::lost_segments`], never skipped silently.
+//! segment removed before it was read is counted on the first line after it
+//! ([`Line::lost_before`]), or in [`Reader::lost`] until there is one, never skipped silently. Segments are
+//! numbered from 1, so a first segment with a higher number means that earlier ones are lost.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
@@ -41,6 +43,10 @@ pub struct Line {
     pub line: u64,
     /// The line without its `\n`.
     pub text: String,
+    /// Segments the engine removed before they were read whole, between the line read before this one and this one.
+    /// Not on the wire: it belongs to the batch, not to the record.
+    #[serde(skip)]
+    pub lost_before: u64,
 }
 
 /// What one call of [`Reader::read`] found.
@@ -48,8 +54,12 @@ pub struct Line {
 pub struct Batch {
     /// The lines, in file order.
     pub lines: Vec<Line>,
-    /// Segments the engine removed before they were read whole.
+    /// Segments this read found removed before they were read whole.
     pub lost_segments: u64,
+    /// The read met the end of the last segment: everything the member had written when the read began is in
+    /// this read or an earlier one. False when it stopped at its line limit, at a half-written line, or when there
+    /// is no segment to read.
+    pub at_end: bool,
 }
 
 /// Reads the segments under one prefix.
@@ -59,6 +69,8 @@ pub struct Reader {
     pos: Position,
     /// The byte offset of `pos` in its segment, when known (saves rescanning from the start).
     offset: Option<u64>,
+    /// Segments lost since the last line returned.
+    lost: u64,
 }
 
 impl Reader {
@@ -69,13 +81,26 @@ impl Reader {
             prefix,
             pos,
             offset: None,
+            lost: 0,
         }
     }
 
     /// The position after the last line returned.
     #[must_use]
-    pub fn position(&self) -> Position {
+    pub fn last_position(&self) -> Position {
         self.pos
+    }
+
+    /// Segments lost since the last line returned: the next line takes the number with it. A new reader that
+    /// starts after that last line finds the same loss again.
+    #[must_use]
+    pub fn lost(&self) -> u64 {
+        self.lost
+    }
+
+    fn lose(&mut self, segments: u64, batch: &mut Batch) {
+        self.lost += segments;
+        batch.lost_segments += segments;
     }
 
     /// Reads up to `max_lines` whole lines after the position, moving to later segments as each ends.
@@ -90,16 +115,12 @@ impl Reader {
                 return Ok(batch);
             };
             if current != self.pos.generation {
-                // Segments between the position and the next on disk are gone. The position's own segment
-                // counts only if it was started (generation 0 means nothing was read yet).
-                let from = if self.pos.generation == 0 {
-                    current
-                } else {
-                    self.pos.generation + 1
-                };
+                // Segments between the position and the next on disk are gone, from number 1 when nothing was
+                // read yet (generation 0). The position's own segment counts only if it was started.
+                let from = self.pos.generation + 1;
                 let skipped_own =
                     u64::from(self.pos.generation != 0 && !segments.contains(&self.pos.generation));
-                batch.lost_segments += current.saturating_sub(from) + skipped_own;
+                self.lose(current.saturating_sub(from) + skipped_own, &mut batch);
                 self.pos = Position {
                     generation: current,
                     line: 0,
@@ -111,9 +132,9 @@ impl Reader {
                 return Ok(batch);
             }
             match self.read_segment(current, room, &mut batch.lines) {
-                Ok(()) => {}
+                Ok(whole) => batch.at_end = whole,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    batch.lost_segments += 1;
+                    self.lose(1, &mut batch);
                     self.advance_past(current, &segments, &mut batch);
                     continue;
                 }
@@ -125,7 +146,8 @@ impl Reader {
             // At the segment's end: move on only when a later segment exists (the engine writes the last).
             match segments.iter().find(|&&n| n > current) {
                 Some(&next) => {
-                    batch.lost_segments += next - current - 1;
+                    self.lose(next - current - 1, &mut batch);
+                    batch.at_end = false;
                     self.pos = Position {
                         generation: next,
                         line: 0,
@@ -144,7 +166,7 @@ impl Reader {
             .find(|&&n| n > current)
             .copied()
             .unwrap_or(current.saturating_add(1));
-        batch.lost_segments += next.saturating_sub(current).saturating_sub(1);
+        self.lose(next.saturating_sub(current).saturating_sub(1), batch);
         self.pos = Position {
             generation: next,
             line: 0,
@@ -152,7 +174,8 @@ impl Reader {
         self.offset = Some(0);
     }
 
-    fn read_segment(&mut self, n: u64, room: usize, out: &mut Vec<Line>) -> io::Result<()> {
+    /// Reads up to `room` lines of segment `n`; true when it met the segment's end with no half-written line.
+    fn read_segment(&mut self, n: u64, room: usize, out: &mut Vec<Line>) -> io::Result<bool> {
         let mut file = BufReader::new(File::open(segment_path(&self.prefix, n))?);
         let mut offset = match self.offset {
             Some(o) => {
@@ -163,10 +186,12 @@ impl Reader {
         };
         let mut buf = Vec::new();
         let mut taken = 0;
+        let mut whole = false;
         while taken < room {
             buf.clear();
             let got = file.read_until(b'\n', &mut buf)?;
             if got == 0 || buf.last() != Some(&b'\n') {
+                whole = got == 0;
                 break; // end, or a half-written tail: read again later
             }
             buf.pop();
@@ -176,11 +201,12 @@ impl Reader {
                 generation: n,
                 line: self.pos.line,
                 text: String::from_utf8_lossy(&buf).into_owned(),
+                lost_before: std::mem::take(&mut self.lost),
             });
             taken += 1;
         }
         self.offset = Some(offset);
-        Ok(())
+        Ok(whole)
     }
 }
 

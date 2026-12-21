@@ -35,9 +35,10 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    ApiError, AuditRecordId, ComputeId, CredentialId, ErrorCode, HiddenObject, KernelId,
-    NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
-    ServicePrincipalId, SessionId, StatementId, TeamId, TokenId, WorkspaceId,
+    AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
+    HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
+    PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId,
+    WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -50,10 +51,14 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// those parameters. A route of a workspace means a notebook session by `session`, and a route of the caller their own
 /// sign-in.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
+    ("agent", "agent"),
+    ("alert", "alert"),
     ("branch", "branch"),
+    ("budget", "budget"),
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),
+    ("dashboard", "dashboard"),
     ("flag", "flag"),
     ("id", "object"),
     ("item", "context_item"),
@@ -63,6 +68,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("person", "person"),
     ("principal", "principal"),
     ("provider", "oidc_provider"),
+    ("saved_query", "saved_query"),
     ("record", "audit_record"),
     ("rule", "alert_rule"),
     ("sch", "schema"),
@@ -337,9 +343,11 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         text.parse::<T>().ok().map(|id| id.to_string())
     }
     match param {
+        "alert" => id::<AlertId>(text),
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "credential" => id::<CredentialId>(text),
+        "dashboard" => id::<DashboardId>(text),
         // A key as the table takes it; a flag's scope is not named.
         "flag" => ((3..=64).contains(&text.len())
             && text
@@ -353,6 +361,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
+        "saved_query" => id::<SavedQueryId>(text),
         // An alert rule's id: `alr_` and 26 lower case Crockford base32 characters.
         "rule" => text
             .strip_prefix("alr_")
@@ -364,7 +373,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             })
             .map(|_| text.to_owned()),
         "record" => text.parse::<AuditRecordId>().ok().map(|id| id.to_string()),
-        "service_principal" => id::<ServicePrincipalId>(text),
+        "agent" | "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),
         "team" => id::<TeamId>(text),

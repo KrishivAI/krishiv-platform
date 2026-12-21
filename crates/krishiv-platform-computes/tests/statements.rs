@@ -1528,3 +1528,41 @@ async fn a_lost_statements_query_is_ended_by_the_housekeeping() -> TestResult {
     assert_eq!(due_of(&db, &k, &s).await?, 1, "a repeat queues nothing");
     Ok(())
 }
+
+/// The end of a statement that was sent hours ago may come after an hour of it was final, so a trigger on
+/// `query_history` leaves it for `records.usage_late` (CO-1). Both roles that end statements can write it: the
+/// application role in a route and the cross-organization role in the housekeeping.
+#[tokio::test]
+async fn an_end_hours_after_the_submit_is_left_for_the_late_usage() -> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "h5").await?;
+    let o = owner(&k, person(&db, &k, "Cy").await?);
+    let m = member(&db, &k, "running").await?;
+    let now = at(0)?;
+    let sent = now.checked_sub(SignedDuration::from_hours(3))?;
+    let by_route = new_statement(&k, "r", 1, sent);
+    let by_housekeeping = new_statement(&k, "k", 2, sent);
+    for s in [&by_route, &by_housekeeping] {
+        statements::insert(&db.store, &o, s).await?;
+        assert!(statements::submitted(&db.store, &o, s.id, m, None, sent).await?);
+    }
+    assert!(statements::finish(&db.store, &o, by_route.id, &End::Succeeded, now).await?);
+    set_member_state(&db, &k, m, "failed").await?;
+    housekeeping(&db, &StatementHousekeeping::new(Arc::new(NoReattach)), now).await?;
+    let mut admin = db.connect_admin().await?;
+    for s in [&by_route, &by_housekeeping] {
+        assert_eq!(history_of(&db, &k, s).await?.0.len(), 1);
+        let late: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM usage_late_records JOIN query_history \
+                 USING (org_id, workspace_id, compute_id, session_id, query_id, ended_at) \
+             WHERE org_id = $1 AND workspace_id = $2 AND query_id = $3",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(s.operation_id.to_string())
+        .fetch_one(&mut admin)
+        .await?;
+        assert_eq!(late, 1);
+    }
+    Ok(())
+}

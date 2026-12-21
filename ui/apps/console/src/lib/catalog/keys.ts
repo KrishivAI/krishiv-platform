@@ -11,9 +11,19 @@ export const catalogKeys = {
   // U1: a name in the address to its id (under `object`, so a rename or drop event reads it again), a catalog or
   // schema page's own read, a table's commits (`table.committed`), and Recently deleted (`object.dropped`,
   // `object.undropped`).
-  lookup: (ws: string, name: string) => ["w", ws, "object", "lookup", name] as const,
+  lookup: (ws: string, name: string, kind?: string) => ["w", ws, "object", "lookup", name, kind ?? ""] as const,
   catalog: (ws: string, cat: string) => ["w", ws, "catalog", "one", cat] as const,
   schema: (ws: string, sch: string) => ["w", ws, "schema", "one", sch] as const,
+  // External databases: `connection` is the subject type of `connection.*`; a registered database's live lists sit
+  // under its catalog, so a change of the catalog reads them again.
+  connections: (ws: string) => ["w", ws, "connection", "list"] as const,
+  connection: (ws: string, con: string) => ["w", ws, "connection", "one", con] as const,
+  connectionCapabilities: (ws: string, con: string) => ["w", ws, "connection", "one", con, "capabilities"] as const,
+  connectionSessions: (ws: string, con: string) => ["w", ws, "connection", "one", con, "sessions"] as const,
+  foreign: (ws: string, cat: string, ...parts: string[]) => ["w", ws, "catalog", "foreign", cat, ...parts] as const,
+  // `branch` is the subject type of `branch.created` and `branch.discarded`. A table's list is under the same root.
+  branchAll: (ws: string) => ["w", ws, "branch"] as const,
+  branches: (ws: string, table?: string) => ["w", ws, "branch", "list", table ?? ""] as const,
   commits: (ws: string, id: string) => ["w", ws, "table", "commits", id] as const,
   dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
   /** Every folder of a volume, for an upload that ends while another folder is open. */

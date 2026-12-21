@@ -76,7 +76,7 @@ impl World {
         let db = TestDb::new().await?;
         let signer = McpSigner::default();
         let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
-            .with_mcp_signer(Arc::clone(&signer));
+            .with_mcp_signer(signer.clone());
         let mut entries = routes::entries();
         entries.extend(own::entries());
         let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
@@ -268,9 +268,7 @@ impl World {
         let (signer, _) = made?;
         let keys = PlatformKeys::new();
         keys.replace([(signer.kid().to_owned(), signer.public_key().to_vec())]);
-        self.signer
-            .set(Arc::new(signer))
-            .map_err(|_| "the signer is loaded once")?;
+        self.signer.put(Arc::new(signer));
         Ok(keys)
     }
 
@@ -963,5 +961,28 @@ async fn the_token_route_refuses_in_the_words_of_oauth() -> TestResult {
     // RFC 6749 section 3.2: a parameter the server does not know is ignored.
     let (status, body) = w.exchange(&changed(&form, "audience", Some("x"))).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_after_a_rotation_is_signed_by_the_new_key() -> TestResult {
+    let w = World::new().await?;
+    let old = w.load_signer()?;
+    // The compute loop puts the next key in the same slot when it starts to sign.
+    let new = w.load_signer()?;
+    let client = w.client().await?;
+    let code = w.code(&client).await?;
+
+    let (status, answer) = w.exchange(&w.redeem(&client, &code)).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let token = text(&answer, "access_token")?;
+    assert!(
+        new.verify_at(token, SystemTime::now()).is_ok(),
+        "the new key signed it"
+    );
+    assert!(
+        old.verify_at(token, SystemTime::now()).is_err(),
+        "the old key did not"
+    );
     Ok(())
 }

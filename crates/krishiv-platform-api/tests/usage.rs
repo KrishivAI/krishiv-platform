@@ -6,6 +6,7 @@
 //! every query, a member's only their own (as principal or as actor); groups past the limit are cut and still
 //! counted; the refusals.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,7 +20,9 @@ use krishiv_platform_api::usage::{GROUP_LIMIT, Usage, mount_usage, usage_entries
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_store::clock::SystemClock;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, PersonId, PlatformId, TeamId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -207,7 +210,8 @@ fn build_counted(
 ) -> Result<(Router, Arc<Decide>), Box<dyn Error>> {
     let decide = Arc::new(access);
     let access: Arc<dyn AccessCheck> = decide.clone();
-    let usage = Usage::new(f.db.store.clone(), Arc::new(SystemClock), decide.clone());
+    let usage = Usage::new(f.db.store.clone(), Arc::new(SystemClock), decide.clone())
+        .rates(BTreeMap::from([("S".to_owned(), 100), ("M".to_owned(), 7)]));
     let table = RouteTable::new(usage_entries()).map_err(|p| format!("{p:?}"))?;
     let mut router = ApiRouter::new(table, Listener::Public).access(access);
     if let Some(c) = caller {
@@ -318,22 +322,22 @@ async fn seed(f: &Fixture) -> TestResult {
 }
 
 #[tokio::test]
-async fn phase_one_sums_equal_the_range_rows_and_say_queries_basis() -> TestResult {
+async fn the_sums_equal_the_range_rows() -> TestResult {
     let f = fixture().await?;
     seed(&f).await?;
     let app = build(&f, Some(f.caller), Decide::admin())?;
     let (status, body) = get(&app, &uri(f.ws, &range(3)?)).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["basis"], "queries");
+    assert_eq!(body["basis"], "hours");
     assert_eq!(body["scope"], "workspace");
-    assert!(body["compute_hours"].is_null());
     assert_eq!(body["group_by"], json!([]));
     assert_eq!(body["groups"], json!([]));
     assert_eq!(body["truncated"], false);
     // q1 to q4: q5 ended before the range, q6 in another workspace; q2 counts as a query with no time.
     assert_eq!(
         body["totals"],
-        json!({"queries": 4, "wall_ns": 70, "cpu_ns": 42, "bytes_scanned": 1_109, "compute_hours": null})
+        json!({"queries": 4, "wall_ns": 70, "cpu_ns": 42, "bytes_scanned": 1_109, "compute_hours": 0.0,
+               "core_hours": 0.0, "cost": 0})
     );
     Ok(())
 }
@@ -473,7 +477,8 @@ async fn the_refusals() -> TestResult {
     );
     let app = build(&f, Some(f.caller), Decide::admin())?;
     for query in [
-        "group_by=team".to_owned(),
+        "group_by=teams".to_owned(),
+        "group_by=tag:Project".to_owned(),
         "from=yesterday".to_owned(),
         "from=2020-01-01T00:00:00Z".to_owned(),
         format!("{range}&page_token=x"),
@@ -540,5 +545,374 @@ async fn a_group_is_named_as_its_latest_row() -> TestResult {
     assert_eq!(groups.len(), 1, "{body}");
     assert_eq!(groups[0]["person_name"], "Ann");
     assert_eq!(groups[0]["compute_name"], "alpha");
+    Ok(())
+}
+
+const TEAM: Uuid = Uuid::from_u128(7);
+
+/// One row of `usage_hours`: minutes of one party in the hour that began `ago_hours` ago (cut to the hour).
+#[derive(Clone, Copy)]
+struct Hour<'a> {
+    ago_hours: i32,
+    compute: &'a str,
+    size: (&'a str, Option<i32>),
+    /// The query and its principal; `None` for the time without one.
+    query: Option<(&'a str, &'a str)>,
+    attribution: &'a str,
+    billable: bool,
+    minutes: i64,
+    by_wall: i64,
+    project: Option<&'a str>,
+    team: Option<Uuid>,
+    corrects: bool,
+}
+
+const HOUR: Hour<'static> = Hour {
+    ago_hours: 5,
+    compute: "c1",
+    size: ("S", Some(8)),
+    query: None,
+    attribution: "idle",
+    billable: true,
+    minutes: 0,
+    by_wall: 0,
+    project: None,
+    team: None,
+    corrects: false,
+};
+
+async fn insert_hours(f: &Fixture, rows: &[Hour<'_>]) -> TestResult {
+    let mut admin = f.db.connect_admin().await?;
+    for h in rows {
+        let tags = h
+            .project
+            .map_or_else(|| json!({}), |p| json!({"project": p}));
+        sqlx::query(
+            "INSERT INTO usage_hours (org_id, workspace_id, hour_start, compute_id, compute_name, member_id, \
+             compute_size, size_cores, billable, attribution, session_id, query_id, principal_id, principal_name, \
+             principal_kind, cost_tags, owner_team_id, quantity_us, wall_us, corrects_hour_start) \
+             SELECT $1, $2, h, $4, $4 || '-name', 'm', $5, $6, $7, $8, CASE WHEN $9 IS NOT NULL THEN 's' END, $9, \
+                    $10, $10 || '-name', CASE WHEN $10 IS NOT NULL THEN 'person' END, $11, $12, \
+                    $13 * 60000000, $14 * 60000000, CASE WHEN $15 THEN h - interval '3 days' END \
+             FROM (SELECT date_trunc('hour', now() - make_interval(hours => $3), 'UTC') AS h) t",
+        )
+        .bind(f.caller.org_id)
+        .bind(f.ws)
+        .bind(h.ago_hours)
+        .bind(h.compute)
+        .bind(h.size.0)
+        .bind(h.size.1)
+        .bind(h.billable)
+        .bind(h.attribution)
+        .bind(h.query.map(|q| q.0))
+        .bind(h.query.map(|q| q.1))
+        .bind(tags)
+        .bind(h.team)
+        .bind(h.minutes)
+        .bind(h.by_wall)
+        .bind(h.corrects)
+        .execute(&mut admin)
+        .await?;
+    }
+    Ok(())
+}
+
+/// 60 minutes of c1 (S, 8 cores): 30 of q1 (the caller's, `apollo`), 15 of q4 (another person's, a value past the
+/// limit), 10 idle, 5 not attributed. 26 minutes of c2 (M, 2 cores, the team's, `apollo`), idle: 20 that cost and 6
+/// that do not. A correction pair of 4 minutes for q4.
+async fn seed_hours(f: &Fixture) -> TestResult {
+    seed(f).await?;
+    let me = me(f);
+    let query = Hour {
+        attribution: "query",
+        ..HOUR
+    };
+    let c2 = Hour {
+        compute: "c2",
+        size: ("M", Some(2)),
+        project: Some("apollo"),
+        team: Some(TEAM),
+        ..HOUR
+    };
+    insert_hours(
+        f,
+        &[
+            Hour {
+                query: Some(("q1", &me)),
+                minutes: 30,
+                by_wall: 9,
+                project: Some("apollo"),
+                ..query
+            },
+            Hour {
+                query: Some(("q4", "usr_other")),
+                minutes: 15,
+                project: Some(""),
+                ..query
+            },
+            Hour {
+                minutes: 10,
+                ..HOUR
+            },
+            Hour {
+                attribution: "not_attributed",
+                minutes: 5,
+                ..HOUR
+            },
+            Hour { minutes: 20, ..c2 },
+            Hour {
+                minutes: 6,
+                billable: false,
+                ..c2
+            },
+            Hour {
+                query: Some(("q4", "usr_other")),
+                attribution: "late_correction",
+                minutes: 4,
+                project: Some(""),
+                corrects: true,
+                ..HOUR
+            },
+            Hour {
+                attribution: "not_attributed",
+                minutes: -4,
+                corrects: true,
+                ..HOUR
+            },
+        ],
+    )
+    .await
+}
+
+/// Hours as minutes, to a thousandth.
+fn minutes(hours: &Value) -> f64 {
+    (hours.as_f64().unwrap_or(f64::NAN) * 60_000.0).round() / 1_000.0
+}
+
+/// Kind, the key's value, queries, minutes of running time, minutes times cores, cost.
+type Line = (Value, Value, i64, f64, f64, i64);
+
+/// The groups, each as a [`Line`] of `key`.
+fn figures(body: &Value, key: &str) -> Result<Vec<Line>, String> {
+    Ok(body["groups"]
+        .as_array()
+        .ok_or("no groups")?
+        .iter()
+        .map(|g| {
+            (
+                g["kind"].clone(),
+                g[key].clone(),
+                g["queries"].as_i64().unwrap_or(-1),
+                minutes(&g["compute_hours"]),
+                minutes(&g["core_hours"]),
+                g["cost"].as_i64().unwrap_or(-1),
+            )
+        })
+        .collect())
+}
+
+#[tokio::test]
+async fn the_groups_hold_all_running_time_and_add_up_to_the_total() -> TestResult {
+    let f = fixture().await?;
+    seed_hours(&f).await?;
+    let me = me(&f);
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'team', 'Core', 'core')",
+    )
+    .bind(f.caller.org_id)
+    .bind(TEAM)
+    .execute(&mut admin)
+    .await?;
+    let app = build(&f, Some(f.caller), Decide::admin())?;
+    let read = async |group_by: &str| -> Result<Value, Box<dyn Error>> {
+        let (status, body) = get(
+            &app,
+            &uri(f.ws, &format!("group_by={group_by}&{}", range(3)?)),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["totals"]["queries"], 4);
+        // 60 minutes of S at 100 an hour, 20 of M at 7 (2.3), each rounded down.
+        assert_eq!(body["cost"], 102, "{group_by}");
+        assert_eq!(minutes(&body["compute_hours"]), 86.0);
+        assert_eq!(minutes(&body["core_hours"]), 60.0 * 8.0 + 20.0 * 2.0);
+        Ok(body)
+    };
+    let (value, none, other) = (json!("value"), json!("none"), json!("other"));
+
+    let body = read("person").await?;
+    assert_eq!(
+        figures(&body, "person")?,
+        [
+            (value.clone(), json!(me), 2, 30.0, 240.0, 50),
+            (value.clone(), json!("usr_other"), 2, 19.0, 152.0, 32),
+            (json!("idle"), Value::Null, 0, 36.0, 120.0, 19),
+            (json!("not_attributed"), Value::Null, 0, 1.0, 8.0, 1),
+        ]
+    );
+    assert_eq!(
+        (body["wall_share"].as_f64().ok_or("no share")? * 4_900.0).round(),
+        900.0
+    );
+    assert_eq!(body["other_keys"], json!(["project"]));
+    assert_eq!(body["idle_basis"], "inferred");
+    assert_eq!(body["job_attribution"], json!({"task_kinds": []}));
+
+    // The idle time of a compute counts for its tag and its team, as in a budget of them.
+    let body = read("tag:project").await?;
+    assert_eq!(
+        figures(&body, "tag")?,
+        [
+            (value.clone(), json!("apollo"), 1, 56.0, 280.0, 52),
+            (none.clone(), Value::Null, 2, 11.0, 88.0, 18),
+            (other, Value::Null, 1, 19.0, 152.0, 32),
+        ]
+    );
+    let body = read("team").await?;
+    let team = TeamId::from_uuid(TEAM).to_string();
+    assert_eq!(
+        figures(&body, "team")?,
+        [
+            (value.clone(), json!(team), 0, 26.0, 40.0, 2),
+            (none, Value::Null, 4, 60.0, 480.0, 100),
+        ]
+    );
+    assert_eq!(body["groups"][0]["team_name"], "Core");
+    let body = read("compute").await?;
+    assert_eq!(
+        figures(&body, "compute")?,
+        [
+            (value.clone(), json!("c1"), 3, 60.0, 480.0, 100),
+            (value, json!("c2"), 1, 26.0, 40.0, 2),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_sees_their_own_time_and_the_idle_time_of_their_teams() -> TestResult {
+    let f = fixture().await?;
+    seed_hours(&f).await?;
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, owner_principal, created_by, url) \
+         VALUES ($1, $2, $3, 'Old', 'old', repeat('a', 26), 'sql', 'S', 'p', 'registered', '4.2', $3, $3, 'sc://old.example:443/;use_ssl=true')",
+    )
+    .bind(f.caller.org_id)
+    .bind(f.ws)
+    .bind(TEAM)
+    .execute(&mut admin)
+    .await?;
+    let uri = uri(f.ws, &format!("group_by=team,tag:project&{}", range(3)?));
+    let member = build(&f, Some(f.caller), Decide::member())?;
+    let (status, body) = get(&member, &uri).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // q1 only: neither q4's time nor its tag's group, and no idle time.
+    assert_eq!(body["compute_hours"], 0.5);
+    assert_eq!(body["other_keys"], json!([]));
+    assert_eq!(body["not_metered_computes"], json!([]));
+
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'team', 'Core', 'core', NULL, NULL), ($1, $3, 'person', 'Ann', 'ann', 'a@b.c', 'a@b.c')",
+    )
+    .bind(f.caller.org_id)
+    .bind(TEAM)
+    .bind(f.caller.principal_id)
+    .execute(&mut admin)
+    .await?;
+    sqlx::query("INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)")
+        .bind(f.caller.org_id)
+        .bind(TEAM)
+        .bind(f.caller.principal_id)
+        .execute(&mut admin)
+        .await?;
+    let (_, body) = get(&member, &uri).await?;
+    assert_eq!(minutes(&body["compute_hours"]), 56.0, "{body}");
+
+    let app = build(&f, Some(f.caller), Decide::admin())?;
+    let (_, body) = get(&app, &uri).await?;
+    assert_eq!(
+        body["not_metered_computes"],
+        json!([{"id": ComputeId::from_uuid(TEAM).to_string(), "name": "Old"}])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_figure_that_would_be_a_part_is_null_and_says_why() -> TestResult {
+    let f = fixture().await?;
+    seed_hours(&f).await?;
+    let app = build(&f, Some(f.caller), Decide::admin())?;
+    // The hours before the 35th day are gone.
+    let (status, body) = get(&app, &uri(f.ws, &range(40)?)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["basis"], "queries");
+    assert_eq!(body["totals"]["queries"], 5);
+    for field in ["compute_hours", "core_hours", "cost", "wall_share"] {
+        assert!(body[field].is_null(), "{field}: {body}");
+    }
+    for key in ["team", "tag:project"] {
+        let (status, _) = get(&app, &uri(f.ws, &format!("group_by={key}&{}", range(40)?))).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}");
+    }
+
+    insert_hours(
+        &f,
+        &[Hour {
+            compute: "c3",
+            size: ("gone", None),
+            minutes: 60,
+            ..HOUR
+        }],
+    )
+    .await?;
+    let (_, body) = get(&app, &uri(f.ws, &format!("group_by=compute&{}", range(3)?))).await?;
+    assert_eq!(body["cores_missing_sizes"], json!(["gone"]));
+    assert_eq!(body["cost_missing_sizes"], json!(["gone"]));
+    assert!(
+        body["core_hours"].is_null() && body["cost"].is_null(),
+        "{body}"
+    );
+    assert_eq!(minutes(&body["compute_hours"]), 146.0);
+    // The other groups keep their core-hours; a cost is all or nothing.
+    assert_eq!(body["groups"][0]["core_hours"], 8.0);
+    assert!(body["groups"][0]["cost"].is_null());
+    assert!(body["groups"][2]["core_hours"].is_null());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_range_is_final_when_none_of_its_hours_changes_any_more() -> TestResult {
+    let f = fixture().await?;
+    let mut admin = f.db.connect_admin().await?;
+    let app = build(&f, Some(f.caller), Decide::admin())?;
+    let now = Timestamp::now();
+    let is_final = async |ago_hours: i64| -> Result<Value, Box<dyn Error>> {
+        let to = now.checked_sub(SignedDuration::from_hours(ago_hours))?;
+        let from = to.checked_sub(SignedDuration::from_hours(24))?;
+        Ok(get(&app, &uri(f.ws, &format!("from={from}&to={to}")))
+            .await?
+            .1["is_final"]
+            .clone())
+    };
+    assert_eq!(
+        (is_final(1).await?, is_final(3).await?),
+        (json!(false), json!(true))
+    );
+    sqlx::query(
+        "INSERT INTO usage_hour_state (org_id, workspace_id, compute_id, member_id, hour_start, declared_keys) \
+         VALUES ($1, $2, 'c', 'm', date_trunc('hour', now() - interval '9 hours', 'UTC'), '{}')",
+    )
+    .bind(f.caller.org_id)
+    .bind(f.ws)
+    .execute(&mut admin)
+    .await?;
+    assert_eq!(
+        (is_final(3).await?, is_final(12).await?),
+        (json!(false), json!(true))
+    );
     Ok(())
 }

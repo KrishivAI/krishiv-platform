@@ -210,7 +210,7 @@
               <p class="help">{m.sampleNote()}</p>
               {#if canConnect}
                 <div>
-                  <a class="k-btn" href={`${base}/catalog?new=connection`}>{m.ownData()}</a>
+                  <a class="k-btn" href={`${base}/catalog/__connect`}>{m.ownData()}</a>
                 </div>
                 <p class="help">{m.ownDataNote()}</p>
               {:else if askToConnect}

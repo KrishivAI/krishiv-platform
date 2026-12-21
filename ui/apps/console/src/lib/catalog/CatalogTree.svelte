@@ -8,6 +8,7 @@
   import { tick } from "svelte";
   import * as m from "#lib/i18n/gen/sql.ts";
   import type { IconName } from "#lib/ui/icons.ts";
+  import { foreignSchemasQuery, foreignTablesQuery } from "./external.ts";
   import { qualified } from "./names.ts";
   import {
     catalogsQuery,
@@ -110,14 +111,46 @@
   </TreeRow>
 {/snippet}
 
+<!-- A registered database has no ids below its catalog, so its rows are keyed by the names under the catalog's id. -->
+{#snippet foreignSchemaRow(cat: CatalogSummary, sch: { id: string; name: string })}
+  <TreeRow
+    key={`fs:${cat.id}:${sch.name}`}
+    level={2}
+    name={sch.name}
+    icon="layers"
+    insert={qualified(cat.name, sch.name)}
+    {onInsert}
+  >
+    <TreeLevel query={() => foreignTablesQuery(ws, cat.id, sch.name)}>
+      {#snippet item(t: { id: string; name: string; kind: string })}
+        <TreeRow
+          key={`ft:${cat.id}:${sch.name}:${t.name}`}
+          level={3}
+          name={t.name}
+          icon="table"
+          insert={qualified(cat.name, sch.name, t.name)}
+          type={t.kind}
+          {onInsert}
+        />
+      {/snippet}
+    </TreeLevel>
+  </TreeRow>
+{/snippet}
+
 <!-- A tree takes its keys on the container (WAI-ARIA); role=tree is interactive, so no a11y ignore is needed. -->
 <ul class="k-tree" role="tree" aria-label={m.catalogTreeLabel()} bind:this={root} {onkeydown}>
   <TreeLevel query={() => catalogsQuery(ws)}>
     {#snippet item(cat: CatalogSummary)}
       <TreeRow key={`k:${cat.id}`} level={1} name={cat.name} icon="db" insert={qualified(cat.name)} {onInsert}>
-        <TreeLevel query={() => schemasQuery(ws, cat.id)}>
-          {#snippet item(sch: SchemaSummary)}{@render schemaRow(cat, sch)}{/snippet}
-        </TreeLevel>
+        {#if cat.kind === "foreign"}
+          <TreeLevel query={() => foreignSchemasQuery(ws, cat.id)}>
+            {#snippet item(sch: { id: string; name: string })}{@render foreignSchemaRow(cat, sch)}{/snippet}
+          </TreeLevel>
+        {:else}
+          <TreeLevel query={() => schemasQuery(ws, cat.id)}>
+            {#snippet item(sch: SchemaSummary)}{@render schemaRow(cat, sch)}{/snippet}
+          </TreeLevel>
+        {/if}
       </TreeRow>
     {/snippet}
   </TreeLevel>
