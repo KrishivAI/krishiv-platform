@@ -125,6 +125,18 @@ describe("the rows", () => {
       ["usr_gone", ""],
     ]);
   });
+  it("keep a tag value that reads like a special row apart from it, and in its place", () => {
+    const rows = rowsOf(
+      [
+        group({ kind: "other", queries: 1, core_hours: 1 }),
+        group({ queries: 2, core_hours: 5, tag: "kind:other" }),
+        group({ queries: 3, core_hours: 3, tag: "nightly" }),
+      ],
+      "tag:env",
+    );
+    expect(rows.map((r) => r.name)).toEqual(["kind:other", "nightly", "Other values"]);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(3);
+  });
   it("put days newest first", () => {
     const rows = rowsOf([group({ queries: 9, day: "2026-01-01" }), group({ day: "2026-01-02" })], "day", "en");
     expect(rows.map((r) => r.name)).toEqual(["Jan 2, 2026", "Jan 1, 2026"]);

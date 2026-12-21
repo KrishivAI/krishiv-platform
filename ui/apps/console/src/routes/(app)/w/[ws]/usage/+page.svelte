@@ -45,16 +45,25 @@
   const nf = $derived(new Intl.NumberFormat(loc));
   const hf = $derived(new Intl.NumberFormat(loc, { maximumFractionDigits: 2 }));
   const list = $derived(new Intl.ListFormat(loc));
-  const old = $derived(tooOld(view, Date.now()));
+  // When a read finds the window closed (a refetch on focus a day later, say), it says so here, and the page turns
+  // to the closed note: the server answers no team or tag view that starts more than 35 days back.
+  let closedAt = $state(0);
+  const old = $derived(tooOld(view, Math.max(closedAt, Date.now())));
   const usage = createQuery(() => ({
     queryKey: keys.usage(ws, view),
     enabled: !old,
-    queryFn: async () =>
-      body(
+    queryFn: async () => {
+      const at = Date.now();
+      if (tooOld(view, at)) {
+        closedAt = at;
+        throw new Error("the window has closed");
+      }
+      return body(
         await api.GET("/api/v1/w/{ws}/usage", {
-          params: { path: { ws }, query: { group_by: view.by, ...rangeOf(view.period, Date.now()) } },
+          params: { path: { ws }, query: { group_by: view.by, ...rangeOf(view.period, at) } },
         }),
-      ),
+      );
+    },
   }));
   // The tags to group by. Without them the page still works, so a failure here says nothing.
   const tags = createQuery(() => ({
@@ -216,7 +225,7 @@
                 <td class="num" data-label={m.time()}>{timeText(r.figures.wall_ns, loc)}</td>
                 <td class="num" data-label={m.cpuTime()}>{timeText(r.figures.cpu_ns, loc)}</td>
                 <td class="num" data-label={m.dataRead()}>{dataBytes(r.figures.bytes_scanned, loc)}</td>
-                {#if view.by === "compute" && has.compute && unmetered.has(r.key)}
+                {#if view.by === "compute" && has.compute && unmetered.has(r.figures.compute ?? "")}
                   <td class="num muted" colspan={1 + Number(has.core) + Number(has.cost)} data-label={m.computeHours()}>
                     {m.notMetered()}
                   </td>

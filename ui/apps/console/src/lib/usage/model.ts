@@ -129,7 +129,9 @@ export function hourColumns(u: UsageBody): { compute: boolean; core: boolean; co
   return { compute: any("compute_hours"), core: any("core_hours"), cost: any("cost") };
 }
 
-/** A row of the table. `id` shows under a name (or alone, when the answer has no name for it). */
+/** A row of the table. `id` shows under a name (or alone, when the answer has no name for it). `key` is unique in
+ * a table: `kind:` and a kind for the rows that stand for no one value, `=` and the value for the others, so a tag
+ * value that reads `kind:other` is still its own row. */
 export type Row = { key: string; name: string; note: string; known: boolean; figures: UsageGroup };
 
 /** The groups that stand for no one value of the key; undefined for any other. */
@@ -151,7 +153,7 @@ function rowOf(g: UsageGroup, by: GroupKey, locale?: string): Row {
   const special = specialRow(g);
   if (special) return special;
   const row = (id: string | null | undefined, name: string | null | undefined, none: string, note = ""): Row => ({
-    key: id ?? "",
+    key: `=${id ?? ""}`,
     name: id == null ? none : name || id,
     note: id == null ? "" : note,
     known: id != null,
@@ -182,7 +184,7 @@ export function rowsOf(groups: readonly UsageGroup[], by: GroupKey, locale?: str
   const rows = groups.map((g) => rowOf(g, by, locale));
   if (by === "day") return rows.sort((a, b) => b.key.localeCompare(a.key));
   const byHours = by === "team" || tagOf(by) !== undefined;
-  const last = (r: Row) => Number(r.key.startsWith("kind:"));
+  const last = (r: Row) => Number(specialRow(r.figures) !== undefined);
   const hours = (r: Row) => (byHours ? (r.figures.core_hours ?? -Infinity) : 0);
   return rows.sort(
     (a, b) =>

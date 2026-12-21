@@ -196,8 +196,9 @@ export function standing(b: Budget, s: BudgetStatus): Standing {
   return s.forecast != null && s.forecast >= b.amount ? "heading" : "under";
 }
 
-/** Rounded down, so that 100 is only said once the amount is reached. */
-export const percentOf = (spent: number, amount: number) => Math.max(0, Math.floor((spent / amount) * 100));
+/** Rounded down, so that 100 is only said once the amount is reached. Multiplied first: 29 / 100 * 100 is
+ * 28.999…, which would say 28. */
+export const percentOf = (spent: number, amount: number) => Math.max(0, Math.floor((spent * 100) / amount));
 
 /** An alert in words; a kind newer than this page is named as it is. */
 export function alertText(a: BudgetAlert, day: Intl.DateTimeFormat): string {

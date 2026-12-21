@@ -69,18 +69,20 @@
     <Empty title={m.goneTitle()} body={m.goneBody()} icon="lock" />
   {:else if !budgets.data}
     <ErrorState read error={budgets.error} onRetry={() => budgets.refetch()} />
-  {:else if budgets.data.length === 0}
-    {#if !making}<Empty title={m.emptyTitle()} body={m.emptyBody()} icon="usage" />{/if}
   {:else}
     <!-- The list read before stays when a later read fails, so a form open in it keeps what was typed. -->
     {#if budgets.isError}<ErrorState read error={budgets.error} onRetry={() => budgets.refetch()} />{/if}
-    <ul class="bu-list" aria-label={m.listLabel()}>
-      {#each budgets.data.slice(0, shown) as b (b.id)}
-        <li><BudgetCard {ws} budget={b} ondeleted={() => newButton?.focus()} /></li>
-      {/each}
-    </ul>
-    {#if budgets.data.length > shown}
-      <button type="button" class="k-btn" onclick={() => (shown += PAGE)}>{m.more()}</button>
+    {#if budgets.data.length === 0}
+      {#if !making && !budgets.isError}<Empty title={m.emptyTitle()} body={m.emptyBody()} icon="usage" />{/if}
+    {:else}
+      <ul class="bu-list" aria-label={m.listLabel()}>
+        {#each budgets.data.slice(0, shown) as b (b.id)}
+          <li><BudgetCard {ws} budget={b} ondeleted={() => newButton?.focus()} /></li>
+        {/each}
+      </ul>
+      {#if budgets.data.length > shown}
+        <button type="button" class="k-btn" onclick={() => (shown += PAGE)}>{m.more()}</button>
+      {/if}
     {/if}
   {/if}
 </div>

@@ -102,6 +102,8 @@ describe("a budget's standing", () => {
     expect(percentOf(999, 1000)).toBe(99);
     expect(percentOf(1000, 1000)).toBe(100);
     expect(percentOf(-3, 1000)).toBe(0);
+    // 29 / 100 * 100 is 28.999… in floating point.
+    expect(percentOf(29, 100)).toBe(29);
   });
 });
 
