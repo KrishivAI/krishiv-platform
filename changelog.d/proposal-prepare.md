@@ -1,3 +1,4 @@
 - Internal: what the platform derives from a filed proposal (`krishiv_platform_agent::prepare`): the target, the object and verb an approver must hold (read from the operation's own path parameter), where the payload is held, its SHA-256 and the repeat key; a payload over 1 MiB or a summary that is not one line is refused. Not used by `platformd serve` yet.
 - Internal: the `proposals` store (file with the ten-minute repeat answer, list, get, withdraw) and the registry of operations that take proposals (context item update and delete) in `krishiv-platform-catalog`.
 - Internal: `propose` files a proposal for an agent's principal and refuses every other kind (AM-T7a part 2, the service; the routes and the tool come next).
+- Added: the inbox of proposals: `GET /w/{ws}/proposals`, `GET /w/{ws}/proposals/{proposal}` and `POST /w/{ws}/proposals/{proposal}:withdraw`. A person sees what they filed and, as a workspace admin, what is waiting on `manage` of the workspace.

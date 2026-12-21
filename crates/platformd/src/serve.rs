@@ -109,6 +109,7 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
     frame_error,
 };
+use krishiv_platform_catalog::proposals::routes::{Proposals, mount_proposals};
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
@@ -688,6 +689,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
@@ -1160,6 +1162,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleCheck::new(store.clone())),
     );
     let router = mount_context(router, &context)?;
+    // The inbox of what agents proposed.
+    let proposals = Proposals::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
+    let router = mount_proposals(router, &proposals)?;
     let mcp_reads = Arc::new(StoreReads::new(
         computes.clone(),
         queries,

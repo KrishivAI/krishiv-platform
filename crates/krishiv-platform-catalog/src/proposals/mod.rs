@@ -7,4 +7,5 @@
 
 pub mod operations;
 pub mod propose;
+pub mod routes;
 pub mod store;

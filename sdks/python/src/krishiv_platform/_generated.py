@@ -1600,6 +1600,30 @@ class PrincipalRef(TypedDict):
     name: NotRequired[str]
 
 
+class Proposal(TypedDict):
+    """A proposal as a list shows it."""
+
+    created_at: Required[str]
+    decided_by: NotRequired[Union["PrincipalRef", None]]
+    error_class: NotRequired[Union[str, None]]
+    expires_at: Required[str]
+    id: Required["ProposalId"]
+    kind: Required["ProposalKind"]
+    object_id: Required[str]
+    object_type: Required[str]
+    proposer: Required["PrincipalRef"]
+    state: Required["ProposalState"]
+    summary: Required[str]
+    target: Required[str]
+    verb: Required[str]
+
+
+class ProposalDetail(Proposal):
+    """`GET /w/{ws}/proposals/{proposal}`: with everything the person decides on."""
+
+    payload: Required["ProposalPayload"]
+
+
 class ProviderCheck(TypedDict):
     """One check of a provider's test."""
 
@@ -2350,6 +2374,14 @@ PrincipalKind: TypeAlias = Union[Literal["person", "team", "service_principal", 
 
 Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
 
+ProposalId: TypeAlias = str
+
+ProposalKind: TypeAlias = Union[Literal["api", "diff"], str]
+
+ProposalPayload: TypeAlias = dict[str, Any]
+
+ProposalState: TypeAlias = Union[Literal["open", "approved", "applying", "applied", "failed", "rejected", "withdrawn", "expired"], str]
+
 QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 
 RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
@@ -2628,6 +2660,12 @@ __all__ = [
     "PrincipalKind",
     "PrincipalRef",
     "Privilege",
+    "Proposal",
+    "ProposalDetail",
+    "ProposalId",
+    "ProposalKind",
+    "ProposalPayload",
+    "ProposalState",
     "ProviderCheck",
     "ProviderTest",
     "PurgeAnswer",
@@ -2827,6 +2865,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
+    "get_proposal": ("GET", "/api/v1/w/{ws}/proposals/{proposal}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "get_saved_query_version": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}"),
@@ -2875,6 +2914,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_proposals": ("GET", "/api/v1/w/{ws}/proposals"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
     "list_role_bindings": ("GET", "/api/v1/w/{ws}/role-bindings"),
     "list_saved_queries": ("GET", "/api/v1/w/{ws}/saved-queries"),
@@ -2961,4 +3001,5 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
     "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
+    "withdraw_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:withdraw"),
 }

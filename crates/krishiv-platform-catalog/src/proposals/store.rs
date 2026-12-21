@@ -266,3 +266,49 @@ pub async fn withdraw(
     .await?;
     row.as_ref().map(proposal).transpose()
 }
+
+/// Where a proposal's payload is held.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StoredPayload {
+    /// In the row.
+    Here(serde_json::Value),
+    /// An object in the organization's storage.
+    Object {
+        /// Where.
+        object: String,
+        /// The SHA-256 of what will be applied, in hexadecimal.
+        sha256: String,
+        /// Its size.
+        bytes: u64,
+    },
+}
+
+/// The payload of the proposal of the id.
+///
+/// # Errors
+/// The store failed.
+pub async fn payload(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<StoredPayload>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT payload, payload_object, encode(payload_sha256, 'hex') AS sha256, payload_bytes \
+         FROM proposals WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let object: Option<String> = row.try_get("payload_object")?;
+    Ok(Some(match object {
+        Some(object) => {
+            let bytes: i64 = row.try_get("payload_bytes")?;
+            StoredPayload::Object {
+                object,
+                sha256: row.try_get("sha256")?,
+                bytes: u64::try_from(bytes).unwrap_or(0),
+            }
+        }
+        None => StoredPayload::Here(row.try_get("payload")?),
+    }))
+}
