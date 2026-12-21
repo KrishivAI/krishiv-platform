@@ -174,6 +174,8 @@ pub async fn move_open<B: StorageBackend + 'static>(
                 return Err(HandleError::Changed.into());
             }
             if from == to {
+                // Lock the row the token was checked against, so the answer reads the same file.
+                recheck(&mut tx, change, &items).await?;
                 let moved = Moved {
                     files: 0,
                     file_id: Some(item.id),
