@@ -520,6 +520,53 @@ class ComputePatch(TypedDict):
     url: NotRequired[str]
 
 
+class ComputePolicy(TypedDict):
+    """A compute policy."""
+
+    id: Required[str]
+    idle_max: NotRequired[Union[int, None]]
+    idle_min: NotRequired[Union[int, None]]
+    max_computes: NotRequired[Union[int, None]]
+    max_size: NotRequired[Union[str, None]]
+    never_allowed: Required[bool]
+    profiles_allowed: NotRequired[Union[list[str], None]]
+    sizes_allowed: NotRequired[Union[list[str], None]]
+    subject: Required[str]
+    version: Required[int]
+
+
+class ComputePolicyCreate(TypedDict):
+    """The body of `POST /compute-policies`."""
+
+    idle_max: NotRequired[Union[int, None]]
+    idle_min: NotRequired[Union[int, None]]
+    max_computes: NotRequired[Union[int, None]]
+    max_size: NotRequired[Union[str, None]]
+    never_allowed: NotRequired[bool]
+    profiles_allowed: NotRequired[Union[list[str], None]]
+    sizes_allowed: NotRequired[Union[list[str], None]]
+    subject: Required[str]
+
+
+class ComputePolicyList(TypedDict):
+    """A page of policies."""
+
+    items: Required[list["ComputePolicy"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
+class ComputePolicyPatch(TypedDict):
+    """The body of `PATCH /compute-policies/{policy}`: a merge patch. `null` removes a restriction."""
+
+    idle_max: NotRequired[Union[int, None]]
+    idle_min: NotRequired[Union[int, None]]
+    max_computes: NotRequired[Union[int, None]]
+    max_size: NotRequired[Union[str, None]]
+    never_allowed: NotRequired[Union[bool, None]]
+    profiles_allowed: NotRequired[Union[list[str], None]]
+    sizes_allowed: NotRequired[Union[list[str], None]]
+
+
 class ComputePrincipal(TypedDict):
     """A principal with its name (the console's `NamedPrincipal`)."""
 
@@ -1689,7 +1736,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch", "compute policy"], str]]
 
 
 class RestoreVersion(TypedDict):
@@ -2436,6 +2483,10 @@ __all__ = [
     "ComputeList",
     "ComputeMode",
     "ComputePatch",
+    "ComputePolicy",
+    "ComputePolicyCreate",
+    "ComputePolicyList",
+    "ComputePolicyPatch",
     "ComputePrincipal",
     "ComputeSize",
     "ComputeSizeList",
@@ -2711,6 +2762,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
+    "create_compute_policy": ("POST", "/api/v1/w/{ws}/compute-policies"),
     "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
@@ -2733,6 +2785,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
+    "delete_compute_policy": ("DELETE", "/api/v1/w/{ws}/compute-policies/{policy}"),
     "delete_dashboard": ("DELETE", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
@@ -2764,6 +2817,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
+    "get_compute_policy": ("GET", "/api/v1/w/{ws}/compute-policies/{policy}"),
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
@@ -2814,6 +2868,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
+    "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
@@ -2905,6 +2960,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
+    "update_compute_policy": ("PATCH", "/api/v1/w/{ws}/compute-policies/{policy}"),
     "update_dashboard": ("PATCH", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),
     "update_me": ("PATCH", "/api/v1/me"),

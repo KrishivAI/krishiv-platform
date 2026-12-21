@@ -32,6 +32,7 @@ pub mod local;
 pub mod member;
 pub mod operations;
 pub mod pass;
+pub mod policy;
 pub mod quota;
 pub mod reconcile;
 pub mod refusal;

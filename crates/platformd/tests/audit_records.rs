@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 122;
+const OPERATIONS: usize = 125;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -1169,6 +1169,27 @@ async fn every_operation_run() -> TestResult {
     run.made("delete_compute", to("etl")).await?;
     notebook_calls::run(&mut run, "bi").await?;
 
+    // A compute policy: one per subject, so a second is refused.
+    let subject = PersonId::from_uuid(run.w.person).to_string();
+    let small = json!({"subject": subject, "max_size": "S"});
+    let policy = run
+        .made("create_compute_policy", with("", small.clone()))
+        .await?;
+    let policy = text(&policy, "id")?;
+    run.fails("create_compute_policy", with("", small)).await?;
+    run.fails(
+        "update_compute_policy",
+        stale(&policy, json!({"max_size": "XS"})),
+    )
+    .await?;
+    run.made(
+        "update_compute_policy",
+        with(&policy, json!({"max_size": "XS"})),
+    )
+    .await?;
+    run.fails("delete_compute_policy", stale(&policy, Value::Null))
+        .await?;
+    run.made("delete_compute_policy", to(&policy)).await?;
     // Another catalog has the name of the samples'.
     sqlx::query(
         "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
