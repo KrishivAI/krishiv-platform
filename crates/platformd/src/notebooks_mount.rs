@@ -11,8 +11,7 @@
 //! fills; a ticket asked for before that is `503 unavailable`.
 
 use std::collections::HashMap;
-use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
@@ -24,7 +23,8 @@ use krishiv_platform_catalog::names::name_key;
 use krishiv_platform_catalog::volumes::handles::void_older_generations;
 use krishiv_platform_computes::compute_api;
 use krishiv_platform_computes::home::DEFAULT_COMPUTE;
-use krishiv_platform_identity::signer::{NotebookTicket, Signer};
+use krishiv_platform_identity::compute_token::SignerSlot;
+use krishiv_platform_identity::signer::NotebookTicket;
 use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::seams::{
     ComputeFacts, ComputePick, Computes, FileFacts, Files, SeamFuture, TicketClaims, TicketMint,
@@ -33,25 +33,6 @@ use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, WorkspaceId};
 use uuid::Uuid;
-
-/// The install's signer, once the compute loop has read it.
-#[derive(Clone, Default)]
-pub(crate) struct SignerSlot(Arc<OnceLock<Arc<Signer>>>);
-
-impl SignerSlot {
-    /// Keeps the signer for the tickets. Only the first one counts: the key of a process doesn't change.
-    pub(crate) fn fill(&self, signer: &Arc<Signer>) {
-        self.0.get_or_init(|| Arc::clone(signer));
-    }
-}
-
-impl fmt::Debug for SignerSlot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SignerSlot")
-            .field("filled", &self.0.get().is_some())
-            .finish()
-    }
-}
 
 /// The notebook routes' state over this process's modules.
 pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
@@ -301,7 +282,7 @@ struct SignerMint(SignerSlot);
 
 impl TicketMint for SignerMint {
     fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError> {
-        let Some(signer) = self.0.0.get() else {
+        let Some(signer) = self.0.get() else {
             return Err(ApiError::new(
                 ErrorCode::Unavailable,
                 "Notebooks are still starting. Try again in a few seconds.",

@@ -68,6 +68,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_agent", [403, 403, 403, 201]),
     ("create_agent_credential", [404, 404, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
+    ("create_compute_token", [404, 503, 404, 503]),
     ("create_dashboard", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
     ("create_notebook_session", [400, 400, 404, 400]),
