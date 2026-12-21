@@ -13,7 +13,6 @@
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { breakWord, notDone, type Policy, rules } from "#lib/compute-policies/model.ts";
-  import PolicyForm from "#lib/compute-policies/PolicyForm.svelte";
   import { complianceQuery, deletePolicy, policiesKey, policiesQuery } from "#lib/compute-policies/queries.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { computeSizesQuery } from "#lib/computes/queries.ts";
@@ -25,6 +24,7 @@
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -104,6 +104,9 @@
     doomed = { policy, name: nameOf(policy) };
     asking = true;
   }
+
+  // The form is loaded when opened (U5's budget).
+  const policyForm = () => import("#lib/compute-policies/PolicyForm.svelte");
 </script>
 
 <svelte:head>
@@ -159,15 +162,19 @@
         {:else if sizes.isError}
           <ErrorState error={sizes.error} read onRetry={() => sizes.refetch()} />
         {:else}
-          <PolicyForm
-            {ws}
-            sizes={sizes.data.items}
-            {policy}
-            name={policy && nameOf(policy)}
-            current={policy && (() => current(policy.id))}
-            onclose={() => closing(which)}
-            onsaved={(text) => saved(text, which)}
-          />
+          <Lazy load={policyForm}>
+            {#snippet children(PolicyForm)}
+              <PolicyForm
+                {ws}
+                sizes={sizes.data.items}
+                {policy}
+                name={policy && nameOf(policy)}
+                current={policy && (() => current(policy.id))}
+                onclose={() => closing(which)}
+                onsaved={(text) => saved(text, which)}
+              />
+            {/snippet}
+          </Lazy>
         {/if}
       {/if}
     {/key}
