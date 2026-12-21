@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 125;
+const OPERATIONS: usize = 128;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -1206,6 +1206,27 @@ async fn every_operation_run() -> TestResult {
         .await?;
     run.made("install_samples", to("")).await?;
 
+    // What the workspace wrote about its tables: a second item of the name is refused, and so is a change from an
+    // old version.
+    let term = |definition: &str| {
+        json!({
+            "name": "Churn", "source": "the data team", "published": true,
+            "document": {"kind": "term", "definition": definition},
+        })
+    };
+    let item = run
+        .made("create_context_item", with("", term("Customers who left.")))
+        .await?;
+    let item = text(&item, "id")?;
+    run.fails("create_context_item", with("", term("Another meaning.")))
+        .await?;
+    run.made("update_context_item", with(&item, term("Who left.")))
+        .await?;
+    run.fails("update_context_item", stale(&item, term("Who stayed.")))
+        .await?;
+    run.fails("delete_context_item", stale(&item, Value::Null))
+        .await?;
+    run.made("delete_context_item", to(&item)).await?;
     // The saved queries and the dashboards.
     let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
     let board = |title: &str| json!({"version": 1, "title": title, "panels": []});

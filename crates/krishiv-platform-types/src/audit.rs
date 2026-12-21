@@ -194,6 +194,15 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
+/// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
+/// the text.
+const CONTEXT_ITEM: &[AuditField] = &[
+    plain("name"),
+    plain("source"),
+    plain("tables"),
+    plain("published"),
+];
+
 /// What a change of an alert rule may say: each field as JSON text.
 const ALERT_RULE: &[AuditField] = &[
     plain("name"),
@@ -359,6 +368,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "compute_policy.update",
         &["update_compute_policy"],
         COMPUTE_POLICY,
+    ),
+    action("context_item.create", &["create_context_item"]),
+    action("context_item.delete", &["delete_context_item"]),
+    changing(
+        "context_item.update",
+        &["update_context_item"],
+        CONTEXT_ITEM,
     ),
     changing("cost_tag.declare", &["declare_cost_tags"], COST_TAG_KEYS),
     action("credential.delete", &["delete_my_credential"]),
