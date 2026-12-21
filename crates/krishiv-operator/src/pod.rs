@@ -60,11 +60,12 @@ pub const READY_PATH: &str = "/readyz";
 /// The Kueue queue label.
 pub const QUEUE_LABEL: &str = "kueue.x-k8s.io/queue-name";
 /// The labels (TA2.14) copied from the object to its Pod and Service; the member label also selects the Pod.
-pub const COPIED_LABELS: [&str; 5] = [
+pub const COPIED_LABELS: [&str; 6] = [
     INSTALL_LABEL,
     "krishiv.ai/org",
     "krishiv.ai/workspace",
     "krishiv.ai/compute",
+    "krishiv.ai/owner",
     MEMBER_LABEL,
 ];
 /// The member label, the Service's selector with the install label; its value is `spec.memberId`.
@@ -646,6 +647,7 @@ fetch_max_entries = 1000
             (INSTALL_LABEL.to_owned(), "inst-1".to_owned()),
             (MEMBER_LABEL.to_owned(), "mem_1".to_owned()),
             ("krishiv.ai/org".to_owned(), "org_1".to_owned()),
+            ("krishiv.ai/owner".to_owned(), "owner_1".to_owned()),
             ("unrelated".to_owned(), "x".to_owned()),
         ]));
         obj
@@ -915,6 +917,10 @@ fetch_max_entries = 1000
         assert_eq!(
             labels.get("krishiv.ai/org").map(String::as_str),
             Some("org_1")
+        );
+        assert_eq!(
+            labels.get("krishiv.ai/owner").map(String::as_str),
+            Some("owner_1")
         );
         assert!(!labels.contains_key("unrelated"));
         let svc_labels = m.service.metadata.labels.clone().unwrap_or_default();

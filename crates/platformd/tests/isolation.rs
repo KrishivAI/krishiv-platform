@@ -341,6 +341,10 @@ const CLASSES: &[(&str, Class)] = &[
         Class::NotServed("organization read, TN1-1 part c"),
     ),
     (
+        "/api/v1/org/quotas",
+        Class::NotServed("organization quotas, the tenancy module"),
+    ),
+    (
         "/api/v1/org/workspaces",
         Class::NotServed("workspace list, TN1-1 part a"),
     ),
