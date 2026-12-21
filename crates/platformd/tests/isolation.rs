@@ -34,13 +34,13 @@ use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
-    ApiRouter, Caller, CallerToken, FrameConfig, Listener, Method, RouteEntry, RouteTable,
-    frame_entries,
+    ApiRouter, FrameConfig, Listener, Method, RouteEntry, RouteTable, frame_entries,
 };
+use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
@@ -52,8 +52,8 @@ use krishiv_platform_store::install::init_identity;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
-    McpClientId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId,
-    TeamId, TokenId, WorkspaceId,
+    BranchId, McpClientId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
+    ServicePrincipalId, TeamId, TokenId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -149,6 +149,84 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/w/{ws}/queries/{query_id}",
         Class::NotServed(
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/versions",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/diff",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/versions",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/diff",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts",
+        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts/{alert}",
+        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts/{alert}/evaluations",
+        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+    ),
+    (
+        "/api/v1/w/{ws}/objects/{object}/history",
+        Class::NotServed(
+            "records, an object's history: a shape only, until every change leaves its record",
         ),
     ),
     (
@@ -326,6 +404,8 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/objects/{id}", Class::Securable),
     ("/api/v1/w/{ws}/lookup", Class::Securable),
     ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
+    ("/api/v1/w/{ws}/branches", Class::Workspace),
+    ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
 ];
 
 /// The entries this suite's router serves: the modules' own mount lists, kept in step with [`app`] by hand. A
@@ -365,6 +445,8 @@ struct Side {
     catalog: Uuid,
     schema: Uuid,
     table: Uuid,
+    /// A branch of that table.
+    branch: Uuid,
     token: String,
     token_id: String,
     /// The user code of a pending device sign-in request of the organization.
@@ -397,6 +479,7 @@ impl Side {
             self.catalog,
             self.schema,
             self.table,
+            self.branch,
         ] {
             out.push(id.hyphenated().to_string());
             out.push(id.simple().to_string());
@@ -533,7 +616,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, ws, admin],
     )
     .await?;
-    let [catalog, schema, table] = std::array::from_fn(|_| Uuid::new_v4());
+    let [catalog, schema, table, branch] = std::array::from_fn(|_| Uuid::new_v4());
     for (sql, ids) in [
         (
             "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
@@ -560,6 +643,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             "INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) \
              VALUES ($1, $2, $4, 1, 'm', $3)",
             vec![table],
+        ),
+        (
+            "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
+             VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
+            vec![branch, table],
         ),
     ] {
         let mut binds = vec![org, ws, admin];
@@ -642,6 +730,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         catalog,
         schema,
         table,
+        branch,
         token: made.text.expose().to_owned(),
         token_id: made.id.to_string(),
         user_code: device.user_code.expose().to_owned(),
@@ -655,18 +744,18 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
 struct NoFiles;
 
 impl Commits for NoFiles {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         unreachable!("nothing is committed")
     }
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         unreachable!("nothing is committed")
     }
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         unreachable!("no table has a file")
     }
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
@@ -711,6 +800,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         trash_routes::mount_trash(router, &platformd::trash::trash_routes(db.store.clone()))?;
     let browse = platformd::trash::browse_routes(db.store.clone(), Arc::new(NoFiles));
     let router = mount_browse(router, &browse)?;
+    let router = mount_branches(router, &platformd::trash::branch_routes(db.store.clone()))?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
 
@@ -1023,7 +1113,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 8, "the workspace GETs served");
+    assert_eq!(tested, 9, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1056,20 +1146,21 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
                 .any(|(q, c)| p == q && *c == Class::Securable)
         })
         .collect();
-    assert_eq!(paths.len(), 7, "the securables' GETs served");
-    let uri = |path: &str, ws: &str, [catalog, schema, table]: [Uuid; 3]| {
+    assert_eq!(paths.len(), 8, "the securables' GETs served");
+    let uri = |path: &str, ws: &str, [catalog, schema, table, branch]: [Uuid; 4]| {
         let uri = path
             .replace("{ws}", ws)
             .replace("{cat}", &catalog.to_string())
             .replace("{sch}", &schema.to_string())
-            .replace("{id}", &table.to_string());
+            .replace("{id}", &table.to_string())
+            .replace("{branch}", &BranchId::from_uuid(branch).to_string());
         if path.ends_with("/lookup") {
             format!("{uri}?name=main.sales.orders")
         } else {
             uri
         }
     };
-    let ids = |s: &Side| [s.catalog, s.schema, s.table];
+    let ids = |s: &Side| [s.catalog, s.schema, s.table, s.branch];
     for (me, other) in w.pairs() {
         for path in &paths {
             let own = uri(path, &me.ws_id(), ids(me));
@@ -1077,7 +1168,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             assert_eq!(status, StatusCode::OK, "GET {own}: {answer}");
             assert_own_only(&answer, me, other, &format!("GET {own}"));
 
-            let none = [(); 3].map(|()| Uuid::new_v4());
+            let none = [(); 4].map(|()| Uuid::new_v4());
             let absent = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
             let (status, gone) = w.send(me, "GET", &uri(path, &absent, none), None).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "GET {path} absent: {gone}");
@@ -1099,6 +1190,10 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             let body = json!({"comment": "not yours"});
             let (status, answer) = w.send(me, "PATCH", &uri, Some(body)).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "PATCH {uri}: {answer}");
+            let branch = BranchId::from_uuid(other.branch);
+            let uri = format!("/api/v1/w/{ws}/branches/{branch}");
+            let (status, answer) = w.send(me, "DELETE", &uri, None).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "DELETE {uri}: {answer}");
         }
     }
     for s in [&w.a, &w.b] {

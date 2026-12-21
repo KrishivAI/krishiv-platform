@@ -110,4 +110,7 @@ export const frameKeys = {
   computeAdvice: (ws: string, c: string) => ["w", ws, "compute", "one", c, "advice"] as const,
   computeCapabilities: (ws: string, c: string) => ["w", ws, "compute", "one", c, "capabilities"] as const,
   computeSizes: (ws: string) => ["w", ws, "compute-sizes"] as const,
+  // `workspace_setting` is the subject type of `workspace_setting.set`; the settings page refreshes it on a save.
+  /** The workspace's `compute.default`, which the compute pickers start from. */
+  defaultCompute: (ws: string) => ["w", ws, "workspace_setting", "compute.default"] as const,
 };

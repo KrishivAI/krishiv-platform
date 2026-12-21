@@ -367,7 +367,13 @@ const DASHBOARD_WORKSPACE_ROWS: &str = "\
     INSERT INTO dashboards (org_id, workspace_id, id, name, document, created_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}); \
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) \
-    VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p})";
+    VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p}); \
+    WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
+                                   query_version, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}, gen_random_uuid(), '{}', 1, {p}) RETURNING id), \
+         s AS (INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a) \
+    INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) \
+    SELECT {org}, {ws}, id, gen_random_uuid(), 1, 'ok', now(), now() FROM a";
 
 /// One row of each webhook table, the endpoint owned by the principal `{p}`.
 const WEBHOOK_WORKSPACE_ROWS: &str = "\
@@ -382,7 +388,7 @@ const CATALOG_ORG_ROWS: &str = "\
     INSERT INTO workspace_old_names (org_id, renamed_workspace_id, name_key, until) \
     VALUES ({org}, {ws}, 'old', now() + interval '90 days')";
 
-/// One row of every workspace table of the catalog (CT-T1) and of the sample install (AO1-5), owned by the
+/// One row of every workspace table of the catalog (CT-T1, branches C2) and of the sample install (AO1-5), owned by the
 /// principal `{p}`.
 const CATALOG_WORKSPACE_ROWS: &str = "\
     WITH c AS (INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
@@ -416,6 +422,10 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
+    INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'dev', 'dev', 'workspace', {p}, now() + interval '1 day'); \
+    INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location) \
+    SELECT b.org_id, b.workspace_id, b.id, t.object_id, 's3://x/t/m' FROM branches b, tables t; \
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, 1, 'commit' FROM schemas; \
     INSERT INTO sample_installs (org_id, workspace_id, state, operation_id, created_by) \
@@ -580,6 +590,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("commit_log", "org_id", "support_id = 'renamed'"),
     ("table_commit_stats", "org_id", "operation = 'renamed'"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
+    ("branches", "org_id", "name = 'renamed'"),
+    ("branch_tables", "org_id", "base_resolved = true"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
     ("computes", "org_id", "kind = 'job'"),
     ("compute_members", "org_id", "address = 'x'"),
@@ -643,6 +655,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("saved_queries", "org_id", "version = 2"),
     ("dashboards", "org_id", "version = 2"),
     ("object_versions", "org_id", "note = 'renamed'"),
+    ("alerts", "org_id", "version = 2"),
+    ("alert_states", "org_id", "state = 'ok'"),
+    ("alert_evaluations", "org_id", "observed = 2"),
     ("sandboxes", "org_id", "version = 2"),
     ("sandbox_intervals", "org_id", "profile = 'renamed'"),
     ("project_storage", "org_id", "created_at = now()"),
@@ -1940,6 +1955,10 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("oauth_consents", "challenge", "principal_id"),
         ("oauth_refresh_tokens", "token_hash", "consent_id"),
         ("invitations", "hash", "used_at"),
+        ("alerts", "query_document", "workspace_id"),
+        ("alerts", "document", "workspace_id"),
+        ("alert_states", "state", "next_due_at"),
+        ("alert_evaluations", "observed", "workspace_id"),
     ] {
         let mut tx = f.db.store.cross_organization().await?;
         let read = sqlx::query(AssertSqlSafe(format!("SELECT {secret} FROM {table}")))

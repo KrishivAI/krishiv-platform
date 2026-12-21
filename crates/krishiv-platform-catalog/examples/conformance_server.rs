@@ -19,14 +19,14 @@ use std::error::Error;
 use std::sync::{Arc, Mutex};
 
 use axum::Extension;
-use krishiv_platform_api::{Caller, CallerToken};
+use krishiv_platform_api::Caller;
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::hooks::{TableFacts, Writer};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::gate::{Gate, Object, Verb, View, ViewFuture};
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, router};
 use krishiv_platform_catalog::iceberg::store::TableRow;
@@ -69,14 +69,14 @@ struct InMemory {
 }
 
 impl Commits for InMemory {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         Arc::new(self.clone())
     }
 
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async {
@@ -87,7 +87,7 @@ impl Commits for InMemory {
         })
     }
 
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         Arc::new(self.clone())
     }
 
