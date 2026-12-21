@@ -16,6 +16,7 @@ use krishiv_platform_store::cost_tag_values::{MAX_CLIENT_VALUES, Place, admit};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PersonId, PlatformId as _, RunId};
 use serde_json::{Value, json};
 use sqlx::AssertSqlSafe;
 use uuid::Uuid;
@@ -33,6 +34,9 @@ struct Fixture {
     ws: Uuid,
     compute: Uuid,
     member: Uuid,
+    /// The run of every query that ended, and the person it acts as.
+    run: Uuid,
+    run_as: Uuid,
     /// The start of the hour that runs now.
     hour: i64,
 }
@@ -59,6 +63,8 @@ impl Fixture {
             ws: Uuid::new_v4(),
             compute: Uuid::new_v4(),
             member: Uuid::new_v4(),
+            run: Uuid::now_v7(),
+            run_as: Uuid::now_v7(),
             hour: now - now.rem_euclid(HOUR),
         };
         fixture
@@ -66,7 +72,12 @@ impl Fixture {
                 "INSERT INTO organizations (id, name, name_key) VALUES ({org}, 'o', 'o'); \
                  INSERT INTO endpoint_labels (region, label) VALUES ('local', 'o'); \
                  INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
-                 VALUES ({org}, {ws}, 'w', 'w', 'o', 'local')",
+                 VALUES ({org}, {ws}, 'w', 'w', 'o', 'local'); \
+                 INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+                 VALUES ({org}, {run_as}, 'person', 'p', 'p', 'p@example.com', 'p@example.com'); \
+                 INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                     run_as_principal) \
+                 VALUES ({org}, {ws}, {run}, {run}, 'j', {run}, 'running', 'manual', {run_as})",
             )
             .await?;
         Ok(fixture)
@@ -79,7 +90,9 @@ impl Fixture {
             .replace("{org}", &format!("'{}'", self.org))
             .replace("{ws}", &format!("'{}'", self.ws))
             .replace("{compute}", &format!("'{}'", self.compute))
-            .replace("{member}", &format!("'{}'", self.member));
+            .replace("{member}", &format!("'{}'", self.member))
+            .replace("{run}", &format!("'{}'", self.run))
+            .replace("{run_as}", &format!("'{}'", self.run_as));
         let mut admin = self.db.connect_admin().await?;
         sqlx::query(
             "SELECT set_config('krishiv.org_id', $1, false), set_config('krishiv.workspace_id', $2, false)",
@@ -114,14 +127,29 @@ impl Fixture {
 
     /// A query that ended, with its CPU and wall time in nanoseconds.
     async fn ended(&self, id: &str, from: i64, to: i64, cpu: i64, tags: Value) -> TestResult {
+        let who = PersonId::from_uuid(self.run_as).to_string();
+        self.ended_by(&who, id, (from, to), cpu, tags).await
+    }
+
+    /// [`Fixture::ended`], of a query that `who` ran in the job's session.
+    async fn ended_by(
+        &self,
+        who: &str,
+        id: &str,
+        (from, to): (i64, i64),
+        cpu: i64,
+        tags: Value,
+    ) -> TestResult {
         self.sql(&format!(
             "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
-                 state, seq, ended_by, started_at, cpu_ns, wall_ns, principal_id, principal_kind, job_id, tags) \
+                 state, seq, ended_by, started_at, cpu_ns, wall_ns, principal_id, principal_kind, job_id, \
+                 job_run_id, tags) \
              VALUES ({{org}}, {{ws}}, {{compute}}, 's', '{id}', {}, {{member}}, 'finished', 3, 'engine', {}, {cpu}, \
-                 {}, 'usr-1', 'person', 'job-1', '{tags}')",
+                 {}, '{who}', 'person', 'job-1', '{}', '{tags}')",
             at(Some(to)),
             at(Some(from)),
             (to - from) * 1000,
+            RunId::from_uuid(self.run),
         ))
         .await
     }
@@ -296,12 +324,50 @@ async fn a_query_row_says_whose_it_is() -> TestResult {
         found,
         [(
             text("s"),
-            text("usr-1"),
+            PersonId::from_uuid(f.run_as).to_string(),
             text("person"),
             text("job-1"),
             text("etl/S"),
             8
         )]
+    );
+    Ok(())
+}
+
+/// Who else runs a query in the session of a job's task pays for it, in an hour's split and in a late correction.
+#[tokio::test]
+async fn a_job_pays_only_for_what_ran_as_its_run() -> TestResult {
+    let f = Fixture::new().await?;
+    // Nothing was read of the old hour, so a late record can still take its time.
+    let (old, new) = (f.hour - 50 * HOUR, f.hour - HOUR);
+    let other = PersonId::from_uuid(Uuid::now_v7()).to_string();
+    for hour in [old, new] {
+        f.ran(hour, Some(hour + HOUR), true).await?;
+    }
+    f.split(old).await?;
+    f.ended("a", new, new + 10 * MINUTE, 1, json!({})).await?;
+    for (id, hour) in [("b", new + 10 * MINUTE), ("late", old)] {
+        f.ended_by(&other, id, (hour, hour + 10 * MINUTE), 1, json!({}))
+            .await?;
+    }
+    f.split(new).await?;
+    assert_eq!(pay(&f).await?, [paid(10)]);
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    let found: Vec<(String, bool, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT query_id, principal_id = $1, job_id, job_run_id FROM usage_hours WHERE query_id IS NOT NULL \
+         ORDER BY query_id",
+    )
+    .bind(&other)
+    .fetch_all(&mut *tx)
+    .await?;
+    let run = RunId::from_uuid(f.run).to_string();
+    assert_eq!(
+        found,
+        [
+            ("a".to_owned(), false, Some("job-1".to_owned()), Some(run)),
+            ("b".to_owned(), true, None, None),
+            ("late".to_owned(), true, None, None),
+        ]
     );
     Ok(())
 }
@@ -1037,6 +1103,19 @@ async fn a_record_that_is_worked_off_twice_is_paid_once() -> TestResult {
         pay(&f).await?;
     }
     assert_eq!(corrections(&f).await?, pair("a", true, 30, old));
+    Ok(())
+}
+
+/// A record of no member has no hour that could be charged; it holds up no other record.
+#[tokio::test]
+async fn a_late_record_without_a_member_is_paid_nothing() -> TestResult {
+    let f = Fixture::new().await?;
+    let old = lost_hour(&f).await?;
+    f.ended("a", old, old + 30 * MINUTE, 1, json!({})).await?;
+    f.sql("UPDATE query_history SET member_id = NULL").await?;
+    f.ended("b", old, old + 20 * MINUTE, 1, json!({})).await?;
+    pay(&f).await?;
+    assert_eq!(corrections(&f).await?, pair("b", true, 20, old));
     Ok(())
 }
 
