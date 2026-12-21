@@ -6,7 +6,7 @@
 // is not an admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { liveEvents, NOW, SERVICE_PRINCIPALS, stubApi, type Overrides } from "./stubs";
+import { nextPoll, NOW, runningClock, SERVICE_PRINCIPALS, stubApi, type Overrides } from "./stubs";
 
 const LIST = "/api/v1/org/service-principals";
 const CI = SERVICE_PRINCIPALS.items[0]!.id;
@@ -24,11 +24,8 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 
-const topics = (stubs: Awaited<ReturnType<typeof open>>) =>
-  sentTo(stubs, "GET", "/api/v1/org/events").map((s) => new URL(s.request.url()).searchParams.get("topics"));
-
-test("the list shows each one's state and when it was made, by name, and watches their events", async ({ page }) => {
-  const stubs = await open(page, "/org/service-principals");
+test("the list shows each one's state and when it was made, by name", async ({ page }) => {
+  await open(page, "/org/service-principals");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Service principals");
   await expect(page.getByText("3 service principals in the organization.")).toBeVisible();
   const rows = page.getByRole("region", { name: "Service principals" }).getByRole("row");
@@ -36,9 +33,6 @@ test("the list shows each one's state and when it was made, by name, and watches
   await expect(rows.nth(1).getByRole("cell")).toHaveText(["ci-deploy", "Active", "Sep 15, 2026"]);
   await expect(rows.nth(2).getByRole("cell")).toHaveText(["legacy-export", "Deactivated", "Sep 2, 2026"]);
   await expect(rows.nth(1).getByRole("link")).toHaveAttribute("href", PAGE);
-  await expect
-    .poll(() => topics(stubs))
-    .toEqual(["service_principal.create,service_principal.delete,service_principal.update"]);
 });
 
 test("the search keeps the names that hold the text, and says when none does", async ({ page }) => {
@@ -160,20 +154,16 @@ test("a rename sends the version read when the form opened, though a background 
 }) => {
   const key = `PATCH ${LIST}/${CI}`;
   const overrides: Overrides = {};
-  await page.clock.setFixedTime(new Date(NOW));
+  await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  const live = await liveEvents(page);
   await page.goto(PAGE);
   await stubs.settled();
   await page.getByRole("button", { name: "Rename" }).click();
   await page.getByRole("textbox", { name: "New name" }).fill("ci-release");
-  // Another admin renames it: the event reads it again at version 9 under the open form.
+  // Another admin renames it: the next poll reads it again at version 9 under the open form.
   overrides[`GET ${LIST}/${CI}`] = { json: { ...SERVICE_PRINCIPALS.items[0], name: "ci-prod", version: 9 } };
   overrides[key] = { status: 412, json: ERROR("precondition_failed") };
-  await live.send("/api/v1/org/events", {
-    type: "service_principal.update",
-    subject: { type: "service_principal", id: CI },
-  });
+  await nextPoll(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("ci-prod");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText("Someone else changed ci-prod");
@@ -226,8 +216,8 @@ test("Delete asks once, naming it and what goes with it, then returns to the lis
   expect(sent[0]?.request.headers()["if-match"]).toBe('"3"');
 });
 
-test("its tokens are listed, and the stream carries the token events too", async ({ page }) => {
-  const stubs = await open(page, PAGE);
+test("its tokens are listed", async ({ page }) => {
+  await open(page, PAGE);
   const rows = page.getByRole("region", { name: "Tokens of ci-deploy" }).getByRole("row");
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(1).getByRole("cell")).toHaveText([
@@ -237,9 +227,6 @@ test("its tokens are listed, and the stream carries the token events too", async
     "Jan 12, 2027",
     "Revoke",
   ]);
-  await expect
-    .poll(() => topics(stubs))
-    .toEqual(["service_principal.create,service_principal.delete,service_principal.update,token.create,token.delete"]);
 });
 
 test("New token is made for this one with an Idempotency-Key; its secret is shown once, here only", async ({

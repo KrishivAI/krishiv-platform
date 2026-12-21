@@ -194,6 +194,15 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
+/// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
+/// the text.
+const CONTEXT_ITEM: &[AuditField] = &[
+    plain("name"),
+    plain("source"),
+    plain("tables"),
+    plain("published"),
+];
+
 /// What a change of an alert rule may say: each field as JSON text.
 const ALERT_RULE: &[AuditField] = &[
     plain("name"),
@@ -334,6 +343,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
+    action("context_item.create", &["create_context_item"]),
+    action("context_item.delete", &["delete_context_item"]),
+    changing(
+        "context_item.update",
+        &["update_context_item"],
+        CONTEXT_ITEM,
+    ),
     changing("cost_tag.declare", &["declare_cost_tags"], COST_TAG_KEYS),
     action("credential.delete", &["delete_my_credential"]),
     action(
@@ -355,6 +371,16 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("dashboard.restore", &["restore_dashboard"]),
     action("dashboard.run", &["run_dashboard"]),
     action("dashboard.update", &["update_dashboard"]),
+    action("file.commit", &["complete_file_upload"]),
+    action("file.delete", &["delete_file"]),
+    AuditAction {
+        audited_read: true,
+        ..action("file.download", &["read_file"])
+    },
+    action("file.move", &["move_file"]),
+    action("file.restore", &["restore_file"]),
+    action("file.upload", &["start_file_upload"]),
+    action("file.upload_abort", &["abort_file_upload"]),
     changing("flag.delete", &["delete_flag"], FLAG),
     changing("flag.update", &["update_flag"], FLAG),
     changing("flag_rule.delete", &["delete_flag_rule"], FLAG),

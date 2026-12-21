@@ -10,7 +10,11 @@
 //!   the row; an end over a running row inserts the history row, an end over an ended one (the platform's, or a
 //!   lower-`seq` engine end) replaces it (`query_history_rewrite`, the engine's columns win);
 //! - **refused by the rule**: a `Submitted` fills the live columns still unseen and, when the row is ended, the
-//!   history row's still-null ones; any other record changes nothing (counted as stale).
+//!   history row's still-null ones. A `Started` over a row that the platform ended before any start was read gives the
+//!   live and the history row their start. Any other record is counted as stale.
+//!
+//! A live row without a member (the platform wrote it before the submit) gets this one from the first record that
+//! finds it, a stale one too; a query never leaves the member it has. A `Progress` sets no member.
 //!
 //! The history row's statement text, times and "who" columns come from the live row inside `query_history_end`.
 //! `Progress` writes nothing (the usage fold is O9b's).
@@ -86,7 +90,8 @@ pub struct Written {
     pub counts: IngestCounts,
     /// Records that changed a live or history row.
     pub applied: u64,
-    /// Records the seq or ended rule refused, a replayed `Submitted` and `Progress`: nothing changed.
+    /// Records the seq or ended rule refused, a replayed `Submitted` and `Progress`: state, times and history stay as they
+    /// were. One that finds a live row without a member still sets it.
     pub stale: u64,
     /// A fill or a replace that found no history row, or a record for a key whose live row housekeeping deleted
     /// (`records_late_total`).
@@ -357,6 +362,12 @@ pub(crate) struct Live {
     pub(crate) submitted_seen: bool,
     /// The last `query.state` event's `seq` (0 before the first).
     pub(crate) state_seq: i64,
+    /// Whether the platform ended it (`ended_by`).
+    pub(crate) platform_ended: bool,
+    /// Whether the query's start is known (`started_at`).
+    pub(crate) started: bool,
+    /// Whether the query's member is known: a row the platform wrote before the submit has none.
+    pub(crate) member: bool,
 }
 
 /// What one record does to its query's rows.
@@ -376,7 +387,13 @@ pub(crate) enum Step {
         /// The live row's `ended_at` when it is ended.
         ended_at: Option<String>,
     },
-    /// Nothing changes.
+    /// A `Started` of a query that the platform ended and whose start is missing: fill it, here and in the history
+    /// row, so the query has the time it ran.
+    Start {
+        /// The live row's `ended_at`.
+        ended_at: String,
+    },
+    /// Nothing changes, except the member of a row that had none.
     Stale,
 }
 
@@ -409,6 +426,13 @@ pub(crate) fn decide(live: Option<&Live>, new_state: &str, seq: i64, submitted: 
             ended_at: live.ended_at.clone().filter(|_| ended),
         };
     }
+    if new_state == "running"
+        && live.platform_ended
+        && !live.started
+        && let Some(ended_at) = live.ended_at.clone()
+    {
+        return Step::Start { ended_at };
+    }
     Step::Stale
 }
 
@@ -424,6 +448,18 @@ pub(crate) fn history_state(body: &Body) -> Option<&'static str> {
         Body::Cancelled { .. } => Some("cancelled"),
         _ => None,
     }
+}
+
+/// When the run began, from the engine's end record; `None` for a query that never ran. The engine sets `queued_ns`
+/// when a query starts (0 if it did not wait). Without it the record's window begins at the submission.
+fn run_start(body: &Body) -> Option<String> {
+    let (Body::Finished { usage, .. } | Body::Cancelled { usage, .. }) = body else {
+        return None;
+    };
+    usage.queued_ns?;
+    Some(usage.window_start_ms)
+        .filter(|ms| *ms > 0)
+        .and_then(at)
 }
 
 /// The event's time as RFC 3339 text for a `timestamptz`; `None` outside jiff's range.
@@ -467,8 +503,9 @@ async fn apply(
         scrub_str(&event.query.query_id),
     );
     let live = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT state, seq, ended_at::text AS ended_at, submitted_seen, state_seq FROM query_live WHERE {KEY} \
-         FOR UPDATE"
+        "SELECT state, seq, ended_at::text AS ended_at, submitted_seen, state_seq, \
+         ended_by IS NOT DISTINCT FROM 'platform' AS platform_ended, started_at IS NOT NULL AS started, \
+         member_id IS NOT NULL AS member FROM query_live WHERE {KEY} FOR UPDATE"
     )))
     .bind(member.org_id)
     .bind(member.workspace_id)
@@ -484,6 +521,9 @@ async fn apply(
             ended_at: r.try_get("ended_at")?,
             submitted_seen: r.try_get("submitted_seen")?,
             state_seq: r.try_get("state_seq")?,
+            platform_ended: r.try_get("platform_ended")?,
+            started: r.try_get("started")?,
+            member: r.try_get("member")?,
         })
     })
     .transpose()?;
@@ -495,9 +535,18 @@ async fn apply(
         }
         return Ok(());
     }
+    if live.as_ref().is_some_and(|l| !l.member) {
+        set_member(tx, member, event).await?;
+    }
     let submitted = matches!(event.body, Body::Submitted { .. });
     let step = decide(live.as_ref(), state, seq, submitted);
     let mut cols = live_columns(event, state, seq, emitted.as_deref());
+    // The end record's start, only where none was read: the history functions prefer what the end gives.
+    let start = run_start(&event.body).filter(|_| live.as_ref().is_none_or(|l| !l.started));
+    if let Some(start) = &start {
+        cols.push(("started_at", json!(start)));
+    }
+    let start = start.as_deref();
     let shown = event_state(&event.body, state);
     // The `query.state` this record sends, by the live row it leaves: the counter's next value.
     let mut changed = None;
@@ -516,7 +565,8 @@ async fn apply(
                 // An end with no live row: housekeeping may have deleted the row the platform ended, more than 8
                 // days before, and left the platform's history row (P3).
                 if let Some(old) = platform_end(tx, member, event, before).await? {
-                    let row = history_row(tx, member, event, h, seq, emitted.as_deref()).await?;
+                    let row =
+                        history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
                     // `None`: the row went between the two calls (its day dropped); the end is inserted below.
                     if let Some(replaced) = rewrite(tx, member, event, &old, &row, true).await? {
                         written.late += 1;
@@ -552,7 +602,7 @@ async fn apply(
             };
             // The row stays ended; the engine's end and seq replace the platform's (or the lower engine end).
             update_live(tx, member, event, &cols).await?;
-            let row = history_row(tx, member, event, h, seq, emitted.as_deref()).await?;
+            let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
             let replaced = rewrite(tx, member, event, old_ended_at, &row, true).await?;
             if replaced.is_none() {
                 // The old row is gone (its day dropped, or none was written): the engine's row is inserted from
@@ -572,11 +622,12 @@ async fn apply(
         Step::Fill { ref ended_at } => {
             let filled = fill_live(tx, member, event, &cols).await?;
             if filled && let Some(old) = ended_at {
-                let row: Map<String, Value> = cols
+                let mut row: Map<String, Value> = cols
                     .iter()
                     .filter(|(c, _)| SUBMITTED_COLUMNS.contains(c))
                     .map(|(c, v)| ((*c).to_owned(), v.clone()))
                     .collect();
+                row.insert("member_id".to_owned(), json!(member.member_id));
                 if rewrite(tx, member, event, old, &scrub(Value::Object(row)), false)
                     .await?
                     .is_none()
@@ -591,9 +642,27 @@ async fn apply(
             }
             return Ok(());
         }
+        Step::Start { ref ended_at } => {
+            // A time that no `timestamptz` holds fills nothing.
+            let Some(started) = emitted.as_deref() else {
+                written.stale += 1;
+                return Ok(());
+            };
+            // State, seq and end stay, so no event is sent.
+            update_live(tx, member, event, &vec![("started_at", json!(started))]).await?;
+            let row = scrub(json!({"started_at": started, "member_id": member.member_id}));
+            if rewrite(tx, member, event, ended_at, &row, false)
+                .await?
+                .is_none()
+            {
+                written.late += 1;
+            }
+            written.applied += 1;
+            return Ok(());
+        }
     }
     if let Some(h) = history {
-        let row = history_row(tx, member, event, h, seq, emitted.as_deref()).await?;
+        let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
         history_end(tx, member, event, &row).await?;
     }
     if let Some(next) = changed {
@@ -611,6 +680,26 @@ fn event_state(body: &Body, live: &'static str) -> &'static str {
         Body::Finished { state, .. } if state == "denied" => "denied",
         _ => history_state(body).unwrap_or(live),
     }
+}
+
+/// Gives the live row the record's member where it has none; a query never leaves the member it has.
+async fn set_member(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE query_live SET member_id = $6, updated_at = now() WHERE {KEY} AND member_id IS NULL"
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(&member.member_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Raises the live row's `state_seq` by one (the row is locked by this transaction) and answers it.
@@ -827,7 +916,8 @@ async fn statement_source(
 }
 
 /// The history columns an end event gives (no key; `query_history_end` fills the rest from the live row). Its `tags`
-/// are the event's, with the statement's `source` over a client's ([`statement_source`]).
+/// are the event's, with the statement's `source` over a client's ([`statement_source`]). `start` is the run's start
+/// when the live row had none ([`run_start`]).
 async fn history_row(
     tx: &mut CrossOrgTx,
     member: &Member,
@@ -835,6 +925,7 @@ async fn history_row(
     state: &str,
     seq: i64,
     emitted: Option<&str>,
+    start: Option<&str>,
 ) -> Result<Value, sqlx::Error> {
     let q = &event.query;
     let mut tags = q.tags.clone();
@@ -842,6 +933,7 @@ async fn history_row(
         tags.insert("source".to_owned(), source);
     }
     let mut row = json!({
+        "started_at": start,
         "ended_at": emitted,
         "member_id": member.member_id,
         "state": state,
@@ -983,6 +1075,9 @@ mod tests {
             ended_at: (state == "ended").then(|| "t0".to_owned()),
             submitted_seen: seen,
             state_seq: 0,
+            platform_ended: false,
+            started: true,
+            member: true,
         }
     }
 
@@ -1027,6 +1122,32 @@ mod tests {
             decide(Some(&live("ended", 5, true)), "queued", 1, true),
             Step::Stale
         );
+        // A late Started fills the start that the platform's end did not have, and only that.
+        let platform_end = |started| Live {
+            platform_ended: true,
+            started,
+            ..live("ended", 5, true)
+        };
+        assert_eq!(
+            decide(Some(&platform_end(false)), "running", 2, false),
+            Step::Start {
+                ended_at: "t0".to_owned()
+            }
+        );
+        assert_eq!(
+            decide(Some(&platform_end(true)), "running", 2, false),
+            Step::Stale
+        );
+        assert_eq!(
+            decide(Some(&platform_end(false)), "queued", 2, false),
+            Step::Stale
+        );
+        // After an engine's end without a start, the query never ran: nothing to fill.
+        let engine_end = Live {
+            started: false,
+            ..live("ended", 5, true)
+        };
+        assert_eq!(decide(Some(&engine_end), "running", 2, false), Step::Stale);
     }
 
     #[test]

@@ -210,20 +210,9 @@ impl Store {
                 .fetch_optional(&mut *tx)
                 .await?;
         tx.rollback().await?;
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        use base64::Engine as _;
-        base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(value.as_bytes())
-            .ok()
-            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-            .map(Some)
-            .ok_or_else(|| {
-                StoreError::Schema(
-                    "install_settings oidc.state_key is not 32 bytes of base64url".to_owned(),
-                )
-            })
+        value
+            .map(|value| crate::install::decode_key(crate::install::OIDC_STATE_KEY, &value))
+            .transpose()
     }
 
     /// The install's identity as `platformd init` wrote it in `install_settings`, read as the application role:

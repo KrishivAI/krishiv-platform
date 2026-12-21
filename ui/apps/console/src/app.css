@@ -116,10 +116,6 @@ dialog.k-palette::backdrop {
   padding: var(--space-4) 0;
   max-width: 56ch;
 }
-.k-stale {
-  display: flex;
-  grid-area: strip;
-}
 .k-form {
   display: grid;
   gap: var(--space-4);

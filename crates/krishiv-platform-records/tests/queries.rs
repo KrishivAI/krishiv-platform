@@ -556,6 +556,51 @@ async fn the_detail_is_the_live_row_else_the_newest_ended_one() -> TestResult {
     Ok(())
 }
 
+/// A row that the platform wrote before the submit has no member until the engine's first event, and none at all when
+/// no event comes. `/api/v1` (v0.1.0) promises `member_id` on every query, so both phases leave such a row out, in the
+/// list and by id (404), and show it once a member is known.
+#[tokio::test]
+async fn a_query_without_a_member_is_left_out_until_one_is_known() -> TestResult {
+    let f = fixture().await?;
+    let me = f.me();
+    seed(
+        &f,
+        &[
+            Row::new("cmp_a", "q_live", "queued", &me).ago(Some(5)),
+            Row::new("cmp_a", "q_old", "failed", &me).ago(Some(30)),
+            Row::new("cmp_a", "q_known", "failed", &me).ago(Some(40)),
+        ],
+    )
+    .await?;
+    let mut admin = f.db.connect_admin().await?;
+    for table in ["query_live", "query_history"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET member_id = NULL WHERE query_id <> 'q_known'"
+        )))
+        .execute(&mut admin)
+        .await?;
+    }
+    let app = app(&f, Some(f.caller), &[])?;
+    let ws = f.ws();
+    let (status, page) = get(&app, &format!("/api/v1/w/{ws}/queries")).await?;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(ids(&page), ["q_known"]);
+    assert_eq!(page["items"][0]["member_id"], "m1", "{page}");
+    for id in ["q_live", "q_old"] {
+        let (status, one) = get(&app, &format!("/api/v1/w/{ws}/queries/{id}")).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{one}");
+    }
+    sqlx::query("UPDATE query_live SET member_id = 'm2' WHERE query_id = 'q_live'")
+        .execute(&mut admin)
+        .await?;
+    let (status, one) = get(&app, &format!("/api/v1/w/{ws}/queries/q_live")).await?;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["member_id"], "m2", "{one}");
+    let (_, page) = get(&app, &format!("/api/v1/w/{ws}/queries")).await?;
+    assert_eq!(ids(&page), ["q_live", "q_known"]);
+    Ok(())
+}
+
 /// J6-D ((e)): a query a console or MCP statement ran names that statement, by the key the statement sent
 /// (compute, session, operation id), and its live source is the statement's origin; a query the statement routes
 /// did not send names none and is `other`, and so is one whose key differs only in its session.

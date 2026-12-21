@@ -26,6 +26,8 @@ pub mod mcp_reads;
 pub mod mcp_statements;
 pub mod mcp_tokens;
 
+mod cli;
+pub mod ext;
 pub mod migrate;
 mod mounts;
 mod notebooks_mount;
@@ -33,6 +35,7 @@ pub mod object_store;
 pub mod probe;
 pub mod program_engine;
 pub mod run_as;
+pub mod s3_transport;
 pub mod serve;
 pub mod settings_file;
 pub mod setup;
@@ -43,10 +46,30 @@ pub mod system_health;
 pub mod trash;
 mod trash_gate;
 pub mod upgrade_check;
+pub mod volume_access;
+pub mod volume_files;
 pub mod webhook_routes;
 pub mod webhook_sender;
 
+pub use cli::run;
+pub use ext::Extensions;
+pub use mounts::PublicState;
+
+use std::sync::Arc;
+
+use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
+use krishiv_platform_catalog::context::ContextItems;
+use krishiv_platform_store::Store;
+
+/// What the workspaces wrote about their tables, over the grants in `store`, as `serve` has it with no storage root
+/// configured: tables with no metadata to read. For a test suite that mounts the routes on a frame of its own.
+#[must_use]
+pub fn context_items(store: Store) -> ContextItems {
+    let holds = Arc::new(RoleCheck::new(store.clone()));
+    let iceberg = mounts::iceberg_state(store, Arc::new(mounts::NoCommits));
+    ContextItems::new(iceberg, holds)
+}
 
 /// Every entry of the platform: the frame's, then each module's in layer order.
 #[must_use]
@@ -57,7 +80,9 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
+    entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
+    entries.extend(krishiv_platform_catalog::context::routes::entries());
     entries.extend(krishiv_platform_catalog::api::secrets::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_cost::entries());
@@ -80,7 +105,13 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
 /// dashboard, alerts) is in [`entries`] but answers `404` until `serve` mounts it, so it is not published.
 #[must_use]
 pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
-    let public = serve::public_entries();
+    served_entries_with(&Extensions::open())
+}
+
+/// [`served_entries`] over `ext`, the extensions the binary links.
+#[must_use]
+pub fn served_entries_with(ext: &Extensions) -> Vec<&'static krishiv_platform_api::RouteEntry> {
+    let public = serve::public_entries_with(ext);
     entries()
         .into_iter()
         .filter(|e| {
@@ -95,5 +126,13 @@ pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
 /// # Errors
 /// Every [`RouteProblem`] of the assembled entries ([`RouteTable::new`]).
 pub fn route_table() -> Result<RouteTable, Vec<RouteProblem>> {
-    RouteTable::new(served_entries())
+    route_table_with(&Extensions::open())
+}
+
+/// [`route_table`] over `ext`.
+///
+/// # Errors
+/// As [`route_table`].
+pub fn route_table_with(ext: &Extensions) -> Result<RouteTable, Vec<RouteProblem>> {
+    RouteTable::new(served_entries_with(ext))
 }

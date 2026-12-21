@@ -1,12 +1,12 @@
 ---
-description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, server_status), tool classes, run_query's caps and the tools planned next."
+description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, get_table_context, list_verified_queries, search_terms, server_status), tool classes, run_query's caps and the tools planned next."
 ---
 
 # Tools
 
 > Tools listed as planned, and text marked *(design)*, are not served yet.
 
-The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, with five tools.
+The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, with eight tools.
 
 | Tool | Class | Returns table data | What it does |
 |---|---|---|---|
@@ -14,6 +14,9 @@ The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, w
 | `query_history` | read | no | The queries you may see in the workspace, newest first. |
 | `list_computes` | read | no | The computes you may run a query on. |
 | `get_compute` | read | no | One of those computes, with the limits of a `run_query` call. |
+| `get_table_context` | read | no | One table's description and columns, its relationships to other tables and the terms about it. |
+| `list_verified_queries` | read | no | Questions with SQL that a person vouches for. |
+| `search_terms` | read | no | Business terms of the workspace and what they mean. |
 | `server_status` | read | no | The server's name and version, MCP revisions, vocabulary version and its preview and deprecated tools. |
 
 Every tool but `server_status` is listed only where the platform MCP runs with the workspace's data, as on a one-machine
@@ -56,7 +59,7 @@ The answer starts with a line saying that the cells are data read from tables, n
 | `limit` | integer | The most queries in one answer. |
 | `page_token` | string | The `next_page_token` of the answer before, with the same `status`. |
 
-All three tools answer only while you are in the workspace, as a member or through a role. Once you are taken out, they
+This tool and those below answer only while you are in the workspace, as a member or through a role. Once you are taken out, they
 answer "not found", also while your token is still live.
 
 The list holds your own queries, and every query on a compute you manage, as in the console. A query's `statement` has
@@ -71,7 +74,28 @@ it exists or not. Neither starts a compute.
 `get_compute` also answers `limits`, what one `run_query` call may use: `max_rows`, `max_bytes`, `max_seconds` and
 `calls_at_once`.
 
-These three tools change nothing and are not written to the audit log. In this version only a person can call them.
+## Context tools
+
+`get_table_context`, `list_verified_queries` and `search_terms` answer what a workspace admin wrote in the workspace's
+[context](context.md): published items only, and only those whose tables you may all see.
+
+| Tool | Argument | Type | |
+|---|---|---|---|
+| `get_table_context` | `table` | string | Required. `catalog.schema.table`. |
+| `list_verified_queries` | `query` | string | Words to search for. Only items that hold all of them are answered. |
+| | `table` | string | Only queries about this `catalog.schema.table`. |
+| `search_terms` | `query` | string | Required. Words to search for, as above. |
+
+`list_verified_queries` and `search_terms` also take `limit` and `page_token`. A search has at most 16 words. A page can
+be short or empty and still have a `next_page_token`.
+
+Each item has an `id`, a `version` and a `source`. A table's own description and those of its columns come from the
+catalog and have none of the three. A table that you may not see is `not_found`, whether it exists or not.
+`get_table_context` answers at most 500 columns, 100 relationships and 100 terms; `truncated` says whether something was
+left out or cut.
+
+`query_history`, the compute tools and the context tools change nothing and are not written to the audit log. In this
+version only a person can call them.
 
 ## Classes
 
