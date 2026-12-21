@@ -1075,7 +1075,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
                 .any(|(q, c)| p == q && *c == Class::Securable)
         })
         .collect();
-    assert_eq!(paths.len(), 8, "the securables' GETs served");
+    assert_eq!(paths.len(), 9, "the securables' GETs served");
     let uri = |path: &str, ws: &str, [catalog, schema, table, branch]: [Uuid; 4]| {
         let uri = path
             .replace("{ws}", ws)
