@@ -305,6 +305,7 @@ impl OwnedIds {
             user_id: &self.user,
             groups: groups(self.mode),
             mode: self.mode,
+            observed: None,
         }
     }
 }

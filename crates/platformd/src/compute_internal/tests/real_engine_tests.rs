@@ -610,10 +610,12 @@ impl Lab {
                     }),
                     catalog: None,
                 }),
+                command: None,
             }),
             client_type: Some(CLIENT_TYPE.to_owned()),
             request_options: Vec::new(),
             operation_id: Some(Uuid::new_v4().to_string()),
+            client_observed_server_side_session_id: None,
         });
         let metadata = request.metadata_mut();
         metadata.insert(ACT_AS_USER, self.asha.to_string().parse()?);
