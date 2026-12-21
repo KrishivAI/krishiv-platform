@@ -784,6 +784,26 @@ test("the picker starts on the workspace's default compute until the person choo
   await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(/^bi .*Change compute$/);
 });
 
+test("the picker shows no compute while the workspace's default is loading, then starts on it", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await stubApi(page);
+  let answer: () => void = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/compute.default", async (route) => {
+    await held;
+    await route.fulfill({ json: { ...SETTINGS["compute.default"], value: "cmp-1" } });
+  });
+  const usable = page.waitForResponse((r) => /\/api\/v1\/w\/[^/]+\/computes(\?|$)/.test(r.url()));
+  await page.goto("/w/acme");
+  await usable;
+  // `default` is usable and running: without the wait the picker would take it, and a run could start there.
+  await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveCount(0);
+  answer();
+  await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
+    "etl-m M, Running. Change compute",
+  );
+});
+
 for (const [what, answer] of [
   ["names a compute that is gone", { json: { ...SETTINGS["compute.default"], value: "cmp-gone" } }],
   ["is not set", { json: { ...SETTINGS["compute.default"], value: null } }],

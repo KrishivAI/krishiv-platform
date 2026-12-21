@@ -8,19 +8,23 @@ import type { Compute } from "./model.ts";
  * The current compute: the stored choice while it is still usable, else the workspace's default (the
  * `compute.default` setting, a compute id) while it is usable, else the one named `default`
  * (every workspace has one), else the first running one, else the first; null with no usable compute. A person's
- * own choice wins over the workspace's: the setting picks for those who have not chosen.
+ * own choice wins over the workspace's: the setting picks for those who have not chosen. While the setting is
+ * still loading (`workspaceDefault` undefined) only a usable stored choice is taken, else null: no fallback is
+ * picked, and so none is run on, before the default is known.
  */
 export function pickCompute<C extends Pick<Compute, "id" | "name" | "state">>(
   usable: readonly C[],
   stored: string | null,
-  workspaceDefault: string | null = null,
+  workspaceDefault: string | null | undefined,
 ): C | null {
   return (
     usable.find((c) => c.name === stored) ??
-    (workspaceDefault === null ? undefined : usable.find((c) => c.id === workspaceDefault)) ??
-    usable.find((c) => c.name === "default") ??
-    usable.find((c) => c.state === "running") ??
-    usable[0] ??
-    null
+    (workspaceDefault === undefined
+      ? null
+      : (usable.find((c) => c.id === workspaceDefault) ??
+        usable.find((c) => c.name === "default") ??
+        usable.find((c) => c.state === "running") ??
+        usable[0] ??
+        null))
   );
 }

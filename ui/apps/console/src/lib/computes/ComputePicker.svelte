@@ -32,7 +32,7 @@
   const sizes = createQuery(() => computeSizesQuery(ws));
   const list = $derived(usable.data?.items ?? []);
   // One choice a workspace for the whole tab (current.svelte.ts), so the frame's and the toolbar's picker agree.
-  const current = $derived(pickCompute(list, storedChoice(ws), wsDefault.data ?? null));
+  const current = $derived(pickCompute(list, storedChoice(ws), wsDefault.data));
 
   const dot = (tone: string) => (tone === "plain" ? "k-dot" : `k-dot k-dot--${tone}`);
   const meta = (c: { size: string; state: Parameters<typeof stateView>[0] }) =>

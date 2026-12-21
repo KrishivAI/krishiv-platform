@@ -24,7 +24,7 @@
   const text = $derived(sampleText(parts));
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
-  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data ?? null));
+  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const stopped = $derived(compute !== null && compute.state !== "running");
 
   // Read, never recorded, never starts a compute: a stopped one answers `{estimate: null}`.
@@ -70,7 +70,7 @@
 <div class="s-wrap">
   <pre class="s-text"><code>{text}</code></pre>
 
-  {#if usable.isPending}
+  {#if usable.isPending || wsDefault.isPending}
     <Loading />
   {:else if usable.isError}
     <ErrorState read error={usable.error} onRetry={() => usable.refetch()} />

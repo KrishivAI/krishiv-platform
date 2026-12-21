@@ -84,8 +84,8 @@
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
-  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data ?? null));
-  const noCompute = $derived(usable.isSuccess && compute === null);
+  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
+  const noCompute = $derived(usable.isSuccess && !wsDefault.isPending && compute === null);
   const cost = $derived(price(sizes.data?.items.find((z) => z.name === compute?.size)));
 
   // The open notebook.
