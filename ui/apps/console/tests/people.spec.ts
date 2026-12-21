@@ -5,7 +5,7 @@
 // Restore is one click; Resend gives an invited person a new link; the server's own refusals are said in the page's
 // words.
 import { expect, test, type Page } from "@playwright/test";
-import { liveEvents, NOW, PEOPLE, stubApi, type Overrides } from "./stubs";
+import { nextPoll, NOW, PEOPLE, runningClock, stubApi, type Overrides } from "./stubs";
 
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -88,9 +88,8 @@ test("Today and Yesterday move on past midnight while the list is open", async (
 
 test("a team member added elsewhere shows in the person's teams while the list is open", async ({ page }) => {
   const overrides: Overrides = {};
-  await page.clock.setFixedTime(new Date(NOW));
+  await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  const live = await liveEvents(page);
   await page.goto("/org/people");
   await stubs.settled();
   const teams = page.getByRole("region", { name: "People" }).getByRole("row").filter({ hasText: "Asha Rao" });
@@ -105,10 +104,7 @@ test("a team member added elsewhere shows in the person's teams while the list i
       ),
     },
   };
-  await live.send("/api/v1/org/events", {
-    type: "team.member_add",
-    subject: { type: "team_member", id: "team_01jde6x3rgf8xsrbaebxn7q36c" },
-  });
+  await nextPoll(page);
   await expect(teams.getByRole("cell").nth(2)).toHaveText("analytics, platform");
 });
 

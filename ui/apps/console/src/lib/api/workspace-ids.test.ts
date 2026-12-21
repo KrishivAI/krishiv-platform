@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it, vi } from "vitest";
-import { makeClient, openStream } from "./client";
+import { makeClient } from "./client";
 import { type Named, WorkspaceIds } from "./workspace-ids";
 
 const ACME = { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" };
@@ -166,17 +166,4 @@ describe("the client", () => {
     await read();
     expect(lists).toBe(2);
   });
-});
-
-it("the event stream asks by id", async () => {
-  const seen: string[] = [];
-  const fetch = async (input: RequestInfo | URL) => {
-    seen.push((input as Request).url);
-    return new Response("data: 1\n\n");
-  };
-  vi.stubGlobal("location", { origin: "http://console.test" });
-  const { ids } = over([ACME]);
-  await openStream("/api/v1/w/acme/events?topics=x", { signal: new AbortController().signal, fetch, ids });
-  vi.unstubAllGlobals();
-  expect(seen).toEqual([`http://console.test/api/v1/w/${ACME.id}/events?topics=x`]);
 });

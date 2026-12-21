@@ -8,9 +8,10 @@
 //! - **Dispatch and the Reaper**, every [`Periods::dispatch`] (and at once when a run became ready) and every
 //!   [`Periods::reaper`]. They are one task because both fill the same executor slots: one after the other, neither
 //!   counts a slot the other is about to use.
-//! - **The Sweeper**, every [`Periods::sweeper`]: the runs past their timeout, then the session closes still owed. A
-//!   compute that does not answer holds up its own closes only, and a pass starts no close once it took a whole period:
-//!   what is left waits for the next pass, so the timeouts are late by one close ([`CLOSE`] and its record) at most.
+//! - **The Sweeper**, every [`Periods::sweeper`]: the runs past their timeout, then the live queries that are over, then
+//!   the session closes still owed. A compute that does not answer holds up its own closes only, and a pass starts no
+//!   close once it took a whole period: what is left waits for the next pass, so the timeouts are late by one close
+//!   ([`CLOSE`] and its record) at most.
 //!
 //! Every attempt this copy holds runs in its own task, with the [`TaskRunner`] of its kind. An attempt of a kind with no
 //! runner is never claimed here.
@@ -112,6 +113,8 @@ pub enum Report<'a> {
     Paused(&'a sweeper::Pauses),
     /// The Sweeper's pass over the job computes.
     Released(&'a sweeper::Releases),
+    /// The Sweeper's pass over the queries no engine event told of.
+    Queries(&'a sweeper::Queries),
     /// The closes still owed were not read; the next pass reads them again.
     Owed(&'a StoreError),
     /// A confirmed close was not recorded; the next pass closes the session again.
@@ -431,6 +434,7 @@ impl Loops {
             }
             (self.observe)(Report::Sweeper(&sweeper.time_out().await));
             (self.observe)(Report::Paused(&sweeper.pause_failing().await));
+            (self.observe)(Report::Queries(&sweeper.end_queries().await));
             // After the timeouts, so the sessions of the runs it ended are closed in the same pass.
             tokio::select! {
                 biased;

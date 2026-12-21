@@ -186,7 +186,7 @@
   let readId = $state<string>();
   let runError = $state<unknown>();
   let starting = $state(false);
-  const readRun = createQuery(() => statementQuery(ws, readId, () => false));
+  const readRun = createQuery(() => statementQuery(ws, readId));
   const readDone = $derived(readRun.data?.state === "succeeded");
   const result = createInfiniteQuery(() => resultQuery(ws, readId ?? "", readDone));
   const rows = $derived((result.data?.pages ?? []).flatMap((p) => p.rows).slice(0, PREVIEW_ROWS));
@@ -279,7 +279,7 @@
   let writing = $state(false);
   // The target the running statement writes: a later edit of the fields must not change where success leads.
   let written = $state<readonly [string, string, string]>();
-  const writeRun = createQuery(() => statementQuery(ws, writeId, () => false));
+  const writeRun = createQuery(() => statementQuery(ws, writeId));
 
   // The key of a write whose answer did not come: a retry of the same statement on the same compute sends it again,
   // so a write the server took is not run twice. An answer, or another statement, starts a new key.

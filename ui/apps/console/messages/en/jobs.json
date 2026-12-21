@@ -91,7 +91,6 @@
   "download": "Download",
   "codeLabel": "The job's definition",
   "runPageTitle": "Run {run}",
-  "compareRun": "Compare with another run",
   "runNotFoundTitle": "No such run",
   "runNotFoundBody": "It belongs to a deleted job, or you cannot read it.",
   "runHead": "{job}, version {n}, {trigger}",
