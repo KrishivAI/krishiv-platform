@@ -58,7 +58,8 @@ export function isHttps(text: string): boolean {
 
 /** Whether the server refused because an organization admin would have no way in. */
 export function losesAdmins(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 409 && /^(krishiv_)?admins_would_lose_access$/i.test(error.code);
+  const lose = /^(krishiv_)?admins_would_lose_access$/i;
+  return error instanceof ApiError && error.status === 409 && (lose.test(error.errorClass) || lose.test(error.code));
 }
 
 export const settingsQuery = () => ({
