@@ -29038,7 +29038,7 @@
             }
           }
         },
-        "summary": "Retires the table from the freshness and volume checks: no alert about its statistics is raised or kept open. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
+        "summary": "Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

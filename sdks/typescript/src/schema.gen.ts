@@ -2627,7 +2627,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Retires the table from the freshness and volume checks: no alert about its statistics is raised or kept open. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it. */
+        /** Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it. */
         put: operations["mute_table_stats"];
         post?: never;
         /** Puts a muted table back under the freshness and volume checks. Unmuting a table that is not muted changes nothing. Needs ownership of the table or `MANAGE` on it. */

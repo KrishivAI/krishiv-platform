@@ -787,8 +787,10 @@ async fn a_mute_takes_manage_keeps_its_first_time_and_leaves_a_record() -> TestR
     assert_eq!(w.mute(w.reader, table, true).await?.0, 403);
     assert_eq!(w.mute(w.reader, table, false).await?.0, 403);
 
-    let first = w.mute(w.boss, table, true).await?.2;
-    let again = w.mute(w.boss, table, true).await?.2;
+    let (first_status, _, first) = w.mute(w.boss, table, true).await?;
+    let (again_status, _, again) = w.mute(w.boss, table, true).await?;
+    assert_eq!((first_status, again_status), (200, 200));
+    assert!(first["muted_at"].is_string(), "{first}");
     assert_eq!(first["muted_at"], again["muted_at"]);
     let (status, _, gone) = w.mute(w.boss, table, false).await?;
     assert_eq!(status, 200);

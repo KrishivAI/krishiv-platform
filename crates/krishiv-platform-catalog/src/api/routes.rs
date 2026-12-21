@@ -401,8 +401,8 @@ pub static TABLE_MUTE: RouteEntry = RouteEntry::new(
 .phase(2)
 .doc(Doc {
     operation_id: "mute_table_stats",
-    summary: "Retires the table from the freshness and volume checks: no alert about its statistics is raised or \
-              kept open. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
+    summary: "Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume \
+              checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
     request: None,
     answers: &[
         Answer::json(200, "The table's mute.", schema::<MuteAnswer>),
