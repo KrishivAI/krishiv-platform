@@ -22,7 +22,11 @@
 //! both); the members' capability (`409` [`STATEMENTS_UNAVAILABLE`]).
 
 use std::collections::BTreeSet;
+use std::fmt;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
+
+use krishiv_platform_api::CapScope;
 
 use krishiv_platform_types::{ComputeId, WorkspaceId};
 use serde::Serialize;
@@ -55,8 +59,8 @@ pub fn is_compute_audience(audience: &str, workspace: WorkspaceId, compute: Comp
     audience == compute_audience(workspace, compute)
 }
 
-/// The answer of a mint.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+/// The answer of a mint. Its `Debug` redacts the token.
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct StatementToken {
     /// The signed token, for `Authorization: Bearer` on the compute's statement routes. Held in memory only.
     pub token: String,
@@ -66,6 +70,17 @@ pub struct StatementToken {
     pub compute: String,
     /// Where the statement routes answer: the compute's `endpoints.statements`.
     pub endpoint: String,
+}
+
+impl fmt::Debug for StatementToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StatementToken")
+            .field("token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .field("compute", &self.compute)
+            .field("endpoint", &self.endpoint)
+            .finish()
+    }
 }
 
 /// Why a mint's body is refused (`400 invalid_request`).
@@ -89,28 +104,17 @@ pub fn read_body(body: &[u8]) -> Result<(), BodyRefused> {
     }
 }
 
-/// A bearer token's scope, as the mint reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
-    /// Reads only.
-    Read,
-    /// Reads, and starting job runs.
-    Run,
-    /// Everything the principal may do.
-    Write,
-}
-
 /// The caller's credential, as the mint reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Credential {
     /// The console's cookie (`kses_`).
     ConsoleSession,
     /// A CLI token (`kcli_`).
-    Cli(Scope),
+    Cli(CapScope),
     /// A personal token (`kpat_`).
-    Personal(Scope),
+    Personal(CapScope),
     /// A service principal's token (`ksat_`); the principal still needs `RUN`.
-    Service(Scope),
+    Service(CapScope),
     /// A statement token: it never mints another.
     Statement,
     /// A notebook kernel's token.
@@ -124,7 +128,7 @@ pub fn may_mint(credential: Credential) -> bool {
     match credential {
         Credential::ConsoleSession => true,
         Credential::Cli(scope) | Credential::Personal(scope) | Credential::Service(scope) => {
-            scope == Scope::Write
+            scope == CapScope::Write
         }
         Credential::Statement | Credential::Kernel => false,
     }
@@ -239,8 +243,14 @@ fn split_port(rest: &str) -> Option<(&str, Option<u16>)> {
     Some((&rest[..at], Some(digits.parse().ok()?)))
 }
 
-/// Lower-case DNS labels of letters, digits and inner hyphens (an IPv4 address passes as one).
+/// Lower-case DNS labels of letters, digits and inner hyphens. A host of digits and dots only is an IPv4 address
+/// and must be one in its canonical text (`999.1.1.1` and `01.2.3.4` are refused).
 fn dns_host(host: &str) -> bool {
+    if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return host
+            .parse::<Ipv4Addr>()
+            .is_ok_and(|ip| ip.to_string() == host);
+    }
     !host.is_empty()
         && host.len() <= 253
         && host.split('.').all(|label| {
@@ -254,15 +264,14 @@ fn dns_host(host: &str) -> bool {
         })
 }
 
-/// `[` lower-case hex digits and colons `]`.
+/// `[` an IPv6 address in its canonical text (RFC 5952: lower case, zeros compressed) `]`.
 fn ipv6_host(host: &str) -> bool {
     host.strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
         .is_some_and(|inner| {
-            inner.contains(':')
-                && inner
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b':')
+            inner
+                .parse::<Ipv6Addr>()
+                .is_ok_and(|ip| ip.to_string() == inner)
         })
 }
 
@@ -309,12 +318,28 @@ mod tests {
     }
 
     #[test]
+    fn the_token_is_redacted_in_debug() {
+        let token = StatementToken {
+            token: "secret-jwt".into(),
+            expires_at: "2026-12-21T10:00:00Z".into(),
+            compute: "cmp_x".into(),
+            endpoint: "c-http.example".into(),
+        };
+        let shown = format!("{token:?}");
+        assert!(!shown.contains("secret-jwt"), "{shown}");
+        assert!(
+            shown.contains("<redacted>") && shown.contains("cmp_x"),
+            "{shown}"
+        );
+    }
+
+    #[test]
     fn only_a_session_or_a_write_token_mints() {
         assert!(may_mint(Credential::ConsoleSession));
         for make in [Credential::Cli, Credential::Personal, Credential::Service] {
-            assert!(may_mint(make(Scope::Write)));
-            assert!(!may_mint(make(Scope::Read)));
-            assert!(!may_mint(make(Scope::Run)));
+            assert!(may_mint(make(CapScope::Write)));
+            assert!(!may_mint(make(CapScope::Read)));
+            assert!(!may_mint(make(CapScope::Run)));
         }
         assert!(!may_mint(Credential::Statement));
         assert!(!may_mint(Credential::Kernel));
@@ -329,8 +354,9 @@ mod tests {
             "http://127.0.0.1",
             "http://[::1]:3000",
             "https://[2001:db8::1]",
+            "https://10.0.0.1:8443",
         ])?;
-        assert_eq!(list.iter().count(), 6);
+        assert_eq!(list.iter().count(), 7);
         let console = "https://console.example.com";
         assert!(list.answers(console, console));
         assert!(list.answers(console, "https://app.example.com:8443"));
@@ -361,6 +387,14 @@ mod tests {
             "app.example.com",
             "HTTPS://app.example.com",
             "https://[::g]",
+            "https://[:::]",
+            "https://[0:0:0:0:0:0:0:1]",
+            "http://[0:0:0:0:0:0:0:1]:3000",
+            "https://[2001:DB8::1]",
+            "https://[2001:db8:0::1]",
+            "https://999.1.1.1",
+            "https://01.2.3.4",
+            "https://1.2.3",
         ] {
             assert_eq!(refused(bad), Some(OriginRefused::NotAnOrigin(0)), "{bad:?}");
         }
