@@ -1608,7 +1608,7 @@ class QueryRecord(TypedDict):
     id: Required[str]
     job_id: NotRequired[Union[str, None]]
     job_run_id: NotRequired[Union[str, None]]
-    member_id: Required[str]
+    member_id: NotRequired[Union[str, None]]
     peak_memory_bytes: NotRequired[Union[int, None]]
     phase: Required["QueryPhase"]
     principal_id: NotRequired[Union[str, None]]
