@@ -13,16 +13,22 @@
 //! - (d) a materialized view or streaming table takes commits from its pipeline or maintenance only;
 //! - (e) a schema change may not drop a column a mask or row filter uses;
 //! - (f) a `krishiv.managed_by = tracking` table takes commits from the tracking service or maintenance only;
-//!   the tracking writer's epoch is handed to step 7, which checks the lease row in its transaction.
+//!   the tracking writer's epoch is handed to step 7, which checks the lease row in its transaction;
+//! - (g) no snapshot a zero-copy branch stands on is removed (`crate::branches`): the head of every platform branch's
+//!   ref and the base of a live branch that has not written the table. It runs on every plan and for every writer,
+//!   maintenance included: expiry takes the same pins as input. Ancestors of a head may go, as Iceberg allows. Step 7
+//!   runs it again ([`RemovedSnapshots`]) on the branches it reads once it holds the table's row.
 //!
 //! The caller (part 2's route) supplies the facts: the bytes come from the manifests step 5 reads, the owners and
 //! policy columns from the store. Nothing here reads the store or the object store.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::branches::view::is_branch_ref;
+use crate::branches::{BranchBase, ref_name};
 use crate::iceberg::commit::metadata::TableMetadata;
 
 /// The table property that marks a table the tracking service manages.
@@ -67,6 +73,17 @@ pub struct CommitBytes {
     pub removed: u64,
 }
 
+/// A live zero-copy branch that holds the table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchPin {
+    /// The branch's id.
+    pub branch_id: Uuid,
+    /// Its name, for the refusal.
+    pub name: String,
+    /// Its base on the table.
+    pub base: BranchBase,
+}
+
 /// The table's facts the hooks need, read by the caller before step 6.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TableFacts {
@@ -80,6 +97,8 @@ pub struct TableFacts {
     pub pipeline_owner: Option<Uuid>,
     /// The field ids of the columns a mask or row filter on the table uses.
     pub policy_columns: BTreeSet<i64>,
+    /// The live branches that hold the table.
+    pub branches: Vec<BranchPin>,
 }
 
 /// The commit as the hooks see it.
@@ -147,6 +166,28 @@ pub enum HookRefusal {
     /// (f) The commit's tracking epoch is not the workspace's unexpired lease (step 7).
     #[error("the tracking service's lease was lost")]
     TrackingLeaseLost,
+    /// (g) The commit removes a snapshot a zero-copy branch stands on. `400`: a retry cannot pass until the branch is
+    /// discarded or ends.
+    #[error(
+        "the commit expires snapshot {snapshot_id}, which the branch `{branch}` reads; discard the branch or keep the \
+         snapshot"
+    )]
+    SnapshotPinnedByBranch {
+        /// The snapshot.
+        snapshot_id: i64,
+        /// The branch's name, or its ref when the branch is being discarded.
+        branch: String,
+    },
+    /// (g) The commit removes a snapshot while the base of a branch that has not written the table is not read from
+    /// its metadata file yet: until then any snapshot may be the base.
+    #[error(
+        "the commit expires snapshots, and the base of the branch `{branch}` on this table is not read yet; try again \
+         later, discard the branch or keep the snapshots"
+    )]
+    BranchBaseNotRead {
+        /// The branch's name.
+        branch: String,
+    },
 }
 
 fn join(ids: &[i64]) -> String {
@@ -157,10 +198,13 @@ fn join(ids: &[i64]) -> String {
 }
 
 impl HookRefusal {
-    /// The HTTP status: every hook refusal is the caller's lack of a right, `403`.
+    /// The HTTP status: `403`, the caller's lack of a right, but for a pinned snapshot, `400`: no right removes it.
     #[must_use]
     pub fn status(&self) -> u16 {
-        403
+        match self {
+            Self::SnapshotPinnedByBranch { .. } | Self::BranchBaseNotRead { .. } => 400,
+            _ => 403,
+        }
     }
 
     /// Our error class (`quota_exceeded` is the platform's PL5 code).
@@ -174,17 +218,21 @@ impl HookRefusal {
             Self::ColumnUsedByPolicy(_) => "KRISHIV_COLUMN_USED_BY_POLICY",
             Self::TrackingTableManaged => "KRISHIV_TRACKING_TABLE_MANAGED",
             Self::TrackingLeaseLost => "KRISHIV_TRACKING_LEASE_LOST",
+            Self::SnapshotPinnedByBranch { .. } | Self::BranchBaseNotRead { .. } => {
+                "KRISHIV_SNAPSHOT_PINNED_BY_BRANCH"
+            }
         }
     }
 }
 
-/// Runs hooks (a) to (f) in order; the first refusal wins.
+/// Runs hooks (a) to (f) in order, (g) right after (b); the first refusal wins.
 ///
 /// # Errors
 /// The first hook that refuses.
 pub fn run(input: &HookInput<'_>) -> Result<Passed, HookRefusal> {
     quota(input)?;
     expiry_floor(input)?;
+    branch_pins(input)?;
     sync_owner(input)?;
     pipeline_owner(input)?;
     policy_columns(input)?;
@@ -244,6 +292,86 @@ fn current_since(meta: &TableMetadata, floor: i64) -> BTreeSet<i64> {
         }
     }
     needed
+}
+
+fn branch_pins(input: &HookInput<'_>) -> Result<(), HookRefusal> {
+    RemovedSnapshots::new(input.old, input.new).check(&input.facts.branches)
+}
+
+/// What hook (g) needs of a commit's two metadata files: the snapshots it removes and the heads of the platform
+/// branches' refs. The swap carries it to run the hook again on the branches it reads under the table's lock.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemovedSnapshots {
+    removed: BTreeSet<i64>,
+    /// The `krishiv-branch-*` refs of the metadata the commit was built on, by name.
+    heads: BTreeMap<String, i64>,
+}
+
+impl RemovedSnapshots {
+    /// Of a commit from `old` to `new`.
+    #[must_use]
+    pub fn new(old: &TableMetadata, new: &TableMetadata) -> Self {
+        let kept: BTreeSet<i64> = snapshots(new).map(|(id, _)| id).collect();
+        let removed = snapshots(old)
+            .map(|(id, _)| id)
+            .filter(|id| !kept.contains(id))
+            .collect();
+        let refs = old.as_map().get("refs").and_then(Value::as_object);
+        let heads = refs
+            .into_iter()
+            .flatten()
+            .filter(|(name, _)| is_branch_ref(name))
+            .filter_map(|(name, _)| Some((name.clone(), old.ref_snapshot_id(name)?)))
+            .collect();
+        Self { removed, heads }
+    }
+
+    /// Whether the commit removes nothing, so no branch can refuse it.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.removed.is_empty()
+    }
+
+    /// Hook (g) against the live branches that hold the table.
+    ///
+    /// # Errors
+    /// [`HookRefusal::SnapshotPinnedByBranch`] for the head of a branch's ref, also of one that is being discarded, or
+    /// the base of a branch that has not written the table; [`HookRefusal::BranchBaseNotRead`] while such a base is
+    /// not known.
+    pub fn check(&self, branches: &[BranchPin]) -> Result<(), HookRefusal> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        let mut heads = self.heads.clone();
+        for pin in branches {
+            let held = match heads.remove(&ref_name(pin.branch_id)) {
+                Some(head) => Some(head),
+                None => match pin.base {
+                    BranchBase::Unresolved => {
+                        return Err(HookRefusal::BranchBaseNotRead {
+                            branch: pin.name.clone(),
+                        });
+                    }
+                    BranchBase::Empty => None,
+                    BranchBase::At(base) => Some(base),
+                },
+            };
+            if let Some(snapshot_id) = held.filter(|id| self.removed.contains(id)) {
+                return Err(HookRefusal::SnapshotPinnedByBranch {
+                    snapshot_id,
+                    branch: pin.name.clone(),
+                });
+            }
+        }
+        // The refs of branches that are being discarded: housekeeping removes them in commits of their own first.
+        match heads.iter().find(|(_, id)| self.removed.contains(id)) {
+            Some((name, id)) => Err(HookRefusal::SnapshotPinnedByBranch {
+                snapshot_id: *id,
+                branch: name.clone(),
+            }),
+            None => Ok(()),
+        }
+    }
 }
 
 fn sync_owner(input: &HookInput<'_>) -> Result<(), HookRefusal> {
@@ -370,6 +498,66 @@ mod tests {
         ] {
             assert_eq!(plain(&facts, writer), Ok(Passed::default()));
         }
+    }
+
+    #[test]
+    fn a_branch_keeps_its_base_and_then_its_head_for_every_writer() {
+        let id = Uuid::from_u128(7);
+        let of = |ids: &[i64], refs: Value| {
+            let list: Vec<Value> = ids
+                .iter()
+                .map(|id| json!({"snapshot-id": id, "timestamp-ms": id}))
+                .collect();
+            md(json!({"snapshots": list, "current-snapshot-id": 4, "refs": refs}))
+        };
+        let facts = |base| TableFacts {
+            branches: vec![BranchPin {
+                branch_id: id,
+                name: "dev".to_owned(),
+                base,
+            }],
+            ..TableFacts::default()
+        };
+        let remove = |refs: &Value, kept: &[i64], facts: &TableFacts| {
+            let results = [Writer::Client, Writer::Maintenance].map(|writer| {
+                let (old, new) = (of(&[1, 2, 3, 4], refs.clone()), of(kept, json!({})));
+                check(&old, &new, writer, CommitBytes::default(), facts).err()
+            });
+            assert_eq!(results[0], results[1]);
+            let [result, _] = results;
+            result
+        };
+        let pinned = |snapshot_id, branch: &str| {
+            Some(HookRefusal::SnapshotPinnedByBranch {
+                snapshot_id,
+                branch: branch.to_owned(),
+            })
+        };
+        // Not written yet: the base stays, what is older may go, and an unread base keeps everything. No plan floor
+        // is set here (the open edition).
+        let none = json!({});
+        let at = |id| facts(BranchBase::At(id));
+        assert_eq!(remove(&none, &[3, 4], &at(2)), pinned(2, "dev"));
+        assert_eq!(remove(&none, &[2, 3, 4], &at(2)), None);
+        let unresolved = facts(BranchBase::Unresolved);
+        let not_read = HookRefusal::BranchBaseNotRead {
+            branch: "dev".to_owned(),
+        };
+        assert_eq!(not_read.status(), 400);
+        assert_eq!(remove(&none, &[2, 3, 4], &unresolved), Some(not_read));
+        assert_eq!(remove(&none, &[1, 2, 3, 4], &unresolved), None);
+        assert_eq!(remove(&none, &[4], &facts(BranchBase::Empty)), None);
+        // Written: the head stays, the base may go.
+        let mut refs = json!({});
+        refs[ref_name(id)] = json!({"snapshot-id": 3, "type": "branch"});
+        assert_eq!(remove(&refs, &[3, 4], &at(2)), None);
+        assert_eq!(remove(&refs, &[2, 4], &at(2)), pinned(3, "dev"));
+        // Being discarded (no live row): the ref still holds its head.
+        let gone = TableFacts::default();
+        assert_eq!(remove(&refs, &[4], &gone), pinned(3, &ref_name(id)));
+        // A user's own ref is not a pin of the platform's.
+        let users = json!({"t1": {"snapshot-id": 3, "type": "tag"}});
+        assert_eq!(remove(&users, &[4], &gone), None);
     }
 
     #[test]

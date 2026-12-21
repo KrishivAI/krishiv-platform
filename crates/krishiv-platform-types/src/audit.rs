@@ -287,6 +287,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             ],
         )
     },
+    action("branch.create", &["create_branch"]),
+    action("branch.discard", &["discard_branch"]),
     action("catalog.create", &["create_catalog"]),
     action("catalog.drop", &["drop_catalog"]),
     action("catalog.purge", &["purge_catalog"]),

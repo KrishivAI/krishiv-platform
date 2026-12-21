@@ -186,6 +186,30 @@ class AutoDecisionList(TypedDict):
     next_page_token: NotRequired[Union[str, None]]
 
 
+class BranchCreate(TypedDict):
+    """`POST /branches` body."""
+
+    expires_at: NotRequired[Union[str, None]]
+    name: Required[str]
+    scope: Required[Literal["workspace", "table"]]
+    table: NotRequired[Union[str, None]]
+
+
+class BranchItem(TypedDict):
+    """`GET /branches` item: a copy-on-write view of the workspace's managed Iceberg tables, or of one table."""
+
+    created_at: Required[str]
+    created_by: Required[str]
+    expires_at: Required[str]
+    id: Required[str]
+    name: Required[str]
+    scope: Required["BranchScopeWord"]
+    state: Required["BranchStateWord"]
+    table_id: NotRequired[Union[str, None]]
+    table_name: NotRequired[Union[str, None]]
+    warehouse: Required[str]
+
+
 class CapabilityReport(TypedDict):
     """What the caller may do in a workspace."""
 
@@ -296,7 +320,8 @@ class CommitItem(TypedDict):
     """`GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first."""
 
     committed_at: Required[str]
-    committed_by: Required[str]
+    committed_by: NotRequired[Union[str, None]]
+    committed_by_work: NotRequired[Union[str, None]]
     id: Required[int]
     operation: NotRequired[Union[str, None]]
     restore_statement: NotRequired[Union[str, None]]
@@ -1048,7 +1073,8 @@ class ObjectItem(TypedDict):
     """`GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
     `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
     `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
-    `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string."""
+    `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id
+    in `details` is a string."""
 
     columns: NotRequired[list["CatalogColumn"]]
     comment: NotRequired[Union[str, None]]
@@ -1327,7 +1353,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch"], str]]
 
 
 class ResultColumn(TypedDict):
@@ -1718,6 +1744,10 @@ AgentOwnerKind: TypeAlias = Literal["person", "team"]
 
 AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
 
+BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
+
+BranchStateWord: TypeAlias = Union[Literal["live", "discarding"], str]
+
 ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
 
 ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
@@ -1855,6 +1885,10 @@ __all__ = [
     "AutoBounds",
     "AutoDecision",
     "AutoDecisionList",
+    "BranchCreate",
+    "BranchItem",
+    "BranchScopeWord",
+    "BranchStateWord",
     "CapabilityReport",
     "CatalogColumn",
     "CatalogCreate",
@@ -2091,6 +2125,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
+    "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
@@ -2123,6 +2158,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -2130,6 +2166,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
+    "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
@@ -2170,6 +2207,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
+    "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),

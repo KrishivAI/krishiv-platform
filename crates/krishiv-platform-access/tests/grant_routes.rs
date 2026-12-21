@@ -14,12 +14,12 @@ use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::DecisionCheck;
-use krishiv_platform_access::decision::{Kind, Node};
+use krishiv_platform_access::decision::{Kind, Node, Verb};
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::{
-    AGENT_GRANT_NOT_ALLOWED, GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture,
-    mount_grants, workspace_named,
+    AGENT_GRANT_NOT_ALLOWED, GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, created_in,
+    grantable, mount_grants, workspace_named,
 };
 use krishiv_platform_access::grants;
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
@@ -552,6 +552,32 @@ async fn an_agent_is_never_granted_manage_and_the_refusal_is_recorded() -> TestR
     Ok(())
 }
 
+#[test]
+fn a_kind_is_created_in_one_container_and_a_branch_in_the_workspace() {
+    for created in Kind::ALL {
+        let within: Vec<Kind> = Kind::ALL
+            .into_iter()
+            .filter(|kind| created_in(created, *kind))
+            .collect();
+        let expected: &[Kind] = match created {
+            Kind::Workspace | Kind::ForeignCatalog | Kind::ExternalLocation => &[],
+            Kind::Schema => &[Kind::Catalog],
+            Kind::Table
+            | Kind::View
+            | Kind::MetricView
+            | Kind::MaterializedView
+            | Kind::StreamingTable
+            | Kind::Volume
+            | Kind::Function
+            | Kind::Secret => &[Kind::Schema],
+            _ => &[Kind::Workspace],
+        };
+        assert_eq!(within, expected, "{created:?}");
+        // What is created somewhere, its container takes a `CREATE` of.
+        assert!(within.iter().all(|k| grantable(*k, Verb::Create(created))));
+    }
+}
+
 #[tokio::test]
 async fn a_grant_change_to_no_principal_leaves_one_failed_record_and_no_row() -> TestResult {
     let w = world().await?;
@@ -701,6 +727,11 @@ async fn bad_bodies_are_400_and_unknown_objects_404() -> TestResult {
             json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["USE"], "kind": "job"}),
             "kind",
         ),
+        // A table is created in a schema: on the workspace the row would give nothing.
+        (
+            json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["CREATE"], "kind": "table"}),
+            "kind",
+        ),
         (
             json!({"object": w.ws_object(), "grantee": "nobody", "verbs": ["USE"]}),
             "grantee",
@@ -731,6 +762,11 @@ async fn bad_bodies_are_400_and_unknown_objects_404() -> TestResult {
         .post(w.admin, json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["CREATE"], "kind": "job"}))
         .await?;
     assert_eq!(status, StatusCode::OK);
+    // A removal still takes that kind: a row from before the rule is not kept for ever.
+    let gone = w
+        .delete(w.admin, json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["CREATE"], "kind": "table"}))
+        .await?;
+    assert_eq!(gone.0, StatusCode::NO_CONTENT, "{}", gone.1);
     let other = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
     for object in [
         format!("workspace/{other}"),

@@ -173,6 +173,10 @@ impl TrashRights for Rights {
         self.decide(&self.path(parent), verb) == Outcome::Allowed
     }
 
+    fn may_branch(&self) -> bool {
+        self.decide(&[self.root()], Verb::Create(NodeKind::Branch)) == Outcome::Allowed
+    }
+
     fn may(&self, need: Need, path: &[Step], foreign: bool) -> bool {
         let mut nodes = self.path(path);
         if foreign && let Some(catalog) = nodes.get_mut(1) {

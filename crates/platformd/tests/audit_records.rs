@@ -336,7 +336,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 104;
+const OPERATIONS: usize = 106;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -347,7 +347,13 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
     let mut wrong = Vec::new();
     let all = operations();
     assert_eq!(all.len(), OPERATIONS);
+    let mut admin = w.db.connect_admin().await?;
     for (operation, entry) in all {
+        // Every refusal is one principal's within one minute, and past 100 a minute a principal's refusals are only
+        // counted (the denial caps); the counters start again so each refusal here is written.
+        sqlx::query("TRUNCATE audit_denial_counts, org_audit_denial_counts")
+            .execute(&mut admin)
+            .await?;
         let path = w.path(entry, "any");
         // A workspace's trail is hidden from him with its workspace; the organization's is only refused.
         let (who, refused) = match entry.audit {
@@ -561,12 +567,14 @@ const WITHOUT_FAILED: [&str; 28] = [
 ];
 
 /// The catalog's writes over the REST API (drops, schema and catalog create, comment changes of catalogs and schemas,
-/// rename), which have no call here yet. `platformd`'s `browse_routes` tests hold the records of their allowed and
-/// refused calls. A failed call of one (a stale `If-Match`, a name taken) leaves no record yet: when it does, its
-/// calls come here and this list goes.
-const CATALOG: [&str; 8] = [
+/// rename) and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
+/// `branch_routes` tests hold the records of their allowed and refused calls. A failed call of one (a stale
+/// `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and this list goes.
+const CATALOG: [&str; 10] = [
+    "create_branch",
     "create_catalog",
     "create_schema",
+    "discard_branch",
     "drop_catalog",
     "drop_object",
     "drop_schema",
@@ -727,23 +735,25 @@ impl Rows<'_> {
     }
 }
 
-/// The run is one future over every served operation: it outgrows a test thread's stack in a debug build (even
-/// boxed, its poll's frames are too deep), so it runs on a thread with a stack of its own.
+/// A thread of its own with a big stack: the run starts the whole server in a debug build, and the frames of that
+/// start-up outgrow a test thread's 2 MiB whenever the server gains a mount.
 #[test]
 fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     let run = std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(|| {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
+        .name("every-operation".to_owned())
+        .stack_size(64 << 20)
+        .spawn(|| -> Result<(), String> {
+            let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|e| e.to_string())?;
             runtime
-                .block_on(every_operation_run())
+                .block_on(Box::pin(every_operation_run()))
                 .map_err(|e| e.to_string())
         })?;
-    run.join().map_err(|_| "the run panicked")??;
-    Ok(())
+    run.join()
+        .map_err(|_| "the run panicked")?
+        .map_err(Into::into)
 }
 
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]

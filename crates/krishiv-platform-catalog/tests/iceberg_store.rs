@@ -505,7 +505,7 @@ async fn tables_list_find_rename_and_drop() -> TestResult {
     let catalog = w.catalog("acme").await?;
 
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let page = store::list_tables(&mut tx, sales.id, None, 10, &all).await?;
+    let page = store::list_tables(&mut tx, sales.id, None, None, 10, &all).await?;
     let names: Vec<_> = page.items.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(
         names,
@@ -514,7 +514,7 @@ async fn tables_list_find_rename_and_drop() -> TestResult {
     );
     assert!(page.next.is_none());
     let hidden = |t: &TableRow| t.name != "ext";
-    let page = store::list_tables(&mut tx, sales.id, None, 10, &hidden).await?;
+    let page = store::list_tables(&mut tx, sales.id, None, None, 10, &hidden).await?;
     assert_eq!(page.items.len(), 1);
 
     let orders = store::find_table(&mut tx, sales.id, "ORDERS")

@@ -731,6 +731,139 @@
         ],
         "type": "object"
       },
+      "BranchCreate": {
+        "additionalProperties": false,
+        "description": "`POST /branches` body.",
+        "properties": {
+          "expires_at": {
+            "description": "When it is discarded by itself: 14 days from now when absent, at most 90.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "1 to 63 ASCII letters, digits, `-` and `_`, starting with a letter.",
+            "type": "string"
+          },
+          "scope": {
+            "description": "What it covers.",
+            "enum": [
+              "workspace",
+              "table"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "table": {
+            "description": "The table's id or dotted name, for the scope `table` only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "scope"
+        ],
+        "type": "object"
+      },
+      "BranchItem": {
+        "description": "`GET /branches` item: a copy-on-write view of the workspace's managed Iceberg tables, or of one table.",
+        "properties": {
+          "created_at": {
+            "description": "When it was created.",
+            "type": "string"
+          },
+          "created_by": {
+            "description": "The principal that created it.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When it is discarded by itself.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The branch's id (`br_...`).",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, unique among the live branches of the workspace in any case.",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/BranchScopeWord",
+            "description": "What it covers."
+          },
+          "state": {
+            "$ref": "#/components/schemas/BranchStateWord",
+            "description": "Its life. A branch past its `expires_at` is `live` until it is discarded, within minutes."
+          },
+          "table_id": {
+            "description": "The one table, `null` for a workspace branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "table_name": {
+            "description": "That table's dotted name now, quoted as the module doc says; `null` for a workspace branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "warehouse": {
+            "description": "The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`: the table's catalog, or for a\nworkspace branch `workspace`, the workspace's default one. Another catalog's name in its place reads that.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scope",
+          "state",
+          "created_by",
+          "created_at",
+          "expires_at",
+          "warehouse"
+        ],
+        "type": "object"
+      },
+      "BranchScopeWord": {
+        "anyOf": [
+          {
+            "enum": [
+              "workspace",
+              "table"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a branch covers.",
+        "x-krishiv-open": true
+      },
+      "BranchStateWord": {
+        "anyOf": [
+          {
+            "enum": [
+              "live",
+              "discarding"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A branch's life.",
+        "x-krishiv-open": true
+      },
       "CapabilityReport": {
         "description": "What the caller may do in a workspace.",
         "properties": {
@@ -1105,8 +1238,18 @@
             "type": "string"
           },
           "committed_by": {
-            "description": "Who (principal id; the platform's service principal for maintenance).",
-            "type": "string"
+            "description": "Who (principal id); `null` for a commit of the platform's own work.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "committed_by_work": {
+            "description": "The platform's work that committed (`catalog.branch_cleanup`); `null` for a principal's commit. Exactly one of\nthe two is set.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "description": "The commit's sequence number on the table (`commit_log.seq`): the list's order.",
@@ -1137,8 +1280,7 @@
         },
         "required": [
           "id",
-          "committed_at",
-          "committed_by"
+          "committed_at"
         ],
         "type": "object"
       },
@@ -4738,7 +4880,7 @@
         "type": "object"
       },
       "ObjectItem": {
-        "description": "`GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in\n`details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's\n`security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's\n`dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string.",
+        "description": "`GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in\n`details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's\n`security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's\n`dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id\nin `details` is a string.",
         "properties": {
           "columns": {
             "description": "The columns of a table, view, metric view, materialized view or streaming table, in `GET /objects/{id}` only:\nabsent (not `null`) from lists, for the other kinds, for a caller without `READ` on the object, for a table\nthat is not Iceberg's, and while the table's metadata file cannot be read.",
@@ -6031,7 +6173,8 @@
                   "file",
                   "notebook session",
                   "kernel",
-                  "project plan"
+                  "project plan",
+                  "branch"
                 ],
                 "type": "string"
               },
@@ -16656,6 +16799,446 @@
         "summary": "One audit record of a workspace. A read of another person's record leaves an audit record itself.",
         "x-krishiv-needs": {
           "resource_kind": "audit",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/branches": {
+      "get": {
+        "operationId": "list_branches",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the branches that hold this table, by its id or dotted name: its own and the workspace branches made while it was there.",
+            "in": "query",
+            "name": "table",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/BranchItem"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of branches.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`table`: no such table, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The live and the discarding branches, oldest first; a table branch only when the caller sees its table.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_branch",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchItem"
+                }
+              }
+            },
+            "description": "The branch.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A name that is not one (`KRISHIV_NAME_RESERVED`: a reserved one), a `table` that does not go with the scope or is not a managed Iceberg table, or an `expires_at` that is not in the next 90 days.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller has no `CREATE BRANCH` on the workspace, or sees the table but has no `READ` on it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such table, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`KRISHIV_BRANCH_EXISTS`: a live branch has the name. `KRISHIV_TOO_MANY_BRANCHES`: the workspace has 50 live branches.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Creates a zero-copy branch, metadata only. A workspace branch needs `CREATE BRANCH` on the workspace, a table branch `READ` on its table.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/branches/{branch}": {
+      "delete": {
+        "operationId": "discard_branch",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "branch",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "Refused for reads and writes at once; the operation ends when its refs are removed. Sent again by id: the same operation while it is open.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller sees the branch but neither created it nor is a workspace admin.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such branch, or the caller cannot see its table.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Discards a branch, by id or by the name of a live one. Its creator or a workspace admin.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_branch",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "branch",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchItem"
+                }
+              }
+            },
+            "description": "The branch.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such branch, or the caller cannot see its table.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One branch, by id or by the name of a live one.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
           "verb": "use"
         }
       }
