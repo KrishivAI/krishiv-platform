@@ -3089,6 +3089,77 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/org/flags": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The feature flags, by key, with their rules. */
+    get: operations["list_flags"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/org/flags/{flag}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One feature flag, with its rules. */
+    get: operations["get_flag"];
+    put?: never;
+    post?: never;
+    /** Removes what is stored of a flag the server no longer declares. A declared flag answers `409`. In a rolling update, a server not yet updated can remove a flag that a newer one declares. */
+    delete: operations["delete_flag"];
+    options?: never;
+    head?: never;
+    /** Changes the organization's default or description of a flag, or archives it. */
+    patch: operations["update_flag"];
+    trace?: never;
+  };
+  "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Gives the organization (`org`) or a workspace (`workspace`) a value of a flag. */
+    put: operations["set_flag_rule"];
+    post?: never;
+    /** Takes a rule of a flag away. */
+    delete: operations["delete_flag_rule"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/flags": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The values of the flags the console may see, in this workspace. */
+    get: operations["get_workspace_flags"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/service-principals/{service_principal}/trust-rules": {
     parameters: {
       query?: never;
@@ -3159,6 +3230,41 @@ export interface paths {
     head?: never;
     /** Changes a tag's allowed values or description; needs `MANAGE` on it. Removing a value an assignment uses is `409 KRISHIV_TAG_VALUE_IN_USE`. */
     patch: operations["update_tag"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Puts a tag on an object or one of its columns, or changes its value there; needs `WRITE` on the tag and `MANAGE` on the object. */
+    put: operations["assign_tag"];
+    post?: never;
+    /** Takes a tag off an object or one of its columns; needs `WRITE` on the tag and `MANAGE` on the object. */
+    delete: operations["unassign_tag"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/tags/{tag}/assignments": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The objects and columns a tag is on; needs `USE` on the tag. Objects the caller cannot see are left out. */
+    get: operations["list_tag_assignments"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
 }
@@ -7080,6 +7186,70 @@ export interface components {
       line: number;
       column?: number;
     };
+    /** @description The organization's flags, by key. */
+    FlagList: {
+      /** @description Every declared flag, and every changed flag that is no longer declared. */
+      items: components["schemas"]["FlagView"][];
+    };
+    /** @description A value given to the organization or to a workspace. */
+    FlagRule: {
+      /** @description From when it no longer applies. */
+      expires_at?: string | null;
+      /** @description `org` or `workspace`. */
+      scope: string;
+      /** @description `org_...` or `ws_...`. */
+      scope_id: string;
+      /** @description The value. */
+      value: components["schemas"]["FlagValue"];
+    };
+    /** @description The body of a change; a field left out is kept, and `null` takes the organization's own back. */
+    FlagUpdate: {
+      default?: components["schemas"]["FlagValue"] | null;
+      /** @description At most 500 characters. */
+      description?: string | null;
+      /** @description `active` or `archived`. */
+      state?: string | null;
+    };
+    /** @description A flag's value: on or off, or one of its variants. */
+    FlagValue: boolean | string;
+    /** @description A flag, with what the organization changed about it. */
+    FlagView: {
+      /** @description Sent to the console. */
+      client_visible: boolean;
+      /** @description Whether this server's code declares it. One it does not declare can only be removed. */
+      declared: boolean;
+      declared_default?: components["schemas"]["FlagValue"] | null;
+      default?: components["schemas"]["FlagValue"] | null;
+      /** @description The organization's description, else the declared one. */
+      description?: string | null;
+      /** @description Its key. */
+      key: string;
+      /** @description The rules, the organization's first. */
+      rules: components["schemas"]["FlagRule"][];
+      /** @description `active` or `archived`. An archived flag is at its declared default. */
+      state: string;
+      /** @description The values of a variant flag; none for an on/off flag. */
+      variants?: string[] | null;
+      /**
+       * Format: int64
+       * @description The version, also the `ETag`.
+       */
+      version: number;
+    };
+    /** @description The body of a rule. */
+    NewFlagRule: {
+      /** @description An RFC 3339 time from which the rule no longer applies. */
+      expires_at?: string | null;
+      /** @description The value. */
+      value: components["schemas"]["FlagValue"];
+    };
+    /** @description The flags' values in a workspace. */
+    WorkspaceFlags: {
+      /** @description The value of each flag the console may see, by key. */
+      flags: {
+        [key: string]: components["schemas"]["FlagValue"];
+      };
+    };
     /** @description A trust rule just made. */
     CreatedTrustRule: {
       /** @description The rule. */
@@ -7230,6 +7400,51 @@ export interface components {
      * @example trl_01jde6x3rgf8xsrbaebxn7q34x
      */
     TrustRuleId: string;
+    /** @description One page of `GET /api/v1/w/{ws}/tags/{tag}/assignments`: only the objects the caller sees. */
+    TagAssignmentPage: {
+      /** @description The assignments, by `(assigned_at, id)`. */
+      items: components["schemas"]["TagAssignment"][];
+      /** @description The token for the next page; absent on the last, and when `truncated`. */
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description The scan stopped at its bound (1,000 assignments) before the page was full: the list ends here. */
+      truncated?: boolean;
+    };
+    /** @description The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}`. */
+    TagAssignmentBody: {
+      /** @description A column of the table or view (1 to 255 characters); absent for the object itself. */
+      column?: string;
+      /** @description One of the tag's allowed values; absent for a tag that has none, required for one that has some. */
+      value?: string;
+    };
+    /** @description A tag on an object or one of its columns. */
+    TagAssignment: {
+      /**
+       * Format: date-time
+       * @description When.
+       */
+      assigned_at: string;
+      /** @description Who assigned it (last). */
+      assigned_by: components["schemas"]["PrincipalRef"];
+      /** @description The column the tag is on; absent for the object itself. */
+      column?: string;
+      /** @description The assignment's id (`tga_…`); a change of value keeps it. */
+      id: components["schemas"]["TagAssignmentId"];
+      /** @description The tag's key. */
+      key: string;
+      /** @description The object's name; given in a list. */
+      name?: string;
+      /** @description The object, as `<kind>/<id>`. */
+      object: string;
+      /** @description The tag (`tag_…`). */
+      tag: string;
+      /** @description The value; absent for a tag that takes none. */
+      value?: string;
+    };
+    /**
+     * @description A tag assignment id.
+     * @example tga_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    TagAssignmentId: string;
   };
   responses: never;
   parameters: never;
@@ -16542,6 +16757,291 @@ export interface operations {
       };
     };
   };
+  list_flags: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The flags. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FlagList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_flag: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        flag: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The flag. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FlagView"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_flag: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        flag: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The flag is removed. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  update_flag: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        flag: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FlagUpdate"];
+      };
+    };
+    responses: {
+      /** @description The flag. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FlagView"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_flag_rule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        flag: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        scope: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        scope_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NewFlagRule"];
+      };
+    };
+    responses: {
+      /** @description The flag. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FlagView"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_flag_rule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        flag: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        scope: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        scope_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The rule is removed. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_workspace_flags: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The values. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WorkspaceFlags"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   list_trust_rules: {
     parameters: {
       query?: {
@@ -16870,6 +17370,144 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Tag"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  assign_tag: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TagAssignmentBody"];
+      };
+    };
+    responses: {
+      /** @description The assignment. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TagAssignment"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  unassign_tag: {
+    parameters: {
+      query?: {
+        /** @description The column the tag is on; absent for the object itself. */
+        column?: string;
+      };
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_tag_assignments: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order assigned_at, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        tag: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TagAssignmentPage"];
         };
       };
       /** @description An error: `code` is what a program branches on. */
