@@ -29,6 +29,7 @@ pub mod diagnoses;
 pub mod diagnosis;
 pub mod figures;
 pub mod health;
+pub mod history;
 pub mod ingest;
 pub mod queries;
 pub mod serve;

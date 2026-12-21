@@ -1040,6 +1040,37 @@
         ],
         "type": "object"
       },
+      "Change": {
+        "description": "One change between two versions.",
+        "properties": {
+          "after": {
+            "description": "The value in the version compared to; absent as `before` is."
+          },
+          "before": {
+            "description": "The value in the version compared from; absent where there was none, and for a text whose `lines` tell the whole\nchange. They do not when the two texts end their lines in different ways: then both values are here too."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChangeKind",
+            "description": "What happened there."
+          },
+          "lines": {
+            "description": "The line diff of a text of several lines; empty when only the ends of its lines changed.",
+            "items": {
+              "$ref": "#/components/schemas/DiffLine"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "Where: the field names from the document's root, each after a `/`; an item of a list by its `id` or `name`,\nelse by its position from 0 (`/panels/revenue/source/sql`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "kind"
+        ],
+        "type": "object"
+      },
       "ChangeAgent": {
         "additionalProperties": false,
         "description": "`PATCH /org/agents/{agent}`, with `If-Match`.",
@@ -1054,6 +1085,24 @@
           }
         },
         "type": "object"
+      },
+      "ChangeKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "added",
+              "removed",
+              "changed",
+              "moved"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a change did.",
+        "x-krishiv-open": true
       },
       "ClientConsent": {
         "description": "What the consent page shows before the person answers.",
@@ -1974,6 +2023,31 @@
         },
         "type": "object"
       },
+      "CreateDashboard": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/Dashboard",
+            "description": "The document of version 1."
+          },
+          "name": {
+            "description": "`[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's objects of the kind. It does\nnot change: other documents and `krishiv.yaml` name the object by it.",
+            "type": "string"
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "document"
+        ],
+        "type": "object"
+      },
       "CreateNotebookSession": {
         "additionalProperties": false,
         "description": "Asks for the caller's session of a notebook.",
@@ -1992,6 +2066,31 @@
         },
         "required": [
           "file_id"
+        ],
+        "type": "object"
+      },
+      "CreateSavedQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/SavedQuery",
+            "description": "The document of version 1."
+          },
+          "name": {
+            "description": "`[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's objects of the kind. It does\nnot change: other documents and `krishiv.yaml` name the object by it.",
+            "type": "string"
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "document"
         ],
         "type": "object"
       },
@@ -2098,6 +2197,152 @@
         ],
         "description": "The kinds of credential (`credentials.kind`).",
         "x-krishiv-open": true
+      },
+      "Dashboard": {
+        "additionalProperties": false,
+        "description": "A dashboard definition.",
+        "properties": {
+          "compute": {
+            "description": "The compute the panels run on, by name; `None` means the workspace's default compute.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "panels": {
+            "description": "The panels.",
+            "items": {
+              "$ref": "#/components/schemas/Panel"
+            },
+            "type": "array"
+          },
+          "refresh": {
+            "$ref": "#/components/schemas/Refresh",
+            "description": "How often an open dashboard re-runs its panels."
+          },
+          "time_range": {
+            "description": "The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The title shown at the top.",
+            "type": "string"
+          },
+          "variables": {
+            "description": "The dashboard variables, in the order the filter bar shows them.",
+            "items": {
+              "$ref": "#/components/schemas/Variable"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "The document version ([`DOCUMENT_VERSION`] when written by this crate).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "title"
+        ],
+        "type": "object"
+      },
+      "DashboardObject": {
+        "properties": {
+          "created_at": {
+            "description": "When it was created (RFC 3339).",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who made it."
+          },
+          "document": {
+            "additionalProperties": {},
+            "description": "The current document, in the form a create takes. A later release may hold kinds this one does not\nknow.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "description": "The id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "document",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "DashboardVersion": {
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who saved it."
+          },
+          "document": {
+            "additionalProperties": {},
+            "description": "The document of this version.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "description": "The number as text.",
+            "type": "string"
+          },
+          "note": {
+            "description": "The note given with the save.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "description": "From 1, without gaps.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saved_at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "author",
+          "saved_at",
+          "document"
+        ],
+        "type": "object"
       },
       "Deactivate": {
         "additionalProperties": false,
@@ -2228,6 +2473,42 @@
         },
         "required": [
           "client_name"
+        ],
+        "type": "object"
+      },
+      "DiffLine": {
+        "description": "One line of a text's diff. Lines far from a change are left out: the numbers show the gap.",
+        "properties": {
+          "after": {
+            "description": "Its number in the version compared to, from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "before": {
+            "description": "Its number in the version compared from, from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LineKind",
+            "description": "What happened to it."
+          },
+          "text": {
+            "description": "The line.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text"
         ],
         "type": "object"
       },
@@ -3150,6 +3431,43 @@
         "description": "A warning the server attaches to an object's grants; an open value.",
         "x-krishiv-open": true
       },
+      "GridPos": {
+        "additionalProperties": false,
+        "description": "A panel's place on the grid, in grid columns and rows.",
+        "properties": {
+          "h": {
+            "description": "Height in rows, at least 1.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "w": {
+            "description": "Width in columns, at least 1.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "x": {
+            "description": "Left column, from 0.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "y": {
+            "description": "Top row, from 0.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "type": "object"
+      },
       "Group": {
         "allOf": [
           {
@@ -3711,6 +4029,23 @@
           }
         },
         "type": "object"
+      },
+      "LineKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "same",
+              "added",
+              "removed"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What happened to a line.",
+        "x-krishiv-open": true
       },
       "ListedKernel": {
         "allOf": [
@@ -4851,6 +5186,54 @@
         ],
         "type": "object"
       },
+      "ObjectAuthor": {
+        "description": "Who made an object or saved a version.",
+        "properties": {
+          "id": {
+            "description": "`usr_…`, or `sp_…` for a service principal.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`person`, `service` or `agent`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "ObjectDiff": {
+        "description": "What changed between two kept versions.",
+        "properties": {
+          "changes": {
+            "description": "The changes; empty when the documents are equal.",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "The number of the version compared from.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "description": "The number of the version compared to; it may be the older one.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "changes"
+        ],
+        "type": "object"
+      },
       "ObjectGrants": {
         "description": "The grants of one object (`GET …/grants?object=<kind>/<id>`).",
         "properties": {
@@ -4964,6 +5347,88 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "ObjectSummary": {
+        "description": "One object in a list, without its document.",
+        "properties": {
+          "created_at": {
+            "description": "When it was created (RFC 3339).",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who made it."
+          },
+          "id": {
+            "description": "The object's id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name, unique among the workspace's objects of the kind.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The document's title.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The current version, also the object's `ETag`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "title",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "ObjectVersion": {
+        "description": "One kept version. A save takes the place of the newest version when the same person made that one and it was\nfirst written less than a minute ago; any other save, and every restore, adds one. So `number` counts the kept versions, not the saves, and is not the object's `version`.",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who saved it."
+          },
+          "id": {
+            "description": "The number as text: a version is named by it within its object.",
+            "type": "string"
+          },
+          "note": {
+            "description": "The note given with the save.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "description": "From 1, without gaps.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saved_at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "author",
+          "saved_at"
+        ],
         "type": "object"
       },
       "OidcBegin": {
@@ -5272,6 +5737,145 @@
       "PageToken": {
         "description": "An opaque page token, as the server wrote it.",
         "type": "string"
+      },
+      "Panel": {
+        "additionalProperties": false,
+        "description": "One panel: one query and one visualisation, at a place on the grid.",
+        "properties": {
+          "grid": {
+            "$ref": "#/components/schemas/GridPos",
+            "description": "The place and size on the grid."
+          },
+          "id": {
+            "description": "Unique in the dashboard, `[a-z][a-z0-9_]*`; history diffs and alerts name a panel by it.",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PanelSource",
+            "description": "Where the rows come from."
+          },
+          "title": {
+            "description": "The panel title.",
+            "type": "string"
+          },
+          "viz": {
+            "$ref": "#/components/schemas/Viz",
+            "description": "How the rows are drawn."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "grid",
+          "source",
+          "viz"
+        ],
+        "type": "object"
+      },
+      "PanelSource": {
+        "description": "Where a panel's rows come from.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A saved query, by name (it has its own versions).",
+            "properties": {
+              "name": {
+                "description": "The saved query's name.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "saved_query"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "SQL kept in the dashboard itself.",
+            "properties": {
+              "sql": {
+                "description": "The statement; parameters are `:name`.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "sql"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "sql",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "No rows: a text panel.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "none"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "Parameter": {
+        "additionalProperties": false,
+        "description": "A named, typed parameter of a saved query.",
+        "properties": {
+          "default": {
+            "description": "The value used when none is given, as text in the type's literal form; `None` makes the parameter required.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name, `[a-z][a-z0-9_]*`; the statement reads it as `:name` and a dashboard variable of the same name\nfills it.",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ParameterType",
+            "description": "The Spark type the value binds as."
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "type": "object"
+      },
+      "ParameterType": {
+        "description": "The Spark type a parameter binds as.",
+        "enum": [
+          "string",
+          "long",
+          "double",
+          "boolean",
+          "date",
+          "timestamp"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
       },
       "PartReason": {
         "anyOf": [
@@ -6066,6 +6670,18 @@
         ],
         "type": "object"
       },
+      "Refresh": {
+        "description": "How often an open dashboard re-runs its panels.",
+        "enum": [
+          "off",
+          "one_minute",
+          "five_minutes",
+          "fifteen_minutes",
+          "one_hour"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "RegisteredClient": {
         "description": "A registered client (RFC 7591 section 3.2.1). It has no secret: PKCE proves it at each sign-in.",
         "properties": {
@@ -6168,6 +6784,9 @@
                   "webhook",
                   "statement",
                   "compute",
+                  "saved query",
+                  "dashboard",
+                  "alert",
                   "sandbox",
                   "project deployment",
                   "file",
@@ -6188,6 +6807,29 @@
         "required": [
           "type",
           "id"
+        ],
+        "type": "object"
+      },
+      "RestoreVersion": {
+        "additionalProperties": false,
+        "description": "`POST …:restore`.",
+        "properties": {
+          "note": {
+            "description": "A note for the new version, at most 500 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "description": "The number of the kept version to go back to.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number"
         ],
         "type": "object"
       },
@@ -6406,6 +7048,143 @@
         "required": [
           "text",
           "compute"
+        ],
+        "type": "object"
+      },
+      "SavedQuery": {
+        "additionalProperties": false,
+        "description": "A saved query definition.",
+        "properties": {
+          "compute": {
+            "description": "The compute it runs on, by name; `None` uses the workspace's default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "What the query answers, in Markdown; may be empty.",
+            "type": "string"
+          },
+          "parameters": {
+            "description": "The parameters the statement reads, in the order the console shows them.",
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array"
+          },
+          "sql": {
+            "description": "The statement; parameters are `:name`.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The title the console lists.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The document version, [`DOCUMENT_VERSION`] when written by this crate.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "title",
+          "sql"
+        ],
+        "type": "object"
+      },
+      "SavedQueryObject": {
+        "properties": {
+          "created_at": {
+            "description": "When it was created (RFC 3339).",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who made it."
+          },
+          "document": {
+            "additionalProperties": {},
+            "description": "The current document, in the form a create takes. A later release may hold kinds this one does not\nknow.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "description": "The id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "document",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "SavedQueryVersion": {
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who saved it."
+          },
+          "document": {
+            "additionalProperties": {},
+            "description": "The document of this version.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "description": "The number as text.",
+            "type": "string"
+          },
+          "note": {
+            "description": "The note given with the save.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "description": "From 1, without gaps.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saved_at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "author",
+          "saved_at",
+          "document"
         ],
         "type": "object"
       },
@@ -7457,6 +8236,46 @@
         },
         "type": "object"
       },
+      "UpdateDashboard": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/Dashboard",
+            "description": "The new document, whole."
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "UpdateSavedQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/SavedQuery",
+            "description": "The new document, whole."
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
       "UsageBasis": {
         "anyOf": [
           {
@@ -7557,6 +8376,106 @@
         "description": "Whose queries the answer holds.",
         "x-krishiv-open": true
       },
+      "Variable": {
+        "additionalProperties": false,
+        "description": "A dashboard variable: a named value the panels' queries take as a parameter.",
+        "properties": {
+          "default": {
+            "description": "The value a viewer sees first, as text; `None` means \"all\" for a list and empty otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind",
+            "description": "What values it takes."
+          },
+          "label": {
+            "description": "The label in the filter bar.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The parameter name, `[a-z][a-z0-9_]*`; a query reads it as `:name`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "VariableKind": {
+        "description": "The values a variable takes. A variant without fields has braces here and in the enums below: serde ignores\nunknown fields of a unit variant, and a typo must be refused.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Free text.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "text"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One of a fixed list.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "list"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "values": {
+                "description": "The values, in order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "values",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One of the values of the first column a saved query returns (run as the viewer).",
+            "properties": {
+              "saved_query": {
+                "description": "The saved query, by name.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "query"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "saved_query",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "VersionFacts": {
         "description": "The install's version: facts, no state (the open edition has no update check).",
         "properties": {
@@ -7614,6 +8533,132 @@
           "deprecated"
         ],
         "type": "object"
+      },
+      "Viz": {
+        "description": "How a panel draws its rows.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "One number, with its change against the previous period when the query returns two rows.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "number"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "value": {
+                "description": "The column with the value.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A time series.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "line"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "x": {
+                "description": "The time column.",
+                "type": "string"
+              },
+              "y": {
+                "description": "The value columns.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Bars, one per category.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "bar"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "x": {
+                "description": "The category column.",
+                "type": "string"
+              },
+              "y": {
+                "description": "The value columns.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The rows as a table.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "table"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Text in Markdown (for a panel whose source is `none`).",
+            "properties": {
+              "markdown": {
+                "description": "The Markdown.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "text"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "markdown",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Webhook": {
         "description": "An endpoint as the API answers it.",
@@ -12557,7 +13602,7 @@
         "operationId": "get_org_operation",
         "parameters": [
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "op",
             "required": true,
@@ -12631,7 +13676,7 @@
         "operationId": "cancel_org_operation",
         "parameters": [
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "op",
             "required": true,
@@ -15793,7 +16838,7 @@
         "operationId": "explain_access",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15885,7 +16930,7 @@
         "operationId": "list_workspace_agents",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -15981,7 +17026,7 @@
         "operationId": "admit_agent",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16073,7 +17118,7 @@
         "operationId": "remove_agent",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16145,7 +17190,7 @@
         "operationId": "list_alert_rules",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16241,7 +17286,7 @@
         "operationId": "create_alert_rule",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16333,7 +17378,7 @@
         "operationId": "delete_alert_rule",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16403,7 +17448,7 @@
         "operationId": "get_alert_rule",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16471,7 +17516,7 @@
         "operationId": "update_alert_rule",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16560,7 +17605,7 @@
         "operationId": "search_audit",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16738,7 +17783,7 @@
         "operationId": "get_audit_record",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16808,7 +17853,7 @@
         "operationId": "list_branches",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -16925,7 +17970,7 @@
         "operationId": "create_branch",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -17065,7 +18110,7 @@
         "operationId": "discard_branch",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -17166,7 +18211,7 @@
         "operationId": "get_branch",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -17248,7 +18293,7 @@
         "operationId": "list_catalogs",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -17344,7 +18389,7 @@
         "operationId": "create_catalog",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -17472,7 +18517,7 @@
         "operationId": "drop_catalog",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -17627,7 +18672,7 @@
         "operationId": "get_catalog",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -17707,7 +18752,7 @@
         "operationId": "patch_catalog",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -17860,7 +18905,7 @@
         "operationId": "list_schemas",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -17977,7 +19022,7 @@
         "operationId": "create_schema",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -18126,7 +19171,7 @@
         "operationId": "purge_catalog",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -18253,7 +19298,7 @@
         "operationId": "undrop_catalog",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -18402,7 +19447,7 @@
         "operationId": "list_compute_sizes",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -18463,7 +19508,7 @@
         "operationId": "list_computes",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -18585,7 +19630,7 @@
         "operationId": "create_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -18677,7 +19722,7 @@
         "operationId": "delete_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -18757,7 +19802,7 @@
         "operationId": "get_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -18831,7 +19876,7 @@
         "operationId": "update_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -18936,7 +19981,7 @@
         "operationId": "list_compute_auto_decisions",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19026,7 +20071,7 @@
         "operationId": "restart_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19117,7 +20162,7 @@
         "operationId": "start_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19208,7 +20253,7 @@
         "operationId": "stop_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19294,12 +20339,885 @@
         }
       }
     },
+    "/api/v1/w/{ws}/dashboards": {
+      "get": {
+        "operationId": "list_dashboards",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`me`: only the caller's own.",
+            "in": "query",
+            "name": "created_by",
+            "required": false,
+            "schema": {
+              "enum": [
+                "me"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Only the one of this name.",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ObjectSummary"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's dashboard objects the caller may read, by name, without their documents.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDashboard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardObject"
+                }
+              }
+            },
+            "description": "The dashboard.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Creates a dashboard and its version 1. A name in use is `409`.",
+        "x-krishiv-needs": {
+          "resource_kind": "dashboard",
+          "verb": "create"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}": {
+      "delete": {
+        "operationId": "delete_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a dashboard; its name is free at once. `If-Match` takes the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardObject"
+                }
+              }
+            },
+            "description": "The dashboard.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One dashboard with its current document. `ETag` is the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDashboard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardObject"
+                }
+              }
+            },
+            "description": "The dashboard.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}/diff": {
+      "get": {
+        "operationId": "diff_dashboard_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version to start from.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version to compare with; the newest when absent.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectDiff"
+                }
+              }
+            },
+            "description": "The changes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What changed from one kept version to another, by path; a text of several lines also line by line.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}/versions": {
+      "get": {
+        "operationId": "list_dashboard_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order number, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ObjectVersion"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of versions.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The kept versions, newest first, without their documents.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}": {
+      "get": {
+        "operationId": "get_dashboard_version",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardVersion"
+                }
+              }
+            },
+            "description": "The version.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One kept version with its document.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}:restore": {
+      "post": {
+        "operationId": "restore_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardObject"
+                }
+              }
+            },
+            "description": "The dashboard.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Saves a kept version's document as the current one. It always adds a version, so every kept version stays. `If-Match` takes the `version` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/dropped": {
       "get": {
         "operationId": "list_dropped",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19430,7 +21348,7 @@
         "operationId": "get_workspace_flags",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19491,7 +21409,7 @@
         "operationId": "remove_grants",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19562,7 +21480,7 @@
         "operationId": "list_grants",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19639,7 +21557,7 @@
         "operationId": "add_grants",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19731,7 +21649,7 @@
         "operationId": "get_workspace_health",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19792,7 +21710,7 @@
         "operationId": "get_home",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19853,7 +21771,7 @@
         "operationId": "list_kernels",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -19914,7 +21832,7 @@
         "operationId": "lookup_name",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20035,7 +21953,7 @@
         "operationId": "get_my_capabilities",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20096,7 +22014,7 @@
         "operationId": "list_members",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20216,7 +22134,7 @@
         "operationId": "add_member",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20308,7 +22226,7 @@
         "operationId": "remove_member",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20380,7 +22298,7 @@
         "operationId": "release_notebook_presence",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20450,7 +22368,7 @@
         "operationId": "get_notebook_presence",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20520,7 +22438,7 @@
         "operationId": "create_notebook_session",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20612,7 +22530,7 @@
         "operationId": "delete_notebook_session",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20682,7 +22600,7 @@
         "operationId": "get_notebook_session",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20750,7 +22668,7 @@
         "operationId": "switch_notebook_compute",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20839,7 +22757,7 @@
         "operationId": "stop_kernel",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -20939,7 +22857,7 @@
         "operationId": "create_notebook_ticket",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -21050,7 +22968,7 @@
         "operationId": "drop_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -21179,7 +23097,7 @@
         "operationId": "get_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -21259,7 +23177,7 @@
         "operationId": "patch_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -21412,7 +23330,7 @@
         "operationId": "purge_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -21539,7 +23457,7 @@
         "operationId": "rename_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -21706,7 +23624,7 @@
         "operationId": "undrop_object",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -21855,7 +23773,7 @@
         "operationId": "get_operation",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -21864,7 +23782,7 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "op",
             "required": true,
@@ -21938,7 +23856,7 @@
         "operationId": "cancel_operation",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -21947,7 +23865,7 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "op",
             "required": true,
@@ -22030,7 +23948,7 @@
         "operationId": "list_queries",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -22201,7 +24119,7 @@
         "operationId": "get_query",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -22289,7 +24207,7 @@
         "operationId": "list_role_bindings",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -22387,7 +24305,7 @@
         "operationId": "set_role_binding",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -22476,7 +24394,7 @@
         "operationId": "install_samples",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -22565,12 +24483,885 @@
         }
       }
     },
+    "/api/v1/w/{ws}/saved-queries": {
+      "get": {
+        "operationId": "list_saved_queries",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`me`: only the caller's own.",
+            "in": "query",
+            "name": "created_by",
+            "required": false,
+            "schema": {
+              "enum": [
+                "me"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Only the one of this name.",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ObjectSummary"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's saved query objects the caller may read, by name, without their documents.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_saved_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSavedQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryObject"
+                }
+              }
+            },
+            "description": "The saved query.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Creates a saved query and its version 1. A name in use is `409`.",
+        "x-krishiv-needs": {
+          "resource_kind": "saved_query",
+          "verb": "create"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/saved-queries/{saved_query}": {
+      "delete": {
+        "operationId": "delete_saved_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a saved query; its name is free at once. `If-Match` takes the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_saved_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryObject"
+                }
+              }
+            },
+            "description": "The saved query.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One saved query with its current document. `ETag` is the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_saved_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSavedQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryObject"
+                }
+              }
+            },
+            "description": "The saved query.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/saved-queries/{saved_query}/diff": {
+      "get": {
+        "operationId": "diff_saved_query_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version to start from.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version to compare with; the newest when absent.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectDiff"
+                }
+              }
+            },
+            "description": "The changes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What changed from one kept version to another, by path; a text of several lines also line by line.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/saved-queries/{saved_query}/versions": {
+      "get": {
+        "operationId": "list_saved_query_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order number, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ObjectVersion"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of versions.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The kept versions, newest first, without their documents.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}": {
+      "get": {
+        "operationId": "get_saved_query_version",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryVersion"
+                }
+              }
+            },
+            "description": "The version.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One kept version with its document.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/saved-queries/{saved_query}:restore": {
+      "post": {
+        "operationId": "restore_saved_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryObject"
+                }
+              }
+            },
+            "description": "The saved query.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Saves a kept version's document as the current one. It always adds a version, so every kept version stays. `If-Match` takes the `version` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/schemas/{sch}": {
       "delete": {
         "operationId": "drop_schema",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -22725,7 +25516,7 @@
         "operationId": "get_schema",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -22805,7 +25596,7 @@
         "operationId": "patch_schema",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -22958,7 +25749,7 @@
         "operationId": "list_objects",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -23102,7 +25893,7 @@
         "operationId": "purge_schema",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -23229,7 +26020,7 @@
         "operationId": "undrop_schema",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -23378,7 +26169,7 @@
         "operationId": "get_workspace_setting",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -23452,7 +26243,7 @@
         "operationId": "set_workspace_setting",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -23557,7 +26348,7 @@
         "operationId": "list_shared",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -23661,7 +26452,7 @@
         "operationId": "run_statement",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -23754,7 +26545,7 @@
         "operationId": "get_statement",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -23837,7 +26628,7 @@
         "operationId": "get_statement_result",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -23917,7 +26708,7 @@
         "operationId": "cancel_statement",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -24009,7 +26800,7 @@
         "operationId": "list_table_commits",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -24140,7 +26931,7 @@
         "operationId": "get_usage",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -24230,7 +27021,7 @@
         "operationId": "list_webhooks",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -24326,7 +27117,7 @@
         "operationId": "create_webhook",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -24418,7 +27209,7 @@
         "operationId": "delete_webhook",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -24488,7 +27279,7 @@
         "operationId": "get_webhook",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -24556,7 +27347,7 @@
         "operationId": "update_webhook",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
@@ -24645,7 +27436,7 @@
         "operationId": "list_webhook_deliveries",
         "parameters": [
           {
-            "description": "The workspace's id or its name.",
+            "description": "The workspace's id, not its name.",
             "in": "path",
             "name": "ws",
             "required": true,
