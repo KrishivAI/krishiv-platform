@@ -262,6 +262,8 @@ const fn refusal(mode: SessionMode) -> &'static str {
     match mode {
         SessionMode::Read => READ_ONLY,
         SessionMode::Write => NOT_BY_NAME,
+        // No class: the engine refuses nothing by mode in a load's session, and no text goes into one.
+        SessionMode::Load(_) => "no refusal",
     }
 }
 

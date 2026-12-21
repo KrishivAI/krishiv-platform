@@ -110,7 +110,7 @@ impl Commits for Quoted {
 }
 
 /// A lab whose schema `lab.n` holds the empty table `t (a BIGINT)`, and ben, who may read and write it.
-async fn lab_with_a_writer() -> Result<(Lab, Uuid), Box<dyn Error>> {
+pub(super) async fn lab_with_a_writer() -> Result<(Lab, Uuid), Box<dyn Error>> {
     let lab = Lab::new(&["lab"], false).await?;
     lab.post("/namespaces", &serde_json::json!({"namespace": ["n"]}))
         .await?;
@@ -129,7 +129,7 @@ async fn lab_with_a_writer() -> Result<(Lab, Uuid), Box<dyn Error>> {
 }
 
 /// Runs `text` as `who`, who may: it succeeds.
-async fn succeeds(lab: &Lab, who: Uuid, text: &str) -> TestResult {
+pub(super) async fn succeeds(lab: &Lab, who: Uuid, text: &str) -> TestResult {
     let end = lab.writing(who, text).await?;
     if matches!(end, Outcome::Ended(Progress::Succeeded { .. })) {
         return Ok(());
@@ -150,7 +150,7 @@ fn failure(end: Outcome) -> Result<EngineFailure, Box<dyn Error>> {
 }
 
 /// `lab.n.t` holds exactly `values`, read in a new session.
-async fn holds(lab: &Lab, who: Uuid, values: &[i64]) -> TestResult {
+pub(super) async fn holds(lab: &Lab, who: Uuid, values: &[i64]) -> TestResult {
     let list: Vec<String> = values.iter().map(|v| format!("{v}L")).collect();
     let text = format!(
         "SELECT assert_true(sort_array(collect_list(a)) = array({})) FROM lab.n.t",
