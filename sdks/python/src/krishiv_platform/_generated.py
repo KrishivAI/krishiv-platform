@@ -14,6 +14,45 @@ class AddedPerson(TypedDict):
     person: Required["Person"]
 
 
+class AdmitAgent(TypedDict):
+    """`POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold."""
+
+    agent: Required["ServicePrincipalId"]
+
+
+class Agent(TypedDict):
+    """An agent."""
+
+    created_at: Required[str]
+    id: Required["ServicePrincipalId"]
+    name: Required[str]
+    owner: Required["PrincipalRef"]
+    purpose: Required[str]
+    software: NotRequired[str]
+    state: Required["AgentState"]
+    suspended_as: NotRequired["Standing"]
+    suspension_reason: NotRequired[str]
+    tokens_end_at: NotRequired[str]
+    version: Required[int]
+
+
+class AgentCredential(TypedDict):
+    """A credential, without its secret."""
+
+    client_id: Required[str]
+    created_at: Required[str]
+    expires_at: Required[str]
+    id: Required["AgentCredentialId"]
+    last_used_at: NotRequired[str]
+
+
+class AgentOwner(TypedDict):
+    """The owner a request names: an agent owns nothing, so only a person or a team."""
+
+    id: Required[str]
+    kind: Required["AgentOwnerKind"]
+
+
 class AlertRule(TypedDict):
     """An alert rule as the API answers it."""
 
@@ -314,6 +353,13 @@ class Change(TypedDict):
     path: Required[str]
 
 
+class ChangeAgent(TypedDict):
+    """`PATCH /org/agents/{agent}`, with `If-Match`."""
+
+    purpose: NotRequired[str]
+    software: NotRequired[str]
+
+
 class ClientConsent(TypedDict):
     """What the consent page shows before the person answers."""
 
@@ -526,6 +572,21 @@ class CostTags(TypedDict):
     built_in: Required[list[str]]
     keys: Required[list["CostTagKey"]]
     version: Required[int]
+
+
+class CreateAgent(TypedDict):
+    """`POST /org/agents`."""
+
+    name: Required[str]
+    owner: Required["AgentOwner"]
+    purpose: Required[str]
+    software: NotRequired[str]
+
+
+class CreateCredential(TypedDict):
+    """`POST /org/agents/{agent}/credentials`."""
+
+    expires_at: NotRequired[str]
 
 
 class CreateDashboard(TypedDict):
@@ -1088,6 +1149,12 @@ class NewAlertRule(TypedDict):
     kind: Required[str]
     name: Required[str]
     params: NotRequired[dict[str, Any]]
+
+
+class NewCredential(AgentCredential):
+    """The answer to a new credential: the only place its secret is ever shown."""
+
+    client_secret: Required["Secret"]
 
 
 class NewFlagRule(TypedDict):
@@ -1820,6 +1887,12 @@ class StatementsCapability(TypedDict):
     reason: NotRequired[Union["StatementsUnavailable", None]]
 
 
+class SuspendAgent(TypedDict):
+    """`POST /org/agents/{agent}:suspend`."""
+
+    reason: NotRequired[str]
+
+
 class SwitchNotebookCompute(TypedDict):
     """Moves a session to another compute."""
 
@@ -1876,6 +1949,12 @@ class TokenRequest(TypedDict):
     device_code: NotRequired["Secret"]
     grant_type: Required["GrantType"]
     redirect_uri: NotRequired[str]
+
+
+class TransferAgent(TypedDict):
+    """`POST /org/agents/{agent}:transfer`."""
+
+    owner: Required["AgentOwner"]
 
 
 class UndropAnswer(TypedDict):
@@ -2068,6 +2147,12 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+AgentCredentialId: TypeAlias = str
+
+AgentOwnerKind: TypeAlias = Literal["person", "team"]
+
+AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
+
 AlertKind: TypeAlias = Union[Literal["threshold", "forecast", "anomaly", "incomplete"], str]
 
 BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
@@ -2182,6 +2267,8 @@ SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
 
+Standing: TypeAlias = Union[Literal["owner", "org_admin"], str]
+
 StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_statements", "engine_lacks_compute_audience", "job_compute", "registered"], str]
 
 SupportId: TypeAlias = str
@@ -2218,6 +2305,13 @@ WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
 __all__ = [
     "OPERATIONS",
     "AddedPerson",
+    "AdmitAgent",
+    "Agent",
+    "AgentCredential",
+    "AgentCredentialId",
+    "AgentOwner",
+    "AgentOwnerKind",
+    "AgentState",
     "AlertKind",
     "AlertRule",
     "AlertRuleChange",
@@ -2252,6 +2346,7 @@ __all__ = [
     "CatalogItem",
     "ChainLink",
     "Change",
+    "ChangeAgent",
     "ChangeKind",
     "ClientConsent",
     "ClientDecided",
@@ -2274,6 +2369,8 @@ __all__ = [
     "CostTagKey",
     "CostTagKeys",
     "CostTags",
+    "CreateAgent",
+    "CreateCredential",
     "CreateDashboard",
     "CreateNotebookSession",
     "CreateSavedQuery",
@@ -2356,6 +2453,7 @@ __all__ = [
     "Member",
     "Named",
     "NewAlertRule",
+    "NewCredential",
     "NewFlagRule",
     "NewMember",
     "NewOidcProvider",
@@ -2455,12 +2553,14 @@ __all__ = [
     "SignIn",
     "SignInMethods",
     "SignInState",
+    "Standing",
     "StatementBody",
     "StatementFailure",
     "StatementPosition",
     "StatementsCapability",
     "StatementsUnavailable",
     "SupportId",
+    "SuspendAgent",
     "SwitchNotebookCompute",
     "SystemHealthBody",
     "Team",
@@ -2474,6 +2574,7 @@ __all__ = [
     "TokenKind",
     "TokenRequest",
     "TokenScope",
+    "TransferAgent",
     "UndropAnswer",
     "UndropRequest",
     "UpdateDashboard",
@@ -2515,11 +2616,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
+    "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "create_agent": ("POST", "/api/v1/org/agents"),
+    "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
     "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
@@ -2542,6 +2646,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
     "declare_cost_tags": ("PUT", "/api/v1/org/cost-tags"),
+    "delete_agent": ("DELETE", "/api/v1/org/agents/{agent}"),
+    "delete_agent_credential": ("DELETE", "/api/v1/org/agents/{agent}/credentials/{credential}"),
     "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
@@ -2567,6 +2673,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
@@ -2614,6 +2721,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
+    "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
@@ -2650,6 +2759,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_teams": ("GET", "/api/v1/org/teams"),
     "list_webhook_deliveries": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}/deliveries"),
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
+    "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
@@ -2664,6 +2774,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
     "release_notebook_presence": ("DELETE", "/api/v1/w/{ws}/notebook-presence/{file}"),
+    "remove_agent": ("DELETE", "/api/v1/w/{ws}/agents/{agent}"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
     "remove_member": ("DELETE", "/api/v1/w/{ws}/members/{principal}"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
@@ -2673,6 +2784,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
     "restore_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries/{saved_query}:restore"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
+    "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
@@ -2694,11 +2806,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
+    "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
+    "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
+    "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),

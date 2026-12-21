@@ -3,8 +3,9 @@
 <!-- A catalog's or a schema's page under the lookup: its owner, comment and
      creation, then what it holds (a catalog's schemas, a schema's objects), each a link to its own page. The lists
      are already what the caller may USE or READ (hidden means absent), so the page shows each answer as it is.
-     Grants and storage of a folder come later. -->
+     Its grants follow (GrantsView, its own chunk); storage of a folder comes later. -->
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/catalog.ts";
@@ -20,8 +21,19 @@
 
   const catalog = createQuery(() => ({ ...catalogQuery(ws, id), enabled: kind === "catalog", retry: false }));
   const schema = createQuery(() => ({ ...schemaQuery(ws, id), enabled: kind === "schema", retry: false }));
+  // A registered database has no ids below its catalog: its own page lists it.
+  const foreign = $derived(catalog.data?.kind === "foreign");
+  $effect(() => {
+    if (foreign)
+      void goto(
+        resolve("/(app)/w/[ws]/catalog/__database/[...path]", { ws, path: encodeURIComponent(parts[0] ?? "") }),
+        {
+          replaceState: true,
+        },
+      );
+  });
   const own = $derived(kind === "catalog" ? catalog : schema);
-  const schemas = createInfiniteQuery(() => ({ ...schemasQuery(ws, id), enabled: kind === "catalog" }));
+  const schemas = createInfiniteQuery(() => ({ ...schemasQuery(ws, id), enabled: kind === "catalog" && !foreign }));
   const objects = createInfiniteQuery(() => ({ ...objectsQuery(ws, id), enabled: kind === "schema" }));
   const list = $derived(kind === "catalog" ? schemas : objects);
   type Child = { id: string; name: string; kind?: string; personal_of?: string | null };
@@ -34,9 +46,10 @@
   /** A child's address below this page: each name part encoded, never joined with dots. */
   const pathOf = (name: string) => [...parts, name].map(encodeURIComponent).join("/");
 
-  /** Recently deleted, only what was dropped inside this catalog or schema. */
+  /** Recently deleted, only what was dropped directly in this catalog or schema (`parent`: it is live). */
   const deletedHref = $derived(
-    resolve("/(app)/w/[ws]/catalog/~deleted", { ws }) + droppedSearch({ within: id, name: addressName(parts) }),
+    resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" }) +
+      droppedSearch({ parent: id, name: addressName(parts) }),
   );
 
   const when = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
@@ -46,7 +59,7 @@
   };
 </script>
 
-{#if own.isPending}
+{#if own.isPending || foreign}
   <Loading />
 {:else if own.isError}
   <ErrorState read error={own.error} title={m.objectNotFound()} onRetry={() => own.refetch()} />
@@ -83,6 +96,13 @@
     </ul>
     <More {list} label={m.folderMore()} />
   {/if}
+
+  <h2>{m.tabGrants()}</h2>
+  {#await import("./GrantsView.svelte")}
+    <Loading />
+  {:then { default: GrantsView }}
+    <GrantsView {ws} object="{kind}/{id}" />
+  {/await}
 {/if}
 
 <style>

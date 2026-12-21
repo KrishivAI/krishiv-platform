@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 109;
+const OPERATIONS: usize = 119;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -571,9 +571,11 @@ const WITHOUT_ALLOWED: [&str; 11] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 26] = [
+const WITHOUT_FAILED: [&str; 29] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
+    // `404` for an agent that is not there; else only an error of ours.
+    "admit_agent",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
@@ -582,6 +584,8 @@ const WITHOUT_FAILED: [&str; 26] = [
     "create_compute_token",
     // `404` for a service principal that is not there; else only an error of ours.
     "deactivate_service_principal",
+    // `404` for a credential that is not there; else only an error of ours.
+    "delete_agent_credential",
     // As under `WITHOUT_ALLOWED`: no declared flag.
     "delete_flag_rule",
     // `404` for a session or a token that is not the caller's; else only an error of ours.
@@ -603,6 +607,8 @@ const WITHOUT_FAILED: [&str; 26] = [
     "purge_object",
     // As `deactivate_service_principal`.
     "reactivate_service_principal",
+    // As `admit_agent`.
+    "remove_agent",
     // `404` for one who is not a member; else only an error of ours.
     "remove_member",
     // `404` for a principal that is no member; else only an error of ours.
@@ -945,6 +951,60 @@ async fn every_operation_run() -> TestResult {
         stale("run_code", json!({"value": false})),
     )
     .await?;
+
+    // Agents, their credentials and the workspaces that admit them.
+    let owner = json!({"kind": "person", "id": PersonId::from_uuid(run.w.person).to_string()});
+    let reporter = json!({"name": "reporter", "owner": owner, "purpose": "Weekly numbers"});
+    let agent = run.made("create_agent", with("", reporter.clone())).await?;
+    let agent = text(&agent, "id")?;
+    run.fails("create_agent", with("", reporter)).await?;
+    run.made(
+        "update_agent",
+        with(&agent, json!({"purpose": "Daily numbers"})),
+    )
+    .await?;
+    run.fails("update_agent", stale(&agent, json!({"purpose": "None"})))
+        .await?;
+    let credential = run
+        .made("create_agent_credential", with(&agent, json!({})))
+        .await?;
+    let late = json!({"expires_at": "2001-01-01T00:00:00Z"});
+    run.fails("create_agent_credential", with(&agent, late))
+        .await?;
+    let credential = text(&credential, "id")?;
+    run.made(
+        "delete_agent_credential",
+        to(&format!("{agent}/{credential}")),
+    )
+    .await?;
+    run.made("admit_agent", with("", json!({"agent": agent})))
+        .await?;
+    run.made("remove_agent", to(&agent)).await?;
+    let why = json!({"reason": "It asks too much"});
+    run.made("suspend_agent", with(&agent, why)).await?;
+    run.made("resume_agent", to(&agent)).await?;
+    let too_long = json!({"reason": "x".repeat(501)});
+    run.fails("suspend_agent", with(&agent, too_long)).await?;
+    let team = Uuid::now_v7();
+    let mut admin = run.w.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'team', 'Agent owners', 'agent owners')",
+    )
+    .bind(run.w.org)
+    .bind(team)
+    .execute(&mut admin)
+    .await?;
+    let to_team = json!({"owner": {"kind": "team", "id": TeamId::from_uuid(team).to_string()}});
+    run.made("transfer_agent", with(&agent, to_team)).await?;
+    // No person has the team's id.
+    let nobody = json!({"owner": {"kind": "person", "id": PersonId::from_uuid(team).to_string()}});
+    run.fails("transfer_agent", with(&agent, nobody)).await?;
+    // The team has no members, so nobody answers for the agent.
+    run.made("suspend_agent", with(&agent, json!({}))).await?;
+    run.fails("resume_agent", to(&agent)).await?;
+    run.fails("delete_agent", stale(&agent, Value::Null))
+        .await?;
+    run.made("delete_agent", to(&agent)).await?;
 
     // What time costs: the declared tag keys and a budget.
     let keys = |key: &str| json!({"keys": [{"key": key}]});

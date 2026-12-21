@@ -7,6 +7,7 @@
 // the API to go quiet instead.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { auditAnswer } from "./stubs-audit";
 import { projectAnswer } from "./stubs-projects";
 
 export const ME = {
@@ -19,13 +20,13 @@ export const ME = {
   version: 1,
 };
 
-export const WORKSPACES = {
-  items: [
-    { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" },
-    { id: "ws_01jde6x3rgf8xsrbaebxn7q37c", name: "beta" },
-  ],
+export const ORGANIZATION = {
+  id: "org_01jde6x3rgf8xsrbaebxn7q33a",
+  name: "Acme Data",
+  region: "eu-central",
+  created_at: "2026-11-02T09:00:00Z",
+  version: 1,
 };
-
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -33,6 +34,20 @@ export const WORKSPACE = {
   state: "active",
   version: 3,
   created_at: "2026-11-01T09:00:00Z",
+};
+
+export const WORKSPACES = {
+  items: [
+    WORKSPACE,
+    {
+      id: "ws_01jde6x3rgf8xsrbaebxn7q37c",
+      name: "beta",
+      endpoint_label: "beta-2m9q",
+      state: "active",
+      version: 1,
+      created_at: "2026-11-20T09:00:00Z",
+    },
+  ],
 };
 
 /** Each workspace setting the settings page edits: the defaults of tenancy section 5, two of them set. */
@@ -88,6 +103,14 @@ export const CAPABILITIES = {
   closed: [],
 };
 
+/** An admin whose menu has Audit, with the id the member list gives Asha Rao. */
+export const AUDIT_OVERRIDES = {
+  "GET /api/v1/me": { json: { ...ME, id: "usr_01jde6x3rgf8xsrbaebxn7q35a" } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "audit"] },
+  },
+};
+
 export const VERSION = { platform: "0.1.0", api: "1" };
 
 export const RECENT = {
@@ -133,6 +156,48 @@ export const deviceRequest = () => ({
   requested_at: "2026-11-28T18:21:00Z",
   expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
 });
+
+/** `GET …/usage` by person, as an admin reads it. */
+export const USAGE = {
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  from: "2026-10-29T17:41:00Z",
+  to: "2026-11-28T17:41:00Z",
+  group_by: ["person"],
+  basis: "queries",
+  scope: "workspace",
+  compute_hours: null,
+  totals: { queries: 18_240, wall_ns: 1.0728e15, cpu_ns: 3.2184e15, bytes_scanned: 3_408_486_046_105 },
+  groups: [
+    {
+      person: "sp_nightly",
+      person_name: "nightly-stats",
+      person_kind: "service",
+      queries: 2_880,
+      wall_ns: 7.7148e14,
+      cpu_ns: 2.31e15,
+      bytes_scanned: 2_089_072_092_774,
+    },
+    {
+      person: "usr_asha",
+      person_name: "Asha Rao",
+      person_kind: "person",
+      queries: 15_000,
+      wall_ns: 3.0132e14,
+      cpu_ns: 9.08e14,
+      bytes_scanned: 1_319_413_953_331,
+    },
+    {
+      person: "usr_meera",
+      person_name: "Meera Kapoor",
+      person_kind: "person",
+      queries: 360,
+      wall_ns: 4.2e10,
+      cpu_ns: 4.0e11,
+      bytes_scanned: 734_003_200,
+    },
+  ],
+  truncated: false,
+};
 
 /** The computes pages' clock: the stubs' times are written against it (`page.clock.setFixedTime(NOW)`). */
 export const NOW = "2026-11-28T17:41:00Z";
@@ -748,11 +813,17 @@ export const WS_ROLES = {
   ],
 };
 
-/** `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants?object=table/main.ops.readings`: a direct, an inherited and a role row, one warning. */
+/** `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants?object=table/main.ops.readings`: a direct row with an end, an inherited and a role row, one warning. */
 export const GRANTS = {
   owner: WS_MEMBERS.items[0]?.principal,
   items: [
-    { grantee: bound("data-eng", []).principal, verb: "WRITE", kind: "", source: "direct" },
+    {
+      grantee: bound("data-eng", []).principal,
+      verb: "WRITE",
+      kind: "",
+      source: "direct",
+      expires_at: "2026-12-31T17:00:30Z",
+    },
     {
       grantee: bound("analytics", []).principal,
       verb: "READ",
@@ -863,8 +934,13 @@ export const OBJECT_ORDER = {
 
 /** The answers a catalog page needs beside the tree: the lookup of its name, and what the object itself reads. */
 export const lookedUp = (id: string, kind: string, full_name: string): Overrides => ({
-  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: { id, kind, full_name } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: { items: [{ id, kind, full_name }] } },
 });
+/** A schema's page for a person with MANAGE on it: its grants and the grant form show. */
+export const SCHEMA_PAGE: Overrides = {
+  ...lookedUp("sch_sales", "schema", "main.sales"),
+  "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
+};
 export const VOLUME_PAGE: Overrides = {
   ...lookedUp("vol_landing", "volume", "main.raw.landing"),
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/vol_landing": {
@@ -900,10 +976,10 @@ export const DROPPED_PAGE: Overrides = {
     json: {
       retention_days: 7,
       items: [
-        ["sch_old", "schema", "main.archive", null, 1, false],
-        ["tbl_old", "table", "main.archive.orders", "sch_old", 0, false],
-        ["tbl_tmp", "table", "main.ops.tmp", null, 0, true],
-      ].map(([id, kind, name, within, children, name_taken]) => ({
+        ["sch_old", "schema", "main.archive", "cat_main", null, 1, false],
+        ["tbl_old", "table", "main.archive.orders", "sch_old", "sch_old", 0, false],
+        ["tbl_tmp", "table", "main.ops.tmp", "sch_ops", null, 0, true],
+      ].map(([id, kind, name, parent_id, within, children, name_taken]) => ({
         id,
         kind,
         name,
@@ -911,12 +987,46 @@ export const DROPPED_PAGE: Overrides = {
         dropped_by: "usr_asha",
         dropped_by_name: "Asha Rao",
         purge_after: "2026-12-04T09:30:00Z",
+        parent_id,
+        parent_dropped: within !== null,
         within,
         children,
         grants: 1,
         name_taken,
+        purge_rows: Number(children) + 1,
+        purge_bytes: 2048,
       })),
     },
+  },
+};
+
+/** A connection that was tested and holds a session. */
+export const EXTERNAL: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm": {
+    json: {
+      id: "con_crm",
+      name: "crm_pg",
+      kind: "postgres",
+      options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
+      secret_ref: "main.app.crm_pw",
+      owner: "usr_asha",
+      created_at: NOW,
+      version: 1,
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm/capabilities": {
+    json: {
+      checked_at: NOW,
+      server_version: "16.4",
+      can_query: { ok: true },
+      can_replicate: { ok: false, reason: "Logical decoding is off.", fix: "Set wal_level to logical." },
+      can_fresh_read: { ok: false },
+      can_sync: { ok: false },
+      warnings: ["This user can write to every table."],
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm/sessions": {
+    json: { items: [{ compute: "etl-m", kind: "read", slots: 2, granted_at: NOW }] },
   },
 };
 
@@ -1418,6 +1528,8 @@ export const JOB_RUNS = {
 };
 
 const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
+/** The Admin area's frame also reads the organization, for its name. */
+const ADMIN_READ = "/api/v1/org";
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
 const WORKSPACE_READS = [
   "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities",
@@ -1433,8 +1545,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
+  const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
-    FRAME_READS.every((p) => answered.has(p)) && (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p)));
+    FRAME_READS.every((p) => answered.has(p)) &&
+    (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p))) &&
+    (!onAdminPage() || answered.has(ADMIN_READ));
   const answer = (url: URL) => {
     answered.add(url.pathname);
     if (url.searchParams.get("usable") === "1") answered.add(PICKER_READ);
@@ -1605,6 +1720,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     switch (path) {
       case "/api/v1/me":
         return ME;
+      case "/api/v1/org":
+        return ORGANIZATION;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":
@@ -1672,6 +1789,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     }
     const project = projectAnswer(path, url.searchParams);
     if (project) return project;
+    const audit = auditAnswer(path, url.searchParams);
+    if (audit) return audit;
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).
     const record = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/queries\/([^/:]+)$/.exec(path);
     const found = record && QUERIES.find((r) => r.query_id === decodeURIComponent(record[1] ?? ""));
@@ -1832,11 +1951,23 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
+  if (path === "/api/v1/org" && method === "PATCH")
+    return { ...ORGANIZATION, ...request.postDataJSON(), version: ORGANIZATION.version + 1 };
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
-    return method === "POST" || url.searchParams.get("object") === "table/main.ops.readings" ? GRANTS : undefined;
+    return method === "POST" ||
+      ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
+      ? GRANTS
+      : undefined;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
+    return url.searchParams.get("group_by") === "person"
+      ? USAGE
+      : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals }] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches" && !url.searchParams.has("table"))
+    return { items: [] };
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain")
     return explained(request.postDataJSON());
   if (method === "PATCH" && path === "/api/v1/me") return { ...ME, ...request.postDataJSON(), version: 2 };

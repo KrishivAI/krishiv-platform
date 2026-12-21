@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// What the person chose on a dashboard, held in the address so that a link shows the same: `?range=` and one
+// `?v.<name>=` for each variable. A choice left out is the document's own.
+import type { Dashboard, Variable } from "./document.ts";
+
+export type Choices = { range: string | null; variables: Record<string, string> };
+
+/** The ranges offered first; the document's own joins them when it is another. */
+export const PRESETS = ["last_1h", "last_24h", "last_7d", "last_30d"] as const;
+
+const LAST = /^last_([1-9]\d{0,6})([mhdw])$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+export type Unit = "m" | "h" | "d" | "w";
+export type Range = { last: number; unit: Unit } | { from: string; to: string };
+
+/** The server's range text: `last_24h`, or two RFC 3339 instants with a `/` between them. Null when it is neither. */
+export function readRange(text: string | null): Range | null {
+  if (text === null) return null;
+  const last = LAST.exec(text);
+  if (last) return { last: Number(last[1]), unit: last[2] as Unit };
+  const [from = "", to = "", ...rest] = text.split("/");
+  const good = (t: string) => INSTANT.test(t) && Number.isFinite(Date.parse(t));
+  return rest.length === 0 && good(from) && good(to) && Date.parse(from) < Date.parse(to) ? { from, to } : null;
+}
+
+/** The ranges to offer, the document's own among them. */
+export function offeredRanges(own: string | null): string[] {
+  const range = readRange(own);
+  return own !== null && range && "last" in range && !(PRESETS as readonly string[]).includes(own)
+    ? [...PRESETS, own]
+    : [...PRESETS];
+}
+
+const key = (name: string) => `v.${name}`;
+
+/** Whether a value can be sent: one that is not in a list's values would fail the whole run. */
+const fits = (v: Variable, value: string): boolean => v.kind.type !== "list" || v.kind.values.includes(value);
+
+/** The choices in the address, without those the document does not know or the server would refuse. */
+export function readChoices(params: Pick<URLSearchParams, "get">, d: Dashboard): Choices {
+  const range = params.get("range");
+  const variables: Record<string, string> = {};
+  for (const v of d.variables) {
+    const value = params.get(key(v.name));
+    if (value !== null && fits(v, value)) variables[v.name] = value;
+  }
+  return { range: d.time_range !== null && readRange(range) ? range : null, variables };
+}
+
+/** The address's query string for the choices, with those that are the document's own left out. */
+export function choiceSearch(c: Choices, d: Dashboard): string {
+  const params = new URLSearchParams();
+  if (c.range !== null && c.range !== d.time_range) params.set("range", c.range);
+  for (const v of d.variables) {
+    // Its own value only: a name such as `constructor` would read one from Object.prototype.
+    const value = Object.hasOwn(c.variables, v.name) ? c.variables[v.name] : undefined;
+    if (value === undefined || value === v.default) continue;
+    // An empty text is a value of its own; for a list or a query it means "all", which is sent by leaving it out.
+    if (value === "" && (v.kind.type !== "text" || v.default === null)) continue;
+    params.set(key(v.name), value);
+  }
+  const search = params.toString();
+  return search === "" ? "" : `?${search}`;
+}
+
+/** The body of the run: only what was chosen. */
+export function runBody(c: Choices): { variables: Record<string, string>; time_range?: string } {
+  return { variables: c.variables, ...(c.range === null ? {} : { time_range: c.range }) };
+}
+
+/** A `datetime-local` value (the browser's own zone) as an instant, or null when it is incomplete. */
+export function instantOf(local: string): string | null {
+  const at = local === "" ? NaN : new Date(local).getTime();
+  return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}
+
+/** An instant as a `datetime-local` value in the browser's own zone. */
+export function localOf(instant: string): string {
+  const d = new Date(instant);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear()).padStart(4, "0")}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+}

@@ -116,6 +116,7 @@ use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
+use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -145,6 +146,7 @@ use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
+use crate::agent_sessions::MemberSessions;
 use crate::capability_lists::{CREATES, PAGES};
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
@@ -665,6 +667,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::own::entries());
     entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
+    entries.extend(krishiv_platform_identity::agent_routes::entries());
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
@@ -874,6 +877,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
     let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
+    // Without an install authority this process runs no members, so there are no sessions to end.
+    let agent_sweep = authority.as_ref().map(|authority| {
+        let sessions = MemberSessions::new(Arc::clone(authority), Arc::clone(&metrics));
+        Arc::new(SuspendedSessions::new(Arc::new(sessions))) as Arc<dyn Work>
+    });
 
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
@@ -977,6 +985,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::own::mount(router)?;
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
+    let router = krishiv_platform_identity::agent_routes::mount(router)?;
     let router = krishiv_platform_identity::team_routes::mount(router)?;
     let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
@@ -1212,8 +1221,8 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         }
         _ => None,
     };
-    // Auto's loop and the branches' housekeeping.
-    let mut extra_work = auto_work;
+    // The agents' sweep, auto's loop and the branches' housekeeping.
+    let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
     Ok(Started {
         store,
@@ -1419,6 +1428,10 @@ impl Started {
                 log("trash_purge_held", held)
             })) as _])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
+            .chain(removal_work(
+                &self.store,
+                &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
+            ))
             .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
             .chain(self.extra_work)
         {

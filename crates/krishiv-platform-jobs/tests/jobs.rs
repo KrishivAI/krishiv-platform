@@ -1316,10 +1316,16 @@ async fn failing_lists_the_jobs_whose_latest_ended_run_failed() -> Result<(), Bo
 
 /// The URL of the fires from `from` to `to` days from now.
 fn fires_uri(f: &Fixture, from: i64, to: i64, more: &str) -> String {
-    // A fixed day ahead of any clock: the counts do not depend on when the request is served.
-    let day = |n: i64| {
-        jiff::Timestamp::constant(1_930_089_600, 0) + jiff::SignedDuration::from_hours(24 * n)
-    };
+    // A Saturday's midnight (UTC) at least 60 days ahead, taken once: the counts do not depend on when the request is
+    // served, and never on the day the test runs.
+    static BASE: std::sync::OnceLock<jiff::Timestamp> = std::sync::OnceLock::new();
+    let base = *BASE.get_or_init(|| {
+        let days = jiff::Timestamp::now().as_second().div_euclid(86_400) + 60;
+        // The epoch's day 0 is a Thursday, so day 2 mod 7 is a Saturday.
+        let days = days + (2 - days).rem_euclid(7);
+        jiff::Timestamp::from_second(days * 86_400).unwrap_or(jiff::Timestamp::MAX)
+    });
+    let day = |n: i64| base + jiff::SignedDuration::from_hours(24 * n);
     format!(
         "/api/v1/w/{}/jobs/fires?from={}&to={}{more}",
         f.ws,
@@ -1375,12 +1381,16 @@ async fn fires_are_listed_in_order_for_the_jobs_the_caller_reads() -> Result<(),
         jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
         jiff::Timestamp::now() + jiff::SignedDuration::from_hours(48)
     );
+    let before = jiff::Timestamp::now();
     let moved = send(&owner, "GET", &recent, None, None).await?;
     let used: jiff::Timestamp = moved.body["from_used"]
         .as_str()
         .ok_or("from_used")?
         .parse()?;
     assert!(jiff::Timestamp::now().duration_since(used) < jiff::SignedDuration::from_mins(1));
+    // Not before the request was made: it was moved to now, not left in the past.
+    assert!(used.duration_since(before) > -jiff::SignedDuration::from_mins(1));
+    assert!(used.duration_since(before) < jiff::SignedDuration::from_mins(1));
 
     // One job's, also while it is paused.
     let noon_id = noon["id"].as_str().ok_or("id")?;

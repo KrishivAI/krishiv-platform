@@ -44,6 +44,7 @@ use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFutu
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
+use krishiv_platform_identity::agent_routes;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
 use krishiv_platform_identity::routes::{self, AuthApi};
@@ -90,6 +91,9 @@ enum Class {
     /// An OIDC provider by id: the other organization's is absent, to a read and to a change
     /// ([`the_other_organizations_oidc_providers_are_absent`]).
     Provider,
+    /// An agent by id, and under it: the other organization's is absent, to a read and to a change
+    /// ([`the_other_organizations_agents_are_absent`]).
+    Agent,
     /// A pending device sign-in request by its user code: the other organization's is absent
     /// ([`the_other_organizations_device_request_is_absent`]).
     Device,
@@ -371,6 +375,10 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/org/service-principals/{service_principal}/tokens",
         Class::NotServed("service principals, ID1-5"),
     ),
+    ("/api/v1/org/agents", Class::Org),
+    ("/api/v1/org/agents/{agent}", Class::Agent),
+    ("/api/v1/org/agents/{agent}/credentials", Class::Agent),
+    ("/api/v1/w/{ws}/agents", Class::Workspace),
     ("/api/v1/org/oidc-providers", Class::Org),
     ("/api/v1/org/oidc-providers/{provider}", Class::Provider),
     (
@@ -425,6 +433,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(routes::entries());
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
+    entries.extend(agent_routes::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
@@ -795,6 +804,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         .mount_version()?
         .mount_audit_actions()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
+    let router = agent_routes::mount(router)?;
     let grants = GrantRoutes::new(db.store.clone());
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
@@ -837,7 +847,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
     let mut w = World { db, app, a, b };
     // Grants in each, through the API, so the lists have rows of their own to show: on the workspace to the
     // service principal (`shared` `by_me`) and to the admin's team (`with_me`), and on the team to the service
-    // principal (the organization's grants).
+    // principal (the organization's grants). And an agent, in the organization's list and the workspace's.
     for s in [&w.a, &w.b] {
         let sp = ServicePrincipalId::from_uuid(s.sp).to_string();
         let team = TeamId::from_uuid(s.team).to_string();
@@ -865,6 +875,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
             let (status, answer) = w.send(s, "POST", &uri, Some(body)).await?;
             assert_eq!(status, StatusCode::OK, "POST {uri}: {answer}");
         }
+        w.agent(s, "Analyst").await?;
         // A declared cost tag key whose description holds the organization's id.
         let keys = json!({ "keys": [{ "key": "project", "description": s.org.to_string() }] });
         let (status, answer) = w
@@ -878,6 +889,23 @@ async fn world() -> Result<World, Box<dyn Error>> {
 }
 
 impl World {
+    /// An agent of the side, owned by its admin and admitted to its workspace; its id.
+    async fn agent(&self, side: &Side, name: &str) -> Result<String, Box<dyn Error>> {
+        let owner = json!({"kind": "person", "id": PersonId::from_uuid(side.admin).to_string()});
+        let body = json!({"name": name, "owner": owner, "purpose": "Answers."});
+        let (status, made) = self
+            .send(side, "POST", "/api/v1/org/agents", Some(body))
+            .await?;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        let id = made["id"].as_str().ok_or("an id")?.to_owned();
+        let admit = format!("/api/v1/w/{}/agents", side.ws_id());
+        let (status, admitted) = self
+            .send(side, "POST", &admit, Some(json!({"agent": id})))
+            .await?;
+        assert_eq!(status, StatusCode::CREATED, "{admitted}");
+        Ok(id)
+    }
+
     /// Makes a budget for the side's team and answers its id.
     async fn team_budget(&self, of: &Side) -> Result<String, Box<dyn Error>> {
         let uri = format!("/api/v1/w/{}/budgets", of.ws_id());
@@ -1158,7 +1186,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 10, "the workspace GETs served");
+    assert_eq!(tested, 11, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1301,6 +1329,16 @@ async fn the_sign_in_methods_show_the_install_organizations_providers_only() -> 
     Ok(())
 }
 
+/// The one agent of the side that [`world`] made.
+async fn agent(w: &World, side: &Side) -> Result<Uuid, Box<dyn Error>> {
+    let mut tx = w.db.store.organization(side.org).await?;
+    let id = sqlx::query_scalar("SELECT id FROM principals WHERE kind = 'agent'")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
 /// The writes of a workspace with the other organization's workspace or objects: `404` as an absent one, and the
 /// other side's rows stay as they were.
 #[tokio::test]
@@ -1363,7 +1401,8 @@ async fn the_other_organizations_workspace_takes_no_write() -> TestResult {
             tx.commit().await?;
             rows
         };
-        let mut want = vec![(other.admin,), (other.team,)];
+        // The admin's, the team's and the admitted agent's.
+        let mut want = vec![(other.admin,), (other.team,), (agent(&w, other).await?,)];
         want.sort();
         assert_eq!(bindings, want);
     }
@@ -1521,7 +1560,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             assert_own_only(&answer, me, other, &format!("GET {uri}"));
         }
     }
-    assert_eq!(tested, 7, "the organization and own GETs served");
+    assert_eq!(tested, 8, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(
@@ -1756,6 +1795,57 @@ async fn the_other_organizations_oidc_providers_are_absent() -> TestResult {
             (&answer["enabled"], &answer["version"]),
             (&json!(true), &json!(1))
         );
+    }
+    Ok(())
+}
+
+/// An agent of the other organization, by id: `404` as an absent one, to a read, a change, a transfer, a credential
+/// and an admission to the caller's own workspace; and neither side's lists hold the other's agent.
+#[tokio::test]
+async fn the_other_organizations_agents_are_absent() -> TestResult {
+    let w = world().await?;
+    let absent = ServicePrincipalId::from_uuid(Uuid::new_v4()).to_string();
+    let mut agents = Vec::new();
+    for (side, name) in [(&w.a, "Agent of a"), (&w.b, "Agent of b")] {
+        agents.push((w.agent(side, name).await?, name));
+    }
+    let [a, b] = [&agents[0], &agents[1]];
+    for (me, mine, theirs) in [(&w.a, a, b), (&w.b, b, a)] {
+        let owner = json!({"kind": "person", "id": PersonId::from_uuid(me.admin).to_string()});
+        let ws = format!("/api/v1/w/{}/agents", me.ws_id());
+        let calls = |id: &str| {
+            let one = format!("/api/v1/org/agents/{id}");
+            [
+                ("GET", one.clone(), None),
+                ("GET", format!("{one}/credentials"), None),
+                (
+                    "POST",
+                    format!("{one}:transfer"),
+                    Some(json!({"owner": owner})),
+                ),
+                ("POST", ws.clone(), Some(json!({"agent": id}))),
+                ("DELETE", format!("{ws}/{id}"), None),
+            ]
+        };
+        for ((method, uri, body), (_, none_uri, none_body)) in
+            calls(&theirs.0).into_iter().zip(calls(&absent))
+        {
+            let (status, answer) = w.send(me, method, &uri, body).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
+            let (status, none) = w.send(me, method, &none_uri, none_body).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {none_uri}: {none}");
+            assert_eq!(error_shape(&answer), error_shape(&none), "{method} {uri}");
+        }
+        for uri in ["/api/v1/org/agents", &ws] {
+            let (status, list) = w.send(me, "GET", uri, None).await?;
+            assert_eq!(status, StatusCode::OK, "GET {uri}: {list}");
+            let text = list.to_string();
+            assert!(text.contains(&mine.0), "GET {uri}: {list}");
+            assert!(
+                !text.contains(&theirs.0) && !text.contains(theirs.1),
+                "GET {uri}: {list}"
+            );
+        }
     }
     Ok(())
 }
