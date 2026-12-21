@@ -21,7 +21,10 @@ pub mod install_authority;
 mod log_text;
 pub mod managed;
 
+mod mcp_mount;
+pub mod mcp_reads;
 pub mod mcp_statements;
+pub mod mcp_tokens;
 
 pub mod migrate;
 mod mounts;
@@ -34,6 +37,7 @@ pub mod s3_transport;
 pub mod serve;
 pub mod settings_file;
 pub mod setup;
+mod signer_keys;
 mod statement_access;
 pub mod status;
 pub mod system_health;

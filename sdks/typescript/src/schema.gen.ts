@@ -91,6 +91,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The `platform` key set, for the engine and a customer's own verifier. */
+        get: operations["get_platform_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mcp-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeems an MCP client's code, or its refresh token, for an access token of one workspace's MCP address. A refresh token is good once; a second use ends the sign-in. */
+        post: operations["issue_mcp_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/methods": {
         parameters: {
             query?: never;
@@ -1661,6 +1695,23 @@ export interface paths {
         get: operations["list_compute_auto_decisions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/computes/{compute}/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A compute token for the caller; checks `RUN` on the compute. */
+        post: operations["create_compute_token"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3803,6 +3854,16 @@ export interface components {
             /** @description In the admin's order. */
             items: components["schemas"]["ComputeSize"][];
         };
+        /** @description A compute token for the caller (X10). */
+        ComputeToken: {
+            /**
+             * Format: date-time
+             * @description When it ends (RFC 3339).
+             */
+            expires_at: string;
+            /** @description The token, for the compute's Spark Connect or Flight SQL endpoint. */
+            token: components["schemas"]["Secret"];
+        };
         /** @description One declared cost tag key. */
         CostTagKey: {
             /** @description What the key is for, at most 200 characters; may be empty. */
@@ -4770,6 +4831,11 @@ export interface components {
         KernelStopReason: ("idle" | "lifetime") | string;
         /** @description Why a kernel stopped. */
         KernelStopped: ("user" | "idle" | "lifetime" | "admin" | "crash") | string;
+        /** @description The `platform` key set: a JWKS (RFC 7517 section 5). */
+        KeySet: {
+            /** @description The public keys, current and still verifying. */
+            keys: unknown[];
+        };
         /** @description What a group's keys stand for. */
         Kind: ("value" | "none" | "other" | "idle" | "not_attributed") | string;
         /** @description `last_failure`: the newest member's end, as the compute's event says it. */
@@ -4826,6 +4892,50 @@ export interface components {
          * @example mcpc_01jde6x3rgf8xsrbaebxn7q34x
          */
         McpClientId: string;
+        /** @description An MCP client's tokens (RFC 6749 section 5.1). */
+        McpToken: {
+            /** @description The access token, good at one workspace's MCP address. */
+            access_token: components["schemas"]["Secret"];
+            /**
+             * Format: int64
+             * @description Seconds until the access token ends.
+             */
+            expires_in: number;
+            /** @description Buys the next pair, once. */
+            refresh_token: components["schemas"]["Secret"];
+            /** @description `Bearer`. */
+            token_type: string;
+        };
+        /** @description Why no token was issued (RFC 6749 section 5.2). */
+        McpTokenError: {
+            /**
+             * @description The code a program branches on: `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_target`,
+             *     `unsupported_grant_type`, `temporarily_unavailable` or `server_error`.
+             */
+            error: string;
+            /** @description The reason, for a person. */
+            error_description: string;
+        };
+        /**
+         * @description `POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that
+         *     a missing one is answered as the RFC says; a field not named here is ignored.
+         */
+        McpTokenRequest: {
+            /** @description The client's id, as registered. */
+            client_id?: string;
+            /** @description For `authorization_code`. */
+            code?: components["schemas"]["Secret"];
+            /** @description For `authorization_code`: the PKCE verifier. */
+            code_verifier?: components["schemas"]["Secret"];
+            /** @description `authorization_code` or `refresh_token`. */
+            grant_type?: string;
+            /** @description For `authorization_code`: the address the code was sent to. */
+            redirect_uri?: string;
+            /** @description For `refresh_token`. */
+            refresh_token?: components["schemas"]["Secret"];
+            /** @description The MCP address of the workspace the token is for. */
+            resource?: string;
+        };
         /** @description The caller, as `GET /api/v1/me` answers. */
         Me: {
             /** @description The address; a person's only. */
@@ -6935,6 +7045,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_platform_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key set. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeySet"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    issue_mcp_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["McpTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description The tokens. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpToken"];
+                };
+            };
+            /** @description An error: `error` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpTokenError"];
                 };
             };
         };
@@ -12869,6 +13049,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutoDecisionList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_compute_token: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The token. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeToken"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

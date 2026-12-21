@@ -560,6 +560,13 @@ class ComputeSizeList(TypedDict):
     items: Required[list["ComputeSize"]]
 
 
+class ComputeToken(TypedDict):
+    """A compute token for the caller (X10)."""
+
+    expires_at: Required[str]
+    token: Required["Secret"]
+
+
 class CostTagKey(TypedDict):
     """One declared cost tag key."""
 
@@ -1134,6 +1141,12 @@ class KernelList(TypedDict):
     kernels: Required[list["ListedKernel"]]
 
 
+class KeySet(TypedDict):
+    """The `platform` key set: a JWKS (RFC 7517 section 5)."""
+
+    keys: Required[list[Any]]
+
+
 class LastFailure(TypedDict):
     """`last_failure`: the newest member's end, as the compute's event says it."""
 
@@ -1175,6 +1188,35 @@ class LookupItem(TypedDict):
     full_name: Required[str]
     id: Required[str]
     kind: Required["SecurableKind"]
+
+
+class McpToken(TypedDict):
+    """An MCP client's tokens (RFC 6749 section 5.1)."""
+
+    access_token: Required["Secret"]
+    expires_in: Required[int]
+    refresh_token: Required["Secret"]
+    token_type: Required[str]
+
+
+class McpTokenError(TypedDict):
+    """Why no token was issued (RFC 6749 section 5.2)."""
+
+    error: Required[str]
+    error_description: Required[str]
+
+
+class McpTokenRequest(TypedDict):
+    """`POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that
+    a missing one is answered as the RFC says; a field not named here is ignored."""
+
+    client_id: NotRequired[str]
+    code: NotRequired["Secret"]
+    code_verifier: NotRequired["Secret"]
+    grant_type: NotRequired[str]
+    redirect_uri: NotRequired[str]
+    refresh_token: NotRequired["Secret"]
+    resource: NotRequired[str]
 
 
 class Me(TypedDict):
@@ -2518,6 +2560,7 @@ __all__ = [
     "ComputePrincipal",
     "ComputeSize",
     "ComputeSizeList",
+    "ComputeToken",
     "CostTagKey",
     "CostTagKeys",
     "CostTags",
@@ -2601,6 +2644,7 @@ __all__ = [
     "KernelState",
     "KernelStopReason",
     "KernelStopped",
+    "KeySet",
     "Kind",
     "LastFailure",
     "LimitEnforcement",
@@ -2609,6 +2653,9 @@ __all__ = [
     "LookupAnswer",
     "LookupItem",
     "McpClientId",
+    "McpToken",
+    "McpTokenError",
+    "McpTokenRequest",
     "Me",
     "MePatch",
     "Member",
@@ -2801,6 +2848,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
+    "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
@@ -2873,6 +2921,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
+    "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "get_saved_query_version": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}"),
@@ -2893,6 +2942,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),

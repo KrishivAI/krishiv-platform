@@ -2601,6 +2601,25 @@
         ],
         "type": "object"
       },
+      "ComputeToken": {
+        "description": "A compute token for the caller (X10).",
+        "properties": {
+          "expires_at": {
+            "description": "When it ends (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The token, for the compute's Spark Connect or Flight SQL endpoint."
+          }
+        },
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "CostTagKey": {
         "additionalProperties": false,
         "description": "One declared cost tag key.",
@@ -4947,6 +4966,20 @@
         "description": "Why a kernel stopped.",
         "x-krishiv-open": true
       },
+      "KeySet": {
+        "description": "The `platform` key set: a JWKS (RFC 7517 section 5).",
+        "properties": {
+          "keys": {
+            "description": "The public keys, current and still verifying.",
+            "items": {},
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "type": "object"
+      },
       "Kind": {
         "anyOf": [
           {
@@ -5151,6 +5184,88 @@
         ],
         "pattern": "^mcpc_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
+      },
+      "McpToken": {
+        "description": "An MCP client's tokens (RFC 6749 section 5.1).",
+        "properties": {
+          "access_token": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The access token, good at one workspace's MCP address."
+          },
+          "expires_in": {
+            "description": "Seconds until the access token ends.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "refresh_token": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "Buys the next pair, once."
+          },
+          "token_type": {
+            "description": "`Bearer`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "refresh_token"
+        ],
+        "type": "object"
+      },
+      "McpTokenError": {
+        "description": "Why no token was issued (RFC 6749 section 5.2).",
+        "properties": {
+          "error": {
+            "description": "The code a program branches on: `invalid_request`, `invalid_client`, `invalid_grant`, `invalid_target`,\n`unsupported_grant_type`, `temporarily_unavailable` or `server_error`.",
+            "type": "string"
+          },
+          "error_description": {
+            "description": "The reason, for a person.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "error_description"
+        ],
+        "type": "object"
+      },
+      "McpTokenRequest": {
+        "description": "`POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that\na missing one is answered as the RFC says; a field not named here is ignored.",
+        "properties": {
+          "client_id": {
+            "description": "The client's id, as registered.",
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "For `authorization_code`."
+          },
+          "code_verifier": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "For `authorization_code`: the PKCE verifier."
+          },
+          "grant_type": {
+            "description": "`authorization_code` or `refresh_token`.",
+            "type": "string"
+          },
+          "redirect_uri": {
+            "description": "For `authorization_code`: the address the code was sent to.",
+            "type": "string"
+          },
+          "refresh_token": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "For `refresh_token`."
+          },
+          "resource": {
+            "description": "The MCP address of the workspace the token is for.",
+            "type": "string"
+          }
+        },
+        "type": "object"
       },
       "Me": {
         "description": "The caller, as `GET /api/v1/me` answers.",
@@ -10690,6 +10805,108 @@
           }
         },
         "summary": "An invitation or a reset code; unknown, used and expired codes answer the same `404`."
+      }
+    },
+    "/api/v1/auth/keys": {
+      "get": {
+        "operationId": "get_platform_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeySet"
+                }
+              }
+            },
+            "description": "The key set.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The `platform` key set, for the engine and a customer's own verifier."
+      }
+    },
+    "/api/v1/auth/mcp-token": {
+      "post": {
+        "operationId": "issue_mcp_token",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/McpTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpToken"
+                }
+              }
+            },
+            "description": "The tokens.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpTokenError"
+                }
+              }
+            },
+            "description": "An error: `error` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Redeems an MCP client's code, or its refresh token, for an access token of one workspace's MCP address. A refresh token is good once; a second use ends the sign-in."
       }
     },
     "/api/v1/auth/methods": {
@@ -22076,6 +22293,97 @@
           }
         },
         "summary": "What Auto changed on the compute (USE; hidden means absent), newest first, kept 30 days.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/computes/{compute}/tokens": {
+      "post": {
+        "operationId": "create_compute_token",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeToken"
+                }
+              }
+            },
+            "description": "The token.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A compute token for the caller; checks `RUN` on the compute.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

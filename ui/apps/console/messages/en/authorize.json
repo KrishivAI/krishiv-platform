@@ -1,0 +1,18 @@
+{
+  "title": "Let a program use a workspace as you?",
+  "signedInAs": "Signed in as {name}",
+  "client": "Program",
+  "unverified": "Not verified",
+  "unverifiedHelp": "The program chose this name itself. Allow it only if you started this sign-in.",
+  "workspace": "Workspace",
+  "redirect": "Answer goes to",
+  "redirectHelp": "This address is on your own computer.",
+  "scope": "It can see and query what you can in this workspace, but it cannot change data or reach your other workspaces. Signing out ends its access.",
+  "allow": "Allow",
+  "deny": "Deny",
+  "denyNote": "Nothing is shared until you choose Allow.",
+  "allowedTitle": "Allowed",
+  "deniedTitle": "Denied",
+  "returning": "Taking you back to the program. If nothing happens, go back to it yourself.",
+  "loading": "Looking up the request…"
+}

@@ -149,7 +149,7 @@ impl AccessCheck for OwnPrincipal {
 pub(crate) struct Context {
     pub(crate) signed: Signed,
     pub(crate) from: From,
-    recorder: Recorder,
+    pub(crate) recorder: Recorder,
 }
 
 /// A change of `object`, as its record in the organization's table says it.
@@ -214,6 +214,28 @@ impl Context {
         self.recorder
             .record(tx, entry, &changed(object, details))
             .await
+    }
+
+    /// Writes `entry`'s record on the compute `compute` (its id's text) to the workspace of `tx`, allowed.
+    pub(crate) async fn record_on_compute(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        compute: &str,
+    ) -> Result<(), HttpError> {
+        let object = Object {
+            kind: "compute",
+            id: Some(compute),
+            name: None,
+        };
+        let changed = Changed {
+            table: RecordTable::Workspace,
+            object,
+            changes: &[],
+            details: &[],
+            compute_id: Some(compute),
+        };
+        self.recorder.record(tx, entry, &changed).await
     }
 
     /// [`Context::record`] in the audit table of the workspace `tx` is in.

@@ -423,7 +423,7 @@ case " $* " in
     r=
     case " $* " in *" --host-reason public_port_not_loopback "*) ready=false; r=',"reasons":["public_port_not_loopback"]' ;; esac
     [ "$ready" = false ] && [ -z "$r" ] && r=',"reasons":["database_unreachable"]'
-    printf '{"version":"%s","form":"compose","ready":%s%s,"setup":"%s","console":"http://localhost:8470","mcp":null,"telemetry":"off"}\n' \
+    printf '{"version":"%s","form":"compose","ready":%s%s,"setup":"%s","console":"http://localhost:8470","mcp":"http://localhost:8470/w/default/mcp","telemetry":"off"}\n' \
       "$(cat "$S/version" 2>/dev/null || echo 0.1.0)" "$ready" "$r" "$(cat "$S/setup" 2>/dev/null || echo pending)" ;;
   *" port platformd "*) for a; do p=$a; done; echo "$(cat "$S/publish_host" 2>/dev/null || echo 127.0.0.1):$p" ;;
   *" down "*) touch "$S/down"; [ -f "$S/down_fails" ] && exit 1; rm -f "$S/project_objects" "$S/running" ;;
