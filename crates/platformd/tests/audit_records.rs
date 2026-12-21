@@ -344,7 +344,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 102;
+const OPERATIONS: usize = 103;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -737,10 +737,11 @@ impl Rows<'_> {
 
 /// The operations on a volume's files, which have no call here: a folder install takes no upload, so there is no file
 /// to call them on. The catalog crate's route tests hold the records of their allowed and failed calls.
-const FILES: [&str; 6] = [
+const FILES: [&str; 7] = [
     "abort_file_upload",
     "complete_file_upload",
     "delete_file",
+    "move_file",
     "read_file",
     "restore_file",
     "start_file_upload",

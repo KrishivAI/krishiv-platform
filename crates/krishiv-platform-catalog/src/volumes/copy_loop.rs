@@ -12,7 +12,8 @@
 //! the copy worker's guarded writes allow.
 //!
 //! **Files run side by side, up to [`WIDTH`]; one file's versions run in order** ([`drain`]). When a new file waits
-//! for the delete of an older one at its path ([`Step::Blocked`]), that file is run first, then the new one again.
+//! for an older one's delete or move away from its path ([`Step::Blocked`]), that file is run first, then the new one
+//! again.
 //!
 //! A file that fails waits [`backoff`] before its next try and holds up no other. The waits are kept in memory: a new
 //! holder of the lease tries every file at once.
@@ -107,7 +108,7 @@ pub async fn drain<B: StorageBackend>(
                 waiting.pop();
                 finished.insert(next);
             }
-            // Only an older delete blocks, so `by` is never in `waiting`; checked, so a wrong row cannot spin here.
+            // Only an older delete or move blocks, so `by` is never in `waiting`; checked, so a wrong row cannot spin here.
             Step::Blocked { by, .. } if finished.contains(&by) || waiting.contains(&by) => {
                 return Ok(Drained::Again);
             }
@@ -121,7 +122,8 @@ pub async fn drain<B: StorageBackend>(
             Step::Skipped(_)
             | Step::Copied { .. }
             | Step::Adopted { .. }
-            | Step::Deleted { .. } => {
+            | Step::Deleted { .. }
+            | Step::Renamed { .. } => {
                 moves = 0;
             }
         }

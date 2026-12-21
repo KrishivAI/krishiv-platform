@@ -87,7 +87,7 @@ pub const ROUTES: &[FilesRoute] = &[
         operation_id: "move_file",
         week: 2,
     },
-    // D9 phase 2 (resume a broken upload): the parts already stored, so a client sends only the rest. Proposed.
+    // D9 phase 2 (resume a broken upload): the parts already stored, so a client sends only the rest.
     FilesRoute {
         method: "GET",
         path: "/volumes/{vol}/uploads/{handle}",
@@ -373,19 +373,49 @@ pub struct RestoreRequest {
     pub file_id: Option<FileId>,
 }
 
-/// The answer to the resume read `GET /volumes/{vol}/uploads/{handle}` (D9 phase 2): the declared plan and the
-/// parts the store already holds, so the client sends only the rest (fresh URLs from `files:upload`'s part URL
-/// call).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `POST /volumes/{vol}/files/{path}:move`: moves a file inside its volume or, when both paths end in `/`, every file
+/// of a folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveRequest {
+    /// The new path in the same volume. A folder's ends in `/`.
+    pub to: String,
+    /// The file's `version` as the caller read it. Required for a file, refused for a folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = String, nullable = false)]
+    pub if_version: Option<Uuid>,
+}
+
+/// The answer to `:move`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct MoveAnswer {
+    /// How many files moved; `0` when the file was at that path already.
+    pub moved: u32,
+    /// The file at its new path; absent for a folder. Its `file_id` and `version` are the same as before the move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub file: Option<FileEntry>,
+}
+
+/// The answer to `GET /volumes/{vol}/uploads/{handle}`: an open upload as a client that lost its state goes on with
+/// it. It sends the `missing` parts, then calls `:complete` with their `ETag`s and the ones in `stored`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct UploadState {
     /// The handle.
     pub handle: FileWriteHandleId,
-    /// The declared parts.
-    pub parts: Vec<UploadPart>,
-    /// The numbers of the parts stored with their declared size and checksum.
-    pub stored: Vec<u16>,
-    /// When the handle ends.
+    /// The file's id.
+    pub file_id: FileId,
+    /// The file's path in the volume.
+    pub path: String,
+    /// When the handle ends, RFC 3339. Reading the upload does not move it.
+    #[schema(format = DateTime)]
     pub expires_at: String,
+    /// The parts as `files:upload` declared them, so a client can check it holds the same bytes.
+    pub parts: Vec<UploadPart>,
+    /// The parts the store holds with their declared size and SHA-256.
+    pub stored: Vec<CompletedPart>,
+    /// The other parts, each with a new URL.
+    pub missing: Vec<UploadPartUrl>,
 }
 
 #[cfg(test)]

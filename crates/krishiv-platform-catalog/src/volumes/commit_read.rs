@@ -273,10 +273,10 @@ pub(crate) async fn adopt_as_head(
             .execute(&mut *conn)
             .await?;
             insert_version(conn, file_id, version_seq, "delete", key, None).await?;
-            // The renames behind it move nothing now.
+            // The renames behind it move nothing now. One that has moved its object still clears the old key.
             sqlx::query(
                 "UPDATE file_versions SET state = 'skipped', updated_at = clock_timestamp(), version = version + 1 \
-                 WHERE file_id = $1 AND kind = 'rename' AND state = 'pending'",
+                 WHERE file_id = $1 AND kind = 'rename' AND state = 'pending' AND source_etag IS NULL",
             )
             .bind(file_id)
             .execute(&mut *conn)

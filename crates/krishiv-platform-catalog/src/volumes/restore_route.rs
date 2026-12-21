@@ -135,7 +135,7 @@ fn refusal(error: RestoreError) -> ApiError {
             .with_hint("Restore it without `file_id`."),
         RestoreError::Busy => ApiError::new(
             ErrorCode::NotReady,
-            "The delete of the file has not finished yet.",
+            "A delete or a move of a file at this path has not finished yet.",
         )
         .with_hint("Try again in a few seconds."),
         RestoreError::Commit(CommitError::Handle(HandleError::Changed)) => {

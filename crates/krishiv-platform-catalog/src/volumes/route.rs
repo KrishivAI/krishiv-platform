@@ -9,7 +9,8 @@
 //! in the trash or under a dropped schema is `404` here whatever the check knows.
 //!
 //! The upload routes are in [`crate::volumes::upload_route`] and a file's versions in
-//! [`crate::volumes::versions_route`], their restore in [`crate::volumes::restore_route`], over the same [`Files`].
+//! [`crate::volumes::versions_route`], their restore in [`crate::volumes::restore_route`] and a move in
+//! [`crate::volumes::move_route`], over the same [`Files`].
 //!
 //! With `write`, for a person or a service principal as every write of a file: `DELETE .../files/{path}?if_version=`
 //! (`delete_file`). It takes no `Idempotency-Key`: a repeat finds
@@ -52,7 +53,9 @@ use crate::volumes::files::{self, File};
 use crate::volumes::handles::{self, HandleError};
 use crate::volumes::upload_route::uploader_of;
 use crate::volumes::upload_route::{self, NO_PUBLIC_ADDRESS_HINT, storage_refusal};
-use crate::volumes::{FilePath, VolumePathError, records, restore_route, versions_route};
+use crate::volumes::{
+    FilePath, VolumePathError, move_route, records, restore_route, versions_route,
+};
 
 /// The error class of a read from a store that gives no URLs (a folder).
 pub const FILE_URL_UNAVAILABLE_CLASS: &str = "KRISHIV_FILE_URL_UNAVAILABLE";
@@ -166,6 +169,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     all.extend(upload_route::entries());
     all.push(&versions_route::LIST_FILE_VERSIONS);
     all.push(&restore_route::RESTORE_FILE);
+    all.push(&move_route::MOVE_FILE);
     all
 }
 
@@ -609,6 +613,7 @@ where
     let router = upload_route::mount(router, files)?;
     let router = versions_route::mount(router, files)?;
     let router = restore_route::mount(router, files)?;
+    let router = move_route::mount(router, files)?;
     let (files, reads, deletes) = (files.clone(), files.clone(), files.clone());
     let router = router.mount(
         &DELETE_FILE,

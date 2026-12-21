@@ -16,7 +16,7 @@ use krishiv_platform_ext::storage::checksum::base64;
 use krishiv_platform_ext::storage::sigv4::Method;
 use krishiv_platform_ext::storage::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
-    Prefix, StaticBackend, StorageBackend, StorageError, UploadedPart,
+    Prefix, StaticBackend, StorageBackend, StorageError, StoredPart, UploadedPart,
 };
 use krishiv_platform_ext_tests::http::TcpTransport;
 use krishiv_platform_ext_tests::minio::{Minio, ROOT};
@@ -487,12 +487,15 @@ async fn on_a_folder_a_lost_answer_is_its_own_copy() -> TestResult {
     Ok(())
 }
 
-/// A folder store whose copy into `.versions/` moves the file's `copied_etag` first, as a later record would:
-/// the adoption's recheck then fails with the version still `pending`.
+/// A folder store on which something happens just before a copy. Into `.versions/`: the file's `copied_etag` moves, as
+/// a later record would, so the adoption's recheck fails with the version still `pending`. To [`NEW_KEY`]: another
+/// worker does the whole rename but its last write, so the old key is clear and the row still `pending`.
 struct Racing<'a> {
     folder: Folder,
     vol: &'a Vol,
     file: Uuid,
+    /// The other worker's delete of the old key is not done yet.
+    back: bool,
 }
 
 impl StorageBackend for Racing<'_> {
@@ -546,6 +549,29 @@ impl StorageBackend for Racing<'_> {
                 source: std::io::Error::other("the race's update failed"),
             })?;
         }
+        if request.target.as_str() == NEW_KEY {
+            let other = async {
+                self.vol.step(&self.folder, self.file).await?;
+                let mut tx = self
+                    .vol
+                    .db
+                    .store
+                    .workspace(self.vol.org, self.vol.ws)
+                    .await?;
+                sqlx::query("UPDATE file_versions SET state = 'pending' WHERE kind = 'rename'")
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                if self.back {
+                    self.folder.put(PATH_KEY, b"one")?;
+                }
+                Ok::<_, Box<dyn Error>>(())
+            };
+            other.await.map_err(|e| StorageError::Io {
+                key: e.to_string(),
+                source: std::io::Error::other("the other worker failed"),
+            })?;
+        }
         self.folder.backend.copy_with(request).await
     }
     async fn start_upload(
@@ -579,6 +605,17 @@ impl StorageBackend for Racing<'_> {
         self.folder
             .backend
             .put_part(request, key, upload_id, part, body)
+            .await
+    }
+    async fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<Vec<StoredPart>, StorageError> {
+        self.folder
+            .backend
+            .list_parts(request, key, upload_id)
             .await
     }
     async fn complete_upload(
@@ -630,6 +667,7 @@ async fn a_failed_adoption_recheck_keeps_the_staging_object() -> TestResult {
         folder: Folder::new(),
         vol: &v,
         file: Uuid::nil(),
+        back: false,
     };
     let one = v.save(&lake, b"one", false).await?;
     lake.file = one.file_id;
@@ -654,29 +692,108 @@ async fn a_pending_version_without_its_staging_object_is_an_error() -> TestResul
     Ok(())
 }
 
-#[tokio::test]
-async fn a_rename_version_is_not_moved_yet() -> TestResult {
-    let (v, f) = (volume().await?, Folder::new());
-    let one = v.save(&f, b"one", false).await?;
-    v.step(&f, one.file_id).await?;
+const NEW_KEY: &str = "w/v/1/new";
+
+/// The rows a move to [`NEW_KEY`] writes, for a file with one copied version.
+async fn rename_to_new(v: &Vol, file: Uuid) -> TestResult {
     let mut tx = v.db.store.workspace(v.org, v.ws).await?;
     sqlx::query(
         "INSERT INTO file_versions \
              (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key, source_key) \
-         SELECT org_id, workspace_id, gen_random_uuid(), id, 2, 'rename', false, 'pending', 'w/v/1/new', $2 \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 2, 'rename', false, 'pending', $3, $2 \
          FROM volume_files WHERE id = $1",
     )
-    .bind(one.file_id)
+    .bind(file)
     .bind(PATH_KEY)
+    .bind(NEW_KEY)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("UPDATE volume_files SET path = 'new', version_seq = 2 WHERE id = $1")
+        .bind(file)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
-    let r = v.step(&f, one.file_id).await;
-    assert!(
-        matches!(&r, Err(CopyError::Unsupported { kind }) if kind == "rename"),
-        "{r:?}"
-    );
     Ok(())
+}
+
+/// A second run of a rename that another run has copied and recorded changes nothing: what is missing at the old key is
+/// the move's own delete, and what is at the new key its own copy.
+#[tokio::test]
+async fn a_rename_recorded_by_another_run_is_left_to_it() -> TestResult {
+    for back in [false, true] {
+        let v = volume().await?;
+        let mut lake = Racing {
+            folder: Folder::new(),
+            vol: &v,
+            file: Uuid::nil(),
+            back,
+        };
+        let file = v.save(&lake, b"one", false).await?.file_id;
+        v.step(&lake, file).await?;
+        rename_to_new(&v, file).await?;
+        lake.file = file;
+        assert_eq!(v.step(&lake, file).await?, Step::Moved(2), "{back}");
+        let (head, _, seq, deleted) = v.file(file).await?;
+        assert_eq!(
+            (head.as_deref(), seq, deleted),
+            (Some(NEW_KEY), 2, false),
+            "{back}"
+        );
+        let rows = v.versions(file).await?;
+        assert_eq!(rows[1..], [row("rename", "pending", None)], "{back}");
+        // The next run ends the rename.
+        let renamed = Step::Renamed {
+            seq: 2,
+            own_copy: true,
+        };
+        assert_eq!(v.step(&lake, file).await?, renamed, "{back}");
+        assert_eq!(v.step(&lake, file).await?, Step::Idle, "{back}");
+        assert_eq!(lake.bytes(PATH_KEY).await?, None, "{back}");
+        assert_eq!(lake.bytes(NEW_KEY).await?.as_deref(), Some(&b"one"[..]));
+    }
+    Ok(())
+}
+
+/// A rename moves the object to its new key and clears the old one; a repeat after a lost answer, with the copy at the
+/// new key and the object still at the old one, finds its own copy.
+async fn a_rename_moves_the_object<L: Lake>(v: &Vol, lake: &L, lost: bool) -> TestResult {
+    let file = v.save(lake, b"one", false).await?.file_id;
+    v.step(lake, file).await?;
+    rename_to_new(v, file).await?;
+    if lost {
+        let etag = v.file(file).await?.1.ok_or("never copied")?;
+        let mark = keys()?.mark(&MarkedVersion {
+            file_id: file,
+            version_seq: 2,
+            staged_etag: &etag,
+        });
+        let mut request = CopyRequest::new(Prefix::key(PATH_KEY)?, Prefix::key(NEW_KEY)?);
+        request.metadata = vec![(COPY_MARK.to_owned(), mark)];
+        lake.backend().copy_with(&request).await?;
+    }
+    let own_copy = lost;
+    assert_eq!(
+        v.step(lake, file).await?,
+        Step::Renamed { seq: 2, own_copy }
+    );
+    assert_eq!(v.step(lake, file).await?, Step::Idle);
+    assert_eq!(lake.bytes(PATH_KEY).await?, None);
+    assert_eq!(lake.bytes(NEW_KEY).await?.as_deref(), Some(&b"one"[..]));
+    assert_eq!(v.file(file).await?.0.as_deref(), Some(NEW_KEY));
+    assert_eq!(v.versions(file).await?[1], row("rename", "copied", None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rename_moves_the_object_on_a_folder() -> TestResult {
+    a_rename_moves_the_object(&volume().await?, &Folder::new(), false).await?;
+    a_rename_moves_the_object(&volume().await?, &Folder::new(), true).await
+}
+
+#[tokio::test]
+async fn minio_a_rename_moves_the_object() -> TestResult {
+    a_rename_moves_the_object(&volume().await?, &S3::new().await?, false).await?;
+    a_rename_moves_the_object(&volume().await?, &S3::new().await?, true).await
 }
 
 /// A file deleted before its first copy: the copy lands first, then the path is cleared. The store keeps no
@@ -1018,6 +1135,14 @@ impl StorageBackend for NoHash<'_> {
             .backend
             .put_part(request, key, upload_id, part, body)
             .await
+    }
+    async fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<Vec<StoredPart>, StorageError> {
+        self.s3.backend.list_parts(request, key, upload_id).await
     }
     async fn complete_upload(
         &self,

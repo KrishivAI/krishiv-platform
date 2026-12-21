@@ -16,11 +16,15 @@
 //! kept none of it, its bytes go to `.versions/` first, so an undelete finds them. A volume without versions has no
 //! undelete, so its bytes go with the path.
 //!
-//! A path is free as soon as its file is deleted, so a new file's version can be due while the old file's object is
-//! still there: it waits ([`Step::Blocked`]), or the old bytes would be taken for an outside write to the new file.
+//! A `rename` version moves the path's object to its new key (the `rename` submodule).
+//!
+//! A path is free as soon as its file is deleted or moved away, so another file's version can be due while the old
+//! file's object is still there: it waits ([`Step::Blocked`]), or the old bytes would be taken for an outside write to
+//! the new file.
 //!
 //! Serial per file is the caller's ([`copy_loop`](super::copy_loop)). No store call runs inside a transaction (TA1.4), and every
-//! write is guarded by the version's row still being `pending`, so a second run at the same time does no harm.
+//! write is guarded by the version's row still being `pending` (a rename's copy and adoptions also by its `source_etag`
+//! still being null), so a second run at the same time does no harm.
 //! Where the own-copy rule must hash bytes, the store hashes them in bounded ranges
 //! ([`StorageBackend::sha256`]); no object is held in memory.
 
@@ -31,6 +35,8 @@ use krishiv_platform_ext::storage::{
 use krishiv_platform_store::{Store, StoreError};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
+
+mod rename;
 
 use crate::volumes::commit_read::{PathFind, adopt_as_head};
 use crate::volumes::copy_mark::{
@@ -73,12 +79,19 @@ pub enum Step {
         /// This call removed the object at the path; `false` when the file had none there, or another's was left.
         removed: bool,
     },
-    /// Version `seq` waits: its path still holds the object of the deleted file `by`, whose delete is not done.
-    /// Run that file first, then call again.
+    /// The `rename` version `seq` is done: the file's object is at its new key, and gone from the old one.
+    Renamed {
+        /// The version.
+        seq: i64,
+        /// Found by the own-copy rule, or cleared after an earlier call had copied it.
+        own_copy: bool,
+    },
+    /// Version `seq` waits: its path still holds the object of the file `by`, whose delete or move away from there is
+    /// not done. Run that file first, then call again.
     Blocked {
         /// The version.
         seq: i64,
-        /// The deleted file.
+        /// The other file.
         by: Uuid,
     },
     /// Version `.0` moved while this call worked (the adoption's recheck failed, or another run recorded it):
@@ -116,7 +129,7 @@ pub enum CopyError {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] sqlx::Error),
-    /// A version this worker does not move yet (`rename`).
+    /// A `pending` version with nothing to copy from (cannot happen: only a save, a rename and a delete wait).
     #[error("a {kind} version is not copied by this worker")]
     Unsupported {
         /// The row's kind.
@@ -149,7 +162,10 @@ struct Pending {
     staged_etag: Option<String>,
     staged_size: Option<i64>,
     copied_etag: Option<String>,
+    copied_version_id: Option<String>,
     left_etag: Option<String>,
+    source_key: Option<String>,
+    source_etag: Option<String>,
     location: String,
     /// The volume keeps versions (`volumes.versions`).
     versions: bool,
@@ -161,7 +177,8 @@ async fn next_pending(
 ) -> Result<Option<Pending>, sqlx::Error> {
     let Some(row) = sqlx::query(
         "SELECT fv.id, fv.version_seq, fv.kind, fv.kept, fv.store_key, fv.checksum, \
-                h.staging_key, h.staged_etag, h.size, f.copied_etag, fv.left_etag, v.location, v.versions \
+                h.staging_key, h.staged_etag, h.size, f.copied_etag, f.copied_version_id, fv.left_etag, \
+                fv.source_key, fv.source_etag, v.location, v.versions \
          FROM file_versions fv \
          JOIN volume_files f ON (f.org_id, f.workspace_id, f.id) = (fv.org_id, fv.workspace_id, fv.file_id) \
          JOIN volumes v ON (v.org_id, v.workspace_id, v.object_id) = (f.org_id, f.workspace_id, f.volume_id) \
@@ -187,14 +204,17 @@ async fn next_pending(
         staged_etag: row.try_get("staged_etag")?,
         staged_size: row.try_get("size")?,
         copied_etag: row.try_get("copied_etag")?,
+        copied_version_id: row.try_get("copied_version_id")?,
         left_etag: row.try_get("left_etag")?,
+        source_key: row.try_get("source_key")?,
+        source_etag: row.try_get("source_etag")?,
         location: row.try_get("location")?,
         versions: row.try_get("versions")?,
     }))
 }
 
-/// The other file whose delete, older than `version`, has yet to clear `version`'s path. Only an older one: two
-/// files that held the path in turns never wait for each other.
+/// The other file whose delete or move away, older than `version`, has yet to clear `version`'s path. Only an older
+/// one: files that held the path in turns never wait for each other.
 async fn blocked_by(
     conn: &mut PgConnection,
     file_id: Uuid,
@@ -209,16 +229,23 @@ async fn blocked_by(
         return Ok(None);
     };
     sqlx::query_scalar(
-        "SELECT d.id FROM volume_files d \
-         JOIN volume_files f ON (f.org_id, f.workspace_id, f.volume_id) = (d.org_id, d.workspace_id, d.volume_id) \
-         JOIN file_versions fv ON (fv.org_id, fv.workspace_id, fv.file_id) = (f.org_id, f.workspace_id, f.id) \
-         WHERE f.id = $1 AND fv.id = $2 AND d.path = $3 AND d.id <> f.id AND NOT d.delete_done \
-           AND d.deleted_at < fv.created_at \
-         ORDER BY d.deleted_at LIMIT 1",
+        "SELECT by FROM ( \
+             SELECT d.id AS by, d.deleted_at AS since FROM volume_files d \
+             JOIN volume_files f ON (f.org_id, f.workspace_id, f.volume_id) = (d.org_id, d.workspace_id, d.volume_id) \
+             JOIN file_versions fv ON (fv.org_id, fv.workspace_id, fv.file_id) = (f.org_id, f.workspace_id, f.id) \
+             WHERE f.id = $1 AND fv.id = $2 AND d.path = $3 AND d.id <> f.id AND NOT d.delete_done \
+               AND d.deleted_at < fv.created_at \
+             UNION ALL \
+             SELECT r.file_id, r.created_at FROM file_versions r \
+             JOIN file_versions fv ON (fv.org_id, fv.workspace_id) = (r.org_id, r.workspace_id) \
+             WHERE fv.id = $2 AND r.file_id <> $1 AND r.state = 'pending' AND r.kind = 'rename' \
+               AND r.source_key = $4 AND r.created_at < fv.created_at \
+         ) others ORDER BY since LIMIT 1",
     )
     .bind(file_id)
     .bind(version.id)
     .bind(path)
+    .bind(&version.store_key)
     .fetch_optional(conn)
     .await
 }
@@ -241,10 +268,11 @@ struct Worker<'a, B> {
 }
 
 /// Moves the lowest `pending` version of `file_id` one step through the copy step (skip, or copy and record,
-/// or adopt) and deletes its staging object; a `delete` version clears the path.
+/// or adopt) and deletes its staging object; a `rename` version moves the path's object, a `delete` version clears the
+/// path.
 ///
 /// # Errors
-/// [`CopyError::Unsupported`] for a `rename` version; [`CopyError::StagingGone`];
+/// [`CopyError::Unsupported`]; [`CopyError::StagingGone`];
 /// [`CopyError::Raced`]; the store of objects or the database failed. The row stays `pending` on every error.
 pub async fn copy_next<B: StorageBackend>(
     store: &Store,
@@ -266,7 +294,13 @@ pub async fn copy_next<B: StorageBackend>(
     let Some(version) = next_pending(&mut tx, file_id).await? else {
         return Ok(Step::Idle);
     };
-    let blocked = if version.kind == "save" && version.kept {
+    let writes_path = match version.kind.as_str() {
+        "save" => version.kept,
+        // Once it is at its new key, only the old one is left to clear.
+        "rename" => version.source_etag.is_none(),
+        _ => false,
+    };
+    let blocked = if writes_path {
         blocked_by(&mut tx, file_id, &version).await?
     } else {
         None
@@ -280,6 +314,9 @@ pub async fn copy_next<B: StorageBackend>(
     }
     if version.kind == "delete" {
         return worker.delete(&version).await;
+    }
+    if let ("rename", Some(source_key)) = (version.kind.as_str(), version.source_key.as_deref()) {
+        return worker.rename(&version, &Prefix::key(source_key)?).await;
     }
     let (Some(staging_key), Some(etag), Some(size), "save") = (
         version.staging_key.as_deref(),
@@ -680,12 +717,10 @@ impl<B: StorageBackend> Worker<'_, B> {
         }
         let delete = find == PathFind::OutsideDelete;
         let mut tx = self.store.workspace(self.org_id, self.workspace_id).await?;
-        if !self
-            .adopt_in(&mut tx, version, &versions_key, &find)
-            .await?
-        {
+        if !self.adopt_in(&mut tx, version, &find).await? {
             return Ok(Step::Moved(version.seq));
         }
+        set_state(&mut tx, version.id, "in_versions", Some(&versions_key)).await?;
         tx.commit().await?;
         Ok(Step::Adopted {
             seq: version.seq,
@@ -693,12 +728,11 @@ impl<B: StorageBackend> Worker<'_, B> {
         })
     }
 
-    /// The adoption's transaction; `false` when its recheck failed (the caller rolls back).
+    /// The adoption's writes, all but the version's own row; `false` when its recheck failed (the caller rolls back).
     async fn adopt_in(
         &self,
         conn: &mut PgConnection,
         version: &Pending,
-        versions_key: &str,
         find: &PathFind,
     ) -> Result<bool, CopyError> {
         let Some(file) = sqlx::query(
@@ -710,13 +744,16 @@ impl<B: StorageBackend> Worker<'_, B> {
         else {
             return Ok(false);
         };
-        let state: Option<String> =
-            sqlx::query_scalar("SELECT state FROM file_versions WHERE id = $1 FOR UPDATE")
-                .bind(version.id)
-                .fetch_optional(&mut *conn)
-                .await?;
+        // A rename whose copy is recorded stays `pending`, often with the same `copied_etag`: what its old key lacks
+        // since is the move's own work.
+        let due: Option<bool> = sqlx::query_scalar(
+            "SELECT state = 'pending' AND source_etag IS NULL FROM file_versions WHERE id = $1 FOR UPDATE",
+        )
+        .bind(version.id)
+        .fetch_optional(&mut *conn)
+        .await?;
         if file.try_get::<Option<String>, _>("copied_etag")? != version.copied_etag
-            || state.as_deref() != Some("pending")
+            || due != Some(true)
         {
             return Ok(false);
         }
@@ -763,7 +800,6 @@ impl<B: StorageBackend> Worker<'_, B> {
                 }
             }
         }
-        set_state(conn, version.id, "in_versions", Some(versions_key)).await?;
         Ok(true)
     }
 }

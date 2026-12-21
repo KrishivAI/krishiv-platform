@@ -39,8 +39,8 @@ pub use read_url::{ReadUrl, check_read_url};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
 pub use sts::StsBackend;
 pub use upload::{
-    MAX_PART_URL_SECS, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS, PartSpec, PartUrl, UploadedPart,
-    check_upload,
+    MAX_PART_URL_SECS, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS, PartSpec, PartUrl, StoredPart,
+    UploadedPart, check_upload,
 };
 
 /// The shortest life of a key, and the default (`krishiv.platform.storage.keyTtl`): 900 seconds.
@@ -289,6 +289,15 @@ pub trait StorageBackend: Send + Sync {
         part: u16,
         body: Vec<u8>,
     ) -> impl Future<Output = Result<UploadedPart, StorageError>> + Send;
+
+    /// The parts the store holds of the upload, by rising number, each the last one sent under its number. An upload
+    /// completed, aborted or never started is [`StorageError::Refused`] with `404 NoSuchUpload`.
+    fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> impl Future<Output = Result<Vec<StoredPart>, StorageError>> + Send;
 
     /// Completes the upload from `parts` (rising part numbers) as a new object, create-only
     /// ([`StorageError::AlreadyExists`]). After [`StorageError::write_is_unknown`] the object may be there; the

@@ -958,6 +958,21 @@ class Member(TypedDict):
     principal: Required["PrincipalRef"]
 
 
+class MoveAnswer(TypedDict):
+    """The answer to `:move`."""
+
+    file: NotRequired["FileEntry"]
+    moved: Required[int]
+
+
+class MoveRequest(TypedDict):
+    """`POST /volumes/{vol}/files/{path}:move`: moves a file inside its volume or, when both paths end in `/`, every file
+    of a folder."""
+
+    if_version: NotRequired[str]
+    to: Required[str]
+
+
 class Named(TypedDict):
     """The body that makes or renames a team or a service principal (a merge patch for a rename)."""
 
@@ -1702,6 +1717,19 @@ class UploadRequest(TypedDict):
     size: Required[int]
 
 
+class UploadState(TypedDict):
+    """The answer to `GET /volumes/{vol}/uploads/{handle}`: an open upload as a client that lost its state goes on with
+    it. It sends the `missing` parts, then calls `:complete` with their `ETag`s and the ones in `stored`."""
+
+    expires_at: Required[str]
+    file_id: Required["FileId"]
+    handle: Required["FileWriteHandleId"]
+    missing: Required[list["UploadPartUrl"]]
+    parts: Required[list["UploadPart"]]
+    path: Required[str]
+    stored: Required[list["CompletedPart"]]
+
+
 UsageBody = TypedDict(
     "UsageBody",
     {
@@ -2033,6 +2061,8 @@ __all__ = [
     "Me",
     "MePatch",
     "Member",
+    "MoveAnswer",
+    "MoveRequest",
     "Named",
     "NewAlertRule",
     "NewFlagRule",
@@ -2142,6 +2172,7 @@ __all__ = [
     "UploadPart",
     "UploadPartUrl",
     "UploadRequest",
+    "UploadState",
     "UsageBasis",
     "UsageBody",
     "UsageScope",
@@ -2221,6 +2252,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
+    "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
@@ -2288,6 +2320,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "move_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),

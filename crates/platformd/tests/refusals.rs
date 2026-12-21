@@ -28,8 +28,8 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    OidcProviderId, OperationId, PersonId, PlatformId as _, SessionId, TeamId, TokenId, VolumeId,
-    WebhookId, WorkspaceId,
+    FileWriteHandleId, OidcProviderId, OperationId, PersonId, PlatformId as _, SessionId, TeamId,
+    TokenId, VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -107,6 +107,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_client_consent", [400, 400, 400, 400]),
     ("get_compute", [200, 200, 404, 200]),
     ("get_device_request", [404, 404, 404, 404]),
+    ("get_file_upload", [404, 404, 404, 404]),
     ("get_flag", [403, 403, 403, 404]),
     ("get_home", [200, 200, 404, 200]),
     ("get_me", [200, 200, 200, 200]),
@@ -168,6 +169,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspaces", [200, 200, 200, 200]),
     ("lookup_name", [404, 404, 404, 200]),
+    ("move_file", [404, 404, 404, 404]),
     ("patch_catalog", [404, 403, 404, 412]),
     ("patch_object", [404, 404, 404, 412]),
     ("patch_schema", [404, 404, 404, 412]),
@@ -537,6 +539,7 @@ impl World {
         self.name("key", "run_code");
         self.name("vol", VolumeId::from_uuid(Uuid::new_v4()));
         self.name("path", "data/a.csv");
+        self.name("handle", FileWriteHandleId::from_uuid(Uuid::new_v4()));
         self.name("flag", "old.flag");
         self.name("scope", "workspace");
         self.name("scope_id", &ws);

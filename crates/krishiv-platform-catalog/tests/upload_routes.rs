@@ -3,8 +3,9 @@
 //! The upload routes on a real Postgres with a folder store, and on MinIO for what needs part
 //! URLs (a missing MinIO fails the `minio_` tests, never skips them).
 
+use std::collections::VecDeque;
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -13,9 +14,12 @@ use jiff::Timestamp;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_catalog::volumes::api::{FileEntry, FileRead, UploadAnswer};
+use krishiv_platform_catalog::volumes::api::{FileEntry, FileRead, UploadAnswer, UploadState};
 use krishiv_platform_catalog::volumes::route::{Files, entries, mount_files};
-use krishiv_platform_ext::storage::{PartUrl, StorageBackend, checksum};
+use krishiv_platform_ext::storage::sigv4::HttpRequest;
+use krishiv_platform_ext::storage::{
+    HttpResponse, PartUrl, S3Store, S3Transport, StaticBackend, StorageBackend, VendedKey, checksum,
+};
 use krishiv_platform_ext_tests::http::{get_from, put_to};
 use krishiv_platform_ext_tests::minio::Minio;
 use krishiv_platform_testkit::ManualClock;
@@ -513,5 +517,153 @@ async fn minio_a_file_is_read_from_its_url_as_a_download() -> TestResult {
         2,
         "the owner's read and the agent's: one record each: {records:?}"
     );
+    Ok(())
+}
+
+/// An S3 store's answers, in order.
+#[derive(Debug)]
+struct Says(Mutex<VecDeque<(u16, String)>>);
+
+impl S3Transport for Says {
+    async fn send(&self, _: HttpRequest) -> Result<HttpResponse, std::io::Error> {
+        let next = self.0.lock().ok().and_then(|mut all| all.pop_front());
+        let (status, body) = next.ok_or_else(|| std::io::Error::other("no answer left"))?;
+        Ok(HttpResponse {
+            status,
+            headers: Vec::new(),
+            body: body.into_bytes(),
+        })
+    }
+}
+
+async fn state_of(app: &Router, v: &Vol, handle: &str) -> Result<Got, Box<dyn Error>> {
+    let uri = format!(
+        "/api/v1/w/{}/volumes/{}/uploads/{handle}",
+        WorkspaceId::from_uuid(v.ws),
+        VolumeId::from_uuid(v.volume)
+    );
+    let request = Request::builder().uri(uri).body(Body::empty())?;
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    Ok(Got {
+        status,
+        replayed: false,
+        body: serde_json::from_slice(&bytes)?,
+    })
+}
+
+#[tokio::test]
+async fn an_open_upload_answers_its_stored_parts_and_urls_for_the_rest() -> TestResult {
+    let v = setup().await?;
+    let five = vec![b'a'; 5 << 20];
+    let part = |number: u16, size: usize, sha: &str| {
+        format!(
+            "<Part><PartNumber>{number}</PartNumber><Size>{size}</Size><ETag>&quot;e{number}&quot;</ETag>\
+             <ChecksumSHA256>{sha}</ChecksumSHA256></Part>"
+        )
+    };
+    let sha = checksum::full_sha256(&five);
+    // Part 1 is held as declared, part 2 with another size, part 3 with other bytes, part 4 not at all.
+    let held = part(1, 5 << 20, &sha)
+        + &part(2, 7, &sha)
+        + &part(3, 5 << 20, &checksum::full_sha256(b"x"));
+    let says = Says(Mutex::new(VecDeque::from([
+        (200, "<R><UploadId>up1</UploadId></R>".to_owned()),
+        (200, format!("<R>{held}</R>")),
+        (404, "<Error><Code>NoSuchUpload</Code></Error>".to_owned()),
+    ])));
+    let key = VendedKey {
+        access_key_id: "AKID".to_owned(),
+        secret_access_key: "secret".to_owned(),
+        session_token: None,
+        expires_at: None,
+    };
+    let store = S3Store::new(
+        says,
+        "http://store.example:9000",
+        "us-east-1",
+        "lake",
+        "",
+        key,
+    )?;
+    let s3 = Arc::new(StaticBackend::new(store));
+    let mine = app(&v, v.person, &s3)?;
+    let body = plan("raw/big.csv", &[&five, &five, &five, b"tail"]);
+    let answer = started(&mine, &v, "k1", &body).await?;
+    let handle = answer.handle.to_string();
+
+    // Another person who may write to the volume does not see the upload.
+    let other = Uuid::new_v4();
+    principal(&v, other, "person", "ben").await?;
+    let got = state_of(&app(&v, other, &s3)?, &v, &handle).await?;
+    assert_refused(&got, StatusCode::NOT_FOUND, None);
+    let absent = FileWriteHandleId::from_uuid(Uuid::now_v7()).to_string();
+    let got = state_of(&mine, &v, &absent).await?;
+    assert_refused(&got, StatusCode::NOT_FOUND, None);
+    let got = state_of(&mine, &v, "no-handle").await?;
+    assert!(got.status.is_client_error(), "{}", got.body);
+
+    let got = state_of(&mine, &v, &handle).await?;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.body);
+    assert_eq!(got.body["parts"], body["parts"]);
+    let state: UploadState = serde_json::from_value(got.body)?;
+    assert_eq!(
+        (state.handle, state.file_id),
+        (answer.handle, answer.file_id)
+    );
+    assert_eq!(state.path, "raw/big.csv");
+    assert_eq!(state.expires_at, answer.expires_at);
+    assert_eq!(
+        serde_json::to_value(&state.stored)?,
+        json!([{"number": 1, "etag": "\"e1\""}])
+    );
+    let missing: Vec<u16> = state.missing.iter().map(|p| p.number).collect();
+    assert_eq!(missing, [2, 3, 4]);
+    for url in &state.missing {
+        let named = format!("partNumber={}", url.number);
+        assert!(
+            url.url.contains(&named) && url.url.contains("uploadId=up1"),
+            "{}",
+            url.url
+        );
+    }
+
+    // The store no longer knows the upload: nothing to go on with.
+    let got = state_of(&mine, &v, &handle).await?;
+    assert_refused(
+        &got,
+        StatusCode::CONFLICT,
+        Some("KRISHIV_FILE_HANDLE_ENDED"),
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn minio_a_broken_upload_goes_on_from_its_stored_parts() -> TestResult {
+    let v = setup().await?;
+    let minio = Minio::new().await.map_err(|e| -> Box<dyn Error> { e })?;
+    let s3 = Arc::new(minio.sts_backend().map_err(|e| -> Box<dyn Error> { e })?);
+    let app = app(&v, v.person, &s3)?;
+    let first = vec![b'a'; 5 << 20];
+    let mut answer = started(&app, &v, "k1", &plan("raw/a.csv", &[&first, b"tail"])).await?;
+    let handle = answer.handle.to_string();
+    // Part 1 is sent, then the client forgets everything but the handle.
+    answer.parts.truncate(1);
+    send(&answer, &[&first]).await?;
+
+    let got = state_of(&app, &v, &handle).await?;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.body);
+    let mut state: UploadState = serde_json::from_value(got.body)?;
+    assert_eq!((state.stored.len(), state.missing.len()), (1, 1));
+    answer.parts = std::mem::take(&mut state.missing);
+    let sent = send(&answer, &[b"tail"]).await?;
+    let complete = json!({
+        "handle": state.handle,
+        "parts": [state.stored[0], sent["parts"][0]],
+    });
+    let done = post(&app, &v, "complete", "k2", &complete).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(done.body["size"], json!((5 << 20) + 4));
     Ok(())
 }

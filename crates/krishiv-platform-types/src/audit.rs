@@ -317,6 +317,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         audited_read: true,
         ..action("file.download", &["read_file"])
     },
+    action("file.move", &["move_file"]),
     action("file.restore", &["restore_file"]),
     action("file.upload", &["start_file_upload"]),
     action("file.upload_abort", &["abort_file_upload"]),

@@ -4418,6 +4418,43 @@
         ],
         "type": "object"
       },
+      "MoveAnswer": {
+        "description": "The answer to `:move`.",
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/FileEntry",
+            "description": "The file at its new path; absent for a folder. Its `file_id` and `version` are the same as before the move."
+          },
+          "moved": {
+            "description": "How many files moved; `0` when the file was at that path already.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "moved"
+        ],
+        "type": "object"
+      },
+      "MoveRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files/{path}:move`: moves a file inside its volume or, when both paths end in `/`, every file\nof a folder.",
+        "properties": {
+          "if_version": {
+            "description": "The file's `version` as the caller read it. Required for a file, refused for a folder.",
+            "type": "string"
+          },
+          "to": {
+            "description": "The new path in the same volume. A folder's ends in `/`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
       "Named": {
         "additionalProperties": false,
         "description": "The body that makes or renames a team or a service principal (a merge patch for a rename).",
@@ -7598,6 +7635,59 @@
           "path",
           "size",
           "parts"
+        ],
+        "type": "object"
+      },
+      "UploadState": {
+        "description": "The answer to `GET /volumes/{vol}/uploads/{handle}`: an open upload as a client that lost its state goes on with\nit. It sends the `missing` parts, then calls `:complete` with their `ETag`s and the ones in `stored`.",
+        "properties": {
+          "expires_at": {
+            "description": "When the handle ends, RFC 3339. Reading the upload does not move it.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
+          },
+          "handle": {
+            "$ref": "#/components/schemas/FileWriteHandleId",
+            "description": "The handle."
+          },
+          "missing": {
+            "description": "The other parts, each with a new URL.",
+            "items": {
+              "$ref": "#/components/schemas/UploadPartUrl"
+            },
+            "type": "array"
+          },
+          "parts": {
+            "description": "The parts as `files:upload` declared them, so a client can check it holds the same bytes.",
+            "items": {
+              "$ref": "#/components/schemas/UploadPart"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "The file's path in the volume.",
+            "type": "string"
+          },
+          "stored": {
+            "description": "The parts the store holds with their declared size and SHA-256.",
+            "items": {
+              "$ref": "#/components/schemas/CompletedPart"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "handle",
+          "file_id",
+          "path",
+          "expires_at",
+          "parts",
+          "stored",
+          "missing"
         ],
         "type": "object"
       },
@@ -23636,6 +23726,128 @@
         }
       }
     },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move": {
+      "post": {
+        "operationId": "move_file",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveAnswer"
+                }
+              }
+            },
+            "description": "How many files moved, and the file when one was named.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The file was changed since `if_version`, a file of the folder changed during the move, another file is at a new path, or the file or the folder is too large. Nothing moved.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Moves or renames a file inside its volume or, with a path that ends in `/`, a folder of at most 1,000 files.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
+        }
+      }
+    },
     "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
       "post": {
         "operationId": "restore_file",
@@ -24091,6 +24303,97 @@
           }
         },
         "summary": "Starts an upload of one file in declared parts, each with a URL to send it to.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "write"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}": {
+      "get": {
+        "operationId": "get_file_upload",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadState"
+                }
+              }
+            },
+            "description": "The upload.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload has ended, or this install's storage takes no uploads.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "An open upload: the parts the store holds, and a new URL for each of the others.",
         "x-krishiv-needs": {
           "resource_kind": "volume",
           "verb": "write"

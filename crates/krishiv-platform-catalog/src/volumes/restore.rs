@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::quota;
 use crate::volumes::FilePath;
 use crate::volumes::commit_read::{self, CommitError, Target};
-use crate::volumes::handles::{self, Handle, HandleError, folder};
+use crate::volumes::handles::{self, Handle, HandleError, key_at};
 use crate::volumes::versions::{self, Lookup, Source, VersionName};
 
 /// How often a copy is made again because its version's bytes had moved.
@@ -42,8 +42,8 @@ pub enum RestoreError {
     /// An undelete named a file that is not deleted.
     #[error("the file is not deleted")]
     NotDeleted,
-    /// A delete at the path has not reached the store yet: try again in a few seconds.
-    #[error("the delete of the file has not finished")]
+    /// A delete at the path, or a move away from it, has not reached the store yet: try again in a few seconds.
+    #[error("the delete or the move of a file at the path has not finished")]
     Busy,
     /// The commit's refusal, [`HandleError::Absent`] and [`HandleError::Changed`] among them.
     #[error(transparent)]
@@ -208,7 +208,8 @@ async fn judge(conn: &mut PgConnection, restore: &Restore<'_>) -> Result<Judged,
         return Err(HandleError::Changed.into());
     }
     if restore.file_id.is_some() {
-        free_path(conn, restore).await?;
+        let location: String = volume.try_get("location")?;
+        free_path(conn, restore, &key_at(&location, path)).await?;
     }
     let source = match versions::find(&mut *conn, file_id, restore.version).await? {
         Lookup::Never => return Err(HandleError::Absent.into()),
@@ -238,20 +239,27 @@ async fn judge(conn: &mut PgConnection, restore: &Restore<'_>) -> Result<Judged,
     Ok(Judged::Copy(Job {
         handle,
         source,
-        path_key: format!("{}/{}", folder(&location), path.as_str()),
+        path_key: key_at(&location, path),
         left: file.try_get("copied_etag")?,
     }))
 }
 
-/// Refuses an undelete while the path has a file, or an object of a file deleted there waits for its delete.
-async fn free_path(conn: &mut PgConnection, restore: &Restore<'_>) -> Result<(), RestoreError> {
+/// Refuses an undelete while the path has a file, or still holds the object of a file deleted there or moved away.
+async fn free_path(
+    conn: &mut PgConnection,
+    restore: &Restore<'_>,
+    path_key: &str,
+) -> Result<(), RestoreError> {
     let (live, waiting): (bool, bool) = sqlx::query_as(
         "SELECT coalesce(bool_or(deleted_at IS NULL AND version_seq > 0), false), \
                 coalesce(bool_or(deleted_at IS NOT NULL AND NOT delete_done), false) \
+                OR EXISTS (SELECT 1 FROM file_versions WHERE state = 'pending' AND kind = 'rename' \
+                                                         AND source_key = $3) \
          FROM volume_files WHERE volume_id = $1 AND path = $2",
     )
     .bind(restore.volume_id)
     .bind(restore.path.as_str())
+    .bind(path_key)
     .fetch_one(conn)
     .await?;
     if live {
