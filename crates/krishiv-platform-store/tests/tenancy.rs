@@ -323,8 +323,8 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), 'register', {p}, '{}', now() + interval '5 minutes'); \
     INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
-    INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims) \
-    VALUES ({org}, gen_random_uuid(), {p}, 'github', 'https://token.actions.githubusercontent.com', '{}'); \
+    INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by) \
+    VALUES ({org}, gen_random_uuid(), {p}, 'github', 'https://token.actions.githubusercontent.com', '{}', {p}); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
     INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, 'console.x', {p}); \

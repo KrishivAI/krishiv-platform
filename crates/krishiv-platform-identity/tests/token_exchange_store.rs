@@ -72,13 +72,14 @@ impl World {
         let id = Uuid::new_v4();
         let mut tx = self.db.store.organization(self.org).await?;
         sqlx::query(
-            "INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims) \
+            "INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by) \
              VALUES ($1, $2, $3, 'github', 'https://token.actions.githubusercontent.com', \
-                     '{\"repository\": \"acme/app\"}')",
+                     '{\"repository\": \"acme/app\"}', $4)",
         )
         .bind(self.org)
         .bind(id)
         .bind(self.sp.as_uuid())
+        .bind(self.asha)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;

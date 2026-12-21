@@ -26,7 +26,11 @@ CREATE TABLE trust_rules (
     token_minutes integer NOT NULL DEFAULT 15 CHECK (token_minutes BETWEEN 5 AND 60),
     -- Null only for a rule an admin made without end.
     expires_at timestamptz,
+    -- Who made it (a person or service principal id, kept after they are deleted), when, and when an exchange last
+    -- matched it.
+    created_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz,
     PRIMARY KEY (org_id, id),
     -- What an exchange token's row points at: a token is never of another principal than its rule.
     UNIQUE (org_id, id, principal_id),
