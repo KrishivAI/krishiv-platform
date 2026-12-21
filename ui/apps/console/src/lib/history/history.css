@@ -1,0 +1,109 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The History panel: the versions beside what changed, one above the other where the panel is narrow. */
+.hi {
+  container-type: inline-size;
+  margin-bottom: var(--space-4);
+}
+.hi-close {
+  margin-left: auto;
+}
+.hi-quiet {
+  margin: 0;
+  color: var(--muted);
+}
+.hi-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.hi-list {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.hi-list ul,
+.hi-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hi-list li button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.hi-list li button:hover {
+  background: var(--bg-subtle);
+}
+.hi-list li button[aria-pressed="true"] {
+  background: var(--bg-subtle);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.hi-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-weight: 600;
+}
+.hi-who {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.hi-note {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.hi-list > .k-btn {
+  margin: 4px 10px;
+}
+.hi-detail {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  padding: 16px;
+  min-width: 0;
+  scroll-margin-top: 72px;
+}
+.hi-detail .k-callout p {
+  margin: 0;
+}
+.hi-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.hi-changes {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.hi-changes li {
+  min-width: 0;
+}
+.hi-changes h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 0 6px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+@container (min-width: 760px) {
+  .hi-cols {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+  .hi-list {
+    border-bottom: 0;
+    border-right: 1px solid var(--border);
+  }
+}

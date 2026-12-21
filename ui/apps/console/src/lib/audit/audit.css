@@ -1,0 +1,124 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The audit trail: the search form, the record list and one record. */
+.au-form {
+  margin-bottom: var(--space-4);
+}
+.au-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 12px 16px;
+  align-items: start;
+  max-width: 1280px;
+}
+.au-more {
+  margin-top: 12px;
+}
+.au-more summary {
+  width: fit-content;
+  padding: 4px 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+/* Cells wrap, so the five columns fit a tablet. */
+.au-grid td {
+  white-space: normal;
+}
+@media (min-width: 768px) {
+  .au-grid td {
+    padding-block: 6px;
+  }
+}
+@media (max-width: 767px) {
+  .au-more summary {
+    padding: 12px 0;
+  }
+}
+.au-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.au-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: var(--t-data);
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--btn-border);
+  /* Not `anywhere`: the column stays as wide as the longest part between two dots. */
+  overflow-wrap: break-word;
+  cursor: pointer;
+}
+.au-open:hover {
+  text-decoration-color: var(--gold);
+}
+.au-wrap {
+  overflow-wrap: anywhere;
+}
+.au-quiet {
+  color: var(--muted);
+  font-size: 13px;
+}
+.au-times {
+  display: inline-block;
+}
+.au-asof {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+.au-dialog {
+  width: min(760px, 100%);
+}
+.au-dialog h3 {
+  margin: var(--space-4) 0 8px;
+  font-size: 15px;
+}
+.au-dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.au-dl dt,
+.au-side {
+  color: var(--muted);
+  font-size: 13px;
+}
+.au-dl dd,
+.au-changes dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.au-changes {
+  margin: 0;
+}
+.au-changes dt {
+  font: var(--t-data);
+  overflow-wrap: anywhere;
+}
+.au-changes dd {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 2px 0 12px;
+}
+.au-value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.au-json {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: var(--t-data);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

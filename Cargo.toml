@@ -98,6 +98,7 @@ krishiv-platform-logring = { path = "crates/krishiv-platform-logring" }
 krishiv-platform-compute-conformance = { path = "crates/krishiv-platform-compute-conformance" }
 krishiv-platform-compute-kubernetes = { path = "crates/krishiv-platform-compute-kubernetes" }
 krishiv-platform-computes = { path = "crates/krishiv-platform-computes" }
+krishiv-platform-cost = { path = "crates/krishiv-platform-cost" }
 krishiv-platform-egress = { path = "crates/krishiv-platform-egress" }
 krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client" }
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
