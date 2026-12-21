@@ -1031,6 +1031,8 @@ class IssuedToken(TypedDict):
 
     access_token: Required["Secret"]
     expires_in: Required[int]
+    issued_token_type: NotRequired[str]
+    scope: NotRequired[str]
     token_type: Required[str]
 
 
@@ -2037,13 +2039,21 @@ class Token(TypedDict):
 
 
 class TokenRequest(TypedDict):
-    """`POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code."""
+    """`POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code, or a pipeline exchanges an
+    outside token for a service principal's token (RFC 8693)."""
 
+    actor_token: NotRequired["Secret"]
+    audience: NotRequired[str]
+    client_id: NotRequired[str]
     code: NotRequired["Secret"]
     code_verifier: NotRequired["Secret"]
     device_code: NotRequired["Secret"]
     grant_type: Required["GrantType"]
     redirect_uri: NotRequired[str]
+    requested_token_type: NotRequired[str]
+    scope: NotRequired[str]
+    subject_token: NotRequired["Secret"]
+    subject_token_type: NotRequired[str]
 
 
 class TransferAgent(TypedDict):
@@ -2303,7 +2313,7 @@ GrantId: TypeAlias = str
 
 GrantSource: TypeAlias = Union[Union[Literal["direct"], str], dict[str, Any]]
 
-GrantType: TypeAlias = Literal["device_code", "authorization_code"]
+GrantType: TypeAlias = Literal["device_code", "authorization_code", "urn:ietf:params:oauth:grant-type:token-exchange"]
 
 GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inherited"], str]
 

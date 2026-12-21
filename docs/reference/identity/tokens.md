@@ -17,6 +17,7 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 | Personal token | Your scripts | Set when you make it | You delete it, or you are deactivated |
 | Service token | A service principal's program | Set when it is made; without end only if an admin allows it | It is deleted, or the service principal is deactivated |
 | CLI token | The CLI, or a BI tool or driver after a device sign-in | 30 days idle, 90 days at most *(design)* | `krishiv logout`, sign out everywhere, deleting it, or deactivation |
+| Exchange token (`kxat_`) | A CI job or workload, as a service principal, after a token exchange | The trust rule's `token_minutes` (default 15), ending no later than the rule | It expires, its trust rule is deleted, or the service principal is deactivated |
 | Compute token | A driver connected to a compute | 15 minutes *(design)*, not renewed | It expires |
 | Statement token *(design)* | A console page that runs statements on one compute | 5 minutes, not renewed | It expires |
 | Sandbox token *(design)* | A notebook's kernel, or a job's run, as its person or service principal | 15 minutes; the platform gives the sandbox a new one while the work may go on | It expires |
@@ -46,6 +47,41 @@ credential or approve a device sign-in.
 | `GET /api/v1/me/sessions`; `DELETE .../{session}`; `POST /api/v1/me/sessions:revoke-all` | Your sessions; sign out everywhere. |
 | `/api/v1/org/service-principals/{service_principal}/tokens` | A service principal's tokens (organization admins). |
 | `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute, and a console session or a token with scope `write`: a compute token has no scope, so a `read` or `run` token cannot get one. `503` when the server has no signing key, which it makes when computes are set up. |
+
+## Exchanging a workload's token
+
+A CI job (GitHub Actions, GitLab CI) or a Kubernetes workload signs in as a service principal without a stored
+secret: it trades the token its platform gives it for a short Krishiv token. The service principal's trust rules
+(`/api/v1/org/service-principals/{service_principal}/trust-rules`) say which issuer and which claims are accepted.
+
+`POST /api/v1/auth/token` (form or JSON) with:
+
+| Field | Value |
+|---|---|
+| `grant_type` | `urn:ietf:params:oauth:grant-type:token-exchange` |
+| `subject_token` | The job's token, a signed JWT |
+| `subject_token_type` | `urn:ietf:params:oauth:token-type:jwt` or `urn:ietf:params:oauth:token-type:id_token` |
+| `client_id` | The service principal's id |
+| `audience` | `<console origin>/org/<organization id>` |
+| `scope` | Optional: `read`, `run` or `write`, no wider than the rule's; the rule's scope when left out |
+| `requested_token_type` | Optional: only `urn:ietf:params:oauth:token-type:access_token` |
+| `actor_token` | Not accepted: the exchange makes no delegated token |
+
+The subject token is checked against the rules for its issuer, each whole and in the order they were made: its
+signature (the issuer's published keys, or the keys pasted into a Kubernetes rule), its audience, its times and
+every claim the rule names. The first rule that matches gives the token. The answer is `access_token` (a `kxat_`
+token), `token_type` `Bearer`, `expires_in`, `issued_token_type` (the access token type) and `scope`. The token has
+the rule's workspaces and lives the rule's `token_minutes`, ending no later than the rule.
+
+| Answer | When |
+|---|---|
+| `400` `invalid_request`, `KRISHIV_INVALID_SUBJECT_TOKEN` | Any refusal: an unknown organization or service principal, a deactivated one, no rule for the issuer, no rule that matches. The answer does not say which; the organization's audit log does. |
+| `400` `invalid_request`, `KRISHIV_INVALID_SCOPE` | `scope` is not `read`, `run` or `write`, or is wider than the matching rule's. |
+| `429` | More than 300 accepted exchanges in 10 minutes for one service principal, or too many requests from one address. |
+| `503` | The issuer did not answer with its keys and no rule matched otherwise. Try again later. |
+
+Every accepted exchange, and every refusal for an organization and service principal that exist, is recorded as
+`token.exchange`, with the rule, the issuer and the names of the claims that matched.
 
 ## Revocation and its bounds
 

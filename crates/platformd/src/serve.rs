@@ -125,6 +125,7 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
+use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
@@ -967,7 +968,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             auth
         }
     };
-    let auth = auth.with_oidc(oidc);
+    // The token exchange (ID2-1) fetches an issuer's keys through the same egress policy, `https` only.
+    let exchange_keys =
+        OutboundExchangeKeys::for_install(config.egress.clone(), Arc::clone(&clock))
+            .map_err(|e| ServeError::Config(format!("the token exchange's key client: {e}")))?;
+    let auth = auth
+        .with_oidc(oidc)
+        .with_exchange_keys(Arc::new(exchange_keys));
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))

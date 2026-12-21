@@ -84,7 +84,7 @@ impl TrustProvider {
         }
     }
 
-    fn parse(word: &str) -> Option<Self> {
+    pub(crate) fn parse(word: &str) -> Option<Self> {
         match word {
             "github" => Some(Self::Github),
             "gitlab" => Some(Self::Gitlab),
@@ -636,7 +636,7 @@ fn scope_str(scope: TokenScope) -> &'static str {
     }
 }
 
-fn parse_scope(word: &str) -> Option<TokenScope> {
+pub(crate) fn parse_scope(word: &str) -> Option<TokenScope> {
     match word {
         "read" => Some(TokenScope::Read),
         "run" => Some(TokenScope::Run),

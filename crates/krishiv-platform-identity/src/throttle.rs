@@ -74,6 +74,9 @@ pub enum Reason {
     /// Too many failed device code lookups from one peer address (its wire value is `peer_address`, as
     /// [`Self::PeerAddress`]'s; only the sentence differs).
     DevicePeerAddress,
+    /// Too many tokens exchanged for one service principal (its wire value is `principal`, as
+    /// [`Self::Principal`]'s; only the sentence differs).
+    Exchanged,
 }
 
 impl Reason {
@@ -83,7 +86,7 @@ impl Reason {
         match self {
             Self::PeerAddress | Self::DevicePeerAddress => "peer_address",
             Self::AddressTried => "address_tried",
-            Self::Principal => "principal",
+            Self::Principal | Self::Exchanged => "principal",
         }
     }
 }
@@ -125,6 +128,10 @@ impl Refused {
             }
             Reason::PeerAddress | Reason::AddressTried => {
                 "Too many sign-in tries. Wait, then try again.".to_owned()
+            }
+            Reason::Exchanged => {
+                "Too many tokens exchanged for this service principal. Wait, then try again."
+                    .to_owned()
             }
         }
     }
@@ -443,6 +450,65 @@ impl DeviceLimits {
     }
 }
 
+/// The default per service principal of the token exchange: 300 accepted exchanges in 10 minutes
+/// (`platform-id2-token-exchange.md` section 8; mine).
+pub const EXCHANGE_PER_PRINCIPAL: Limit = Limit {
+    tries: 300,
+    window: Duration::from_secs(600),
+};
+
+/// The token exchange's limit per service principal (`grant_type` `token-exchange` of `/auth/token`, section 8):
+/// it is taken after a subject token matched a rule and before the token is made, so it counts accepted exchanges
+/// (the peer limit counts the refused ones). In memory, per process, as [`SignInLimits`].
+#[derive(Debug)]
+pub struct ExchangeLimits {
+    principals: Mutex<Table<uuid::Uuid>>,
+}
+
+impl Default for ExchangeLimits {
+    fn default() -> Self {
+        Self::new(EXCHANGE_PER_PRINCIPAL)
+    }
+}
+
+impl ExchangeLimits {
+    /// A limit of `per_principal` exchanges.
+    #[must_use]
+    pub fn new(per_principal: Limit) -> Self {
+        Self {
+            principals: Mutex::new(Table::new(per_principal)),
+        }
+    }
+
+    /// Counts an exchange for `principal`.
+    ///
+    /// # Errors
+    /// [`Refused`] ([`Reason::Exchanged`]) when the window is full; nothing is counted then.
+    pub fn take(&self, principal: uuid::Uuid) -> Result<(), Refused> {
+        self.take_at(principal, Instant::now())
+    }
+
+    pub(crate) fn take_at(&self, principal: uuid::Uuid, now: Instant) -> Result<(), Refused> {
+        self.principals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(principal, now)
+            .map_err(|retry_after| Refused {
+                reason: Reason::Exchanged,
+                retry_after,
+            })
+    }
+
+    /// The exchange counted by [`ExchangeLimits::take`] made no token (the service principal or the rule changed
+    /// meanwhile): it is taken back.
+    pub fn refund(&self, principal: uuid::Uuid) {
+        self.principals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .refund(&principal);
+    }
+}
+
 fn address_key(email: &str) -> AddressKey {
     Sha256::digest(krishiv_platform_types::names::email_key(email).as_bytes()).into()
 }
@@ -693,6 +759,33 @@ mod tests {
         assert_eq!(limits.lookup_at(other, None, now), Ok(()));
         assert_eq!(
             limits.lookup_at(me, peer, now + MINUTE),
+            Ok(()),
+            "the window passed"
+        );
+    }
+
+    #[test]
+    fn an_exchange_counts_per_principal_and_a_refund_gives_it_back() {
+        let limits = ExchangeLimits::new(Limit {
+            tries: 2,
+            window: MINUTE,
+        });
+        let (me, other) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let now = Instant::now();
+        assert_eq!(limits.take_at(me, now), Ok(()));
+        assert_eq!(limits.take_at(me, now), Ok(()));
+        let refused = limits.take_at(me, now).map_err(|r| r.reason);
+        assert_eq!(
+            refused,
+            Err(Reason::Exchanged),
+            "the third of one principal"
+        );
+        assert_eq!(Reason::Exchanged.as_str(), "principal");
+        assert_eq!(limits.take_at(other, now), Ok(()), "another principal");
+        limits.refund(me);
+        assert_eq!(limits.take_at(me, now), Ok(()), "a refund gives one back");
+        assert_eq!(
+            limits.take_at(me, now + MINUTE),
             Ok(()),
             "the window passed"
         );

@@ -278,7 +278,8 @@ const fn starting(
 /// background task, a start-up step or a command on the machine) or by a route outside the API's route table: the
 /// Iceberg REST catalog's table creates and registers (`object.create`, `object.register`) and `table.*`. Its drops,
 /// renames and namespace writes share the actions of the REST API's routes (`object.drop`, `object.rename`,
-/// `schema.*`).
+/// `schema.*`). The token route (`issue_cli_token`) makes `token.issue` for the device grant and `token.exchange` for
+/// the token-exchange grant; a route names one action, so `token.exchange` names no operation.
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
@@ -488,6 +489,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     ),
     action("token.device_approve", &["approve_device_request"]),
     action("token.device_deny", &["deny_device_request"]),
+    action("token.exchange", &[]),
     action("token.issue", &["issue_cli_token"]),
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),

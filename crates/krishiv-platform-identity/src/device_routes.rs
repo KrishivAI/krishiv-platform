@@ -251,6 +251,10 @@ async fn issue(
     if let Err(refused) = api.limits().peer(auth::TOKEN.path, from.address) {
         return Ok(refused.into_response());
     }
+    if body.grant_type == GrantType::TokenExchange {
+        let support = support.map(|Extension(id)| id.to_string());
+        return crate::token_exchange::exchange(&api, support.as_deref(), &from, &body).await;
+    }
     if body.grant_type == GrantType::AuthorizationCode {
         return Err(grant_error(
             UNSUPPORTED_GRANT_TYPE,
@@ -332,6 +336,8 @@ async fn issue(
                 access_token: made.text,
                 token_type: "Bearer".to_owned(),
                 expires_in,
+                issued_token_type: None,
+                scope: None,
             })
             .into_response());
         }

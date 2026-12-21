@@ -287,7 +287,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Redeems an approved device code or a browser flow's code for the CLI's token; a device code not redeemed answers `400` `invalid_request` with `error.class` `KRISHIV_AUTHORIZATION_PENDING` (poll again after the interval), `KRISHIV_SLOW_DOWN` (add 5 seconds to the interval), `KRISHIV_ACCESS_DENIED`, `KRISHIV_EXPIRED_TOKEN`, `KRISHIV_INVALID_GRANT` or `KRISHIV_UNSUPPORTED_GRANT_TYPE`. */
+        /** Redeems an approved device code or a browser flow's code for the CLI's token, or exchanges a service principal's outside token (RFC 8693) for a short `kxat_` token under one of its trust rules; a device code not redeemed answers `400` `invalid_request` with `error.class` `KRISHIV_AUTHORIZATION_PENDING` (poll again after the interval), `KRISHIV_SLOW_DOWN` (add 5 seconds to the interval), `KRISHIV_ACCESS_DENIED`, `KRISHIV_EXPIRED_TOKEN`, `KRISHIV_INVALID_GRANT` or `KRISHIV_UNSUPPORTED_GRANT_TYPE`; an exchange not accepted answers `400` `invalid_request` with `KRISHIV_INVALID_SUBJECT_TOKEN` (one answer for every reason), `KRISHIV_INVALID_SCOPE` for a scope wider than the rule's, and `503` when the issuer's keys could not be fetched and no other rule matched. */
         post: operations["issue_cli_token"];
         delete?: never;
         options?: never;
@@ -4437,7 +4437,7 @@ export interface components {
          * @description The grants `/auth/token` redeems; an open value.
          * @enum {string}
          */
-        GrantType: "device_code" | "authorization_code";
+        GrantType: "device_code" | "authorization_code" | "urn:ietf:params:oauth:grant-type:token-exchange";
         /** @description A warning about one grantee's rows; a caller without `MANAGE` gets only those about its own. */
         GrantWarning: {
             /** @description What it is. */
@@ -4584,6 +4584,10 @@ export interface components {
              * @description Seconds until it ends.
              */
             expires_in: number;
+            /** @description For the token exchange: `urn:ietf:params:oauth:token-type:access_token`. */
+            issued_token_type?: string;
+            /** @description For the token exchange: the token's scope. */
+            scope?: string;
             /** @description `Bearer`. */
             token_type: string;
         };
@@ -6333,8 +6337,17 @@ export interface components {
         TokenId: string;
         /** @description The kinds of token (`api_tokens.kind`). */
         TokenKind: ("personal" | "service" | "cli" | "exchange") | string;
-        /** @description `POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code. */
+        /**
+         * @description `POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code, or a pipeline exchanges an
+         *     outside token for a service principal's token (RFC 8693).
+         */
         TokenRequest: {
+            /** @description Refused: the exchange makes no delegated token. */
+            actor_token?: components["schemas"]["Secret"];
+            /** @description For the token exchange: `<origin>/org/<org id>`, which the subject token's `aud` names. */
+            audience?: string;
+            /** @description For the token exchange: the service principal's id. */
+            client_id?: string;
             /** @description For `authorization_code`. */
             code?: components["schemas"]["Secret"];
             /** @description For `authorization_code`: the PKCE verifier. */
@@ -6345,6 +6358,17 @@ export interface components {
             grant_type: components["schemas"]["GrantType"];
             /** @description For `authorization_code`: the CLI's loopback address the code was sent to. */
             redirect_uri?: string;
+            /** @description For the token exchange: only `urn:ietf:params:oauth:token-type:access_token`. */
+            requested_token_type?: string;
+            /**
+             * @description For the token exchange: `read`, `run` or `write`, no wider than the trust rule's scope (the rule's when
+             *     missing).
+             */
+            scope?: string;
+            /** @description For the token exchange: the CI job's signed token (a JWT, at most 16 KiB). */
+            subject_token?: components["schemas"]["Secret"];
+            /** @description For the token exchange: `urn:ietf:params:oauth:token-type:jwt` or `urn:ietf:params:oauth:token-type:id_token`. */
+            subject_token_type?: string;
         };
         /** @description What a token may do: a cap on its holder's grants, never wider. */
         TokenScope: ("read" | "run" | "write") | string;

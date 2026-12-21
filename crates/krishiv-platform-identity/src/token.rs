@@ -248,6 +248,78 @@ pub async fn create(
     }))
 }
 
+/// An exchange token just made ([`create_exchange`]).
+#[derive(Debug)]
+pub struct Exchanged {
+    /// The token.
+    pub made: Made,
+    /// Its life in seconds: the rule's `token_minutes`, cut at the rule's end.
+    pub expires_in: i64,
+}
+
+/// Makes the exchange token of one rule (the token exchange note sections 5 step 5 and 6) in the caller's
+/// transaction, in one statement that also asks whether the service principal is still `active` and the rule still
+/// exists and has not ended, holding both rows until the transaction ends so a deactivation or a delete waits for
+/// it. The token has the rule's scope or the narrower `scope`, the rule's workspaces, and ends `token_minutes` on,
+/// no later than the rule; the rule's `last_used_at` is set.
+///
+/// # Errors
+/// [`CredentialError::Random`]; a database refusal as [`CredentialError::Store`]. `Ok(None)`: the principal or the
+/// rule changed since it was read, and nothing was written.
+pub async fn create_exchange(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    rule_id: Uuid,
+    principal_id: Uuid,
+    scope: TokenScope,
+) -> Result<Option<Exchanged>, CredentialError> {
+    let kind = TokenKind::Exchange;
+    let text = opaque::generate(prefix(kind), org_id)?;
+    let shown = opaque::split(prefix(kind), text.expose())
+        .map(|(_, secret)| format!("{}_{}", prefix(kind), &secret[..SHOWN_CHARS]))
+        .unwrap_or_default();
+    let id = Uuid::new_v4();
+    let expires_in: Option<i64> = sqlx::query_scalar(
+        "WITH rule AS ( \
+             SELECT r.token_minutes, r.expires_at, r.workspace_ids, clock_timestamp() AS now \
+             FROM trust_rules r \
+             JOIN principals p ON p.org_id = r.org_id AND p.id = r.principal_id \
+             WHERE r.org_id = $1 AND r.id = $2 AND r.principal_id = $3 \
+               AND p.kind = 'service' AND p.state = 'active' \
+               AND (r.expires_at IS NULL OR r.expires_at > clock_timestamp()) \
+             FOR SHARE OF r, p \
+         ), made AS ( \
+             INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, scope, expires_at, \
+                                     workspace_ids, created_at, rule_id) \
+             SELECT $1, $4, $5, $6, $7, $3, $7, $8, \
+                    least(now + make_interval(mins => token_minutes), expires_at), workspace_ids, now, $2 \
+             FROM rule \
+             RETURNING expires_at, created_at \
+         ), used AS ( \
+             UPDATE trust_rules SET last_used_at = (SELECT now FROM rule) \
+             WHERE org_id = $1 AND id = $2 AND EXISTS (SELECT 1 FROM made) \
+         ) \
+         SELECT floor(extract(epoch FROM expires_at - created_at))::bigint FROM made",
+    )
+    .bind(org_id)
+    .bind(rule_id)
+    .bind(principal_id)
+    .bind(id)
+    .bind(hash(text.expose()).as_slice())
+    .bind(shown)
+    .bind(kind_str(kind))
+    .bind(scope_str(scope))
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(expires_in.map(|expires_in| Exchanged {
+        made: Made {
+            id: TokenId::from_uuid(id),
+            text,
+        },
+        expires_in,
+    }))
+}
+
 /// The columns [`decode`] reads, in its order (a macro, so the queries stay `&'static str`).
 macro_rules! token_columns {
     () => {
@@ -432,6 +504,9 @@ pub struct Live {
     pub expires_at: Option<jiff::Timestamp>,
 }
 
+/// `find`'s row: id, principal, scope, workspaces, end in seconds.
+type LiveRow = (Uuid, Uuid, String, Option<Vec<Uuid>>, Option<i64>);
+
 /// The live token a request's text names, in a transaction already under the organization of [`parse`]`(text)`;
 /// `None` for text of another form, an unknown, deleted or ended token, one of another organization (its hash is
 /// not under this one), a CLI token idle [`CLI_IDLE_DAYS`] days, or one whose principal is not `active`. Moves `last_used_at` and `last_used_client` (the
@@ -447,7 +522,7 @@ pub async fn find(
     let Some((kind, org_id)) = parse(text) else {
         return Ok(None);
     };
-    let row: Option<(Uuid, Uuid, String, Option<Vec<Uuid>>, Option<i64>)> = sqlx::query_as(
+    let row: Option<LiveRow> = sqlx::query_as(
         "WITH live AS ( \
              SELECT t.id, t.principal_id, t.scope, t.workspace_ids, t.last_used_at, \
                     floor(extract(epoch FROM t.expires_at))::int8 AS ends \

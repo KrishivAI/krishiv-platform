@@ -228,7 +228,9 @@ fn capped_life(life: Duration, now: SystemTime, ends_by: Option<Timestamp>) -> D
     let Some(end) = ends_by else {
         return life;
     };
-    let left = end.as_second().saturating_sub(i64::try_from(unix_secs(now)).unwrap_or(i64::MAX));
+    let left = end
+        .as_second()
+        .saturating_sub(i64::try_from(unix_secs(now)).unwrap_or(i64::MAX));
     life.min(Duration::from_secs(u64::try_from(left).unwrap_or(0)))
 }
 
