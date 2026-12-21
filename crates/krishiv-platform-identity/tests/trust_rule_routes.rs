@@ -528,6 +528,75 @@ async fn only_an_org_admin_makes_kubernetes_other_issuer_and_endless_rules() -> 
     Ok(())
 }
 
+/// A fresh P-256 public key as a JWK.
+fn ec_jwk() -> Result<Value, Box<dyn Error>> {
+    use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING)?;
+    let point = pair.public_key().as_ref();
+    let (x, y) = point
+        .get(1..33)
+        .zip(point.get(33..65))
+        .ok_or("an uncompressed point")?;
+    Ok(
+        json!({"kty": "EC", "crv": "P-256", "kid": "k1", "x": URL_SAFE_NO_PAD.encode(x), "y": URL_SAFE_NO_PAD.encode(y)}),
+    )
+}
+
+#[tokio::test]
+async fn a_kubernetes_rule_keeps_its_pasted_keys_and_never_shows_them() -> TestResult {
+    let w = World::new().await?;
+    let sp = w.service_principal("deployer").await?;
+    let rules = format!("{BASE}/{sp}/trust-rules");
+    let admin = w.session_of(w.asha).await?;
+    let key = ec_jwk()?;
+    let body = json!({
+        "provider": "kubernetes",
+        "issuer": "https://k8s.internal.example.com",
+        "claims": {"sub": "system:serviceaccount:ci:deployer"},
+        "keys": {"keys": [key.clone()]},
+    });
+    let made = w.call(&admin, "POST", &rules, Some(body)).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let plain = w.call(&admin, "POST", &rules, Some(github())).await?;
+    assert_eq!(plain.status, StatusCode::CREATED, "{}", plain.body);
+    let listed = w.call(&admin, "GET", &rules, None).await?;
+    let items = listed.body["items"].as_array().ok_or("items")?;
+    let pasted: Vec<bool> = items
+        .iter()
+        .map(|r| {
+            (
+                r["provider"] == json!("kubernetes"),
+                r["keys_pasted"] == json!(true),
+            )
+        })
+        .map(|(k8s, pasted)| k8s == pasted)
+        .collect();
+    assert_eq!(pasted, [true, true], "{}", listed.body);
+    assert!(
+        !listed
+            .body
+            .to_string()
+            .contains(key["x"].as_str().ok_or("x")?)
+    );
+    assert!(
+        !made
+            .body
+            .to_string()
+            .contains(key["x"].as_str().ok_or("x")?)
+    );
+    let mut tx = w.db.store.organization(w.org).await?;
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT keys::text FROM trust_rules WHERE provider = 'kubernetes'")
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    let stored: Value = serde_json::from_str(&stored.ok_or("stored keys")?)?;
+    assert_eq!(stored, json!({"keys": [key]}));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_refused_body_names_its_field() -> TestResult {
     let w = World::new().await?;
@@ -546,6 +615,8 @@ async fn a_refused_body_names_its_field() -> TestResult {
     far["expires_at"] = json!("2999-01-01T00:00:00Z");
     let mut not_a_time = github();
     not_a_time["expires_at"] = json!("tomorrow");
+    let mut keys = github();
+    keys["keys"] = json!({"keys": [ec_jwk()?]});
     let mut unknown = github();
     unknown["workspaces"] = json!([WorkspaceId::from_uuid(Uuid::new_v4()).to_string()]);
     for (body, name) in [
@@ -555,6 +626,7 @@ async fn a_refused_body_names_its_field() -> TestResult {
         (far, "expires_at"),
         (not_a_time, "expires_at"),
         (unknown, "workspaces"),
+        (keys, "keys"),
     ] {
         let refused = w.call(&console, "POST", &rules, Some(body.clone())).await?;
         assert_eq!(

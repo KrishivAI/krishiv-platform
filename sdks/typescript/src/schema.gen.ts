@@ -4806,6 +4806,12 @@ export interface components {
              *     `kubernetes`. An issuer other than github.com's or gitlab.com's needs an organization admin.
              */
             issuer?: string;
+            /**
+             * @description `kubernetes` only: the issuer's public keys as a JWK set (`{"keys": [...]}`), for a cluster whose discovery
+             *     the platform cannot reach. At most 16 KiB and 10 keys, RS256 (2048 to 8192 bits) or ES256, no private
+             *     member. They verify this rule's tokens only.
+             */
+            keys?: Record<string, never>;
             /** @description The rule has no end; an organization admin only, and not with `expires_at`. */
             never_expires?: boolean;
             /**
@@ -6173,6 +6179,8 @@ export interface components {
             id: components["schemas"]["TrustRuleId"];
             /** @description The outside token's `iss`. */
             issuer: string;
+            /** @description The rule carries its own pasted keys (never shown back). */
+            keys_pasted: boolean;
             /**
              * Format: date-time
              * @description When an exchange last used it (RFC 3339).

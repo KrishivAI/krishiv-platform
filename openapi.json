@@ -5788,6 +5788,10 @@
             "maxLength": 500,
             "type": "string"
           },
+          "keys": {
+            "description": "`kubernetes` only: the issuer's public keys as a JWK set (`{\"keys\": [...]}`), for a cluster whose discovery\nthe platform cannot reach. At most 16 KiB and 10 keys, RS256 (2048 to 8192 bits) or ES256, no private\nmember. They verify this rule's tokens only.",
+            "type": "object"
+          },
           "never_expires": {
             "description": "The rule has no end; an organization admin only, and not with `expires_at`.",
             "type": "boolean"
@@ -9121,6 +9125,10 @@
             "description": "The outside token's `iss`.",
             "type": "string"
           },
+          "keys_pasted": {
+            "description": "The rule carries its own pasted keys (never shown back).",
+            "type": "boolean"
+          },
           "last_used_at": {
             "description": "When an exchange last used it (RFC 3339).",
             "format": "date-time",
@@ -9156,7 +9164,8 @@
           "workspaces",
           "token_minutes",
           "created_by",
-          "created_at"
+          "created_at",
+          "keys_pasted"
         ],
         "type": "object"
       },

@@ -19,8 +19,9 @@
 //! end is a service token's: at most the organization's `token.max_days` away, that when absent. Deleting a rule
 //! deletes the tokens it issued (the foreign key's cascade), in the same transaction.
 //!
-//! Pasted key sets (`keys`, Kubernetes only) come with the verifier (the design's section 10, PR 3); this
-//! version's body has no such field.
+//! **Pasted keys** (`keys`, Kubernetes only, the design's section 4): a JWK set of public RS256 or ES256 keys, at
+//! most 16 KiB and 10 keys, checked whole by [`crate::jose::parse_pasted_jwks`]; one private or unusable key
+//! refuses the set. The keys verify only their own rule's tokens; a rule without them uses the issuer's discovery.
 
 use std::collections::BTreeMap;
 
@@ -125,6 +126,12 @@ pub struct NewTrustRule {
     /// The rule has no end; an organization admin only, and not with `expires_at`.
     #[serde(default)]
     pub never_expires: bool,
+    /// `kubernetes` only: the issuer's public keys as a JWK set (`{"keys": [...]}`), for a cluster whose discovery
+    /// the platform cannot reach. At most 16 KiB and 10 keys, RS256 (2048 to 8192 bits) or ES256, no private
+    /// member. They verify this rule's tokens only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>, nullable = false)]
+    pub keys: Option<serde_json::Value>,
 }
 
 /// A trust rule as a list shows it.
@@ -158,6 +165,8 @@ pub struct TrustRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(format = DateTime, nullable = false)]
     pub last_used_at: Option<String>,
+    /// The rule carries its own pasted keys (never shown back).
+    pub keys_pasted: bool,
 }
 
 /// A trust rule just made.
@@ -185,6 +194,8 @@ pub struct Checked {
     pub needs_admin: bool,
     /// The warning of the `201`.
     pub warning: Option<&'static str>,
+    /// The pasted key set as stored, when given.
+    pub keys: Option<String>,
 }
 
 /// Why a rule was not made: a field and its problem (`400`).
@@ -270,6 +281,7 @@ pub fn check(new: &NewTrustRule) -> Result<Checked, Refused> {
             "cannot be true with an `expires_at`",
         ));
     }
+    let keys = pasted_keys(new)?;
     let own_issuer = issuer == GITHUB_ISSUER || issuer == GITLAB_ISSUER;
     let needs_admin = !own_issuer || new.provider == TrustProvider::Kubernetes || new.never_expires;
     let warning = (new.provider == TrustProvider::Github && claims.contains_key("environment"))
@@ -280,7 +292,21 @@ pub fn check(new: &NewTrustRule) -> Result<Checked, Refused> {
         token_minutes,
         needs_admin,
         warning,
+        keys,
     })
+}
+
+/// The pasted key set as stored: a `kubernetes` rule's only, public signing keys only.
+fn pasted_keys(new: &NewTrustRule) -> Result<Option<String>, Refused> {
+    let Some(keys) = &new.keys else {
+        return Ok(None);
+    };
+    if new.provider != TrustProvider::Kubernetes {
+        return Err(refuse("keys", "only a `kubernetes` rule takes pasted keys"));
+    }
+    let text = serde_json::to_string(keys).map_err(|e| refuse("keys", e.to_string()))?;
+    crate::jose::parse_pasted_jwks(text.as_bytes()).map_err(|e| refuse("keys", e.to_string()))?;
+    Ok(Some(text))
 }
 
 fn issuer(provider: TrustProvider, asked: Option<&str>) -> Result<String, Refused> {
@@ -567,8 +593,9 @@ pub async fn create(
              FROM limits \
          ), made AS ( \
              INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, scope, workspace_ids, \
-                                      token_minutes, expires_at, created_by, created_at) \
-             SELECT $1, $2, $3, $4, $5, $6::text::jsonb, $7, $11, $8, expires_at, $13, now FROM wanted \
+                                      token_minutes, expires_at, created_by, created_at, keys) \
+             SELECT $1, $2, $3, $4, $5, $6::text::jsonb, $7, $11, $8, expires_at, $13, now, $14::text::jsonb \
+             FROM wanted \
              WHERE NOT past AND NOT too_late \
          ) \
          SELECT past, too_late, max_days FROM wanted"
@@ -586,6 +613,7 @@ pub async fn create(
     .bind((!workspaces.is_empty()).then_some(&workspaces))
     .bind(DEFAULT_MAX_DAYS)
     .bind(row.created_by)
+    .bind(row.checked.keys.as_deref())
     .fetch_one(&mut *conn)
     .await?;
     if past {
@@ -624,7 +652,8 @@ macro_rules! rule_columns {
     to_char(r.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
     r.created_by, p.name, \
     to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
-    to_char(r.last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
+    to_char(r.last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
+    r.keys IS NOT NULL"
     };
 }
 
@@ -650,6 +679,7 @@ type RuleRow = (
     Option<String>,
     String,
     Option<String>,
+    bool,
 );
 
 fn decode(row: RuleRow) -> Result<TrustRule, sqlx::Error> {
@@ -666,6 +696,7 @@ fn decode(row: RuleRow) -> Result<TrustRule, sqlx::Error> {
         maker,
         created_at,
         last_used_at,
+        keys_pasted,
     ) = row;
     let (Some(provider), Some(scope)) = (TrustProvider::parse(&provider), parse_scope(&scope))
     else {
@@ -695,6 +726,7 @@ fn decode(row: RuleRow) -> Result<TrustRule, sqlx::Error> {
         },
         created_at,
         last_used_at,
+        keys_pasted,
     })
 }
 
@@ -834,6 +866,7 @@ mod tests {
             token_minutes: None,
             expires_at: None,
             never_expires: false,
+            keys: None,
         }
     }
 
@@ -1114,12 +1147,54 @@ mod tests {
     }
 
     #[test]
+    fn pasted_keys_are_a_kubernetes_rule_s_public_keys_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let key = crate::jose::tests::rsa_jwk(aws_lc_rs::rsa::KeySize::Rsa2048)?;
+        let mut new = rule(
+            TrustProvider::Kubernetes,
+            &[("sub", "system:serviceaccount:a:b")],
+        );
+        new.issuer = Some("https://k8s.example.com".into());
+        new.keys = Some(serde_json::json!({"keys": [key.clone()]}));
+        let stored = check(&new)
+            .map_err(|r| r.problem)?
+            .keys
+            .ok_or("stored keys")?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&stored)?,
+            serde_json::json!({"keys": [key]})
+        );
+        let refused = |new: &NewTrustRule| check(new).err().map(|r| (r.field, r.problem));
+        let mut private = key.clone();
+        private["d"] = serde_json::json!("AAAA");
+        for bad in [
+            serde_json::json!({"keys": []}),
+            serde_json::json!([key.clone()]),
+            serde_json::json!({"keys": [key.clone(), private]}),
+            serde_json::json!({"keys": vec![key.clone(); 11]}),
+        ] {
+            new.keys = Some(bad.clone());
+            assert_eq!(refused(&new).map(|r| r.0), Some("keys"), "{bad}");
+        }
+        let mut github = rule(TrustProvider::Github, GITHUB);
+        github.keys = Some(serde_json::json!({"keys": [key]}));
+        assert_eq!(
+            refused(&github),
+            Some((
+                "keys",
+                "only a `kubernetes` rule takes pasted keys".to_owned()
+            ))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn an_unknown_body_field_is_refused() {
         let body = serde_json::json!({
             "provider": "kubernetes",
             "issuer": "https://k8s.example.com",
             "claims": {"sub": "system:serviceaccount:a:b"},
-            "keys": {"keys": []},
+            "key_set": {"keys": []},
         });
         assert!(serde_json::from_value::<NewTrustRule>(body).is_err());
     }

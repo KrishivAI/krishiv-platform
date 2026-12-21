@@ -12,6 +12,12 @@
 //! `azp`, when present, the client id, and required when `aud` names more than one audience; `exp` not passed and
 //! `iat` and `nbf` not in the future, each with [`LEEWAY_SECONDS`]; a non-empty `sub`. The nonce is the callback's.
 //!
+//! **The token exchange** ([`verify_exchange_token`], ID2-1) shares the signature code and has its own claim
+//! checks: `aud` is the organization's audience alone, `exp` and `iat` are required, `exp - iat` is at most a day and
+//! `iat` is not before the rule or the service principal's last reactivation. [`unverified_issuer`] reads `iss`
+//! before any check, only to choose the rules to try. [`parse_pasted_jwks`] is a Kubernetes rule's key set: strict
+//! where [`parse_jwks`] is lenient.
+//!
 //! [`JoseError`]'s text names what failed, never the token.
 
 use aws_lc_rs::signature::{self, RsaPublicKeyComponents, UnparsedPublicKey};
@@ -160,6 +166,65 @@ pub fn parse_jwks(bytes: &[u8]) -> Result<Vec<Jwk>, JoseError> {
         .collect())
 }
 
+/// The most bytes of a pasted key set.
+pub const MAX_PASTED_BYTES: usize = 16 * 1024;
+
+/// The most keys of a pasted key set.
+pub const MAX_PASTED_KEYS: usize = 10;
+
+/// The members of a JWK that only a private or a symmetric key has.
+const PRIVATE_MEMBERS: &[&str] = &["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
+
+/// Parses a key set pasted into a Kubernetes trust rule (the design's section 4): at most [`MAX_PASTED_BYTES`]
+/// and [`MAX_PASTED_KEYS`], at least one key, and each one a public RS256 or ES256 signing key this module
+/// verifies with. Unlike [`parse_jwks`], nothing is skipped: a private member or a key that cannot be used refuses
+/// the whole text, so what is stored is what was meant.
+///
+/// # Errors
+/// [`JoseError::Malformed`] naming the problem, never a key's material.
+pub fn parse_pasted_jwks(bytes: &[u8]) -> Result<Vec<Jwk>, JoseError> {
+    if bytes.len() > MAX_PASTED_BYTES {
+        return Err(JoseError::Malformed("the key set is longer than 16 KiB"));
+    }
+    let doc = object(bytes, "not a JWK set")?;
+    let keys = doc
+        .get("keys")
+        .and_then(Value::as_array)
+        .ok_or(JoseError::Malformed("not a JWK set"))?;
+    if keys.is_empty() {
+        return Err(JoseError::Malformed("the key set has no key"));
+    }
+    if keys.len() > MAX_PASTED_KEYS {
+        return Err(JoseError::Malformed("the key set has more than 10 keys"));
+    }
+    keys.iter()
+        .map(|key| {
+            let key = key
+                .as_object()
+                .ok_or(JoseError::Malformed("a key is not an object"))?;
+            if PRIVATE_MEMBERS.iter().any(|m| key.contains_key(*m)) {
+                return Err(JoseError::Malformed(
+                    "a key has a private member: paste the public keys only",
+                ));
+            }
+            jwk(key).filter(usable).ok_or(JoseError::Malformed(
+                "a key is not a public RS256 or ES256 signing key the platform can use",
+            ))
+        })
+        .collect()
+}
+
+/// An RSA modulus of 2048 to 8192 bits, the sizes the verifier accepts; every P-256 key [`jwk`] keeps.
+fn usable(key: &Jwk) -> bool {
+    match &key.material {
+        Material::Rsa { n, .. } => n.first().is_some_and(|top| {
+            let bits = n.len() * 8 - top.leading_zeros() as usize;
+            (2048..=8192).contains(&bits)
+        }),
+        Material::P256(_) => true,
+    }
+}
+
 fn jwk(key: &Map<String, Value>) -> Option<Jwk> {
     if text(key, "use").is_some_and(|u| u != "sig") {
         return None;
@@ -232,8 +297,13 @@ pub fn verify_id_token(
     keys: &[Jwk],
     expected: &Expected<'_>,
 ) -> Result<IdClaims, JoseError> {
+    check_claims(&verified_claims(token, keys)?, expected)
+}
+
+/// The three parts of a compact JWS of at most [`MAX_TOKEN_BYTES`].
+fn parts(token: &str) -> Result<(&str, &str, &str), JoseError> {
     if token.len() > MAX_TOKEN_BYTES {
-        return Err(JoseError::Malformed("the ID token is too long"));
+        return Err(JoseError::Malformed("the token is too long"));
     }
     let mut parts = token.split('.');
     let (Some(head), Some(body), Some(sig), None) =
@@ -241,6 +311,13 @@ pub fn verify_id_token(
     else {
         return Err(JoseError::Malformed("not a compact JWS"));
     };
+    Ok((head, body, sig))
+}
+
+/// The signature check both entries share: the header, the key choice, the signature; then the claims as an
+/// object, not yet checked.
+fn verified_claims(token: &str, keys: &[Jwk]) -> Result<Map<String, Value>, JoseError> {
+    let (head, body, sig) = parts(token)?;
     let header = object(&decode(head)?, "the JWS header is not an object")?;
     if header.contains_key("crit") {
         return Err(JoseError::Malformed("the JWS header has crit"));
@@ -261,10 +338,97 @@ pub fn verify_id_token(
     if !fitting.any(|k| k.verifies(alg, input, &signature)) {
         return Err(JoseError::BadSignature);
     }
-    check_claims(
-        &object(&decode(body)?, "the ID token's claims are not an object")?,
-        expected,
-    )
+    object(&decode(body)?, "the token's claims are not an object")
+}
+
+/// The `iss` of a token not yet verified: used only to choose among stored trust rules (the token exchange's
+/// step 2), never as a fact.
+///
+/// # Errors
+/// [`JoseError::Malformed`] for a token of another form; [`JoseError::Claim`] for no string `iss`.
+pub fn unverified_issuer(token: &str) -> Result<String, JoseError> {
+    let (_, body, _) = parts(token)?;
+    let claims = object(&decode(body)?, "the token's claims are not an object")?;
+    text(&claims, "iss")
+        .map(str::to_owned)
+        .ok_or(JoseError::Claim("iss"))
+}
+
+/// The longest life of an exchanged token: `exp - iat` at most this.
+pub const MAX_EXCHANGE_LIFETIME_SECONDS: i64 = 24 * 60 * 60;
+
+/// What a subject token of the token exchange is checked against (the design's section 5 step 4).
+#[derive(Debug, Clone, Copy)]
+pub struct ExchangeExpected<'a> {
+    /// The rule's issuer, compared byte for byte with `iss`.
+    pub issuer: &'a str,
+    /// The audience, `<external address>/org/<organization id>`: `aud` must be this string, or an array of exactly
+    /// this one.
+    pub audience: &'a str,
+    /// Now.
+    pub now: Timestamp,
+    /// `iat` must not be before this, with no leeway: the later of the rule's making and the service principal's
+    /// last reactivation.
+    pub not_before: Timestamp,
+}
+
+/// Verifies a subject token of the token exchange under one rule's `keys` and checks its claims; the caller
+/// then matches the rule's own claims against the answer.
+///
+/// Unlike [`verify_id_token`], `aud` must be the audience alone (a string, or an array of one), there is no `azp`,
+/// nonce or `sub` check, `exp - iat` is at most [`MAX_EXCHANGE_LIFETIME_SECONDS`] and `iat` is not before
+/// [`ExchangeExpected::not_before`].
+///
+/// # Errors
+/// As [`verify_id_token`].
+pub fn verify_exchange_token(
+    token: &str,
+    keys: &[Jwk],
+    expected: &ExchangeExpected<'_>,
+) -> Result<Map<String, Value>, JoseError> {
+    let claims = verified_claims(token, keys)?;
+    if text(&claims, "iss") != Some(expected.issuer) {
+        return Err(JoseError::Claim("iss"));
+    }
+    let audience = match claims.get("aud") {
+        Some(Value::String(one)) => Some(one.as_str()),
+        Some(Value::Array(many)) if many.len() == 1 => many.first().and_then(Value::as_str),
+        _ => None,
+    };
+    if audience != Some(expected.audience) {
+        return Err(JoseError::Claim("aud"));
+    }
+    let (exp, iat) = times(&claims, expected.now)?;
+    if exp.saturating_sub(iat) > MAX_EXCHANGE_LIFETIME_SECONDS {
+        return Err(JoseError::Claim("exp"));
+    }
+    if iat < expected.not_before.as_second() {
+        return Err(JoseError::Claim("iat"));
+    }
+    Ok(claims)
+}
+
+/// `exp` and `iat`, both required, and `nbf` if given, checked against `now` with [`LEEWAY_SECONDS`].
+fn times(claims: &Map<String, Value>, now: Timestamp) -> Result<(i64, i64), JoseError> {
+    let now = now.as_second();
+    let seconds = |name: &'static str| -> Result<Option<i64>, JoseError> {
+        match claims.get(name) {
+            None => Ok(None),
+            Some(v) => v.as_i64().map(Some).ok_or(JoseError::Claim(name)),
+        }
+    };
+    let exp = seconds("exp")?.ok_or(JoseError::Claim("exp"))?;
+    if now > exp.saturating_add(LEEWAY_SECONDS) {
+        return Err(JoseError::Claim("exp"));
+    }
+    let iat = seconds("iat")?.ok_or(JoseError::Claim("iat"))?;
+    if iat > now.saturating_add(LEEWAY_SECONDS) {
+        return Err(JoseError::Claim("iat"));
+    }
+    if seconds("nbf")?.is_some_and(|nbf| nbf > now.saturating_add(LEEWAY_SECONDS)) {
+        return Err(JoseError::Claim("nbf"));
+    }
+    Ok((exp, iat))
 }
 
 fn check_claims(
@@ -290,24 +454,7 @@ fn check_claims(
         None if audiences.len() > 1 => return Err(JoseError::Claim("azp")),
         _ => {}
     }
-    let now = expected.now.as_second();
-    let seconds = |name: &'static str| -> Result<Option<i64>, JoseError> {
-        match claims.get(name) {
-            None => Ok(None),
-            Some(v) => v.as_i64().map(Some).ok_or(JoseError::Claim(name)),
-        }
-    };
-    let exp = seconds("exp")?.ok_or(JoseError::Claim("exp"))?;
-    if now > exp.saturating_add(LEEWAY_SECONDS) {
-        return Err(JoseError::Claim("exp"));
-    }
-    let iat = seconds("iat")?.ok_or(JoseError::Claim("iat"))?;
-    if iat > now.saturating_add(LEEWAY_SECONDS) {
-        return Err(JoseError::Claim("iat"));
-    }
-    if seconds("nbf")?.is_some_and(|nbf| nbf > now.saturating_add(LEEWAY_SECONDS)) {
-        return Err(JoseError::Claim("nbf"));
-    }
+    times(claims, expected.now)?;
     let subject = text(claims, "sub")
         .filter(|s| !s.is_empty())
         .ok_or(JoseError::Claim("sub"))?;
@@ -321,7 +468,7 @@ fn check_claims(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use aws_lc_rs::rand::SystemRandom;
     use aws_lc_rs::rsa::KeySize;
     use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair as _};
@@ -578,6 +725,205 @@ mod tests {
         assert!(parse_jwks(b"[]").is_err());
         let many = json!({"keys": vec![ec.jwk("k"); MAX_KEYS + 1]});
         assert!(parse_jwks(many.to_string().as_bytes()).is_err());
+        Ok(())
+    }
+
+    const AUDIENCE: &str = "https://platform.example/org/0193e7a2-0000-7000-8000-000000000001";
+
+    fn exchange() -> Result<ExchangeExpected<'static>, jiff::Error> {
+        Ok(ExchangeExpected {
+            issuer: ISSUER,
+            audience: AUDIENCE,
+            now: Timestamp::from_second(NOW)?,
+            not_before: Timestamp::from_second(NOW - 3600)?,
+        })
+    }
+
+    fn subject() -> Value {
+        json!({"iss": ISSUER, "aud": AUDIENCE, "sub": "system:serviceaccount:ci:deploy",
+               "exp": NOW + 300, "iat": NOW - 5})
+    }
+
+    #[test]
+    fn an_exchange_token_verifies_and_answers_its_claims() -> TestResult {
+        let ec = Ec::new()?;
+        let set = keys(&json!({"keys": [ec.jwk("k1")]}))?;
+        let token = ec.sign(&json!({"alg": "ES256", "kid": "k1"}), &subject())?;
+        let got = verify_exchange_token(&token, &set, &exchange()?)?;
+        assert_eq!(
+            got.get("sub"),
+            Some(&json!("system:serviceaccount:ci:deploy"))
+        );
+        assert_eq!(unverified_issuer(&token)?, ISSUER);
+        // The sign-in's entry does not take it: its audience is not the client id.
+        assert_eq!(
+            verify_id_token(&token, &set, &expected()?),
+            Err(JoseError::Claim("aud"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_exchange_checks_each_claim() -> TestResult {
+        let ec = Ec::new()?;
+        let set = keys(&json!({"keys": [ec.jwk("k1")]}))?;
+        let other_org = AUDIENCE.replace("0001", "0002");
+        let cases: [(&str, Value, Option<&str>); 16] = [
+            ("iss", json!(format!("{ISSUER}/")), Some("iss")),
+            ("aud", json!(other_org), Some("aud")),
+            ("aud", json!([AUDIENCE]), None),
+            (
+                "aud",
+                json!([AUDIENCE, "https://other.example"]),
+                Some("aud"),
+            ),
+            ("aud", json!([AUDIENCE, AUDIENCE]), Some("aud")),
+            ("aud", json!([]), Some("aud")),
+            // GitHub's default audience is the owner's address.
+            ("aud", json!("https://github.com/acme"), Some("aud")),
+            ("exp", json!(NOW - LEEWAY_SECONDS - 1), Some("exp")),
+            ("exp", json!(NOW - LEEWAY_SECONDS), None),
+            ("iat", json!(NOW + LEEWAY_SECONDS + 1), Some("iat")),
+            ("nbf", json!(NOW + LEEWAY_SECONDS + 1), Some("nbf")),
+            // Over a day between `iat` and `exp`.
+            (
+                "exp",
+                json!(NOW - 5 + MAX_EXCHANGE_LIFETIME_SECONDS + 1),
+                Some("exp"),
+            ),
+            ("exp", json!(NOW - 5 + MAX_EXCHANGE_LIFETIME_SECONDS), None),
+            // Before the rule or the last reactivation, with no leeway.
+            ("iat", json!(NOW - 3600 - 1), Some("iat")),
+            ("iat", json!(NOW - 3600), None),
+            ("iat", json!(1.5), Some("iat")),
+        ];
+        for (name, value, refused) in cases {
+            let mut c = subject();
+            c[name] = value.clone();
+            let token = ec.sign(&json!({"alg": "ES256"}), &c)?;
+            let got = verify_exchange_token(&token, &set, &exchange()?);
+            match refused {
+                Some(claim) => assert_eq!(got, Err(JoseError::Claim(claim)), "{name} = {value}"),
+                None => assert!(got.is_ok(), "{name} = {value}: {got:?}"),
+            }
+        }
+        // No `iat`; an old Kubernetes secret token, which has no `exp`; no `iss`, no `aud`.
+        for missing in ["iat", "exp", "iss", "aud"] {
+            let mut c = subject();
+            c.as_object_mut().ok_or("an object")?.remove(missing);
+            let token = ec.sign(&json!({"alg": "ES256"}), &c)?;
+            assert_eq!(
+                verify_exchange_token(&token, &set, &exchange()?),
+                Err(JoseError::Claim(missing)),
+                "{missing}"
+            );
+        }
+        // `sub` is the rule's to match, not the verifier's.
+        let mut c = subject();
+        c.as_object_mut().ok_or("an object")?.remove("sub");
+        let token = ec.sign(&json!({"alg": "ES256"}), &c)?;
+        assert!(verify_exchange_token(&token, &set, &exchange()?).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn the_exchange_refuses_none_hmac_and_other_keys() -> TestResult {
+        let (ec, other) = (Ec::new()?, Ec::new()?);
+        let set = keys(&json!({"keys": [ec.jwk("k1")]}))?;
+        for header in [json!({"alg": "none"}), json!({"alg": "HS256"})] {
+            let token = ec.sign(&header, &subject())?;
+            assert!(
+                matches!(
+                    verify_exchange_token(&token, &set, &exchange()?),
+                    Err(JoseError::Malformed(_))
+                ),
+                "{header}"
+            );
+        }
+        let unsigned = format!(
+            "{}.{}.",
+            b64(json!({"alg": "none"}).to_string().as_bytes()),
+            b64(subject().to_string().as_bytes())
+        );
+        assert!(matches!(
+            verify_exchange_token(&unsigned, &set, &exchange()?),
+            Err(JoseError::Malformed(_))
+        ));
+        let forged = other.sign(&json!({"alg": "ES256"}), &subject())?;
+        assert_eq!(
+            verify_exchange_token(&forged, &set, &exchange()?),
+            Err(JoseError::BadSignature)
+        );
+        // The issuer is read before any check, and the token is still refused after.
+        assert_eq!(unverified_issuer(&forged)?, ISSUER);
+        assert!(unverified_issuer("a.b").is_err());
+        let no_iss = ec.sign(&json!({"alg": "ES256"}), &json!({"iss": 7}))?;
+        assert_eq!(unverified_issuer(&no_iss), Err(JoseError::Claim("iss")));
+        assert!(unverified_issuer(&"a".repeat(MAX_TOKEN_BYTES + 1)).is_err());
+        Ok(())
+    }
+
+    /// A fresh RSA public key as a JWK.
+    pub(crate) fn rsa_jwk(bits: KeySize) -> Result<Value, Box<dyn std::error::Error>> {
+        let pair = aws_lc_rs::rsa::KeyPair::generate(bits)?;
+        let (n, e) = pkcs1(pair.public_key().as_ref()).ok_or("an RSA public key")?;
+        Ok(
+            json!({"kty": "RSA", "kid": "r1", "use": "sig", "alg": "RS256", "n": b64(&n), "e": b64(&e)}),
+        )
+    }
+
+    #[test]
+    fn pasted_keys_are_public_signing_keys_or_nothing() -> TestResult {
+        let ec = Ec::new()?;
+        let pasted = |set: &Value| parse_pasted_jwks(set.to_string().as_bytes());
+        let got = pasted(&json!({"keys": [ec.jwk("k1"), rsa_jwk(KeySize::Rsa2048)?]}))?;
+        assert_eq!(got.len(), 2);
+        // A private member anywhere refuses the whole text.
+        for member in PRIVATE_MEMBERS {
+            let mut private = ec.jwk("k2");
+            private[*member] = json!("AAAA");
+            assert!(
+                pasted(&json!({"keys": [ec.jwk("k1"), private]})).is_err(),
+                "{member}"
+            );
+        }
+        // One usable key and one that is not.
+        let mut enc = ec.jwk("k2");
+        enc["use"] = json!("enc");
+        let mut short = ec.jwk("k3");
+        short["x"] = json!(b64(&[1; 31]));
+        let small = {
+            let mut key = rsa_jwk(KeySize::Rsa2048)?;
+            key["n"] = json!(b64(&[0x7f; 256]));
+            key
+        };
+        for bad in [
+            enc,
+            short,
+            small,
+            json!({"kty": "EC", "crv": "P-384", "x": "AA", "y": "AA"}),
+            json!({"kty": "RSA", "alg": "PS256", "n": "AQAB", "e": "AQAB"}),
+            json!("text"),
+        ] {
+            assert!(
+                pasted(&json!({"keys": [ec.jwk("k1"), bad.clone()]})).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(pasted(&json!({"keys": []})).is_err());
+        assert!(pasted(&json!([ec.jwk("k1")])).is_err());
+        assert!(pasted(&json!({"keys": vec![ec.jwk("k"); MAX_PASTED_KEYS]})).is_ok());
+        assert!(pasted(&json!({"keys": vec![ec.jwk("k"); MAX_PASTED_KEYS + 1]})).is_err());
+        let mut long = json!({"keys": [ec.jwk("k1")]});
+        long["padding"] = json!("x".repeat(MAX_PASTED_BYTES));
+        assert!(pasted(&long).is_err());
+        // The error names the problem, not the key.
+        let Err(JoseError::Malformed(problem)) =
+            pasted(&json!({"keys": [{"kty": "oct", "k": "c2VjcmV0"}]}))
+        else {
+            return Err("a refusal".into());
+        };
+        assert!(!problem.contains("c2VjcmV0"));
         Ok(())
     }
 }

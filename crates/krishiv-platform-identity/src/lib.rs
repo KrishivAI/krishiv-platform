@@ -18,6 +18,7 @@ pub mod compute_token;
 pub mod credential;
 pub mod device;
 pub mod device_routes;
+pub mod exchange_claims;
 pub mod field_schema;
 pub mod invitation;
 pub mod jose;
