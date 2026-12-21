@@ -18,6 +18,7 @@ use krishiv_platform_computes::backend::{
 };
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow, StartCause};
 use krishiv_platform_computes::compute_state::DesiredState;
+use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_computes::local::{self, AdminProbe, Identity, ReadyProbe};
 use krishiv_platform_computes::member::MemberState;
 use krishiv_platform_computes::pass::{Activity, Specs};
@@ -89,6 +90,7 @@ fn specs(certificate: &Arc<ProgramCertificate>, member_id: bool) -> PlatformSpec
             version: "0.3.1".into(),
             member_id,
             catalogs: false,
+            statements: false,
         },
         SizeList::open_default(),
         Arc::clone(certificate),
@@ -132,6 +134,7 @@ fn member(id: Uuid, address: Option<String>, admin_port: Option<u16>) -> MemberR
         address,
         engine_version: None,
         backend_ref,
+        act_as_path: krishiv_platform_computes::customer_code::ActAsPath::MemberToken,
         client_endpoints: ClientEndpoints::default(),
         started_at: None,
         ready_at: None,
@@ -165,6 +168,7 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
             version: "0.3.1".into(),
             member_id: true,
             catalogs: false,
+            statements: false,
         },
         SizeList::open_default(),
         certificate()?,
@@ -476,6 +480,7 @@ async fn a_member_declares_its_workspaces_live_catalogs_in_its_managed_folder() 
         CatalogWiring {
             iceberg_root: root.to_owned(),
             storage_folder: storage.clone(),
+            listener_root: "http://127.0.0.1:7443".to_owned(),
         },
     );
     let key = ComputeKey {
@@ -544,6 +549,99 @@ async fn a_member_declares_its_workspaces_live_catalogs_in_its_managed_folder() 
     Ok(())
 }
 
+#[tokio::test]
+async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no_member_token()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let (org, ws, _other) = catalog_world(&db).await?;
+    // nosemgrep: rust.lang.security.temp-dir.temp-dir
+    let storage = std::env::temp_dir().join(format!("platformd-specs-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&storage)?;
+    let wiring = CatalogWiring {
+        iceberg_root: "http://127.0.0.1:7443/internal/compute/v1/iceberg/".to_owned(),
+        storage_folder: storage.clone(),
+        listener_root: "http://127.0.0.1:7443".to_owned(),
+    };
+    let engine = |statements| MemberEngine {
+        artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
+        version: "0.3.2".into(),
+        member_id: true,
+        catalogs: true,
+        statements,
+    };
+    let made = |statements| -> Result<PlatformSpecs, Box<dyn Error>> {
+        Ok(PlatformSpecs::new(
+            engine(statements),
+            SizeList::open_default(),
+            certificate()?,
+            Arc::new(Fixed),
+        ))
+    };
+    assert_eq!(
+        made(true)?.act_as_path(),
+        ActAsPath::MemberToken,
+        "no catalogs declared: nothing to exchange for"
+    );
+    assert_eq!(
+        made(false)?
+            .with_catalogs(db.store.clone(), wiring.clone())
+            .act_as_path(),
+        ActAsPath::MemberToken
+    );
+    let specs = made(true)?.with_catalogs(db.store.clone(), wiring);
+    assert_eq!(specs.act_as_path(), ActAsPath::Statement);
+    let key = ComputeKey {
+        org_id: org,
+        workspace_id: ws,
+        compute_id: Uuid::new_v4(),
+    };
+    let id = Uuid::new_v4();
+    let spec = specs
+        .member_spec(
+            &key,
+            &compute(local::KIND),
+            &MemberRow {
+                act_as_path: ActAsPath::Statement,
+                ..member(id, None, None)
+            },
+        )
+        .await?;
+    let get = |k: &str| {
+        spec.engine_config
+            .iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.as_str())
+    };
+    let assertion = "krishiv.auth.impersonation.assertion";
+    assert_eq!(
+        get(&format!("{assertion}.issuer")),
+        Some("http://127.0.0.1:7443")
+    );
+    assert_eq!(
+        get(&format!("{assertion}.audience")),
+        Some(format!("krishiv:member:{id}").as_str())
+    );
+    assert_eq!(
+        get(&format!("{assertion}.jwksUri")),
+        Some("http://127.0.0.1:7443/internal/compute/v1/statement/keys")
+    );
+    assert_eq!(get("krishiv.catalog.main.auth"), Some("delegated"));
+    assert_eq!(
+        get("krishiv.catalog.main.tokenEndpoint"),
+        Some("http://127.0.0.1:7443/internal/compute/v1/statement/token")
+    );
+    assert!(
+        !spec
+            .engine_config
+            .iter()
+            .any(|(_, v)| v.contains("<member-token>")),
+        "{:?}",
+        spec.engine_config
+    );
+    std::fs::remove_dir_all(&storage)?;
+    Ok(())
+}
+
 /// The error's text goes to the log (`compute_member_failed`), where Postgres's own words must not be.
 #[tokio::test]
 async fn a_database_error_while_the_catalogs_are_read_is_told_without_its_message() -> TestResult {
@@ -558,6 +656,7 @@ async fn a_database_error_while_the_catalogs_are_read_is_told_without_its_messag
             iceberg_root: "http://127.0.0.1:7443/internal/compute/v1/iceberg/".to_owned(),
             // Never reached: the read before it fails.
             storage_folder: "/krishiv-not-used".into(),
+            listener_root: "http://127.0.0.1:7443".to_owned(),
         },
     );
     let key = ComputeKey {
@@ -596,6 +695,255 @@ async fn without_the_wiring_a_member_declares_no_catalog() -> TestResult {
             .any(|(k, _)| k.starts_with("krishiv.catalog.") || k == "krishiv.io.local.allowedRoots"),
         "{:?}",
         spec.engine_config
+    );
+    Ok(())
+}
+
+/// Runs `sql` with `binds` in workspace `ws` of `org`.
+async fn run(db: &TestDb, org: Uuid, ws: Uuid, sql: &'static str, binds: &[Uuid]) -> TestResult {
+    let mut tx = db.store.workspace(org, ws).await?;
+    let mut query = sqlx::query(sql);
+    for bind in binds {
+        query = query.bind(*bind);
+    }
+    query.execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// An agent of organization `org` named `name`, owned by `owner`.
+async fn agent(
+    db: &TestDb,
+    org: Uuid,
+    ws: Uuid,
+    owner: Uuid,
+    name: &str,
+) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::new_v4();
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query("INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'agent', $3, $3)")
+        .bind(org)
+        .bind(id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO agents (org_id, id, name_key, owner_id, purpose, created_by) VALUES ($1, $2, $3, $4, 'x', $4)",
+    )
+    .bind(org)
+    .bind(id)
+    .bind(name)
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn a_members_groups_hold_its_workspaces_agents_with_the_limits_in_force_and_reach_its_engine()
+-> TestResult {
+    use krishiv_platform_agent::limits::{
+        BudgetPeriod, Limits as AgentLimits, capped, with_agents,
+    };
+    use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
+
+    let db = TestDb::new().await?;
+    let (org, ws, other) = catalog_world(&db).await?;
+    let (compute_id, owner) = (Uuid::new_v4(), Uuid::new_v4());
+    run(
+        &db,
+        org,
+        ws,
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'team', 'owners', 'owners')",
+        &[org, owner],
+    )
+    .await?;
+    run(
+        &db,
+        org,
+        ws,
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, backend, \
+         spark_version, owner_principal, created_by, desired_state) \
+         VALUES ($1, $2, $3, 'etl', 'etl', 'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', 'sql', 'local', '4.1', \
+         $4, $4, 'running')",
+        &[org, ws, compute_id, owner],
+    )
+    .await?;
+    // Bound with its own limits; bound with none (the workspace's defaults); removed, its last token still to end;
+    // removed, gone; bound in another workspace only.
+    let own = agent(&db, org, ws, owner, "own").await?;
+    let defaults = agent(&db, org, ws, owner, "defaults").await?;
+    let leaving = agent(&db, org, ws, owner, "leaving").await?;
+    let gone = agent(&db, org, ws, owner, "gone").await?;
+    let elsewhere = agent(&db, org, ws, owner, "elsewhere").await?;
+    for (at, id) in [(ws, own), (ws, defaults), (other, elsewhere)] {
+        run(
+            &db,
+            org,
+            at,
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'viewer', $3)",
+            &[org, at, id],
+        )
+        .await?;
+    }
+    run(
+        &db,
+        org,
+        ws,
+        "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, max_concurrent, per_query_memory_bytes, \
+         scan_budget_bytes, scan_budget_period, set_by) VALUES ($1, $2, $3, 3, 1073741824, 1000, 'day', $3)",
+        &[org, ws, own],
+    )
+    .await?;
+    for (id, sql) in [
+        (
+            leaving,
+            "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, max_result_rows, leaves_at, set_by) \
+             VALUES ($1, $2, $3, 10, now() + interval '1 hour', $3)",
+        ),
+        (
+            gone,
+            "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, max_result_rows, leaves_at, set_by) \
+             VALUES ($1, $2, $3, 10, now() - interval '1 hour', $3)",
+        ),
+    ] {
+        run(&db, org, ws, sql, &[org, ws, id]).await?;
+    }
+    run(
+        &db,
+        org,
+        ws,
+        "INSERT INTO workspace_agent_settings (org_id, workspace_id, max_queued) VALUES ($1, $2, 7)",
+        &[org, ws],
+    )
+    .await?;
+
+    let certificate = certificate()?;
+    let specs = specs(&certificate, false).with_groups(db.store.clone());
+    let key = ComputeKey {
+        org_id: org,
+        workspace_id: ws,
+        compute_id,
+    };
+    let id = Uuid::new_v4();
+    let document = specs
+        .resource_groups(&key, &compute(local::KIND), &member(id, None, None))
+        .await?
+        .ok_or("a local compute's member holds groups")?;
+
+    let mut tx = db.store.workspace(org, ws).await?;
+    let (base, limits) = resource_groups::compute_document(&mut tx, &key, None)
+        .await?
+        .ok_or("the compute's document")?;
+    tx.commit().await?;
+    let cap = limits.memory_per_query_bytes;
+    let workspace = AgentLimits {
+        max_queued: Some(7),
+        ..AgentLimits::default()
+    };
+    let held = |mine: AgentLimits| {
+        let mut held = mine.or(workspace).or(AgentLimits::PLATFORM);
+        held.per_query_memory_bytes = capped(held.per_query_memory_bytes, cap).0;
+        held
+    };
+    let mut expected = vec![
+        (
+            own,
+            held(AgentLimits {
+                max_concurrent: Some(3),
+                per_query_memory_bytes: Some(1 << 30),
+                scan_budget_bytes: Some(1000),
+                scan_budget_period: Some(BudgetPeriod::Day),
+                ..AgentLimits::default()
+            }),
+        ),
+        (defaults, held(AgentLimits::default())),
+        (
+            leaving,
+            held(AgentLimits {
+                max_result_rows: Some(10),
+                ..AgentLimits::default()
+            }),
+        ),
+    ];
+    expected.sort_by_key(|(id, _)| *id);
+    let expected: Vec<_> = expected
+        .into_iter()
+        .map(|(id, limits)| (ServicePrincipalId::from_uuid(id), limits))
+        .collect();
+    assert_eq!(
+        document,
+        with_agents(base, resource_groups::ROOT, &expected)?
+    );
+
+    // The engine takes the document; a second apply of the same content changes nothing.
+    let spec = specs
+        .member_spec(&key, &compute(local::KIND), &member(id, None, None))
+        .await?;
+    let (fake, admin) = fake::serve_tls(
+        &spec.trust.certificate_pem,
+        &spec.trust.private_key_pem,
+        &spec.trust.client_ca_pem,
+    )
+    .await?;
+    fake.lock().admin.groups = Some("{}".into());
+    let row = member(
+        id,
+        Some(format!("127.0.0.1:{}", admin.port() + 1)),
+        Some(admin.port()),
+    );
+    specs
+        .apply_groups(&key, &compute(local::KIND), &row, &document)
+        .await?;
+    let sent = fake.lock().admin.groups.clone().ok_or("held")?;
+    assert!(resource_groups::in_force(&sent, &document));
+    specs
+        .apply_groups(&key, &compute(local::KIND), &row, &document)
+        .await?;
+    assert_eq!(fake.lock().admin.groups.as_deref(), Some(sent.as_str()));
+    // Read only: refused, and told.
+    fake.lock().admin.groups = None;
+    assert!(matches!(
+        specs
+            .apply_groups(&key, &compute(local::KIND), &row, &document)
+            .await,
+        Err(BackendError::Unavailable { .. })
+    ));
+
+    // A stored period the platform does not know: unavailable, not a document without it.
+    run(
+        &db,
+        org,
+        ws,
+        "UPDATE agent_workspace_limits SET scan_budget_period = 'week' WHERE org_id = $1 AND workspace_id = $2 \
+         AND agent_id = $3",
+        &[org, ws, own],
+    )
+    .await?;
+    assert!(matches!(
+        specs
+            .resource_groups(&key, &compute(local::KIND), &member(id, None, None))
+            .await,
+        Err(BackendError::Unavailable { .. })
+    ));
+    // A compute that is no local one, and specs without the store: no groups.
+    let gone_key = ComputeKey {
+        compute_id: Uuid::new_v4(),
+        ..key
+    };
+    assert_eq!(
+        specs
+            .resource_groups(&gone_key, &compute(local::KIND), &member(id, None, None))
+            .await?,
+        None
+    );
+    assert_eq!(
+        self::specs(&certificate, false)
+            .resource_groups(&key, &compute(local::KIND), &member(id, None, None))
+            .await?,
+        None
     );
     Ok(())
 }

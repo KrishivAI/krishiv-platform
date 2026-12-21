@@ -19,7 +19,9 @@
 //! With an engine that takes the catalog settings ([`LOCAL_ENGINE_CATALOGS`]), the compute-internal listener and
 //! the managed storage root ([`crate::managed::STORAGE_ROOT`]), a member declares its workspace's live catalogs ([`PlatformSpecs::with_catalogs`], `catalog_wiring`): the
 //! Iceberg root it reaches the listener at and its workspace's folder. Without any of the three it declares none
-//! (logged once), and a statement on it sees no workspace catalog.
+//! (logged once), and a statement on it sees no workspace catalog. With [`LOCAL_ENGINE_STATEMENTS`] too, a new
+//! member reaches those catalogs as each statement's owner (design C-6): it exchanges the statement assertion at the
+//! listener's statement token route rather than reading a member token.
 //!
 //! *Readings mine:* `compute.local_users` is not configured here yet (members run as `platformd`'s user, the
 //! compose form); the install's size list is the open edition's default, as the compute routes'.
@@ -72,6 +74,12 @@ pub const LOCAL_ENGINE_MEMBER_ID: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_MEMBER_I
 /// refuses those keys at start: its members declare no catalog. Unlike [`LOCAL_ENGINE_MEMBER_ID`] it has a
 /// default, since `false` on a newer engine only leaves the catalogs out.
 pub const LOCAL_ENGINE_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS";
+/// `true` when the binary is built with `oidc` and takes the signed-assertion and delegated catalog settings
+/// (design C-6), so a new member with catalogs runs its statements as their owner: it checks the statement assertion
+/// against the compute-internal listener's statement keys and exchanges it there for a per-catalog token; its
+/// catalogs read no member token. `false` or unset: new members take the member-token path. A member keeps the path it was
+/// started with. Only read with [`LOCAL_ENGINE_CATALOGS`] `true`.
+pub const LOCAL_ENGINE_STATEMENTS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_STATEMENTS";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";
 /// The ports members take, `first-last`, two each (required with the engine).
@@ -147,6 +155,10 @@ impl LocalComputes {
             None => false,
             Some(text) => boolean(LOCAL_ENGINE_CATALOGS, &text)?,
         };
+        let statements = match set(LOCAL_ENGINE_STATEMENTS) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_STATEMENTS, &text)?,
+        };
         let ports_text = required(LOCAL_PORTS)?;
         let bad_ports = || {
             ServeError::Config(format!(
@@ -178,6 +190,7 @@ impl LocalComputes {
                 version: required(LOCAL_ENGINE_VERSION)?,
                 member_id,
                 catalogs,
+                statements,
             },
             local: LocalConfig {
                 root: PathBuf::from(required(LOCAL_ROOT)?),
@@ -255,6 +268,7 @@ impl KubernetesComputes {
                 )?,
                 // The operator takes no compute-internal URL yet, so there is nothing to declare them at.
                 catalogs: false,
+                statements: false,
             },
             kubernetes: KubernetesConfig {
                 namespace,
@@ -468,6 +482,7 @@ pub(crate) async fn run(
     };
     let engine = computes.engine().clone();
     let engine_catalogs = engine.catalogs;
+    let engine_statements = engine.statements;
     let specs = PlatformSpecs::new(
         engine,
         SizeList::open_default(),
@@ -479,7 +494,15 @@ pub(crate) async fn run(
         Some(wiring) => {
             log(
                 "compute_loop",
-                &format!("members declare catalogs at {}", wiring.iceberg_root),
+                &format!(
+                    "members declare catalogs at {}; new members reach them {}",
+                    wiring.iceberg_root,
+                    if engine_statements {
+                        "as each statement's owner"
+                    } else {
+                        "with the member token"
+                    }
+                ),
             );
             specs.with_catalogs(store.clone(), wiring)
         }
@@ -566,7 +589,7 @@ async fn execute<B: ComputeBackend>(
 }
 
 /// The catalogs a member declares: the compute-internal listener's Iceberg root under `compute_internal` (its base
-/// URL, no final `/`) and the managed root's `storage_folder`; `None` without either, or when the engine does not
+/// URL, no final `/`, also the statement path's listener root) and the managed root's `storage_folder`; `None` without either, or when the engine does not
 /// take the catalog settings (`engine_catalogs`, [`LOCAL_ENGINE_CATALOGS`]).
 pub(crate) fn catalog_wiring(
     engine_catalogs: bool,
@@ -576,9 +599,11 @@ pub(crate) fn catalog_wiring(
     if !engine_catalogs {
         return None;
     }
+    let listener_root = compute_internal?.trim_end_matches('/');
     Some(CatalogWiring {
-        iceberg_root: format!("{}{ICEBERG_ROOT}/", compute_internal?.trim_end_matches('/')),
+        iceberg_root: format!("{listener_root}{ICEBERG_ROOT}/"),
         storage_folder: storage_folder?,
+        listener_root: listener_root.to_owned(),
     })
 }
 
@@ -701,6 +726,10 @@ mod tests {
         assert_eq!(
             wiring.as_ref().map(|w| w.iceberg_root.as_str()),
             Some("http://127.0.0.1:7443/internal/compute/v1/iceberg/")
+        );
+        assert_eq!(
+            wiring.as_ref().map(|w| w.listener_root.as_str()),
+            Some("http://127.0.0.1:7443")
         );
         assert_eq!(wiring.map(|w| w.storage_folder), Some(folder.clone()));
         assert_eq!(
@@ -893,6 +922,37 @@ mod tests {
         assert!(matches!(
             LocalComputes::from_vars(&vars(&on)),
             Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_CATALOGS)
+        ));
+        on.pop();
+        assert!(
+            matches!(
+                LocalComputes::from_vars(&vars(&on)),
+                Ok(Some(LocalComputes {
+                    engine: MemberEngine {
+                        statements: false,
+                        ..
+                    },
+                    ..
+                }))
+            ),
+            "the statement path is off unless the engine is said to take it"
+        );
+        on.push((LOCAL_ENGINE_STATEMENTS, "true"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Ok(Some(LocalComputes {
+                engine: MemberEngine {
+                    statements: true,
+                    ..
+                },
+                ..
+            }))
+        ));
+        on.pop();
+        on.push((LOCAL_ENGINE_STATEMENTS, "1"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_STATEMENTS)
         ));
     }
 }

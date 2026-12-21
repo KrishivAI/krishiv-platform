@@ -205,11 +205,18 @@ fn library_code(relative: &str, text: &str) -> Result<String, String> {
         )
     };
     let after = text[at + "#[cfg(test)]".len()..].trim_start();
-    let Some(body) = after
-        .strip_prefix("mod tests")
-        .map(str::trim_start)
-        .and_then(|b| b.strip_prefix('{'))
-    else {
+    let Some(module) = after.strip_prefix("mod tests").map(str::trim_start) else {
+        return Err(refused());
+    };
+    // `mod tests;` keeps the tests in their own file; it must be the last item, as the inline module is.
+    if let Some(rest) = module.strip_prefix(';') {
+        return if rest.trim().is_empty() {
+            Ok(text[..at].to_owned())
+        } else {
+            Err(refused())
+        };
+    }
+    let Some(body) = module.strip_prefix('{') else {
         return Err(refused());
     };
     // The module's closing brace, by depth: nothing but whitespace may follow it, or a production item after the
@@ -286,6 +293,10 @@ fn library_code_ends_at_the_tail_test_module() {
     assert_eq!(library_code("f.rs", tail).as_deref(), Ok("fn a() {}\n"));
     assert_eq!(
         library_code("f.rs", "fn a() {}\n").as_deref(),
+        Ok("fn a() {}\n")
+    );
+    assert_eq!(
+        library_code("f.rs", "fn a() {}\n#[cfg(test)]\nmod tests;\n").as_deref(),
         Ok("fn a() {}\n")
     );
     for hidden in [

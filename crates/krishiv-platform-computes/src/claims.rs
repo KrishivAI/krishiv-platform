@@ -40,6 +40,7 @@ use crate::ParseError;
 use crate::auto::Auto;
 use crate::backend::{BackendRef, ClientEndpoints};
 use crate::compute_state::{DesiredState, StopReason};
+use crate::customer_code::ActAsPath;
 use crate::local::users::{UserRange, Waiter};
 use crate::member::MemberState;
 use crate::operations::{OperationKind, PendingOperation};
@@ -248,6 +249,9 @@ pub struct MemberRow {
     pub engine_version: Option<String>,
     /// `backend_ref`.
     pub backend_ref: Option<BackendRef>,
+    /// `act_as_path`: how the member's catalog calls name the person they act for, chosen when the pass creates
+    /// its object ([`crate::pass::Specs::act_as_path`]) and kept for the member's life.
+    pub act_as_path: ActAsPath,
     /// `client_endpoints`.
     pub client_endpoints: ClientEndpoints,
     /// `started_at`: when the backend accepted the start.
@@ -774,7 +778,7 @@ impl Fenced {
             .as_microsecond();
         let rows = sqlx::query!(
             "SELECT id, size, state, state_reason, start_cause, accepts_new, address, engine_version, \
-                    backend_ref::text AS backend_ref, client_endpoints::text AS client_endpoints, \
+                    backend_ref::text AS backend_ref, act_as_path, client_endpoints::text AS client_endpoints, \
                     (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, \
                     (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, \
                     (extract(epoch FROM last_seen_at) * 1000000)::bigint AS seen_us, \
@@ -812,6 +816,7 @@ impl Fenced {
                     address: r.address,
                     engine_version: r.engine_version,
                     backend_ref: object(r.backend_ref, "backend_ref")?.map(BackendRef::from_object),
+                    act_as_path: parsed(&r.act_as_path)?,
                     client_endpoints: endpoints(object(r.client_endpoints, "client_endpoints")?),
                     started_at: opt_time(r.started_us, "started_at")?,
                     ready_at: opt_time(r.ready_us, "ready_at")?,
@@ -1281,7 +1286,8 @@ impl Fenced {
                  engine_version = $8, backend_ref = $9::text::jsonb, client_endpoints = $10::text::jsonb, \
                  started_at = to_timestamp($11::bigint / 1000000.0), ready_at = to_timestamp($12::bigint / 1000000.0), \
                  last_seen_at = to_timestamp($13::bigint / 1000000.0), idle_since = to_timestamp($14::bigint / 1000000.0), \
-                 generation = generation + 1, updated_at = to_timestamp($15::bigint / 1000000.0) \
+                 generation = generation + 1, updated_at = to_timestamp($15::bigint / 1000000.0), \
+                 act_as_path = $16 \
              WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
             k.org_id,
             k.workspace_id,
@@ -1298,6 +1304,7 @@ impl Fenced {
             m.last_seen_at.map(Timestamp::as_microsecond),
             m.idle_since.map(Timestamp::as_microsecond),
             at.as_microsecond(),
+            m.act_as_path.as_str(),
         )
         .execute(&mut *self.tx)
         .await?;

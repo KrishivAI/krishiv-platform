@@ -16,3 +16,6 @@ SET lock_timeout = '5s';
 
 ALTER TABLE compute_members
     ADD COLUMN act_as_path text NOT NULL DEFAULT 'member_token' CHECK (act_as_path IN ('member_token', 'statement'));
+
+-- The reconcile loop writes the path with the member's start (`claims::update_member`).
+GRANT UPDATE (act_as_path) ON compute_members TO krishiv_platform_xorg;

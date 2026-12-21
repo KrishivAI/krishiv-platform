@@ -33,8 +33,9 @@ use krishiv_platform_computes::backend::{
     BackendError, BackendRef, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken,
     TrustMaterial,
 };
-use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
+use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
+use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_computes::local::{self, server_name};
 use krishiv_platform_computes::pass::{Activity, Specs};
 use krishiv_platform_computes::refusal::RefusalCauses;
@@ -71,6 +72,9 @@ pub struct MemberEngine {
     /// Whether it takes the catalog settings ([`krishiv_platform_computes::catalog_settings`]: a `token` read
     /// per request and `option.actAsUser`, engine PR #1239); an older engine refuses them at start.
     pub catalogs: bool,
+    /// Whether it takes the signed-assertion and delegated catalog settings (built with `oidc`; design C-6): a new
+    /// member with catalogs then takes the statement path ([`ActAsPath::Statement`]).
+    pub statements: bool,
 }
 
 impl MemberEngine {
@@ -111,6 +115,9 @@ pub struct CatalogWiring {
     /// The managed storage root's folder (`KRISHIV_STORAGE_ROOT`); a workspace's managed folder is
     /// `<folder>/o/<org>/w/<ws>/`.
     pub storage_folder: PathBuf,
+    /// The compute-internal listener's root as a member reaches it (`http://127.0.0.1:<port>`, no final `/`): the
+    /// statement path's issuer and the root of its keys and token routes.
+    pub listener_root: String,
 }
 
 /// The spec resolver (see the module doc).
@@ -186,10 +193,12 @@ impl PlatformSpecs {
         self
     }
 
-    /// The catalog settings of a member of workspace `key`, or none without [`PlatformSpecs::with_catalogs`].
+    /// The catalog settings of `member` of workspace `key`, or none without [`PlatformSpecs::with_catalogs`]: by the
+    /// member's act-as path, a member token or the statement assertion's exchange.
     async fn catalog_config(
         &self,
         key: &ComputeKey,
+        member: &MemberRow,
     ) -> Result<Vec<(String, String)>, BackendError> {
         let Some((store, wiring)) = &self.catalogs else {
             return Ok(Vec::new());
@@ -204,6 +213,13 @@ impl PlatformSpecs {
             workspace_name: &workspace,
             catalogs: &catalogs,
             managed_folder: &folder,
+            auth: match member.act_as_path {
+                ActAsPath::Statement => CatalogAuth::Statement {
+                    listener_root: &wiring.listener_root,
+                    member: member.id,
+                },
+                ActAsPath::MemberToken => CatalogAuth::MemberToken,
+            },
         })
         .map_err(invalid)?;
         // The engine refuses at start an allowed root that is not an existing folder, and a workspace's folder is
@@ -528,7 +544,7 @@ impl Specs for PlatformSpecs {
             .map_err(|e| invalid(format!("size {:?}: {e}", member.size)))?;
         let id = MemberId(member.id);
         let mut engine_config = self.engine_config(id)?;
-        engine_config.extend(self.catalog_config(key).await?);
+        engine_config.extend(self.catalog_config(key, member).await?);
         engine_config.sort();
         Ok(MemberSpec {
             member_id: id,
@@ -554,6 +570,15 @@ impl Specs for PlatformSpecs {
             // The pass sets it from the member row.
             run_as: None,
         })
+    }
+
+    /// The statement path when the engine takes it and members declare catalogs; else the member token.
+    fn act_as_path(&self) -> ActAsPath {
+        if self.engine.statements && self.catalogs.is_some() {
+            ActAsPath::Statement
+        } else {
+            ActAsPath::MemberToken
+        }
     }
 
     async fn refusal_causes(&self, _key: &ComputeKey) -> Result<RefusalCauses, StoreError> {
@@ -698,6 +723,24 @@ mod tests {
         assert_eq!(
             krishiv_platform_computes::backend::CLIENT_CA_PATH,
             krishiv_platform_identity::authority::CLIENT_CA_PATH
+        );
+    }
+
+    #[test]
+    fn the_statement_settings_name_the_routes_audiences_the_platform_uses() {
+        use krishiv_platform_computes::catalog_settings as settings;
+        assert_eq!(
+            settings::STATEMENT_ROOT,
+            crate::statement_exchange::STATEMENT_ROOT
+        );
+        assert_eq!(
+            settings::COMPUTE_INTERNAL_AUDIENCE,
+            krishiv_platform_http::internal::COMPUTE_INTERNAL_AUDIENCE
+        );
+        let member = Uuid::from_u128(7);
+        assert_eq!(
+            settings::member_audience(member),
+            krishiv_platform_identity::signer::statement::member_audience(member)
         );
     }
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, size, state, state_reason, start_cause, accepts_new, address, engine_version, backend_ref::text AS backend_ref, client_endpoints::text AS client_endpoints, (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, (extract(epoch FROM last_seen_at) * 1000000)::bigint AS seen_us, (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us, (extract(epoch FROM token_minted_at) * 1000000)::bigint AS token_us, trust_version, groups_version, local_uid, (extract(epoch FROM local_uid_freed_at) * 1000000)::bigint AS freed_us, local_uid_held_back, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", (extract(epoch FROM updated_at) * 1000000)::bigint AS \"updated_us!\" FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND (state NOT IN ('stopped', 'failed') OR updated_at >= to_timestamp($4::bigint / 1000000.0) OR backend_ref IS NOT NULL OR (local_uid IS NOT NULL AND local_uid_freed_at IS NULL AND NOT local_uid_held_back) OR id = (SELECT n.id FROM compute_members n WHERE n.org_id = $1 AND n.workspace_id = $2 AND n.compute_id = $3 ORDER BY n.created_at DESC, n.id DESC LIMIT 1)) ORDER BY created_at, id",
+  "query": "SELECT id, size, state, state_reason, start_cause, accepts_new, address, engine_version, backend_ref::text AS backend_ref, act_as_path, client_endpoints::text AS client_endpoints, (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, (extract(epoch FROM last_seen_at) * 1000000)::bigint AS seen_us, (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us, (extract(epoch FROM token_minted_at) * 1000000)::bigint AS token_us, trust_version, groups_version, local_uid, (extract(epoch FROM local_uid_freed_at) * 1000000)::bigint AS freed_us, local_uid_held_back, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", (extract(epoch FROM updated_at) * 1000000)::bigint AS \"updated_us!\" FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND (state NOT IN ('stopped', 'failed') OR updated_at >= to_timestamp($4::bigint / 1000000.0) OR backend_ref IS NOT NULL OR (local_uid IS NOT NULL AND local_uid_freed_at IS NULL AND NOT local_uid_held_back) OR id = (SELECT n.id FROM compute_members n WHERE n.org_id = $1 AND n.workspace_id = $2 AND n.compute_id = $3 ORDER BY n.created_at DESC, n.id DESC LIMIT 1)) ORDER BY created_at, id",
   "describe": {
     "columns": [
       {
@@ -99,42 +99,53 @@
       },
       {
         "ordinal": 9,
+        "name": "act_as_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "act_as_path"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "client_endpoints",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "started_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "ready_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "seen_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "idle_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "token_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "trust_version",
         "type_info": "Text",
         "origin": {
@@ -145,7 +156,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "groups_version",
         "type_info": "Text",
         "origin": {
@@ -156,7 +167,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "local_uid",
         "type_info": "Int4",
         "origin": {
@@ -167,13 +178,13 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "freed_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "local_uid_held_back",
         "type_info": "Bool",
         "origin": {
@@ -184,13 +195,13 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "created_us!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "updated_us!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -214,6 +225,7 @@
       true,
       true,
       null,
+      false,
       null,
       null,
       null,
@@ -229,5 +241,5 @@
       null
     ]
   },
-  "hash": "616eacf6e1c2d2887bb40b7181931107dd86ff92dae49f83bcc84ee8b54ed32e"
+  "hash": "1172cb57c3179884291e65892bee1768b375c1822be839213d7f6c6e06b011e9"
 }

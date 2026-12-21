@@ -27,6 +27,7 @@ use crate::claims::{
     LEASE, MemberRow, NewMember, OpenInterval, STOP_SENT, Snapshot, StartCause, TIMER, Turn,
 };
 use crate::compute_state::{DesiredState, StopReason};
+use crate::customer_code::ActAsPath;
 use crate::local::users::UserRange;
 use crate::member::{
     ComputeEffect, IntervalEffect, MemberEvent, MemberState, StateReason, Transition, transition,
@@ -55,6 +56,15 @@ pub trait Specs: Send + Sync {
         compute: &ComputeRow,
         member: &MemberRow,
     ) -> impl Future<Output = Result<MemberSpec, BackendError>> + Send;
+
+    /// The act-as path ([`ActAsPath`]) of a member whose object the pass is about to create: written to its row with
+    /// the object's reference and kept for the member's life, so a member whose object exists keeps the path its
+    /// engine was started with. It comes from this `platformd`'s configuration alone (its engine and wiring), never
+    /// from anything a member sends. The default, [`ActAsPath::MemberToken`], is the path of every engine without
+    /// the signed act-as assertion.
+    fn act_as_path(&self) -> ActAsPath {
+        ActAsPath::MemberToken
+    }
 
     /// The start-refusal causes that live outside the compute row (the admin run state, the organisation's
     /// certificate). The pass sets `deleted` and `stop_reason` itself.
@@ -804,6 +814,12 @@ where
         snap: &Snapshot,
         m: &MemberRow,
     ) -> Result<Step, StoreError> {
+        // The path is chosen when the object is made; one already made keeps the stored path it was made with.
+        let chosen = m.backend_ref.is_none().then(|| MemberRow {
+            act_as_path: self.specs.act_as_path(),
+            ..m.clone()
+        });
+        let m = chosen.as_ref().unwrap_or(m);
         let spec = self.specs.member_spec(&claim.key, &snap.compute, m);
         let Some(spec) = self.guarded(claim, spec).await? else {
             return Ok(Step::Lost);
@@ -1758,6 +1774,7 @@ mod tests {
             address: None,
             engine_version: None,
             backend_ref: None,
+            act_as_path: ActAsPath::MemberToken,
             client_endpoints: crate::backend::ClientEndpoints::default(),
             started_at: Some(Timestamp::UNIX_EPOCH),
             ready_at: Some(Timestamp::UNIX_EPOCH),

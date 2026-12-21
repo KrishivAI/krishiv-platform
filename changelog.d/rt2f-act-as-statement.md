@@ -26,3 +26,11 @@
   submit, every follow, cancel and release, the housekeeping's too), with the row's creation time as its `iat`, the
   session mode's groups, the compute-internal listener as issuer and the program certificate's name as actor; before
   the signer is loaded or the listener is bound, and on `member_token` members, calls go without (C-6).
+- Internal: a member on the `statement` path gets catalog settings for delegated auth: every catalog exchanges the
+  statement's assertion at the compute-internal listener's `/internal/compute/v1/statement/token`, and the member
+  checks the assertion against that listener's issuer, its own `krishiv:member:<id>` audience and the listener's key
+  set (ES256, at most 24 hours); its catalogs read no member token. The path is fixed when the member starts and
+  written with its create. `platformd` starts members on it only with
+  `KRISHIV_COMPUTES_LOCAL_ENGINE_STATEMENTS=true` (default `false`: no released engine takes these settings yet, and
+  a `statement` member on such an engine fails its start) and with catalogs wired; Kubernetes members stay on
+  `member_token` (C-6).

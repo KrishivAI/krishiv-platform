@@ -182,6 +182,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     },
     XorgGrant {
         table: "compute_members",
+        privilege: "UPDATE (act_as_path)",
+        why: "the reconcile loop's act-as path, fixed with the member's start (T8 RT2-f, C-6)",
+    },
+    XorgGrant {
+        table: "compute_members",
         privilege: "UPDATE (address)",
         why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
     },

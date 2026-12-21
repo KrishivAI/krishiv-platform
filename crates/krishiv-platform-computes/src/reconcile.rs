@@ -680,6 +680,7 @@ mod tests {
             address: None,
             engine_version: None,
             backend_ref: None,
+            act_as_path: crate::customer_code::ActAsPath::MemberToken,
             client_endpoints: ClientEndpoints::default(),
             started_at: Some(at(0)),
             ready_at: None,

@@ -37,7 +37,7 @@ use krishiv_platform_api::FrameConfig;
 use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
-use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
+use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE,
     StatementEngine, Submission, Submitted, Target,
@@ -534,6 +534,7 @@ impl Lab {
             workspace_name: "w",
             catalogs: &names,
             managed_folder: &folder,
+            auth: CatalogAuth::MemberToken,
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
         let server = start(&authority, &engine_dir, made.settings, &token).await?;

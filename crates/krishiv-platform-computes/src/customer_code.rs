@@ -33,6 +33,14 @@ pub enum ActAsPath {
     Statement,
 }
 
+impl std::str::FromStr for ActAsPath {
+    type Err = ParseError;
+
+    fn from_str(word: &str) -> Result<Self, Self::Err> {
+        Self::parse(word)
+    }
+}
+
 impl ActAsPath {
     /// The stored word.
     #[must_use]

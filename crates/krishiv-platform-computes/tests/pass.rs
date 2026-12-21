@@ -21,6 +21,7 @@ use krishiv_platform_computes::backend::{
     TrustMaterial, WriterLost,
 };
 use krishiv_platform_computes::claims::{self, ComputeKey, ComputeRow, MemberRow, StartCause};
+use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_computes::local::users::UserRange;
 use krishiv_platform_computes::pass::{Activity, Executor, Outcome, Specs};
 use krishiv_platform_computes::reconcile::Policy;
@@ -259,7 +260,8 @@ impl ComputeBackend for Fake {
 /// the spec and in [`Specs::member_trust`]); `trust_fail` makes both trust calls an error, and `trust_asks` counts
 /// [`Specs::member_trust`] calls; `spec_unavailable` makes [`Specs::member_spec`] a retryable error. `groups`
 /// numbers the group document [`Specs::resource_groups`] gives (0 for none); `groups_fail` makes
-/// [`Specs::apply_groups`] an error, and `groups_writes` counts its calls.
+/// [`Specs::apply_groups`] an error, and `groups_writes` counts its calls. `statement` makes
+/// [`Specs::act_as_path`] the statement path, and `statement_specs` counts the specs made for a member on it.
 struct FixedSpecs {
     idle: AtomicBool,
     session: AtomicI64,
@@ -276,6 +278,8 @@ struct FixedSpecs {
     groups: AtomicI64,
     groups_fail: AtomicBool,
     groups_writes: AtomicI64,
+    statement: AtomicBool,
+    statement_specs: AtomicI64,
 }
 
 impl FixedSpecs {
@@ -296,6 +300,8 @@ impl FixedSpecs {
             groups: AtomicI64::new(0),
             groups_fail: AtomicBool::new(false),
             groups_writes: AtomicI64::new(0),
+            statement: AtomicBool::new(false),
+            statement_specs: AtomicI64::new(0),
         }
     }
 
@@ -325,6 +331,9 @@ impl Specs for FixedSpecs {
                 reason: "the spec is not resolvable now".into(),
             });
         }
+        if member.act_as_path == ActAsPath::Statement {
+            self.statement_specs.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(MemberSpec {
             member_id: MemberId(member.id),
             org_id: key.org_id,
@@ -345,6 +354,14 @@ impl Specs for FixedSpecs {
             run_as: None,
             trust: self.material(""),
         })
+    }
+
+    fn act_as_path(&self) -> ActAsPath {
+        if self.statement.load(Ordering::SeqCst) {
+            ActAsPath::Statement
+        } else {
+            ActAsPath::MemberToken
+        }
     }
 
     async fn refusal_causes(&self, _key: &ComputeKey) -> Result<RefusalCauses, StoreError> {
@@ -1156,6 +1173,67 @@ async fn an_engine_that_ends_at_start_is_told_with_its_last_output() -> TestResu
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[0].starts_with("start_retried: ") && told[0].contains("ports taken"));
     assert_eq!(told[1], format!("start_failed: {text}"));
+    Ok(())
+}
+
+async fn act_as_path_of(db: &TestDb, key: ComputeKey, id: Uuid) -> Result<String, Box<dyn Error>> {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let (path,): (String,) =
+        sqlx::query_as("SELECT act_as_path FROM compute_members WHERE compute_id = $1 AND id = $2")
+            .bind(key.compute_id)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    Ok(path)
+}
+
+#[tokio::test]
+async fn a_member_takes_the_act_as_path_of_its_create_and_keeps_it() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "p-act-as", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let specs = FixedSpecs::busy();
+    specs.statement.store(true, Ordering::SeqCst);
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    pass(&exec, &clock, key, 1).await?;
+    let id = one(&members(&db, key).await?)?.0;
+    assert_eq!(
+        act_as_path_of(&db, key, id).await?,
+        "member_token",
+        "a member with no object yet has the column's default"
+    );
+    pass(&exec, &clock, key, 2).await?;
+    assert!(one(&members(&db, key).await?)?.4, "the object is made");
+    assert_eq!(act_as_path_of(&db, key, id).await?, "statement");
+    assert_eq!(
+        specs.statement_specs.load(Ordering::SeqCst),
+        1,
+        "the spec is made on the chosen path"
+    );
+
+    // A platformd configured otherwise later leaves the member on the path its engine was started with.
+    specs.statement.store(false, Ordering::SeqCst);
+    fake.set(id, ObservedState::Running).await;
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    assert_eq!(act_as_path_of(&db, key, id).await?, "statement");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_of_the_default_specs_is_on_the_member_token_path() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "p-act-as-default", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let (id, _, _, _, has_ref) = one(&members(&db, key).await?)?.clone();
+    assert!(has_ref);
+    assert_eq!(act_as_path_of(&db, key, id).await?, "member_token");
     Ok(())
 }
 
