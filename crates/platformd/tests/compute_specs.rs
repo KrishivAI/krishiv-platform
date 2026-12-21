@@ -98,6 +98,7 @@ fn specs(certificate: &Arc<ProgramCertificate>, member_id: bool) -> PlatformSpec
 
 fn compute(backend: &str) -> ComputeRow {
     ComputeRow {
+        owner_principal: Uuid::from_u128(9),
         name: "default".into(),
         kind: "interactive".into(),
         profile: Profile::Sql,

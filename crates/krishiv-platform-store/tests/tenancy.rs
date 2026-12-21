@@ -340,7 +340,9 @@ const IDENTITY_ORG_ROWS: &str = "\
                SELECT {org}, gen_random_uuid(), id, {ws}, {p}, 'http://127.0.0.1/cb', \
                       'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', sha256('c'), now() + interval '1 minute' \
                FROM c RETURNING id) \
-    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s";
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s; \
+    INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus')";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
@@ -444,6 +446,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) \
+    SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
     INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) \
@@ -613,6 +617,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("file_versions", "org_id", "checksum = 'renamed'"),
     ("commit_log", "org_id", "support_id = 'renamed'"),
     ("table_commit_stats", "org_id", "operation = 'renamed'"),
+    ("table_quality_state", "org_id", "muted_at = now()"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
     ("branches", "org_id", "name = 'renamed'"),
     ("branch_tables", "org_id", "base_resolved = true"),
@@ -700,6 +705,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("notebook_presence", "org_id", "generation = 1"),
     ("notebook_snapshots", "org_id", "object = 'renamed'"),
     ("webhook_endpoints", "org_id", "version = 2"),
+    ("org_quotas", "org_id", "version = 2"),
     ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),

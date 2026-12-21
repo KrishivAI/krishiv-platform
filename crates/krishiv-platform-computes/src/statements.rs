@@ -77,6 +77,11 @@ pub const REATTACH_CALL: Duration = Duration::from_secs(5);
 /// [`REATTACH_CALL`] whole, so every step makes progress.
 pub const REATTACH_BUDGET: Duration = Duration::from_secs(15);
 
+/// How long after its insert a `run_query` row still open is ended by the housekeeping and stopped on its member:
+/// far past the tool's longest answer, so only a process that ended left it. Nobody reads such a row again, so it
+/// is never reattached.
+pub const MCP_LIFE: SignedDuration = SignedDuration::from_mins(2);
+
 /// How long after a `running` or `succeeded` row's last write the housekeeping asks the engine about it: under the housekeeping's
 /// period, so every row is asked each period, and far under the engine's 5 min without a stream.
 pub const FOLLOW_EVERY: SignedDuration = SignedDuration::from_secs(45);
@@ -397,6 +402,10 @@ pub enum StatementError {
     /// `idempotency_mismatch` (api.md rule 4).
     #[error("the Idempotency-Key was used with another request")]
     KeyMismatch,
+    /// The principal has [`MCP_CALLS_AT_ONCE`] MCP statements that have not ended in this workspace. Nothing was
+    /// written.
+    #[error("too many MCP statements at once")]
+    TooManyAtOnce,
     /// The database.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -464,6 +473,35 @@ impl Raw {
     }
 }
 
+/// How many `run_query` statements of one principal may be open at once in one workspace.
+pub const MCP_CALLS_AT_ONCE: i64 = 4;
+
+/// The first key of the two-key advisory lock that serialises one principal's MCP statements in one workspace: the
+/// bytes of `mcpq`. The two-key locks are a key space of their own.
+const MCP_CALLS_LOCK: i32 = 0x6d63_7071;
+
+/// Whether the owner has no room for one more MCP statement. The lock lasts to the transaction's end, so two calls
+/// at once, on any replica, never both take the last place. Two principals whose hashes are equal only wait for
+/// each other.
+async fn mcp_full(tx: &mut TenantTx, owner: &Owner) -> Result<bool, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(MCP_CALLS_LOCK)
+        .bind(format!("{}:{}", owner.workspace_id, owner.principal))
+        .execute(&mut **tx)
+        .await?;
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND origin = 'mcp' \
+           AND state IN ('pending', 'running')",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(owner.principal)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(open >= MCP_CALLS_AT_ONCE)
+}
+
 /// The mode of a row's `writes`.
 const fn mode(writes: bool) -> SessionMode {
     if writes {
@@ -481,10 +519,12 @@ fn later(at: Timestamp, by: SignedDuration) -> Result<Timestamp, StoreError> {
 /// Commits a statement `pending`. The same owner's same key (in the same origin, and for the MCP route the same
 /// `jti`) with the same request hash answers the stored row; with another hash [`StatementError::KeyMismatch`].
 /// Two people's equal keys never meet. The row expires [`RESULT_LIFE`] after `created_at` unless it is running
-/// then (housekeeping removes only final rows).
+/// then (housekeeping removes only final rows). An MCP statement is refused while its owner has
+/// [`MCP_CALLS_AT_ONCE`] open in the workspace.
 ///
 /// # Errors
-/// [`StatementError::KeyMismatch`], or the database (a compute not in the workspace is refused by its key).
+/// [`StatementError::KeyMismatch`], [`StatementError::TooManyAtOnce`], or the database (a compute not in the
+/// workspace is refused by its key).
 pub async fn insert(
     store: &Store,
     owner: &Owner,
@@ -492,6 +532,9 @@ pub async fn insert(
 ) -> Result<Inserted, StatementError> {
     let expires = later(s.created_at, RESULT_LIFE)?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    if matches!(s.origin, Origin::Mcp { .. }) && mcp_full(&mut tx, owner).await? {
+        return Err(StatementError::TooManyAtOnce);
+    }
     let done = sqlx::query!(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
                                          session_id, operation_id, idempotency_key, request_hash, created_at, \
@@ -1150,7 +1193,11 @@ pub async fn waiting_for_start(
     let gate = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
         Ok(gate) => gate,
         Err(
-            AskError::Refused(_) | AskError::NotFound | AskError::NotRunning | AskError::Full(_),
+            AskError::Refused(_)
+            | AskError::NotFound
+            | AskError::NotRunning
+            | AskError::Full(_)
+            | AskError::Quota(_),
         ) => Gate::Closed,
         Err(AskError::Store(e)) => return Err(e),
     };
@@ -1259,6 +1306,10 @@ pub trait Reattach: Send + Sync {
     /// Frees what the members hold for removed rows. Returns at once and is best effort: an engine frees an idle
     /// session by itself later.
     fn release(&self, removed: Vec<HeldOperation>);
+
+    /// Cancels `run_query` statements the housekeeping ended ([`MCP_LIFE`]) and frees their sessions. Returns at
+    /// once and is best effort, as [`Self::release`].
+    fn stop(&self, _ended: Vec<HeldOperation>) {}
 }
 
 /// A [`Reattach`] that finds nothing: every `pending` row past the window ends [`OUTCOME_UNKNOWN`]. For a process
@@ -1279,6 +1330,7 @@ impl Reattach for NoReattach {
 }
 
 /// A [`HeldOperation`] as its queries read it.
+#[derive(sqlx::FromRow)]
 struct HeldRow {
     org_id: Uuid,
     workspace_id: Uuid,
@@ -1402,6 +1454,9 @@ impl StatementHousekeeping {
         let follow_before = now
             .checked_sub(FOLLOW_EVERY)
             .map_err(|e| StoreError::Refused(format!("console_statements: {now} - follow: {e}")))?;
+        let mcp_before = now.checked_sub(MCP_LIFE).map_err(|e| {
+            StoreError::Refused(format!("console_statements: {now} - run_query: {e}"))
+        })?;
         let expires = later(now, RESULT_LIFE)?;
         // No holder: the role reads every organization and writes nothing. Find one workspace with work.
         sqlx::query!(
@@ -1414,7 +1469,7 @@ impl StatementHousekeeping {
               WHERE finished_at IS NOT NULL AND expires_at <= to_timestamp($1::bigint / 1000000.0) LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
-              WHERE state = 'pending' AND created_at <= to_timestamp($2::bigint / 1000000.0) LIMIT 1) \
+              WHERE state = 'pending' AND origin <> 'mcp' AND created_at <= to_timestamp($2::bigint / 1000000.0) LIMIT 1) \
              UNION ALL \
              (SELECT s.org_id, s.workspace_id FROM console_statements s \
               WHERE s.state = 'running' AND NOT EXISTS ( \
@@ -1425,12 +1480,17 @@ impl StatementHousekeeping {
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
               WHERE (state = 'running' OR state = 'succeeded' AND expires_at > to_timestamp($1::bigint / 1000000.0)) \
-                AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
+                AND origin <> 'mcp' AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
               ORDER BY updated_at LIMIT 1) \
+             UNION ALL \
+             (SELECT org_id, workspace_id FROM console_statements \
+              WHERE state IN ('pending', 'running') AND origin = 'mcp' \
+                AND created_at <= to_timestamp($4::bigint / 1000000.0) LIMIT 1) \
              LIMIT 1",
             now.as_microsecond(),
             window_start.as_microsecond(),
             follow_before.as_microsecond(),
+            mcp_before.as_microsecond(),
         )
         .fetch_optional(&mut **tx)
         .await?
@@ -1452,7 +1512,7 @@ impl StatementHousekeeping {
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state = 'pending' \
-               AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
+               AND s.origin <> 'mcp' AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
              ORDER BY s.created_at, s.id LIMIT $4",
             holder.org_id,
             holder.workspace_id,
@@ -1472,7 +1532,7 @@ impl StatementHousekeeping {
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.updated_at <= to_timestamp($3::bigint / 1000000.0) \
-               AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) \
+               AND s.origin <> 'mcp' AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) \
              ORDER BY s.updated_at, s.id LIMIT $4",
             holder.org_id,
             holder.workspace_id,
@@ -1540,6 +1600,31 @@ impl StatementHousekeeping {
         .into_iter()
         .map(|id| (id, Some(MEMBER_LOST.to_owned())))
         .collect();
+        // A `run_query` row no process answers any more. Its rows are read by nobody, so it is stopped, not followed.
+        let stopped: Vec<HeldOperation> = sqlx::query_as::<_, HeldRow>(
+            "UPDATE console_statements s SET \
+                 state = CASE WHEN s.state = 'pending' AND s.member_id IS NULL THEN 'not_started' ELSE 'cancelled' END, \
+                 finished_at = to_timestamp($4::bigint / 1000000.0), updated_at = to_timestamp($4::bigint / 1000000.0), \
+                 expires_at = greatest(s.expires_at, to_timestamp($5::bigint / 1000000.0)) \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.origin = 'mcp' AND s.state IN ('pending', 'running') \
+               AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS mcp, s.compute_id, s.member_id, \
+                 (SELECT m.address FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS address, \
+                 s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+        )
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
+        .bind(mcp_before.as_microsecond())
+        .bind(now.as_microsecond())
+        .bind(expires.as_microsecond())
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .map(HeldOperation::from)
+        .collect();
+        ended.extend(stopped.iter().map(|s| (s.id, None)));
         for (s, end) in ends {
             let done = sqlx::query!(
                 "UPDATE console_statements SET state = $4, error_class = $5, error = $6, \
@@ -1641,6 +1726,13 @@ impl StatementHousekeeping {
         // Their rows read as gone already (`expires_at` is past), so a rolled back step loses nothing.
         self.reattach.release(
             removed
+                .into_iter()
+                .filter(|s| s.address.is_some())
+                .collect(),
+        );
+        // A rolled back step leaves the row open and the operation stopped: the next step ends the row.
+        self.reattach.stop(
+            stopped
                 .into_iter()
                 .filter(|s| s.address.is_some())
                 .collect(),

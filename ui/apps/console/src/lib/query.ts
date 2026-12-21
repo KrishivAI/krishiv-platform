@@ -10,6 +10,7 @@ export const keys = {
   authMethods: () => ["auth", "methods"] as const,
   setupLink: (code: string) => ["auth", "setup", code] as const,
   invitation: (code: string) => ["auth", "invitation", code] as const,
+  clientConsent: (request: string) => ["me", "client-consent", request] as const,
   deviceRequest: (code: string) => ["me", "device-request", code] as const,
   // `token`: the subject type of `token.create|delete`.
   myTokens: () => ["me", "token", "list"] as const,
