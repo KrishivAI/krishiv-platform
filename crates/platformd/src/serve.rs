@@ -685,6 +685,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::routes::entries());
     entries.extend(krishiv_platform_identity::own::entries());
     entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
+    entries.extend(krishiv_platform_identity::org_setting_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
     entries.extend(krishiv_platform_identity::agent_routes::entries());
     entries.extend(krishiv_platform_identity::team_routes::entries());
@@ -1011,7 +1012,8 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
             Denials::new(store.clone(), Arc::clone(&clock)).settings(
                 krishiv_platform_tenancy::settings::KEYS
                     .iter()
-                    .map(|(key, ..)| *key),
+                    .map(|(key, ..)| *key)
+                    .chain(krishiv_platform_identity::org_setting_routes::KEYS),
             ),
         )
         .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
@@ -1020,6 +1022,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
+    let router = krishiv_platform_identity::org_setting_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
     let router = krishiv_platform_identity::agent_routes::mount(router)?;
     let router = krishiv_platform_identity::team_routes::mount(router)?;
