@@ -26,6 +26,7 @@ pub mod operation;
 pub mod operation_routes;
 pub mod page;
 pub mod placement;
+pub mod product_events;
 pub mod project_kind;
 mod router;
 pub mod run_as;

@@ -13,6 +13,7 @@ publish = false
 [dependencies]
 axum = { workspace = true, features = ["json", "query", "tokio", "http1"] }
 jiff = { workspace = true }
+krishiv-platform-ext = { workspace = true }
 krishiv-platform-http = { workspace = true }
 krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-platform-store = { workspace = true }
@@ -23,14 +24,14 @@ serde_json = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }
+tracing = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4", "v7"] }
 
 [dev-dependencies]
 krishiv-platform-testkit = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt", "io-util"] }
-tracing = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "io-util", "test-util"] }
 tracing-subscriber = { workspace = true }
 
 [lints]

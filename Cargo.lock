@@ -2381,6 +2381,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "jiff 0.2.46",
+ "krishiv-platform-ext",
  "krishiv-platform-http",
  "krishiv-platform-sandbox-backend",
  "krishiv-platform-store",
