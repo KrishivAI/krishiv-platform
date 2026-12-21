@@ -107,3 +107,32 @@ fn a_tuple_is_a_list_of_its_positions_types() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn the_variants_of_a_tagged_union_are_classes() -> Result<(), String> {
+    let variant = |tag: &str, field: &str| {
+        json!({
+            "type": "object",
+            "required": ["type", field],
+            "properties": {"type": {"type": "string", "enum": [tag]}, field: {"type": "string"}},
+        })
+    };
+    let source = json!({"oneOf": [variant("saved_query", "name"), variant("sql", "sql")]});
+    let text = module(json!({"Source": source.clone()}))?;
+    assert!(
+        text.contains("class SourceSavedQuery(TypedDict):"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Source: TypeAlias = Union[\"SourceSavedQuery\", \"SourceSql\"]\n"),
+        "{text}"
+    );
+    assert!(text.contains("    \"SourceSql\",\n"), "{text}");
+
+    let taken = module(json!({"Source": source, "SourceSql": {"type": "string"}}));
+    assert_eq!(
+        taken,
+        Err("Source: its variant `SourceSql` is a schema's name too".to_owned())
+    );
+    Ok(())
+}
