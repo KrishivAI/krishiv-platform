@@ -227,11 +227,12 @@ pub(crate) fn frozen_migrations(paths: &[&str]) -> Result<(), Vec<String>> {
 
 /// The migration rules for the migrations a PR adds (`base`: the file names of the migrations on the base branch;
 /// `added`: the PR's new files with their text). A new migration has a name of the form sqlx reads, `<14-digit
-/// version>_<words>.sql`, a version later than the newest on the base (sqlx applies in version order, and a
-/// database that has applied a newer one refuses an older one), a version no other migration has, and a finite
-/// `lock_timeout` as its first statement (Postgres waits for ever by default). A `-- no-transaction` file (sqlx's
-/// marker, which must be its first line: `CREATE INDEX CONCURRENTLY`) holds one statement that cannot set one, and
-/// `migrate` sets the session's lock wait before it runs.
+/// version>_<words>.sql`, a version later than the newest on the base, a version no other migration has, and a
+/// finite `lock_timeout` as its first statement (Postgres waits for ever by default). "Later", because sqlx applies
+/// what is missing in version order, an older version too: a fresh database would run it before the newer ones and
+/// an upgraded database after them. A `-- no-transaction` file (sqlx's marker, which must be its first line:
+/// `CREATE INDEX CONCURRENTLY`) holds one statement that cannot set a lock wait, and `migrate` sets the session's
+/// before it runs.
 pub(crate) fn new_migrations(base: &[&str], added: &[(&str, &str)]) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     let name_of = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
