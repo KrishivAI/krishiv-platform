@@ -363,6 +363,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
     action("mcp_statement.run", &["mcp_run_statement"]),
+    action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
     action("network.connection.refused", &[]),
     action("notebook_session.create", &["create_notebook_session"]),

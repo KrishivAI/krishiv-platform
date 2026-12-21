@@ -23,6 +23,7 @@ pub mod invitation;
 pub mod jose;
 pub mod mcp_routes;
 pub mod mcp_sign_in;
+pub mod mcp_token;
 pub mod me;
 pub mod oidc_callback;
 pub mod oidc_client;

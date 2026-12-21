@@ -249,6 +249,9 @@ pub fn document(table: &RouteTable, surface: Surface) -> Result<Value, Vec<DocPr
         if entry.body_optional && doc.request.is_none() {
             problem("an optional body needs a request schema".to_owned());
         }
+        if entry.form_body && doc.request.is_none() {
+            problem("a form body needs a request schema".to_owned());
+        }
         if entry.bytes_body.is_some() && doc.request.is_some() {
             problem("a body is bytes or has a request schema, not both".to_owned());
         }
@@ -431,10 +434,20 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         }
         responses.insert(answer.status.to_string(), response);
     }
+    let (says, error) = match entry.errors {
+        Some(own) => (
+            "An error: `error` is what a program branches on.",
+            to_json(&(own.schema)(schemas)),
+        ),
+        None => (
+            "An error: `code` is what a program branches on.",
+            error.clone(),
+        ),
+    };
     responses.insert(
         "default".to_owned(),
         json!({
-            "description": "An error: `code` is what a program branches on.",
+            "description": says,
             "headers": {header_name(REQUEST_ID.as_str()): request_id},
             "content": {"application/json": {"schema": error}},
         }),
@@ -448,9 +461,14 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         operation["parameters"] = Value::Array(parameters);
     }
     if let Some(request) = doc.request {
+        let media_type = if entry.form_body {
+            "application/x-www-form-urlencoded"
+        } else {
+            "application/json"
+        };
         operation["requestBody"] = json!({
             "required": !entry.body_optional,
-            "content": {"application/json": {"schema": to_json(&request(schemas))}},
+            "content": {media_type: {"schema": to_json(&request(schemas))}},
         });
     }
     if let Some(media_type) = entry.bytes_body {
