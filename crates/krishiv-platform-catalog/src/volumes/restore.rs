@@ -151,7 +151,15 @@ pub async fn restore_open<B: StorageBackend>(
         handle_id: job.handle.id,
     };
     let done = async {
-        copy(store, backend, &at, restore.version, &job).await?;
+        copy(
+            store,
+            backend,
+            &at,
+            restore.version,
+            &job.handle.staging_key,
+            &job.source,
+        )
+        .await?;
         if restore.file_id.is_some() {
             undelete(store, backend, &at, &job).await
         } else {
@@ -234,6 +242,7 @@ async fn judge(conn: &mut PgConnection, restore: &Restore<'_>) -> Result<Judged,
         restore.if_version,
         &location,
         &source.key,
+        false,
     )
     .await?;
     Ok(Judged::Copy(Job {
@@ -271,16 +280,18 @@ async fn free_path(
     }
 }
 
-/// Copies the version's bytes to the handle's staging key.
-async fn copy<B: StorageBackend>(
+/// Copies the bytes of `version` of the target's file, found at `source`, to the handle's `staging_key`; judged again
+/// from the version's row when they moved.
+pub(super) async fn copy<B: StorageBackend>(
     store: &Store,
     backend: &B,
     at: &Target,
     version: &VersionName,
-    job: &Job,
+    staging_key: &str,
+    source: &Source,
 ) -> Result<(), RestoreError> {
-    let target = Prefix::key(&job.handle.staging_key)?;
-    let mut source = job.source.clone();
+    let target = Prefix::key(staging_key)?;
+    let mut source = source.clone();
     for _ in 0..MOVES {
         let mut request = CopyRequest::new(Prefix::key(&source.key)?, target.clone());
         request.source_version.clone_from(&source.store_version);
@@ -329,7 +340,14 @@ async fn undelete<B: StorageBackend>(
     Ok(tx)
 }
 
-async fn abandon<B: StorageBackend>(store: &Store, backend: &B, at: &Target, staging_key: &str) {
+/// Ends the handle of a copy that will not be committed and removes its staging object; best-effort, as the staging
+/// sweep removes what this leaves.
+pub(super) async fn abandon<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    staging_key: &str,
+) {
     if let Ok(mut tx) = store.workspace(at.org_id, at.workspace_id).await
         && handles::void(&mut tx, at.handle_id).await.is_ok()
         && tx.commit().await.is_ok()

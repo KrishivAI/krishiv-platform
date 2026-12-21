@@ -27,6 +27,8 @@ pub mod mcp_reads;
 pub mod mcp_statements;
 pub mod mcp_tokens;
 
+mod cli;
+pub mod ext;
 pub mod migrate;
 mod mounts;
 mod notebooks_mount;
@@ -49,6 +51,10 @@ pub mod volume_access;
 pub mod volume_files;
 pub mod webhook_routes;
 pub mod webhook_sender;
+
+pub use cli::run;
+pub use ext::Extensions;
+pub use mounts::PublicState;
 
 use std::sync::Arc;
 
@@ -101,7 +107,13 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
 /// dashboard, alerts) is in [`entries`] but answers `404` until `serve` mounts it, so it is not published.
 #[must_use]
 pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
-    let public = serve::public_entries();
+    served_entries_with(&Extensions::open())
+}
+
+/// [`served_entries`] over `ext`, the extensions the binary links.
+#[must_use]
+pub fn served_entries_with(ext: &Extensions) -> Vec<&'static krishiv_platform_api::RouteEntry> {
+    let public = serve::public_entries_with(ext);
     entries()
         .into_iter()
         .filter(|e| {
@@ -116,5 +128,13 @@ pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
 /// # Errors
 /// Every [`RouteProblem`] of the assembled entries ([`RouteTable::new`]).
 pub fn route_table() -> Result<RouteTable, Vec<RouteProblem>> {
-    RouteTable::new(served_entries())
+    route_table_with(&Extensions::open())
+}
+
+/// [`route_table`] over `ext`.
+///
+/// # Errors
+/// As [`route_table`].
+pub fn route_table_with(ext: &Extensions) -> Result<RouteTable, Vec<RouteProblem>> {
+    RouteTable::new(served_entries_with(ext))
 }
