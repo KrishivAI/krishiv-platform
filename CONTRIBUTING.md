@@ -147,8 +147,8 @@ yourself.
 
 ## Pull requests
 
-- One change per pull request, under 10,000 counted changed lines (test code at half weight; lock files and generated
-  files are not counted). Smaller is reviewed faster.
+- One change per pull request. CI prints its size (counted changed lines: test code at half weight; lock files and
+  generated files are not counted) and nothing fails on it, but a smaller change is reviewed faster.
 - Open the pull request as a draft while you work: on a draft CI runs only the fast checks (fmt, lints, secrets,
   private terms, PR policy) and its `gates-ready` stays red; the whole gate runs when you mark it ready for review
   and on every push after that.

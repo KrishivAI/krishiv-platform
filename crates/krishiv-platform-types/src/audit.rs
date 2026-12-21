@@ -295,6 +295,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             ],
         )
     },
+    action("branch.create", &["create_branch"]),
+    action("branch.discard", &["discard_branch"]),
     changing("budget.create", &["create_budget"], BUDGET),
     changing("budget.delete", &["delete_budget"], BUDGET),
     changing("budget.update", &["update_budget"], BUDGET),

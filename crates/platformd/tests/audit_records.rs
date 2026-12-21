@@ -337,7 +337,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 98;
+const OPERATIONS: usize = 100;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -556,12 +556,14 @@ const WITHOUT_FAILED: [&str; 25] = [
 ];
 
 /// The catalog's writes over the REST API (drops, schema and catalog create, comment changes of catalogs and schemas,
-/// rename), which have no call here yet. `platformd`'s `browse_routes` tests hold the records of their allowed and
-/// refused calls. A failed call of one (a stale `If-Match`, a name taken) leaves no record yet: when it does, its
-/// calls come here and this list goes.
-const CATALOG: [&str; 8] = [
+/// rename) and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
+/// `branch_routes` tests hold the records of their allowed and refused calls. A failed call of one (a stale
+/// `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and this list goes.
+const CATALOG: [&str; 10] = [
+    "create_branch",
     "create_catalog",
     "create_schema",
+    "discard_branch",
     "drop_catalog",
     "drop_object",
     "drop_schema",
@@ -722,10 +724,25 @@ impl Rows<'_> {
     }
 }
 
-#[tokio::test]
-async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
-    // On the heap: the run's future is larger than a test thread's stack.
-    Box::pin(every_operation_run()).await
+/// A thread of its own with a big stack: the run starts the whole server in a debug build, and the frames of that
+/// start-up outgrow a test thread's 2 MiB whenever the server gains a mount.
+#[test]
+fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
+    let run = std::thread::Builder::new()
+        .name("every-operation".to_owned())
+        .stack_size(64 << 20)
+        .spawn(|| -> Result<(), String> {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?;
+            runtime
+                .block_on(Box::pin(every_operation_run()))
+                .map_err(|e| e.to_string())
+        })?;
+    run.join()
+        .map_err(|_| "the run panicked")?
+        .map_err(Into::into)
 }
 
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]

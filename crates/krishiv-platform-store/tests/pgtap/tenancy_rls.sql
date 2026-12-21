@@ -60,12 +60,15 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The project deployments' rows: `pj_<w>` a project, `tn_<w>` its shared target name, `pt_<w>` the target
         -- and `pd_<w>` its deployment.
         -- The jobs module: `job_<w>` a job, `jobv_<w>` its version, `run_<w>` a run.
+        -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
+        -- `brs_<w>` a branch with no table yet (the own insert's).
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
                            ('pt', '10'), ('pd', '11'),
-                           ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16')) AS k (p, n),
+                           ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
+                           ('br', '17'), ('brs', '18')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -165,6 +168,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''dismissed'')', 'reason = ''renamed''',
          false, NULL, false, NULL),
+        ('branches', 'org_id', 'workspace',
+         'INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''probe'', ''probe'', ''workspace'', gen_random_uuid(), '
+         'now() + interval ''1 day'')', 'name = ''renamed''', false, NULL, false, NULL),
+        ('branch_tables', 'org_id', 'workspace',
+         'INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000018a1'', ''00000000-0000-4000-8000-0000000003a1'', '
+         '''x'')', 'base_resolved = true', false, NULL, false, NULL),
         ('schema_byte_deltas', 'org_id', 'workspace',
          'INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000002a1'', 1, ''commit'')',
@@ -746,6 +757,14 @@ BEGIN
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 's3://x/r', 'dismissed'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- Branches (C2): `br_<w>` holds `tb_<w>`, `brs_<w>` holds nothing yet.
+    INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(p || '_' || w), p, p, 'workspace', gen_random_uuid(),
+           now() + interval '1 day'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w), (VALUES ('br'), ('brs')) AS k (p);
+    INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('br_' || w), tap_tests.id('tb_' || w), 's3://x/m'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('sc_' || w), 1, 'commit'

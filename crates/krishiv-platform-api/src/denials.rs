@@ -50,6 +50,7 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// those parameters. A route of a workspace means a notebook session by `session`, and a route of the caller their own
 /// sign-in.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
+    ("branch", "branch"),
     ("budget", "budget"),
     ("cat", "catalog"),
     ("compute", "compute"),

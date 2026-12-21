@@ -406,7 +406,7 @@ const CATALOG_ORG_ROWS: &str = "\
     INSERT INTO workspace_old_names (org_id, renamed_workspace_id, name_key, until) \
     VALUES ({org}, {ws}, 'old', now() + interval '90 days')";
 
-/// One row of every workspace table of the catalog (CT-T1) and of the sample install (AO1-5), owned by the
+/// One row of every workspace table of the catalog (CT-T1, branches C2) and of the sample install (AO1-5), owned by the
 /// principal `{p}`.
 const CATALOG_WORKSPACE_ROWS: &str = "\
     WITH c AS (INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
@@ -440,6 +440,10 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
+    INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'dev', 'dev', 'workspace', {p}, now() + interval '1 day'); \
+    INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location) \
+    SELECT b.org_id, b.workspace_id, b.id, t.object_id, 's3://x/t/m' FROM branches b, tables t; \
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, 1, 'commit' FROM schemas; \
     INSERT INTO sample_installs (org_id, workspace_id, state, operation_id, created_by) \
@@ -604,6 +608,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("commit_log", "org_id", "support_id = 'renamed'"),
     ("table_commit_stats", "org_id", "operation = 'renamed'"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
+    ("branches", "org_id", "name = 'renamed'"),
+    ("branch_tables", "org_id", "base_resolved = true"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
     ("computes", "org_id", "kind = 'job'"),
     ("compute_members", "org_id", "address = 'x'"),
