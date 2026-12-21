@@ -488,6 +488,7 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
         table: "query_live",
         privilege: "UPDATE",
         columns: &[
+            "member_id",
             "state",
             "principal_id",
             "principal_name",
@@ -510,7 +511,8 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "submitted_seen",
             "state_seq",
         ],
-        why: "the upsert's update and the late Submitted's fill, never the key or member_id (audit section 4, AU-T2)",
+        why: "the upsert's update, the late Submitted's and Started's fills, and the member of a row that has none; never \
+              the key (audit section 4, AU-T2, CO-1)",
     },
     XorgColumnGrant {
         table: "ingest_positions",
@@ -625,6 +627,8 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "state_seq",
             // The interval close's and the sweep's `WHERE member_id = ...`.
             "member_id",
+            // Whether a start was read: a late `Started` and the end record fill only a missing one (CO-1).
+            "started_at",
         ],
     ),
     // The split's job finds the hours that are not final; housekeeping deletes by the hour (CO-1).

@@ -1,10 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The frame of every signed-in page (UI6): top bar with the switcher,
-     search, + New, help, theme and profile; the menu, an icon rail under 1280 px and a drawer under 768 px; the
-     stale line while the stream is down. In a workspace the menu and "+ New" come from the capability report
-     (an entry is absent without the right) and search looks in the workspace; under `/me` the menu is the person's
-     own, there is no "+ New" and the palette has commands only. The Admin area (`/org`, organization administrators
+     search, + New, help, theme and profile; the menu, an icon rail under 1280 px and a drawer under 768 px. In a
+     workspace the menu and "+ New" come from the capability report (an entry is absent without the right); under
+     `/me` the menu is the person's own and there is no "+ New". The palette goes to pages and runs commands. The Admin area (`/org`, organization administrators
      only: its layout answers anyone else) gives its own `head` (`AdminHead.svelte`) instead: "Admin · {organization}" and the way back to
      the workspace in place of the switcher, and no search, palette, compute picker or "+ New".
      The trial line comes with the cloud edition; the compute picker (workspace only) is UI1-7's (UI-D,
@@ -16,9 +15,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Snippet } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
-  import type { Live } from "#lib/api/live.svelte.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
-  import * as st from "#lib/i18n/gen/states.ts";
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
@@ -29,7 +26,6 @@
   import Icon from "#lib/ui/Icon.svelte";
   import Dropdown from "./Dropdown.svelte";
   import { consolePath, openPath } from "#lib/nav.ts";
-  import { forgetSetupRedirects } from "#lib/prefs.ts";
   import { menuLabel, newLabel } from "./labels";
   import {
     allowed,
@@ -46,7 +42,7 @@
     workspaceBase,
   } from "./menu";
 
-  let { area, live, head, children }: { area: Area; live: Live; head?: Snippet; children: Snippet } = $props();
+  let { area, head, children }: { area: Area; head?: Snippet; children: Snippet } = $props();
 
   const client = useQueryClient();
   const me = createQuery(meQuery);
@@ -93,7 +89,6 @@
   const label = $derived(area.kind === "org" ? area.label : menuLabel);
   const current = $derived(currentEntry(page.url.pathname, base, nav.entries));
   const areaName = $derived(ws ?? (head ? m.areaOrganization() : m.areaMe()));
-  const searchText = $derived(ws === undefined ? m.commandsPlaceholder() : m.searchPlaceholder());
   const theme = $derived(asTheme(me.data?.theme));
   const initials = $derived(
     (me.data?.name ?? "")
@@ -142,7 +137,6 @@
       }
     }
     client.clear();
-    forgetSetupRedirects();
     location.assign(consolePath("/login"));
   }
 
@@ -248,8 +242,8 @@
       {/if}
     </div>
     {#if !head}
-      <button class="k-search" aria-label={searchText} onclick={() => (paletteOpen = true)}>
-        <Icon name="search" small /><span class="ph">{searchText}</span><kbd>/</kbd>
+      <button class="k-search" aria-label={m.commandsPlaceholder()} onclick={() => (paletteOpen = true)}>
+        <Icon name="search" small /><span class="ph">{m.commandsPlaceholder()}</span><kbd>/</kbd>
       </button>
     {/if}
     <span class="spacer"></span>
@@ -270,8 +264,16 @@
         <div class="lbl">
           {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
         </div>
-        {#if ws !== undefined}
-          <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
+        {#if !head}
+          <button
+            role="menuitem"
+            onclick={() => {
+              close();
+              paletteOpen = true;
+            }}
+          >
+            {m.commandsPlaceholder()}
+          </button>
         {/if}
       {/snippet}
     </Dropdown>
@@ -305,9 +307,6 @@
       {/snippet}
     </Dropdown>
   </header>
-  {#if live.state === "reconnecting" || live.state === "polling"}
-    <div class="k-strip k-stale" role="status">{live.state === "polling" ? st.polling() : st.reconnecting()}</div>
-  {/if}
   <nav class="k-nav" id="k-nav" aria-label={ws === undefined ? areaName : m.navLabel()}>
     <ul>
       {#each nav.entries as e, i (e.id)}
@@ -338,6 +337,6 @@
 {#if !head && paletteSeen}
   <!-- Loaded when first opened, so the frame does not carry it. -->
   {#await import("./Palette.svelte") then { default: Palette }}
-    <Palette {ws} {commands} bind:open={paletteOpen} />
+    <Palette {commands} bind:open={paletteOpen} />
   {/await}
 {/if}

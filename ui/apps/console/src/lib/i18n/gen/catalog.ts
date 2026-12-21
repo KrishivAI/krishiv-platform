@@ -113,8 +113,6 @@ export const folderMore = (): string => msg("catalog", "folderMore", "Show more"
 export const sampleNoCompute = (): string => msg("catalog", "sampleNoCompute", "No compute to sample on");
 export const sampleNoComputeBody = (): string => msg("catalog", "sampleNoComputeBody", "A sample runs on a compute you may use. Ask a workspace admin for one.");
 export const sampleStopped = (values: { compute: string | number }): string => msg("catalog", "sampleStopped", "{compute} is stopped. Sampling starts it first, and it is billed while it runs.", values);
-export const sampleEstimating = (values: { compute: string | number }): string => msg("catalog", "sampleEstimating", "Reading the plan's estimate on {compute}…", values);
-export const sampleEstimate = (values: { bytes: string | number; count: number; compute: string | number }): string => plural("catalog", "sampleEstimate", {"one":"Reads about {bytes} from {count} file on {compute}.","other":"Reads about {bytes} from {count} files on {compute}."} as { other: string }, values);
 export const sampleNoEstimate = (values: { compute: string | number }): string => msg("catalog", "sampleNoEstimate", "Runs on {compute}. No estimate of what it reads.", values);
 export const sampleRun = (): string => msg("catalog", "sampleRun", "Run sample");
 export const sampleAgain = (): string => msg("catalog", "sampleAgain", "Run again");
