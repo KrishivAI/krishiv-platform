@@ -56,6 +56,11 @@ pub const DELETE_BOUND: SignedDuration = SignedDuration::from_hours(1);
 /// delete still failing after that is retried on the loop's timer, not every second for the whole bound.
 pub const REMOVE_PROMPTLY: SignedDuration = SignedDuration::from_mins(1);
 
+/// How long after its drain grace a member whose kill the backend keeps refusing (`KILL_REFUSED`) still holds a
+/// restart's or resize's start slot. Past it the compute gives the slot back to the start queue, so an old member
+/// that never drains cannot hold one forever; its replacement queues again once the member has ended.
+pub const REFUSED_SLOT_BOUND: SignedDuration = SignedDuration::from_mins(5);
+
 /// How old a member's compute-internal token is when the pass renews it.
 pub const TOKEN_RENEW_AFTER: SignedDuration = SignedDuration::from_mins(5);
 
@@ -568,8 +573,23 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     {
         queued_due = queued_due.min(in_motion);
     }
-    let keeps_slot =
-        (run && resizing && !serving) || actions.iter().any(|a| matches!(a, Action::Insert { .. }));
+    // A member whose kill is refused for good holds the start slot only for a bound past its grace.
+    let refused_until = |m: &MemberRow| {
+        (m.state == MemberState::Draining && m.state_reason.as_deref() == Some(KILL_REFUSED))
+            .then(|| after(after(m.updated_at, policy.drain_grace), REFUSED_SLOT_BOUND))
+    };
+    let stuck = live
+        .iter()
+        .all(|m| refused_until(m).is_some_and(|until| until <= now));
+    if run && resizing && !serving && !stuck {
+        for until in live.iter().filter_map(|m| refused_until(m)) {
+            if until > now {
+                next_due = next_due.min(until);
+            }
+        }
+    }
+    let keeps_slot = (run && resizing && !serving && !stuck)
+        || actions.iter().any(|a| matches!(a, Action::Insert { .. }));
     Plan {
         actions,
         next_due,
@@ -1428,6 +1448,39 @@ mod tests {
                 Action::IdleStop
             ]
         );
+    }
+
+    #[test]
+    fn an_old_member_whose_kill_is_refused_gives_up_the_start_slot_after_a_bound() {
+        let policy = Policy::default();
+        let mut old = member(1, MemberState::Draining, StartCause::Start, 0);
+        old.accepts_new = false;
+        old.state_reason = Some(KILL_REFUSED.to_owned());
+        for s in [
+            with_slot(resized(vec![old.clone()], Some(StartCause::Resize))),
+            with_slot(snap(RUN, vec![old.clone()], Some(StartCause::Restart))),
+        ] {
+            let grace_end = after(at(0), policy.drain_grace);
+            let bound = after(grace_end, REFUSED_SLOT_BOUND);
+            // Within the grace, and past it until the bound, the drain holds the slot; a pass is due at the bound.
+            for now in [
+                at(1),
+                grace_end,
+                after(bound, SignedDuration::from_secs(-1)),
+            ] {
+                let p = plan(&s, now, &policy);
+                assert!(p.keeps_slot, "{now}");
+                assert!(p.next_due <= bound, "{now}");
+            }
+            // At the bound the slot goes back to the queue; the member is still observed.
+            let p = plan(&s, bound, &policy);
+            assert!(!p.keeps_slot);
+            assert!(p.actions.contains(&Action::Observe(old.id)));
+            // A stopping member that is not refused keeps it: only a refused kill is bounded.
+            let mut stopping = s.clone();
+            stopping.members[0].state_reason = Some(STOP_SENT.to_owned());
+            assert!(plan(&stopping, bound, &policy).keeps_slot);
+        }
     }
 
     /// A compute resized to `large` whose members are `members`, `asked` pending.
