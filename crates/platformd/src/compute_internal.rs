@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The compute-internal listener (J6-E4): `/internal/compute/v1/`, called by a member with its own
-//! compute-internal token (the file the member's engine setting names as `<member-token>`). Today it holds one
-//! thing, the Iceberg REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's
-//! catalogs as the statement's owner (`crate::act_as`).
+//! compute-internal token (the file the member's engine setting names as `<member-token>`). It holds the
+//! Iceberg REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's catalogs as the
+//! statement's owner (`crate::act_as`), and [`ACCESS_CHECK`], which says whether a session may open on the member.
 //!
 //! **The caller:** every request under the root carries `Authorization: Bearer <token>`, checked by the listener's
 //! [`InternalAuth`] ([`BearerTokens`] over a [`VerifyToken`]); a missing or refused token is `401`
@@ -22,8 +22,8 @@
 //!
 //! A refused token's cause is handed to the frame, which logs it under the support id; the body says only `401`.
 //!
-//! The table holds no entry of this listener yet (`access:check`, `records:ingest` are other rows'); the
-//! catalog is a protocol root, so the frame gives it the support id, the deadline and the body limit.
+//! The table holds [`ACCESS_CHECK`] (`records:ingest` is another row's); the catalog is a protocol root, so the
+//! frame gives it the support id, the deadline and the body limit.
 
 use std::sync::Arc;
 
@@ -37,9 +37,12 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState, frame_error,
 };
 use krishiv_platform_store::Store;
+use krishiv_platform_types::clock::SystemClock;
 use serde_json::Value;
 
+use crate::access_check::{ACCESS_CHECK, SessionAccess, check_access};
 use crate::act_as::iceberg_internal;
+use crate::install_authority::InstallAuthority;
 use crate::mounts::{NoCommits, iceberg_state};
 use crate::serve::ServeError;
 
@@ -60,7 +63,8 @@ impl VerifyToken for NoVerifier {
 /// The compute-internal router: the Iceberg catalog under [`ICEBERG_ROOT`], its callers proven by `verifier`,
 /// inside the frame of `frame` (`serve` gives the default; a test, a capturing error log). Its commits are
 /// refused (`crate::mounts::NoCommits`); `serve` builds it with `router_over` and the public listener's
-/// Iceberg state, so both listeners commit through the same managed folder.
+/// Iceberg state, so both listeners commit through the same managed folder. `authority` names the program whose
+/// certificate may act for a principal in [`ACCESS_CHECK`]; without one none may.
 ///
 /// # Errors
 /// [`ServeError`] when the router cannot be built (a bug: the table and the root are fixed).
@@ -68,32 +72,34 @@ pub fn router(
     store: &Store,
     verifier: impl VerifyToken,
     frame: FrameConfig,
+    authority: Option<Arc<InstallAuthority>>,
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), authority),
         verifier,
         frame,
     )
 }
 
-/// [`router`] over `state`: the Iceberg side (gate and commits) the public listener serves.
+/// [`router`] over `state`, the Iceberg side (gate and commits) the public listener serves, and `access`.
 pub(crate) fn router_over(
     state: IcebergState,
+    access: SessionAccess,
     verifier: impl VerifyToken,
     frame: FrameConfig,
 ) -> Result<Router, ServeError> {
     let auth: Arc<dyn InternalAuth> = Arc::new(BearerTokens::new(verifier));
     let catalog =
         iceberg_internal(state).layer(middleware::from_fn_with_state(auth.clone(), authenticate));
-    let table = RouteTable::new(Vec::new()).map_err(ServeError::Table)?;
+    let table = RouteTable::new(vec![&ACCESS_CHECK]).map_err(ServeError::Table)?;
     let protocol = Protocol::new(ICEBERG_ROOT, catalog, frame_error)
         .deadline(ICEBERG_DEADLINE)
         .body_limit(ICEBERG_BODY_LIMIT);
-    Ok(
-        ApiRouter::<()>::internal(table, Listener::ComputeInternal, auth)?
-            .protocol(protocol)?
-            .finish((), frame)?,
-    )
+    Ok(ApiRouter::internal(table, Listener::ComputeInternal, auth)?
+        .mount(&ACCESS_CHECK, check_access)?
+        .protocol(protocol)?
+        .finish(access, frame)?)
 }
 
 /// The token check in front of the catalog: the caller into the request, or the refusal handed to the frame,

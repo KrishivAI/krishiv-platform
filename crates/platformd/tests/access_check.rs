@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! `POST /internal/compute/v1/access:check` on the compute-internal listener (ACC-1; Postgres): who may open a
+//! session on a compute, each refusal's reason, and the record of a refused `RUN`.
+
+use std::error::Error;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request as HttpRequest, StatusCode, header};
+use krishiv_platform_api::FrameConfig;
+use krishiv_platform_api::internal::{COMPUTE_INTERNAL_AUDIENCE, VerifyToken};
+use krishiv_platform_identity::authority::{Authority, ROLE_STATEMENTS};
+use krishiv_platform_store::install::init_identity;
+use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{ComputeId, OrgId, PersonId, PlatformId as _, WorkspaceId};
+use platformd::compute_internal::router;
+use platformd::install_authority::InstallAuthority;
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const PATH: &str = "/internal/compute/v1/access:check";
+const MCP: &str = "krishiv-dataplane/platform-mcp";
+const CLIENT: &str = "client-1";
+
+/// Workspace `w` with asha, who owns the compute, mira, a member without a grant, and one running member of the
+/// compute, whose token calls.
+struct World {
+    db: TestDb,
+    org: Uuid,
+    ws: Uuid,
+    asha: Uuid,
+    mira: Uuid,
+    compute: Uuid,
+    member: Uuid,
+}
+
+async fn world() -> Result<World, Box<dyn Error>> {
+    let w = World {
+        db: TestDb::new().await?,
+        org: Uuid::new_v4(),
+        ws: Uuid::new_v4(),
+        asha: Uuid::new_v4(),
+        mira: Uuid::new_v4(),
+        compute: Uuid::new_v4(),
+        member: Uuid::new_v4(),
+    };
+    let label = format!("l{}", w.ws.simple());
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+        .bind(w.org)
+        .execute(&mut *tx)
+        .await?;
+    for (id, name) in [(w.asha, "asha"), (w.mira, "mira")] {
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', $3, $3, $3 || '@x', $3 || '@x', 'active')",
+        )
+        .bind(w.org)
+        .bind(id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'w', 'w', $3, 'local')",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(&label)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    w.exec(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+         VALUES ($1, $2, $3, $3), ($1, $2, $4, $3)",
+        &[w.asha, w.mira],
+    )
+    .await?;
+    w.exec(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, owner_principal, created_by, idle_timeout) \
+         VALUES ($1, $2, $3, 'C1', 'c1', 'caaaaaaaaaaaaaaaaaaaaaaaab', 'shared', 'small', 'sql', 'local', '4.1', \
+         $4, $4, 1800)",
+        &[w.compute, w.asha],
+    )
+    .await?;
+    w.exec(
+        "INSERT INTO compute_claims (org_id, workspace_id, compute_id) VALUES ($1, $2, $3)",
+        &[w.compute],
+    )
+    .await?;
+    w.exec(
+        "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+         accepts_new, address) VALUES ($1, $2, $3, $4, 'small', 'running', 'start', true, '127.0.0.1:15003')",
+        &[w.member, w.compute],
+    )
+    .await?;
+    Ok(w)
+}
+
+impl World {
+    /// One statement in a transaction of the workspace: `$1` the organization, `$2` the workspace, then `binds`.
+    async fn exec(&self, sql: &'static str, binds: &[Uuid]) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let mut query = sqlx::query(sql).bind(self.org).bind(self.ws);
+        for bind in binds {
+            query = query.bind(*bind);
+        }
+        query.execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Records the MCP token `jti` of `principal` through [`CLIENT`], ending `ends` seconds from now.
+    async fn mcp_token(&self, jti: &str, principal: Uuid, ends: i32) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, issued_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5, now() - interval '1 hour', now() + make_interval(secs => $6))",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(jti)
+        .bind(principal)
+        .bind(CLIENT)
+        .bind(f64::from(ends))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The listener for a member token of the kind `kind`.
+    fn app(
+        &self,
+        kind: &str,
+        authority: Option<Arc<InstallAuthority>>,
+    ) -> Result<Router, Box<dyn Error>> {
+        let verifier = Fixed(json!({
+            "aud": COMPUTE_INTERNAL_AUDIENCE,
+            "kind": kind,
+            "member_id": self.member,
+            "workspace_id": self.ws,
+            "org_id": self.org,
+        }));
+        Ok(router(
+            &self.db.store,
+            verifier,
+            FrameConfig::default(),
+            authority,
+        )?)
+    }
+
+    fn compute_id(&self) -> String {
+        format!(
+            "{}/{}",
+            WorkspaceId::from_uuid(self.ws),
+            ComputeId::from_uuid(self.compute)
+        )
+    }
+
+    /// The request of a session the compute proved with `method`.
+    fn token(&self, principal: Uuid, method: &str) -> Value {
+        json!({
+            "kind": "token",
+            "compute_id": self.compute_id(),
+            "verb": "RUN",
+            "session_id": "s1",
+            "subject": { "name": principal.to_string(), "tenant": "any", "method": method },
+        })
+    }
+
+    /// The request of a session the platform MCP opens for `principal`.
+    fn program(&self, principal: Uuid, jti: &str) -> Value {
+        json!({
+            "kind": "program",
+            "compute_id": self.compute_id(),
+            "verb": "RUN",
+            "session_id": "s1",
+            "subject": { "name": principal.to_string() },
+            "actor": CLIENT,
+            "jti": jti,
+            "program": { "name": MCP, "sha256": "ab" },
+        })
+    }
+
+    /// The `compute.run` records: principal, object, outcome, reason and token, oldest first.
+    /// Asha grants `RUN` on the compute to `grantee`.
+    async fn grant_run(&self, grantee: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+             granted_by) VALUES ($1, $2, gen_random_uuid(), 'compute', $3, 'RUN', '', $4, $5)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(self.compute.to_string())
+        .bind(grantee)
+        .bind(self.asha)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn records(&self) -> Result<Vec<Record>, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        Ok(sqlx::query_as(
+            "SELECT principal_id, object_id, outcome, reason_class, token_id, chain IS NOT NULL FROM audit_records \
+             WHERE workspace_id = $1 AND action = 'compute.run' ORDER BY at, id",
+        )
+        .bind(self.ws)
+        .fetch_all(&mut admin)
+        .await?)
+    }
+}
+
+/// The principal, the object, the outcome, the reason, the token and whether the record holds a chain.
+type Record = (String, String, String, Option<String>, Option<String>, bool);
+
+/// Gives its claims for the token `good`, refuses the rest.
+#[derive(Clone)]
+struct Fixed(Value);
+
+impl VerifyToken for Fixed {
+    fn verify(&self, token: &str) -> Result<Value, String> {
+        (token == "good")
+            .then(|| self.0.clone())
+            .ok_or_else(|| "not the test's token".to_owned())
+    }
+}
+
+async fn ask(app: &Router, body: &Value) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    let request = HttpRequest::post(PATH)
+        .header(header::AUTHORIZATION, "Bearer good")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))?;
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 16).await?;
+    Ok((status, serde_json::from_slice(&body)?))
+}
+
+fn refused(reason: &str) -> (StatusCode, Value) {
+    (
+        StatusCode::OK,
+        json!({ "allowed": false, "reason": reason }),
+    )
+}
+
+fn with(mut body: Value, field: &str, value: Value) -> Value {
+    body[field] = value;
+    body
+}
+
+/// Waits, when fewer than 15 s of the current minute are left, until the next minute starts.
+async fn room_in_the_minute() {
+    let second = jiff::Timestamp::now().as_second().rem_euclid(60);
+    if second >= 45 {
+        let left = u64::try_from(60 - second).unwrap_or(15);
+        tokio::time::sleep(Duration::from_millis(left * 1000 + 100)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_platform_token_with_run_is_allowed_and_any_other_proof_is_not() -> TestResult {
+    let w = world().await?;
+    let app = w.app("compute", None)?;
+    let allowed = (StatusCode::OK, json!({ "allowed": true }));
+    assert_eq!(ask(&app, &w.token(w.asha, "oidc")).await?, allowed);
+
+    let statements = json!("spiffe://o/platformd/statements");
+    let mut unproven = w.token(w.asha, "oidc");
+    unproven["subject"] = json!({ "name": w.asha.to_string() });
+    for body in [
+        with(w.token(w.asha, "oidc"), "delegated_by", statements.clone()),
+        // Without an install authority no certificate acts for anyone.
+        with(w.token(w.asha, "mtls"), "delegated_by", statements),
+        w.token(w.asha, "mtls"),
+        w.token(w.asha, "basic"),
+        unproven,
+        w.token(Uuid::new_v4(), "oidc"),
+        with(
+            w.token(w.asha, "oidc"),
+            "subject",
+            json!({ "name": "asha", "method": "oidc" }),
+        ),
+    ] {
+        assert_eq!(
+            ask(&app, &body).await?,
+            refused("unknown_subject"),
+            "{body}"
+        );
+    }
+
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("UPDATE principals SET state = 'deactivated' WHERE id = $1")
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(
+        ask(&app, &w.token(w.asha, "oidc")).await?,
+        refused("unknown_subject"),
+        "a deactivated owner"
+    );
+    assert!(
+        w.records().await?.is_empty(),
+        "none of these is a refused RUN"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn this_installs_statements_certificate_acts_for_a_principal() -> TestResult {
+    let w = world().await?;
+    let base = std::env::temp_dir().join(format!("platformd-access-{}", Uuid::new_v4()));
+    std::fs::create_dir(&base)?;
+    let dir = base.join("authority");
+    let mut tx = w.db.store.cross_organization().await?;
+    let install = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None)
+        .await?
+        .org_id
+        .to_string();
+    tx.commit().await?;
+    let (made, _) = Authority::load_or_create(&dir, &install, SystemTime::now())?;
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO install_settings (key, value, set_by) VALUES ('install_authority.root_sha256', $1, 'test')",
+    )
+    .bind(made.root_sha256()?)
+    .execute(&mut admin)
+    .await?;
+    let authority = InstallAuthority::new(w.db.store.clone(), dir, Arc::new(Metrics::new()));
+    let app = w.app("compute", Some(Arc::new(authority)))?;
+    let by = |name: String| with(w.token(w.asha, "mtls"), "delegated_by", json!(name));
+    let own = ask(&app, &by(made.program_uri(ROLE_STATEMENTS))).await;
+    let other = ask(&app, &by(made.program_uri("status"))).await;
+    std::fs::remove_dir_all(&base)?;
+    assert_eq!(own?, (StatusCode::OK, json!({ "allowed": true })));
+    assert_eq!(other?, refused("unknown_subject"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_asks_only_about_itself_while_its_member_lives() -> TestResult {
+    let w = world().await?;
+    let app = w.app("compute", None)?;
+    let body = w.token(w.asha, "oidc");
+    let other = format!(
+        "{}/{}",
+        WorkspaceId::from_uuid(w.ws),
+        ComputeId::from_uuid(Uuid::new_v4())
+    );
+    let (status, answer) = ask(&app, &with(body.clone(), "compute_id", json!(other))).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "another compute: {answer}");
+    let (status, answer) = ask(&w.app("collector", None)?, &body).await?;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a collector's token: {answer}"
+    );
+
+    w.exec(
+        "UPDATE compute_members SET state = 'stopped', accepts_new = false \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        &[w.member],
+    )
+    .await?;
+    let (status, answer) = ask(&app, &body).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "an ended member: {answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_run_is_recorded_with_the_token_the_program_named() -> TestResult {
+    let w = world().await?;
+    let app = w.app("compute", None)?;
+    w.mcp_token("j1", w.mira, 600).await?;
+    room_in_the_minute().await;
+    assert_eq!(
+        ask(&app, &w.token(w.mira, "oidc")).await?,
+        refused("no_run")
+    );
+    assert_eq!(
+        ask(&app, &w.program(w.mira, "j1")).await?,
+        refused("no_run")
+    );
+    // An organization admin sees the compute and has no `RUN`: denied, with the chain; the two above were hidden.
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)")
+        .bind(w.org)
+        .bind(w.mira)
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(
+        ask(&app, &w.program(w.mira, "j1")).await?,
+        refused("no_run")
+    );
+    let records = w.records().await?;
+    let compute = ComputeId::from_uuid(w.compute).to_string();
+    let person = PersonId::from_uuid(w.mira).to_string();
+    assert_eq!(records.len(), 3, "{records:?}");
+    for (principal, object, outcome, reason, _, _) in &records {
+        assert_eq!(principal, &person);
+        assert_eq!(object, &compute);
+        assert_eq!(outcome, "denied");
+        assert_eq!(reason.as_deref(), Some("permission_denied"));
+    }
+    let tokens: Vec<_> = records.iter().map(|r| (r.4.as_deref(), r.5)).collect();
+    assert_eq!(
+        tokens,
+        [(None, false), (Some("j1"), false), (Some("j1"), true)]
+    );
+
+    w.grant_run(w.mira).await?;
+    let (_, answer) = ask(&app, &w.token(w.mira, "oidc")).await?;
+    assert_eq!(answer, json!({ "allowed": true }), "with the grant");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_platform_mcp_opens_a_session_for_the_holder_of_a_live_token() -> TestResult {
+    let w = world().await?;
+    let app = w.app("compute", None)?;
+    w.mcp_token("j1", w.asha, 600).await?;
+    w.mcp_token("old", w.asha, -1).await?;
+    w.mcp_token("mira", w.mira, 600).await?;
+    let body = w.program(w.asha, "j1");
+    assert_eq!(
+        ask(&app, &body).await?,
+        (
+            StatusCode::OK,
+            json!({
+                "allowed": true,
+                "principal": {
+                    "name": w.asha.to_string(),
+                    "tenant": OrgId::from_uuid(w.org).to_string(),
+                    "groups": [],
+                    "role": "user",
+                },
+                "actor": CLIENT,
+            })
+        )
+    );
+    for (body, reason) in [
+        (w.program(w.asha, "unknown"), "token_not_live"),
+        (w.program(w.asha, "old"), "token_not_live"),
+        (w.program(w.asha, "mira"), "token_not_live"),
+        (
+            with(body.clone(), "actor", json!("client-2")),
+            "actor_mismatch",
+        ),
+        (
+            with(
+                body.clone(),
+                "program",
+                json!({ "name": "krishiv-dataplane/other", "sha256": "ab" }),
+            ),
+            "program_not_allowed",
+        ),
+        (w.program(Uuid::new_v4(), "j1"), "unknown_subject"),
+    ] {
+        assert_eq!(ask(&app, &body).await?, refused(reason), "{body}");
+    }
+    for bad in [
+        with(body.clone(), "jti", Value::Null),
+        with(body.clone(), "delegated_by", json!("x")),
+        with(w.token(w.asha, "oidc"), "actor", json!(CLIENT)),
+    ] {
+        let (status, answer) = ask(&app, &bad).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {answer}");
+    }
+
+    w.exec(
+        "INSERT INTO workspace_agent_settings (org_id, workspace_id, mcp_enabled) VALUES ($1, $2, false)",
+        &[],
+    )
+    .await?;
+    assert_eq!(
+        ask(&app, &body).await?,
+        refused("token_not_live"),
+        "MCP is off in the workspace"
+    );
+    Ok(())
+}

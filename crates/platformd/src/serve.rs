@@ -154,6 +154,7 @@ use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
+use crate::access_check::SessionAccess;
 use crate::agent_sessions::MemberSessions;
 use crate::capability_lists::{CREATES, PAGES};
 use crate::compute_internal;
@@ -1267,6 +1268,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let compute_internal_router = match config.compute_internal {
         Some(_) => Some(compute_internal::router_over(
             iceberg_state,
+            SessionAccess::new(store.clone(), Arc::new(SystemClock), authority.clone()),
             keys.clone(),
             FrameConfig::default(),
         )?),

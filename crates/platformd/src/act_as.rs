@@ -125,11 +125,15 @@ fn principal(headers: &HeaderMap) -> Result<Uuid, IcebergError> {
     let bad = || IcebergError::PrincipalRequired("x-krishiv-act-as-user names no principal");
     let decoded = percent_decode(value.as_bytes()).ok_or_else(bad)?;
     let text = std::str::from_utf8(&decoded).map_err(|_| bad())?;
-    // The hyphenated form only (`Uuid::try_parse` also takes the braced, `urn:uuid:` and 32-digit forms).
-    if text.len() != 36 {
-        return Err(bad());
-    }
-    Uuid::try_parse(text).map_err(|_| bad())
+    principal_uuid(text).ok_or_else(bad)
+}
+
+/// The principal id `text` is: the hyphenated form only (`Uuid::try_parse` also takes the braced, `urn:uuid:` and
+/// 32-digit forms).
+pub(crate) fn principal_uuid(text: &str) -> Option<Uuid> {
+    (text.len() == 36)
+        .then(|| Uuid::try_parse(text).ok())
+        .flatten()
 }
 
 /// RFC 3986 percent-decoding: `%XX` is the byte `XX`; any other `%` is refused.

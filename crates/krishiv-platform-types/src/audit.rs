@@ -338,7 +338,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
         records: AuditRecords::DeniedOnly,
-        ..action("compute.run", &["run_statement"])
+        ..action("compute.run", &["run_statement", "check_compute_access"])
     },
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
