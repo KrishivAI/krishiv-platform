@@ -257,7 +257,9 @@ impl ComputeBackend for Fake {
 /// entered); `mint_fail` makes the mint an error. `poll_gate`, if there is one, is taken the same way by the next
 /// activity poll. `cert` numbers the member certificate the issuer holds now (in
 /// the spec and in [`Specs::member_trust`]); `trust_fail` makes both trust calls an error, and `trust_asks` counts
-/// [`Specs::member_trust`] calls; `spec_unavailable` makes [`Specs::member_spec`] a retryable error.
+/// [`Specs::member_trust`] calls; `spec_unavailable` makes [`Specs::member_spec`] a retryable error. `groups`
+/// numbers the group document [`Specs::resource_groups`] gives (0 for none); `groups_fail` makes
+/// [`Specs::apply_groups`] an error, and `groups_writes` counts its calls.
 struct FixedSpecs {
     idle: AtomicBool,
     session: AtomicI64,
@@ -271,6 +273,9 @@ struct FixedSpecs {
     trust_fail: AtomicBool,
     trust_asks: AtomicI64,
     spec_unavailable: AtomicBool,
+    groups: AtomicI64,
+    groups_fail: AtomicBool,
+    groups_writes: AtomicI64,
 }
 
 impl FixedSpecs {
@@ -288,6 +293,9 @@ impl FixedSpecs {
             trust_fail: AtomicBool::new(false),
             trust_asks: AtomicI64::new(0),
             spec_unavailable: AtomicBool::new(false),
+            groups: AtomicI64::new(0),
+            groups_fail: AtomicBool::new(false),
+            groups_writes: AtomicI64::new(0),
         }
     }
 
@@ -406,6 +414,30 @@ impl Specs for FixedSpecs {
             return Err(refused());
         }
         Ok(self.material("").version())
+    }
+
+    async fn resource_groups(
+        &self,
+        _key: &ComputeKey,
+        _compute: &ComputeRow,
+        _member: &MemberRow,
+    ) -> Result<Option<Value>, BackendError> {
+        let n = self.groups.load(Ordering::SeqCst);
+        Ok((n != 0).then(|| groups_document(n)))
+    }
+
+    async fn apply_groups(
+        &self,
+        _key: &ComputeKey,
+        _compute: &ComputeRow,
+        _member: &MemberRow,
+        _document: &Value,
+    ) -> Result<(), BackendError> {
+        self.groups_writes.fetch_add(1, Ordering::SeqCst);
+        if self.groups_fail.load(Ordering::SeqCst) {
+            return Err(refused());
+        }
+        Ok(())
     }
 
     async fn member_trust(
@@ -1317,6 +1349,28 @@ async fn token_minted_at(
     .await
 }
 
+/// The group document numbered `n` of [`FixedSpecs::groups`].
+fn groups_document(n: i64) -> Value {
+    let mut root = Map::new();
+    root.insert("hardConcurrencyLimit".to_owned(), Value::from(n));
+    Value::Object(root)
+}
+
+async fn groups_version_of(
+    db: &TestDb,
+    key: ComputeKey,
+    id: Uuid,
+) -> Result<Option<String>, Box<dyn Error>> {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let (v,): (Option<String>,) =
+        sqlx::query_as("SELECT groups_version FROM compute_members WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    Ok(v)
+}
+
 async fn trust_version_of(
     db: &TestDb,
     key: ComputeKey,
@@ -2025,6 +2079,51 @@ async fn a_token_minted_before_the_claim_was_lost_is_not_written() -> TestResult
     assert_eq!(second?, Outcome::Done(key));
     let id = one(&members(&db, key).await?)?.0;
     assert_eq!(fake.state.lock().await.tokens, [(id, "fresh".to_owned())]);
+    Ok(())
+}
+
+/// RT2-c: a running member gets the compute's group document once and is stamped with its version; a pass with the
+/// same document makes no call; a failed write leaves the stamp and is tried again; a new document is written again.
+#[tokio::test]
+async fn a_running_member_gets_the_group_document_once_per_version() -> TestResult {
+    use krishiv_platform_computes::resource_groups::version;
+    let db = TestDb::new().await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let specs = FixedSpecs::busy();
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    let key = compute(&db, "groups1", true).await?;
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let id = one(&members(&db, key).await?)?.0;
+    fake.set(id, ObservedState::Running).await;
+    // No document (a backend that takes none): no call, no stamp.
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 0);
+    assert_eq!(groups_version_of(&db, key, id).await?, None);
+
+    specs.groups.store(4, Ordering::SeqCst);
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 1);
+    let first = version(&groups_document(4));
+    assert_eq!(groups_version_of(&db, key, id).await?, Some(first.clone()));
+    pass(&exec, &clock, key, 10).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 1);
+
+    // A new document; the first write fails and leaves the stamp, the next pass writes it.
+    specs.groups.store(6, Ordering::SeqCst);
+    specs.groups_fail.store(true, Ordering::SeqCst);
+    pass(&exec, &clock, key, 10).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 2);
+    assert_eq!(groups_version_of(&db, key, id).await?, Some(first));
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    specs.groups_fail.store(false, Ordering::SeqCst);
+    pass(&exec, &clock, key, 10).await?;
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        groups_version_of(&db, key, id).await?,
+        Some(version(&groups_document(6)))
+    );
     Ok(())
 }
 

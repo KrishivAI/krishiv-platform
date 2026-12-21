@@ -263,6 +263,9 @@ pub struct MemberRow {
     /// `trust_version`: the [`trust_version`](krishiv_platform_compute_backend::trust_version) of the material in the
     /// member's files; `None` when not known, which the next pass renews. Written by [`Fenced::trust_renewed`] alone.
     pub trust_version: Option<String>,
+    /// `groups_version`: the [`version`](crate::resource_groups::version) of the group document the member holds;
+    /// `None` when not known, which the next pass writes. Written by [`Fenced::groups_applied`] alone.
+    pub groups_version: Option<String>,
     /// `local_uid`: the user of `compute.local_users` the member runs or ran as; `None` without a range and before
     /// [`Fenced::take_local_uid`] gave one. Kept once written: the user is free again once
     /// [`local_uid_freed_at`](Self::local_uid_freed_at) is set. Written by that call alone.
@@ -773,7 +776,7 @@ impl Fenced {
                     (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, \
                     (extract(epoch FROM last_seen_at) * 1000000)::bigint AS seen_us, \
                     (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us, \
-                    (extract(epoch FROM token_minted_at) * 1000000)::bigint AS token_us, trust_version, local_uid, \
+                    (extract(epoch FROM token_minted_at) * 1000000)::bigint AS token_us, trust_version, groups_version, local_uid, \
                     (extract(epoch FROM local_uid_freed_at) * 1000000)::bigint AS freed_us, local_uid_held_back, \
                     (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                     (extract(epoch FROM updated_at) * 1000000)::bigint AS \"updated_us!\" \
@@ -813,6 +816,7 @@ impl Fenced {
                     idle_since: opt_time(r.idle_us, "idle_since")?,
                     token_minted_at: opt_time(r.token_us, "token_minted_at")?,
                     trust_version: r.trust_version,
+                    groups_version: r.groups_version,
                     local_uid: r.local_uid.map(uid).transpose()?,
                     local_uid_freed_at: opt_time(r.freed_us, "local_uid_freed_at")?,
                     local_uid_held_back: r.local_uid_held_back,
@@ -1442,6 +1446,32 @@ impl Fenced {
             version,
             token_at.map(Timestamp::as_microsecond),
         )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(done.rows_affected() == 1)
+    }
+
+    /// Records that the live member holds the group document of version `version`. Only this column, so the
+    /// generation and `updated_at` are kept, as in [`Fenced::trust_renewed`]. `false` when the row is not there or not
+    /// live.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn groups_applied(
+        &mut self,
+        member_id: Uuid,
+        version: &str,
+    ) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let done = sqlx::query(
+            "UPDATE compute_members SET groups_version = $4 \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
+               AND state IN ('pending', 'queued', 'starting', 'running', 'draining')",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(version)
         .execute(&mut *self.tx)
         .await?;
         Ok(done.rows_affected() == 1)

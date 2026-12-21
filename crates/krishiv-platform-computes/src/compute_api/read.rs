@@ -61,6 +61,8 @@ pub(super) struct Row {
     pub(super) spark_version: String,
     pub(super) idle_timeout: Option<i32>,
     pub(super) limits: String,
+    /// `computes.limits_confirmed`: the limits an admin named since 0.1 (`Limits::confirmed_by`).
+    pub(super) limits_confirmed: String,
     pub(super) mode: String,
     pub(super) auto_bounds: serde_json::Value,
     pub(super) pinned: Vec<String>,
@@ -242,6 +244,10 @@ fn wire(
         .map_err(internal)?;
     let own_idle = row.idle_timeout.and_then(|s| u32::try_from(s).ok());
     let idle_timeout = auto.idle_timeout(own_idle);
+    let confirmed =
+        Limits::from_json(&serde_json::from_str(&row.limits_confirmed).map_err(internal)?)
+            .map_err(internal)?;
+    let in_force = auto.limits(limits.confirmed_by(&confirmed));
     let in_effect = auto.limits(limits);
     let mut compute = Compute {
         id: ComputeId::from_uuid(row.id).to_string(),
@@ -249,7 +255,7 @@ fn wire(
         kind: row.kind,
         size: row.size,
         profile: row.profile,
-        enforcement: LimitEnforcement::of(&in_effect, &row.backend),
+        enforcement: LimitEnforcement::of(&in_effect, &in_force, &row.backend),
         backend: row.backend,
         workload: row.workload,
         state: String::new(),
@@ -527,7 +533,7 @@ pub(super) async fn list(
         let rows = sqlx::query_as!(
             Row,
             "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                    limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
+                    limits::text AS \"limits!\", limits_confirmed::text AS \"limits_confirmed!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                     trusts_install_root, trust_stale, \
                     coalesce(health_checked_at >= now() - make_interval(secs => $6), false) AS \"fresh!\", \
                     health_reason, stop_reason, start_refusal, generation, \
@@ -631,7 +637,7 @@ pub(super) async fn one(
     let row = sqlx::query_as!(
         Row,
         "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
+                limits::text AS \"limits!\", limits_confirmed::text AS \"limits_confirmed!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                 trusts_install_root, trust_stale, \
                 coalesce(health_checked_at >= now() - make_interval(secs => $3), false) AS \"fresh!\", \
                 health_reason, stop_reason, start_refusal, generation, \

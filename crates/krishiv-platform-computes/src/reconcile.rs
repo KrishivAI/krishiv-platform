@@ -134,6 +134,10 @@ pub enum Action {
     /// reload is a `SIGHUP`, which ends a process with no handler yet). Planned after [`Action::RenewToken`]: a
     /// renewal of both writes the token file twice, once in months.
     RenewTrust(Uuid),
+    /// Write the compute's resource-group document to the member when it does not hold it (T8 RT2-c): beside the
+    /// `Observe` of every `running` member with an object, after [`Action::RenewTrust`]. The pass compares the
+    /// document's version with [`MemberRow::groups_version`] first, so a member that holds it costs no call.
+    ApplyGroups(Uuid),
     /// The member did not become ready within the start timeout: `StartTimedOut`, and its object is stopped.
     TimeOut(Uuid),
     /// Stop a member. `drain` for a running one (`draining`, then the backend's graceful stop with the grace period,
@@ -420,6 +424,9 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
             && matches!(m.state, MemberState::Running | MemberState::Draining)
         {
             actions.push(Action::RenewTrust(m.id));
+            if m.state == MemberState::Running {
+                actions.push(Action::ApplyGroups(m.id));
+            }
         }
     }
 
@@ -659,6 +666,7 @@ mod tests {
             idle_since: None,
             token_minted_at: None,
             trust_version: None,
+            groups_version: None,
             local_uid: None,
             local_uid_freed_at: None,
             local_uid_held_back: false,
@@ -717,13 +725,18 @@ mod tests {
             Action::Observe(id),
             Action::RenewToken(id),
             Action::RenewTrust(id),
+            Action::ApplyGroups(id),
         ];
         // No mint time yet: the first pass after the start.
         assert_eq!(planned(&m, 1), both);
         m.token_minted_at = Some(at(1));
         assert_eq!(
             planned(&m, 300),
-            [Action::Observe(id), Action::RenewTrust(id)]
+            [
+                Action::Observe(id),
+                Action::RenewTrust(id),
+                Action::ApplyGroups(id)
+            ]
         );
         assert_eq!(planned(&m, 301), both);
         // A draining member's queries still use the token; one about to be stopped, or with no object, does not.
@@ -738,7 +751,15 @@ mod tests {
             at(301),
             &Policy::default(),
         );
-        assert_eq!(p.actions, both);
+        // A draining member keeps its groups: no query of it waits for a new one.
+        assert_eq!(
+            p.actions,
+            [
+                Action::Observe(id),
+                Action::RenewToken(id),
+                Action::RenewTrust(id)
+            ]
+        );
         // A starting member renews its token but keeps the material its create wrote until it runs.
         let starting = MemberRow {
             state: MemberState::Starting,

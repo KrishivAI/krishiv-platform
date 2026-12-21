@@ -5,6 +5,13 @@
 //!
 //! The root group holds what all of the compute's queries share: the running and the waiting ones. The engine reads
 //! a query's memory limit from the leaf it runs in and from no group above it, so every leaf repeats that one.
+//!
+//! **One writer** (T8 RT2-c). The platform writes the whole document; nobody else does. No query runs in the root
+//! group itself: everybody who is not selected otherwise runs in the leaf `root.queries`, so the agents' groups
+//! (`krishiv_platform_agent::limits::with_agents`) can go below the root beside it. A member starts with
+//! [`document`] of its profile and no limit (the backend's groups file); the pass then sets
+//! the compute's limits in force on it with `replace_resource_groups` ([`crate::pass`], `ApplyGroups`), and again
+//! after every change and on every member that replaces it.
 
 use serde_json::{Value, json};
 
@@ -17,7 +24,8 @@ pub const SMALL_JOBS_TAG: &str = "krishiv.small_jobs";
 /// `system.resource_groups` can show.
 const UNLIMITED: u32 = i32::MAX.unsigned_abs();
 
-const ROOT: &str = "root";
+/// The root group's name.
+pub const ROOT: &str = "root";
 const QUERIES: &str = "queries";
 const SMALL_JOBS: &str = "small_jobs";
 
@@ -44,24 +52,86 @@ pub fn document(profile: Profile, limits: &Limits) -> Value {
     };
     let concurrency = limits.concurrency.unwrap_or(UNLIMITED);
     let waiting = limits.max_queued.unwrap_or(UNLIMITED);
-    if profile != Profile::Sql {
-        return json!({
-            "rootGroups": [leaf(ROOT, concurrency, waiting)],
-            "defaultGroup": ROOT,
-        });
-    }
-    let mut small_jobs = leaf(SMALL_JOBS, SMALL_JOBS_CONCURRENCY, UNLIMITED);
-    small_jobs["softMemoryLimit"] = SMALL_JOBS_MEMORY.into();
-    json!({
+    let mut below = vec![leaf(QUERIES, UNLIMITED, UNLIMITED)];
+    let mut document = json!({
         "rootGroups": [{
             "name": ROOT,
             "hardConcurrencyLimit": concurrency,
             "maxQueued": waiting,
-            "subGroups": [leaf(QUERIES, UNLIMITED, UNLIMITED), small_jobs],
         }],
-        "selectors": [{"clientTags": [SMALL_JOBS_TAG], "group": format!("{ROOT}.{SMALL_JOBS}")}],
         "defaultGroup": format!("{ROOT}.{QUERIES}"),
-    })
+    });
+    if profile == Profile::Sql {
+        let mut small_jobs = leaf(SMALL_JOBS, SMALL_JOBS_CONCURRENCY, UNLIMITED);
+        small_jobs["softMemoryLimit"] = SMALL_JOBS_MEMORY.into();
+        below.push(small_jobs);
+        document["selectors"] =
+            json!([{"clientTags": [SMALL_JOBS_TAG], "group": format!("{ROOT}.{SMALL_JOBS}")}]);
+    }
+    document["rootGroups"][0]["subGroups"] = below.into();
+    document
+}
+
+/// Whether the members of a compute of `backend` read a groups file the platform writes, so the pass can set the
+/// compute's limits on them: `local` and `docker`. A `kubernetes` member gets it with KB1-h; a `registered` compute
+/// has no member.
+#[must_use]
+pub fn writes_groups(backend: &str) -> bool {
+    matches!(backend, "local" | "docker")
+}
+
+/// The version the pass stamps on a member that holds `document` (`compute_members.groups_version`): the SHA-256 of
+/// its text, in which `serde_json` orders every object's keys.
+#[must_use]
+pub fn version(document: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(document.to_string().as_bytes());
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The document a member of compute `key` is to hold, without the agents' groups, and the compute's limits in force
+/// in it: those an admin named since 0.1 (`Limits::confirmed_by`), with Auto's values ([`crate::auto::Auto::limits`]).
+/// `None` when the compute is gone or its backend reads no groups file the platform writes ([`writes_groups`]).
+///
+/// # Errors
+/// A stored column that does not parse, or the database.
+pub async fn compute_document(
+    conn: &mut sqlx::PgConnection,
+    key: &crate::claims::ComputeKey,
+) -> Result<Option<(Value, Limits)>, krishiv_platform_store::StoreError> {
+    use krishiv_platform_store::StoreError;
+    use sqlx::Row as _;
+
+    let refused = |e: &dyn std::fmt::Display| StoreError::Refused(format!("computes: {e}"));
+    let Some(row) = sqlx::query(
+        "SELECT profile, backend, limits, limits_confirmed, mode, auto_bounds, pinned, auto_values \
+         FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL",
+    )
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .bind(key.compute_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let backend: String = row.try_get("backend")?;
+    if !writes_groups(&backend) {
+        return Ok(None);
+    }
+    let profile = Profile::parse(&row.try_get::<String, _>("profile")?).map_err(|e| refused(&e))?;
+    let limits = Limits::from_json(&row.try_get::<Value, _>("limits")?).map_err(|e| refused(&e))?;
+    let confirmed = Limits::from_json(&row.try_get::<Value, _>("limits_confirmed")?)
+        .map_err(|e| refused(&e))?;
+    let auto = crate::auto::Auto::from_columns(
+        &row.try_get::<String, _>("mode")?,
+        &row.try_get::<Value, _>("auto_bounds")?,
+        &row.try_get::<Vec<String>, _>("pinned")?,
+        &row.try_get::<Value, _>("auto_values")?,
+    )
+    .map_err(|e| refused(&e))?;
+    let in_force = auto.limits(limits.confirmed_by(&confirmed));
+    Ok(Some((document(profile, &in_force), in_force)))
 }
 
 /// Whether `held`, the document a member answers, is `wanted`. The content is compared, not the etag: that depends on
@@ -86,7 +156,7 @@ mod tests {
     };
 
     #[test]
-    fn a_profile_without_groups_of_its_own_has_one_group_with_the_limits() {
+    fn a_profile_without_groups_of_its_own_has_one_leaf_below_the_root() {
         for profile in [
             Profile::Notebook,
             Profile::Batch,
@@ -100,9 +170,14 @@ mod tests {
                         "name": "root",
                         "hardConcurrencyLimit": 8,
                         "maxQueued": 0,
-                        "perQueryMemoryLimit": 1_073_741_824,
+                        "subGroups": [{
+                            "name": "queries",
+                            "hardConcurrencyLimit": 2_147_483_647,
+                            "maxQueued": 2_147_483_647,
+                            "perQueryMemoryLimit": 1_073_741_824,
+                        }],
                     }],
-                    "defaultGroup": "root",
+                    "defaultGroup": "root.queries",
                 })
             );
         }
@@ -146,8 +221,13 @@ mod tests {
                 "name": "root",
                 "hardConcurrencyLimit": 2_147_483_647,
                 "maxQueued": 2_147_483_647,
+                "subGroups": [{
+                    "name": "queries",
+                    "hardConcurrencyLimit": 2_147_483_647,
+                    "maxQueued": 2_147_483_647,
+                }],
             }],
-            "defaultGroup": "root",
+            "defaultGroup": "root.queries",
         });
         assert_eq!(document(Profile::Agent, &Limits::default()), unlimited);
         // A session's time limit is not the groups' to hold.
@@ -161,8 +241,9 @@ mod tests {
     #[test]
     fn a_held_document_is_compared_by_content() {
         let wanted = document(Profile::Batch, &SET);
-        let other_order = r#"{ "defaultGroup": "root", "rootGroups": [{"perQueryMemoryLimit": 1073741824,
-            "maxQueued": 0, "hardConcurrencyLimit": 8, "name": "root"}] }"#;
+        let other_order = r#"{ "defaultGroup": "root.queries", "rootGroups": [{"subGroups": [{
+            "perQueryMemoryLimit": 1073741824, "maxQueued": 2147483647, "hardConcurrencyLimit": 2147483647,
+            "name": "queries"}], "maxQueued": 0, "hardConcurrencyLimit": 8, "name": "root"}] }"#;
         assert!(in_force(other_order, &wanted));
         assert!(in_force(&wanted.to_string(), &wanted));
 
@@ -170,5 +251,35 @@ mod tests {
         assert!(!in_force(&seed, &wanted));
         // A member without a group file answers an empty document.
         assert!(!in_force("", &wanted));
+    }
+
+    #[test]
+    fn the_version_follows_the_content_and_not_the_order_of_its_keys() {
+        let wanted = document(Profile::Sql, &SET);
+        let reordered: Value = serde_json::from_str(
+            &serde_json::to_string(&json!({
+                "defaultGroup": wanted["defaultGroup"],
+                "selectors": wanted["selectors"],
+                "rootGroups": wanted["rootGroups"],
+            }))
+            .unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(version(&wanted), version(&reordered));
+        assert_eq!(version(&wanted).len(), 64);
+        assert_ne!(
+            version(&wanted),
+            version(&document(Profile::Sql, &Limits::default()))
+        );
+    }
+
+    #[test]
+    fn the_agents_go_below_the_root_beside_everybody_else() {
+        // The agents' crate refuses a document that runs queries in the root; this one runs none there.
+        let held = document(Profile::Agent, &SET);
+        assert_eq!(held["defaultGroup"], "root.queries");
+        assert!(held.get("selectors").is_none());
+        assert!(writes_groups("local") && writes_groups("docker"));
+        assert!(!writes_groups("kubernetes") && !writes_groups("registered"));
     }
 }

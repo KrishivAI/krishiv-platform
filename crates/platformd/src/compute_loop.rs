@@ -473,7 +473,8 @@ pub(crate) async fn run(
         SizeList::open_default(),
         certificate,
         Arc::new(SignerCredentials(readers.slot.clone())),
-    );
+    )
+    .with_groups(store.clone());
     let specs = match catalog_wiring(engine_catalogs, compute_internal.as_deref(), storage_folder) {
         Some(wiring) => {
             log(

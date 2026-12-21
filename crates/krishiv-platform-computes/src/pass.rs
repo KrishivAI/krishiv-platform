@@ -37,6 +37,8 @@ use crate::refusal::{RefusalCauses, start_refusal};
 use crate::start_queue::EndedAs;
 use krishiv_platform_api::operation::Outcome as OpOutcome;
 
+mod groups;
+
 /// How long the pass waits for a member's activity answer before it reads the poll as failed: under a pass timer
 /// ([`crate::claims::TIMER`]), so a loaded engine delays its compute's pass by at most this much. The same bound
 /// holds a member's token ([`Specs::member_token`]).
@@ -109,6 +111,38 @@ pub trait Specs: Send + Sync {
         compute: &ComputeRow,
         member: &MemberRow,
     ) -> impl Future<Output = Result<TrustMaterial, BackendError>> + Send;
+
+    /// The resource-group document a `running` member of this compute must hold now (T8 RT2-c,
+    /// [`crate::resource_groups`]): the compute's limits in force and the agents' groups. `None` when the compute's
+    /// backend takes no document ([`crate::resource_groups::writes_groups`]). Asked on every pass of a running member
+    /// with an object, so it reads the store and nothing else; bounded by [`ACTIVITY_BOUND`]. An error leaves the
+    /// member as it is until the next pass.
+    fn resource_groups(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+    ) -> impl Future<Output = Result<Option<serde_json::Value>, BackendError>> + Send {
+        let _ = (key, compute, member);
+        std::future::ready(Ok(None))
+    }
+
+    /// Writes `document` to the member: reads the document it holds with its etag and replaces it, unless the member
+    /// already holds the same content ([`crate::resource_groups::in_force`]). Asked only when the document's version
+    /// is not the member's stored one; bounded by [`ACTIVITY_BOUND`]; an error is tried again on the next pass.
+    fn apply_groups(
+        &self,
+        key: &ComputeKey,
+        compute: &ComputeRow,
+        member: &MemberRow,
+        document: &serde_json::Value,
+    ) -> impl Future<Output = Result<(), BackendError>> + Send {
+        let _ = (key, compute, member, document);
+        std::future::ready(Err(BackendError::NotSupported {
+            backend: "this platform's",
+            operation: "resource groups",
+        }))
+    }
 }
 
 /// A running member's activity (reading CS4).
@@ -462,6 +496,10 @@ where
             },
             Action::RenewTrust(id) => match member(id) {
                 Some(m) => self.renew_trust(claim, snap, m).await,
+                None => Ok(Step::Next),
+            },
+            Action::ApplyGroups(id) => match member(id) {
+                Some(m) => self.apply_groups(claim, snap, m).await,
                 None => Ok(Step::Next),
             },
             Action::TimeOut(id) => match member(id) {
@@ -1727,6 +1765,7 @@ mod tests {
             idle_since: None,
             token_minted_at: None,
             trust_version: None,
+            groups_version: None,
             local_uid: None,
             local_uid_freed_at: None,
             local_uid_held_back: false,

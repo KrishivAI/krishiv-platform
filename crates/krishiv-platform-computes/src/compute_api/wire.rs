@@ -349,21 +349,43 @@ pub struct LimitEnforcement {
 }
 
 impl LimitEnforcement {
-    /// No limit is written to a member yet, so each one that is set is [`Enforcement::Pending`]; on a `registered`
-    /// compute, which has no member, it is [`Enforcement::NotApplicable`].
+    /// The enforcement of each limit `in_effect` sets. On a backend whose members take the platform's group document
+    /// ([`crate::resource_groups::writes_groups`]) `concurrency`, `max_queued` and `memory_per_query_bytes` are
+    /// [`Enforcement::Locked`] where `in_force` (the limits the pass writes) holds the same value: the pass sets them on
+    /// every running member and on each one that replaces it. Every other limit that is set is
+    /// [`Enforcement::Pending`]; on a `registered` compute, which has no member, [`Enforcement::NotApplicable`].
     #[must_use]
-    pub fn of(limits: &Limits, backend: &str) -> Self {
+    pub fn of(in_effect: &Limits, in_force: &Limits, backend: &str) -> Self {
         let word = if backend == "registered" {
             Enforcement::NotApplicable
         } else {
             Enforcement::Pending
         };
+        let written = crate::resource_groups::writes_groups(backend);
         let stated = |set: bool| set.then_some(word);
+        let grouped = |effect: Option<u64>, force: Option<u64>| {
+            effect.map(|v| {
+                if written && force == Some(v) {
+                    Enforcement::Locked
+                } else {
+                    word
+                }
+            })
+        };
         Self {
-            concurrency: stated(limits.concurrency.is_some()),
-            memory_per_query_bytes: stated(limits.memory_per_query_bytes.is_some()),
-            time_limit_seconds: stated(limits.time_limit_seconds.is_some()),
-            max_queued: stated(limits.max_queued.is_some()),
+            concurrency: grouped(
+                in_effect.concurrency.map(u64::from),
+                in_force.concurrency.map(u64::from),
+            ),
+            memory_per_query_bytes: grouped(
+                in_effect.memory_per_query_bytes,
+                in_force.memory_per_query_bytes,
+            ),
+            time_limit_seconds: stated(in_effect.time_limit_seconds.is_some()),
+            max_queued: grouped(
+                in_effect.max_queued.map(u64::from),
+                in_force.max_queued.map(u64::from),
+            ),
         }
     }
 }

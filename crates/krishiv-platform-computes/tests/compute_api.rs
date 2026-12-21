@@ -1749,7 +1749,9 @@ async fn auto_never_holds_a_field_that_a_person_named() -> TestResult {
         made["effective"],
         serde_json::json!({ "idle_timeout": 600, "concurrency": 6 })
     );
-    assert_eq!(made["enforcement"]["concurrency"], "pending");
+    // RT2-c: a local compute's members get the platform's group document, so Auto's value is in force from the
+    // start: the first value it applies is `concurrency_max`, here 6.
+    assert_eq!(made["enforcement"]["concurrency"], "locked");
 
     let id = made["id"]
         .as_str()
@@ -1918,8 +1920,9 @@ async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() ->
     assert_eq!(
         after["enforcement"],
         serde_json::json!({ "concurrency": "pending", "memory_per_query_bytes": null,
-                            "time_limit_seconds": "pending", "max_queued": "pending" }),
-        "no limit reaches a member yet"
+                            "time_limit_seconds": "pending", "max_queued": "locked" }),
+        "the group document holds the limits an admin named (max_queued), not one stored by 0.1 (concurrency); \
+         no member enforces a time limit yet"
     );
     assert_eq!(
         after["generation"],
@@ -3019,8 +3022,10 @@ mod auto_loop {
             serde_json::json!({ "idle_timeout": 450 })
         );
         let text = metrics.render();
+        // Both of the held compute's steps wait on its claim row: the idle one and, its members taking the group
+        // document, the concurrency one.
         assert!(
-            text.contains("krishiv_platform_auto_step_errors_total 1"),
+            text.contains("krishiv_platform_auto_step_errors_total 2"),
             "{text}"
         );
         Ok(())
@@ -3100,6 +3105,12 @@ mod auto_loop {
 
         let w = World::new().await?;
         let key = auto_compute(&w, "etl", 'h').await?;
+        // A Kubernetes compute's members do not take the group document yet (KB1-h).
+        w.exec(
+            "UPDATE computes SET backend = 'kubernetes' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.compute_id,
+        )
+        .await?;
         let now = Timestamp::now();
         let m = member(&w, &key, "running").await?;
         full_with_a_queue(&w, &key, m, now).await?;
@@ -3143,7 +3154,7 @@ mod auto_loop {
         let dead = member(&w, &key, "stopped").await?;
         live(&w, &key, dead, "d0", now, 600, Some(600)).await?;
         live(&w, &key, dead, "d1", now, 600, None).await?;
-        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        let loop_ = steps(&w, 86_400)?;
         assert_eq!(
             loop_
                 .concurrency_step(&key, now, &mut HashMap::new())
@@ -3230,7 +3241,7 @@ mod auto_loop {
         assert_eq!(status, StatusCode::OK, "{c}");
         let (_, _, since) = stored(&w, &key).await?;
         assert!(!since.starts_with("2026-12-10"), "{since}");
-        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        let loop_ = steps(&w, 86_400)?;
         assert_eq!(
             loop_
                 .concurrency_step(&key, now, &mut HashMap::new())
@@ -3269,8 +3280,7 @@ mod auto_loop {
             IdleRange::up_to(86_400)?,
             S,
             Some(Arc::clone(&metrics)),
-        )
-        .assume_concurrency_enforced();
+        );
         let mut tx = w.db.store.cross_organization().await?;
         loop_.run(&mut tx, now).await?;
         tx.rollback().await?;
@@ -3320,7 +3330,7 @@ mod auto_loop {
             .execute(&mut admin)
             .await?;
         }
-        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        let loop_ = steps(&w, 86_400)?;
         let step = loop_
             .concurrency_step(&key, now, &mut HashMap::new())
             .await?;

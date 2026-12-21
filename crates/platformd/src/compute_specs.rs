@@ -21,6 +21,7 @@
 //! - **The activity**: `ListQueries` on the member's admin port (`local`'s `backend_ref` `admin_port` at the
 //!   member's host), with the program certificate.
 
+use krishiv_platform_agent::limits::{BudgetPeriod, Limits as AgentLimits, capped, with_agents};
 use krishiv_platform_compute_kubernetes::backend::{self as kubernetes, ADMIN_PORT};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -47,6 +48,7 @@ use krishiv_platform_identity::authority::{
     Authority, Issued, ProgramCertificate, ROLE_STATEMENTS,
 };
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
 use serde_json::Value;
 
 use crate::log_text::error_text;
@@ -122,6 +124,9 @@ pub struct PlatformSpecs {
     /// With [`PlatformSpecs::with_catalogs`]: the store the workspace's name and catalogs are read from, and the
     /// wiring. `None`: a member declares no catalog.
     catalogs: Option<(Store, CatalogWiring)>,
+    /// With [`PlatformSpecs::with_groups`]: the store a compute's limits and its workspace's agents are read from, for
+    /// the members' resource groups. `None`: the pass sets no group on a member.
+    groups: Option<Store>,
 }
 
 impl std::fmt::Debug for PlatformSpecs {
@@ -161,7 +166,16 @@ impl PlatformSpecs {
             credentials,
             issued: Mutex::new(HashMap::new()),
             catalogs: None,
+            groups: None,
         }
+    }
+
+    /// The pass sets each compute's limits in force, and the groups of its workspace's agents, on its running members
+    /// (T8 RT2-c; [`Specs::resource_groups`]): read from `store` on every pass that applies them.
+    #[must_use]
+    pub fn with_groups(mut self, store: Store) -> Self {
+        self.groups = Some(store);
+        self
     }
 
     /// Members declare their workspace's catalogs ([`catalog_settings`]): read from `store` when each member's spec
@@ -322,6 +336,131 @@ async fn workspace_catalogs(
     Ok((name, catalogs))
 }
 
+/// The columns of one set of agent limits, in [`AgentLimits`]'s order, under the table alias `t`.
+macro_rules! limit_columns {
+    ($t:literal) => {
+        concat!(
+            $t,
+            ".max_concurrent, ",
+            $t,
+            ".max_queued, ",
+            $t,
+            ".per_query_memory_bytes, ",
+            $t,
+            ".agent_memory_bytes, ",
+            $t,
+            ".scan_budget_bytes, ",
+            $t,
+            ".scan_budget_period, ",
+            $t,
+            ".max_scan_bytes, ",
+            $t,
+            ".max_query_seconds, ",
+            $t,
+            ".max_result_rows, ",
+            $t,
+            ".max_result_bytes"
+        )
+    };
+}
+
+/// One set of agent limits as stored (an agent's own, or its workspace's defaults); a null is not set there.
+type StoredLimits = (
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+
+/// The agent limits of `stored`. Tool-call limits are no group's, so they stay unset.
+fn agent_limits(stored: StoredLimits) -> Result<AgentLimits, StoreError> {
+    let (concurrent, queued, per_query, agent_memory, budget, period, scan, seconds, rows, bytes) =
+        stored;
+    let count = |v: Option<i64>| v.and_then(|v| u64::try_from(v).ok());
+    let scan_budget_period = period
+        .map(|p| {
+            serde_json::from_value::<BudgetPeriod>(Value::String(p))
+                .map_err(|e| StoreError::Refused(format!("agent limits: scan_budget_period: {e}")))
+        })
+        .transpose()?;
+    Ok(AgentLimits {
+        max_concurrent: count(concurrent),
+        max_queued: count(queued),
+        per_query_memory_bytes: count(per_query),
+        agent_memory_bytes: count(agent_memory),
+        scan_budget_bytes: count(budget),
+        scan_budget_period,
+        max_scan_bytes: count(scan),
+        max_query_seconds: count(seconds),
+        max_result_rows: count(rows),
+        max_result_bytes: count(bytes),
+        ..AgentLimits::default()
+    })
+}
+
+/// The agents a compute of workspace `key` gives a group, each with the limits in force for it: the admitted ones,
+/// and those removed whose last token has not ended (`leaves_at`). An agent's own limit, else the workspace's
+/// default, else the platform's ([`AgentLimits::PLATFORM`]); its memory per query at most `per_query_cap`, the
+/// compute's own.
+async fn workspace_agents(
+    conn: &mut sqlx::PgConnection,
+    key: &ComputeKey,
+    per_query_cap: Option<u64>,
+) -> Result<Vec<(ServicePrincipalId, AgentLimits)>, StoreError> {
+    let defaults: Option<StoredLimits> = sqlx::query_as(concat!(
+        "SELECT ",
+        limit_columns!("s"),
+        " FROM workspace_agent_settings s WHERE s.org_id = $1 AND s.workspace_id = $2"
+    ))
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let defaults = defaults.map(agent_limits).transpose()?.unwrap_or_default();
+    let ids: Vec<(uuid::Uuid,)> = sqlx::query_as(
+        "SELECT a.id FROM agents a \
+         LEFT JOIN agent_workspace_limits l \
+                ON l.org_id = a.org_id AND l.workspace_id = $2 AND l.agent_id = a.id \
+         WHERE a.org_id = $1 \
+           AND (EXISTS (SELECT 1 FROM role_bindings b WHERE b.org_id = a.org_id AND b.workspace_id = $2 \
+                                                        AND b.principal_id = a.id) \
+                OR l.leaves_at > now()) \
+         ORDER BY a.id",
+    )
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut agents = Vec::with_capacity(ids.len());
+    for (id,) in ids {
+        let own: Option<StoredLimits> = sqlx::query_as(concat!(
+            "SELECT ",
+            limit_columns!("l"),
+            " FROM agent_workspace_limits l WHERE l.org_id = $1 AND l.workspace_id = $2 AND l.agent_id = $3"
+        ))
+        .bind(key.org_id)
+        .bind(key.workspace_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let mut limits = own
+            .map(agent_limits)
+            .transpose()?
+            .unwrap_or_default()
+            .or(defaults)
+            .or(AgentLimits::PLATFORM);
+        limits.per_query_memory_bytes = capped(limits.per_query_memory_bytes, per_query_cap).0;
+        agents.push((ServicePrincipalId::from_uuid(id), limits));
+    }
+    Ok(agents)
+}
+
 /// The TLS material for `member` from the program certificate `certificate` (see [`PlatformSpecs::member_tls`]).
 ///
 /// # Errors
@@ -480,6 +619,61 @@ impl Specs for PlatformSpecs {
         member: &MemberRow,
     ) -> Result<TrustMaterial, BackendError> {
         self.trust(key, MemberId(member.id))
+    }
+
+    async fn resource_groups(
+        &self,
+        key: &ComputeKey,
+        _compute: &ComputeRow,
+        _member: &MemberRow,
+    ) -> Result<Option<Value>, BackendError> {
+        let Some(store) = &self.groups else {
+            return Ok(None);
+        };
+        // The text reaches the log: without the database's own words.
+        let read = async {
+            let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+            let Some((document, limits)) = resource_groups::compute_document(&mut tx, key).await?
+            else {
+                tx.commit().await?;
+                return Ok(None);
+            };
+            let agents = workspace_agents(&mut tx, key, limits.memory_per_query_bytes).await?;
+            tx.commit().await?;
+            Ok::<_, StoreError>(Some((document, agents)))
+        };
+        let Some((document, agents)) = read.await.map_err(|e| unavailable(error_text(&e)))? else {
+            return Ok(None);
+        };
+        with_agents(document, resource_groups::ROOT, &agents)
+            .map(Some)
+            .map_err(invalid)
+    }
+
+    async fn apply_groups(
+        &self,
+        _key: &ComputeKey,
+        _compute: &ComputeRow,
+        member: &MemberRow,
+        document: &Value,
+    ) -> Result<(), BackendError> {
+        let tls = self.member_tls(MemberId(member.id))?;
+        let client = AdminClient::connect_lazy(
+            &admin_address(member.address.as_deref(), member.backend_ref.as_ref())?,
+            Some(&tls),
+        )
+        .map_err(unavailable)?;
+        let held = client.resource_groups().await.map_err(unavailable)?;
+        if resource_groups::in_force(&held.document, document) {
+            return Ok(());
+        }
+        // One change per content held and content wanted: a repeat after a lost answer is the same change.
+        let request_id = format!("{}-{}", held.etag, resource_groups::version(document));
+        client
+            .replace_resource_groups(&document.to_string(), &held.etag, &request_id)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
     }
 }
 

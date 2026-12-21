@@ -138,6 +138,7 @@ fn member(id: Uuid, address: Option<String>, admin_port: Option<u16>) -> MemberR
         idle_since: None,
         token_minted_at: None,
         trust_version: None,
+        groups_version: None,
         local_uid: None,
         local_uid_freed_at: None,
         local_uid_held_back: false,

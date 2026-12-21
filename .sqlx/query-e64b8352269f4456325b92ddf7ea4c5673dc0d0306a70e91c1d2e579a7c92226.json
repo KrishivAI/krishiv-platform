@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, coalesce(health_checked_at >= now() - make_interval(secs => $3), false) AS \"fresh!\", health_reason, stop_reason, start_refusal, generation, CASE WHEN EXISTS (SELECT 1 FROM compute_claims q WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) THEN 'running' ELSE desired_state END AS \"desired_state!\", (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" FROM computes WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND (id = $4 OR ($4::uuid IS NULL AND name_key = $2)) AND deleted_at IS NULL",
+  "query": "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", limits_confirmed::text AS \"limits_confirmed!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, coalesce(health_checked_at >= now() - make_interval(secs => $6), false) AS \"fresh!\", health_reason, stop_reason, start_refusal, generation, CASE WHEN EXISTS (SELECT 1 FROM compute_claims q WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) THEN 'running' ELSE desired_state END AS \"desired_state!\", (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" FROM computes WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND deleted_at IS NULL AND ($2::text IS NULL OR kind = $2) AND ($3::text IS NULL OR (name COLLATE \"C\", id) > ($3 COLLATE \"C\", $4::uuid)) ORDER BY name COLLATE \"C\", id LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -121,6 +121,12 @@
       },
       {
         "ordinal": 11,
+        "name": "limits_confirmed!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
         "name": "mode",
         "type_info": "Text",
         "origin": {
@@ -131,7 +137,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "auto_bounds",
         "type_info": "Jsonb",
         "origin": {
@@ -142,7 +148,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "pinned",
         "type_info": "TextArray",
         "origin": {
@@ -153,7 +159,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "auto_values",
         "type_info": "Jsonb",
         "origin": {
@@ -164,7 +170,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "owner_principal",
         "type_info": "Uuid",
         "origin": {
@@ -175,7 +181,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "url",
         "type_info": "Text",
         "origin": {
@@ -186,7 +192,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "flight_sql_url",
         "type_info": "Text",
         "origin": {
@@ -197,7 +203,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "health_ok",
         "type_info": "Bool",
         "origin": {
@@ -208,7 +214,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "trusts_install_root",
         "type_info": "Bool",
         "origin": {
@@ -219,7 +225,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "trust_stale",
         "type_info": "Bool",
         "origin": {
@@ -230,13 +236,13 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "fresh!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "health_reason",
         "type_info": "Text",
         "origin": {
@@ -247,7 +253,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "stop_reason",
         "type_info": "Text",
         "origin": {
@@ -258,7 +264,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "start_refusal",
         "type_info": "Text",
         "origin": {
@@ -269,7 +275,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "generation",
         "type_info": "Int8",
         "origin": {
@@ -280,13 +286,13 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 27,
         "name": "desired_state!",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 27,
+        "ordinal": 28,
         "name": "created_us!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -296,8 +302,10 @@
       "Left": [
         "Uuid",
         "Text",
-        "Float8",
-        "Uuid"
+        "Text",
+        "Uuid",
+        "Int8",
+        "Float8"
       ]
     },
     "nullable": [
@@ -311,6 +319,7 @@
       false,
       false,
       true,
+      null,
       null,
       false,
       false,
@@ -331,5 +340,5 @@
       null
     ]
   },
-  "hash": "9ccf2134c0f639059cb0ccdb3339c1de236e304706cf54356cedd4960fa49c46"
+  "hash": "e64b8352269f4456325b92ddf7ea4c5673dc0d0306a70e91c1d2e579a7c92226"
 }
