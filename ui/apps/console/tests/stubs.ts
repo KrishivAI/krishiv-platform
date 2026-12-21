@@ -158,6 +158,14 @@ export const deviceRequest = () => ({
   expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
 });
 
+/** What an MCP client asks for on the consent page. */
+export const CLIENT_CONSENT = {
+  client_name: "Desk assistant",
+  redirect_uri: "http://127.0.0.1:43117/callback",
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  workspace_name: "Acme analytics",
+};
+
 /** `GET …/usage` by person, as an admin reads it. */
 export const USAGE = {
   workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
@@ -1868,6 +1876,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return setupLink();
       case "/api/v1/auth/invitations/c0de":
         return INVITATION;
+      case "/api/v1/me/client-consent":
+        return CLIENT_CONSENT;
       case "/api/v1/me/device-requests/WDJB-MJHT":
         return deviceRequest();
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":

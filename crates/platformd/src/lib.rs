@@ -21,7 +21,10 @@ pub mod install_authority;
 mod log_text;
 pub mod managed;
 
+mod mcp_mount;
+pub mod mcp_reads;
 pub mod mcp_statements;
+pub mod mcp_tokens;
 
 pub mod migrate;
 mod mounts;

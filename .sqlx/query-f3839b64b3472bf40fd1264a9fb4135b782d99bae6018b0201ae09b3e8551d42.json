@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle FROM console_statements s LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state = 'pending' AND s.created_at <= to_timestamp($3::bigint / 1000000.0) ORDER BY s.created_at, s.id LIMIT $4",
+  "query": "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle FROM console_statements s LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.updated_at <= to_timestamp($3::bigint / 1000000.0) AND s.origin <> 'mcp' AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) ORDER BY s.updated_at, s.id LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -136,6 +136,7 @@
         "Uuid",
         "Uuid",
         "Int8",
+        "Int8",
         "Int8"
       ]
     },
@@ -154,5 +155,5 @@
       true
     ]
   },
-  "hash": "0fad77472a754c2dcbd16bd29994717b4f10dc92cd3b38f9ea0243b20e8bb6ff"
+  "hash": "f3839b64b3472bf40fd1264a9fb4135b782d99bae6018b0201ae09b3e8551d42"
 }
