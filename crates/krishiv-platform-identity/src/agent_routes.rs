@@ -828,7 +828,8 @@ async fn suspend(
 }
 
 /// `POST /api/v1/org/agents/{agent}:resume`. A compute accepts the agent's old tokens again until they expire: what it
-/// checks is the token and whether the principal is active.
+/// checks is the token and whether the principal is active. So a compromised agent is deleted or transferred, not
+/// resumed.
 async fn resume(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,

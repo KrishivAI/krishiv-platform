@@ -427,7 +427,8 @@ async fn the_workspace_roles_decide_and_a_stranger_sees_nothing() -> TestResult 
     Ok(())
 }
 
-/// The gate counts the roles the full decision counts: a person's only with a membership, an agent's only `viewer`.
+/// The gate counts the roles the full decision counts: a person's only with a membership, an agent's only `viewer`
+/// (never `org_admin`).
 #[tokio::test]
 async fn a_person_without_membership_and_an_agents_operator_role_give_nothing() -> TestResult {
     let w = world().await?;
@@ -468,6 +469,19 @@ async fn a_person_without_membership_and_an_agents_operator_role_give_nothing() 
     assert_eq!(
         w.status(&RUN_COMPUTE, w.ws, person(agent)).await?,
         StatusCode::OK
+    );
+    // An `org_admin` row (no route binds an agent so) gives it nothing either.
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        &[w.org, agent],
+    )
+    .await?;
+    assert_eq!(
+        w.status(&ORG_MANAGE, w.ws, person(agent)).await?,
+        StatusCode::FORBIDDEN
     );
     Ok(())
 }
