@@ -17,3 +17,6 @@
   artifacts): only on the `statement` path, with the engine's Python sandbox on and walled off from the
   compute-internal listener, and as its own OS user. No released engine has that sandbox, so no compute runs
   customer code yet (C-6).
+- Internal: a statement has a 23-hour time limit counted from submission, queue time included. At the limit the
+  statement housekeeping ends the row as failed with `KRISHIV_STATEMENT_TIME_LIMIT` ("it may have run in part"),
+  then asks the engine to cancel it, best effort (C-6).

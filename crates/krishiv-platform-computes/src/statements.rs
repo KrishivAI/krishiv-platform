@@ -60,6 +60,14 @@ pub const MEMBER_LOST: &str = "KRISHIV_STATEMENT_MEMBER_LOST";
 pub const EXPIRED: &str = "KRISHIV_STATEMENT_EXPIRED";
 /// A row over the console's 64 MiB: `422`, and the statement `failed` with it.
 pub const ROW_TOO_LARGE: &str = "KRISHIV_STATEMENT_ROW_TOO_LARGE";
+/// The class of a statement still open at [`STATEMENT_TIME_LIMIT`]: the housekeeping ends its row so, then cancels
+/// it in the engine. (The name is proposed; it is settled with the statement API's owner.)
+pub const TIME_LIMIT: &str = "KRISHIV_STATEMENT_TIME_LIMIT";
+
+/// How long a statement may stay open (`pending` or `running`), from its submission or, never submitted, its
+/// creation: queue time counts. The token route and the catalog's acting check read a row older than this as
+/// closed already, so a statement token never outlives its statement's limit.
+pub const STATEMENT_TIME_LIMIT: SignedDuration = SignedDuration::from_hours(23);
 
 /// Final rows a housekeeping step removes at most.
 const BATCH: i64 = 100;
@@ -812,6 +820,9 @@ pub const OUTCOME_UNKNOWN_MESSAGE: &str =
     "the statement was submitted and may have run: check its effect before running it again";
 /// The row's fixed message of a [`MEMBER_LOST`] end.
 pub const MEMBER_LOST_MESSAGE: &str = "the member that ran the statement is gone";
+/// The row's fixed message of a [`TIME_LIMIT`] end.
+pub const TIME_LIMIT_MESSAGE: &str =
+    "the statement reached its 23-hour time limit and was cancelled: it may have run in part";
 /// The row's fixed message of a [`ROW_TOO_LARGE`] end.
 pub const ROW_TOO_LARGE_MESSAGE: &str = "a row of the result is larger than the console reads: read it through a \
                                          notebook or a client of the compute";
@@ -1259,6 +1270,13 @@ pub trait Reattach: Send + Sync {
     /// Frees what the members hold for removed rows. Returns at once and is best effort: an engine frees an idle
     /// session by itself later.
     fn release(&self, removed: Vec<HeldOperation>);
+
+    /// Cancels the operations of rows the step ended [`TIME_LIMIT`] (those that name a reachable member). Returns
+    /// at once and is best effort, after the rows' final write: the engine's own limit stops what this misses. By
+    /// default nothing, for a process with no engine.
+    fn cancel(&self, timed_out: Vec<HeldOperation>) {
+        let _ = timed_out;
+    }
 }
 
 /// A [`Reattach`] that finds nothing: every `pending` row past the window ends [`OUTCOME_UNKNOWN`]. For a process
@@ -1316,7 +1334,8 @@ impl From<HeldRow> for HeldOperation {
 /// The statements' housekeeping, registered in the install's housekeeping loop: every [`HOUSEKEEPING_PERIOD`],
 /// one workspace a step, it removes final rows past `expires_at`, ends `running` rows whose member is gone (no
 /// row, or `stopped`/`failed`: a draining member serves until its grace ends) with [`MEMBER_LOST`], and ends
-/// each `pending` row past [`RESUBMIT_WINDOW`] as its [`Reattach`] answers.
+/// each `pending` row past [`RESUBMIT_WINDOW`] as its [`Reattach`] answers, and ends each open row past
+/// [`STATEMENT_TIME_LIMIT`] with [`TIME_LIMIT`], then cancels it in the engine.
 #[derive(Clone)]
 pub struct StatementHousekeeping {
     reattach: Arc<dyn Reattach>,
@@ -1402,6 +1421,9 @@ impl StatementHousekeeping {
         let follow_before = now
             .checked_sub(FOLLOW_EVERY)
             .map_err(|e| StoreError::Refused(format!("console_statements: {now} - follow: {e}")))?;
+        let limit_start = now
+            .checked_sub(STATEMENT_TIME_LIMIT)
+            .map_err(|e| StoreError::Refused(format!("console_statements: {now} - limit: {e}")))?;
         let expires = later(now, RESULT_LIFE)?;
         // No holder: the role reads every organization and writes nothing. Find one workspace with work.
         sqlx::query!(
@@ -1424,6 +1446,10 @@ impl StatementHousekeeping {
               LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
+              WHERE state IN ('pending', 'running') \
+                AND coalesce(submitted_at, created_at) <= to_timestamp($4::bigint / 1000000.0) LIMIT 1) \
+             UNION ALL \
+             (SELECT org_id, workspace_id FROM console_statements \
               WHERE (state = 'running' OR state = 'succeeded' AND expires_at > to_timestamp($1::bigint / 1000000.0)) \
                 AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
               ORDER BY updated_at LIMIT 1) \
@@ -1431,6 +1457,7 @@ impl StatementHousekeeping {
             now.as_microsecond(),
             window_start.as_microsecond(),
             follow_before.as_microsecond(),
+            limit_start.as_microsecond(),
         )
         .fetch_optional(&mut **tx)
         .await?
@@ -1515,6 +1542,33 @@ impl StatementHousekeeping {
         .into_iter()
         .map(HeldOperation::from)
         .collect();
+        // Open rows past the time limit end first: no answer of this step's calls ends them otherwise (each end
+        // below holds only for a row still open).
+        let timed_out: Vec<HeldOperation> = sqlx::query_as!(
+            HeldRow,
+            "UPDATE console_statements s SET state = 'failed', error_class = $3, error = $4, \
+                 finished_at = to_timestamp($5::bigint / 1000000.0), updated_at = to_timestamp($5::bigint / 1000000.0), \
+                 expires_at = greatest(s.expires_at, to_timestamp($6::bigint / 1000000.0)) \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') \
+               AND coalesce(s.submitted_at, s.created_at) <= to_timestamp($7::bigint / 1000000.0) \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
+                 (SELECT m.address FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
+                 s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+            holder.org_id,
+            holder.workspace_id,
+            TIME_LIMIT,
+            ErrorDetail::Platform(TIME_LIMIT_MESSAGE).to_value(),
+            now.as_microsecond(),
+            expires.as_microsecond(),
+            limit_start.as_microsecond(),
+        )
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .map(HeldOperation::from)
+        .collect();
         let lost = ErrorDetail::Platform(MEMBER_LOST_MESSAGE).to_value();
         // The lost end names the rows it took (`RETURNING`, the role's `id` column grant; never a row's class), so
         // their queries' platform ends are exactly these, with the class this step writes (Fable 3e5d290 finding 1:
@@ -1540,6 +1594,11 @@ impl StatementHousekeeping {
         .into_iter()
         .map(|id| (id, Some(MEMBER_LOST.to_owned())))
         .collect();
+        ended.extend(
+            timed_out
+                .iter()
+                .map(|s| (s.id, Some(TIME_LIMIT.to_owned()))),
+        );
         for (s, end) in ends {
             let done = sqlx::query!(
                 "UPDATE console_statements SET state = $4, error_class = $5, error = $6, \
@@ -1641,6 +1700,12 @@ impl StatementHousekeeping {
         // Their rows read as gone already (`expires_at` is past), so a rolled back step loses nothing.
         self.reattach.release(
             removed
+                .into_iter()
+                .filter(|s| s.address.is_some())
+                .collect(),
+        );
+        self.reattach.cancel(
+            timed_out
                 .into_iter()
                 .filter(|s| s.address.is_some())
                 .collect(),

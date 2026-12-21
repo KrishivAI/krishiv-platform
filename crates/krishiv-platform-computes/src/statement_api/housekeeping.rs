@@ -98,4 +98,13 @@ impl Reattach for EngineReattach {
             });
         }
     }
+
+    fn cancel(&self, timed_out: Vec<HeldOperation>) {
+        for target in timed_out.iter().filter_map(target) {
+            let engine = Arc::clone(&self.0);
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(RELEASE_CALL, engine.cancel(&target)).await;
+            });
+        }
+    }
 }

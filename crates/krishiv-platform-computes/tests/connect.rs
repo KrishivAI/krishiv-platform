@@ -704,3 +704,26 @@ async fn parameters_go_out_as_named_literals() -> TestResult {
     assert!(without.named_arguments.is_empty() && without.pos_arguments.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn the_housekeeping_cancels_a_statement_past_its_time_limit() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    engine.submit(&submission(&target, "RUNNING")).await?;
+    let follower = EngineReattach::new(Arc::new(engine));
+    let row = held(&target);
+    assert_eq!(follower.follow(&row).await, None);
+    // A row with no reachable member is skipped; the call returns at once and cancels in the background.
+    let nowhere = HeldOperation {
+        address: None,
+        ..row.clone()
+    };
+    follower.cancel(vec![nowhere, row.clone()]);
+    for _ in 0..100 {
+        if follower.follow(&row).await.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(follower.follow(&row).await, Some(End::Cancelled));
+    Ok(())
+}
