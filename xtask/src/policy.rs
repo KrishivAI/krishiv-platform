@@ -288,6 +288,29 @@ fn migration_version(name: &str) -> Option<u64> {
     }
 }
 
+/// What follows the block comment `text` starts with. PostgreSQL's block comments nest; an unclosed one runs to the end.
+fn after_block_comment(text: &str) -> &str {
+    let mut depth = 0_usize;
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(tail) = rest.strip_prefix("/*") {
+            depth += 1;
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix("*/") {
+            depth = depth.saturating_sub(1);
+            rest = tail;
+            if depth == 0 {
+                break;
+            }
+        } else {
+            let mut chars = rest.chars();
+            chars.next();
+            rest = chars.as_str();
+        }
+    }
+    rest
+}
+
 /// Whether the first statement of a migration is `SET lock_timeout = '<n>ms|s|min'` with `n` above 0, or the file is
 /// a `-- no-transaction` one.
 fn lock_timeout_first(text: &str) -> Result<(), String> {
@@ -303,8 +326,8 @@ fn lock_timeout_first(text: &str) -> Result<(), String> {
         rest = rest.trim_start();
         if let Some(after) = rest.strip_prefix("--") {
             rest = after.split_once('\n').map_or("", |(_, tail)| tail);
-        } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.split_once("*/").map_or("", |(_, tail)| tail);
+        } else if rest.starts_with("/*") {
+            rest = after_block_comment(rest);
         } else {
             break;
         }

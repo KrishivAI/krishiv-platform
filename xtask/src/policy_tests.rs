@@ -1004,13 +1004,13 @@ fn the_celesto_guard_sends_forks_away_and_falls_back_to_the_same_repo_guard() {
         CELESTO_GUARD,
         format!("${{{{ {fork} || {trusted} || {same_repo} }}}}")
     );
-    // ci.yml uses it on exactly the 11 light jobs, and SAME_REPO_GUARD on the rest of its own runners.
+    // ci.yml uses it on exactly the 12 light jobs, and SAME_REPO_GUARD on the rest of its own runners.
     let ci = include_str!("../../.github/workflows/ci.yml");
     let guarded: Vec<&str> = ci
         .lines()
         .filter(|l| l.trim_start().strip_prefix("runs-on:").map(str::trim) == Some(CELESTO_GUARD))
         .collect();
-    assert_eq!(guarded.len(), 11);
+    assert_eq!(guarded.len(), 12);
     assert!(workflow_lint(".github/workflows/ci.yml", ci).is_empty());
 }
 
@@ -1077,5 +1077,31 @@ fn only_a_push_passes_gates_ready_without_the_heavy_jobs() {
     );
     let queue = rest.split_once("\n          fi\n").unwrap_or_default().0;
     let jobs = r#"jobs="rust openapi generated semgrep private-terms osv machete""#;
-    assert!(queue.trim_end().ends_with(jobs), "{queue}");
+    let base_relative = r#"[ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue""#;
+    let expected = format!("{jobs}\n            {base_relative}");
+    assert!(queue.trim_end().ends_with(&expected), "{queue}");
+    // The queue's migration rules run against the queue's base, and the gate waits for them.
+    assert!(gates.contains("pr-policy, migrations-queue,"));
+    let job = ci
+        .split_once("\n  migrations-queue:\n")
+        .and_then(|(_, body)| body.split_once("\n  security-review:\n"))
+        .map(|(body, _)| body)
+        .unwrap_or_default();
+    for line in [
+        "if: github.event_name == 'merge_group'",
+        "fetch-depth: 0",
+        "BASE_SHA: ${{ github.event.merge_group.base_sha }}",
+        r#"xtask.sh migrations --base "$BASE_SHA""#,
+        r#"xtask.sh frozen-migrations --base "$BASE_SHA""#,
+    ] {
+        assert!(job.contains(line), "{line}");
+    }
+}
+
+#[test]
+fn a_nested_block_comment_does_not_hide_the_lock_wait() {
+    let nested = "/* outer /* inner */ CREATE TABLE u (); */\nSET lock_timeout = '5s';\n";
+    assert_eq!(added("20261221090000_a.sql", nested), Vec::<String>::new());
+    let commented_out = "/* /* */ SET lock_timeout = '5s'; */\nCREATE TABLE t ();\n";
+    assert_eq!(added("20261221090000_b.sql", commented_out).len(), 1);
 }
