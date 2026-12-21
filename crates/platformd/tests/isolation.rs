@@ -330,10 +330,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/me", Class::Me),
     ("/api/v1/me/tokens", Class::Me),
     ("/api/v1/me/sessions", Class::Me),
-    (
-        "/api/v1/me/credentials",
-        Class::NotServed("credentials list, ID1-2 follow-up"),
-    ),
+    ("/api/v1/me/credentials", Class::Me),
     ("/api/v1/me/device-requests/{user_code}", Class::Device),
     ("/api/v1/me/client-consent", Class::Consent),
     (
@@ -383,7 +380,9 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/org/oidc-providers/{provider}", Class::Provider),
     (
         "/api/v1/org/settings/{key}",
-        Class::NotServed("organization settings, TN1-1 part c"),
+        // A key of a closed list, no object id: the path cannot name the other organization. Identity
+        // `tests/org_settings.rs` checks that one organization's write leaves the other's value at its default.
+        Class::NotInSuite("organization settings: a closed list of keys, no organization's object"),
     ),
     (
         "/api/v1/org/system/health",
@@ -459,6 +458,8 @@ struct Side {
     team: Uuid,
     sp: Uuid,
     session: Uuid,
+    /// A password of the admin, so `GET /api/v1/me/credentials` has a row of its own to show.
+    credential: Uuid,
     /// An OIDC provider named `Entra`, so the organization's provider list shows one of its own.
     provider: Uuid,
     /// A live catalog `main`, its schema `sales` and the table `orders` in it, with one commit.
@@ -496,6 +497,7 @@ impl Side {
             self.team,
             self.sp,
             self.session,
+            self.credential,
             self.provider,
             self.client,
             self.catalog,
@@ -687,6 +689,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, session, admin],
     )
     .await?;
+    let credential = Uuid::new_v4();
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ($1, $2, $3, 'password', '\\x00')",
+        &[org, credential, admin],
+    )
+    .await?;
     let provider = Uuid::new_v4();
     exec(
         db,
@@ -749,6 +760,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         team,
         sp,
         session,
+        credential,
         provider,
         catalog,
         schema,
@@ -1560,7 +1572,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             assert_own_only(&answer, me, other, &format!("GET {uri}"));
         }
     }
-    assert_eq!(tested, 8, "the organization and own GETs served");
+    assert_eq!(tested, 9, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

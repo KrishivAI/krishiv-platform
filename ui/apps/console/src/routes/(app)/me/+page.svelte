@@ -336,8 +336,13 @@
     },
   }));
   function passwordRefusal(error: unknown): string {
-    if (error instanceof ApiError && error.code === "wrong_password") return m.passwordWrong();
-    if (error instanceof ApiError && error.code === "password_sign_in_off") return m.passwordOff();
+    if (error instanceof ApiError && [error.errorClass, error.code].some((c) => /^(krishiv_)?wrong_password$/i.test(c)))
+      return m.passwordWrong();
+    if (
+      error instanceof ApiError &&
+      [error.errorClass, error.code].some((c) => /^(krishiv_)?password_sign_in_off$/i.test(c))
+    )
+      return m.passwordOff();
     return m.passwordFailed({ reason: reason(error) });
   }
   function confirmPassword() {
