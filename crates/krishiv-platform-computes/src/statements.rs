@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_engine_client::SessionMode;
+use krishiv_platform_engine_client::load::LoadStep;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use serde_json::Value;
@@ -166,6 +167,8 @@ pub enum Origin {
         /// The token's `jti` (not empty).
         jti: String,
     },
+    /// A table load, which `platformd` runs itself. Its session may read by path, so the statement routes read no such row.
+    Load,
 }
 
 impl Origin {
@@ -173,12 +176,13 @@ impl Origin {
         match self {
             Self::Console => "console",
             Self::Mcp { .. } => "mcp",
+            Self::Load => "load",
         }
     }
 
     fn jti(&self) -> Option<&str> {
         match self {
-            Self::Console => None,
+            Self::Console | Self::Load => None,
             Self::Mcp { jti } => Some(jti),
         }
     }
@@ -187,6 +191,7 @@ impl Origin {
         match (word, jti) {
             ("console", None) => Ok(Self::Console),
             ("mcp", Some(jti)) => Ok(Self::Mcp { jti }),
+            ("load", None) => Ok(Self::Load),
             (w, _) => Err(StoreError::Refused(format!(
                 "console_statements: origin {w:?} with that jti"
             ))),
@@ -458,12 +463,12 @@ impl Raw {
             workspace_id: self.workspace_id,
             id: self.id,
             owner_principal: self.owner_principal,
+            mode: mode(self.origin == LOAD, self.writes),
             origin: Origin::read(&self.origin, self.jti)?,
             compute_id: self.compute_id,
             member_id: self.member_id,
             session_id: self.session_id,
             operation_id: self.operation_id,
-            mode: mode(self.writes),
             engine_handle: self.engine_handle,
             page_cursor: self.page_cursor,
             result_types: self.result_types,
@@ -510,12 +515,26 @@ async fn mcp_full(tx: &mut TenantTx, owner: &Owner) -> Result<bool, sqlx::Error>
     Ok(open >= MCP_CALLS_AT_ONCE)
 }
 
-/// The mode of a row's `writes`.
-const fn mode(writes: bool) -> SessionMode {
-    if writes {
-        SessionMode::Write
-    } else {
-        SessionMode::Read
+/// `console_statements.origin` of a table load.
+const LOAD: &str = "load";
+
+/// Whether a row of `mode` is a table load's, and its `writes`: what [`mode`] reads back.
+const fn kind(mode: SessionMode) -> (bool, bool) {
+    match mode {
+        SessionMode::Read => (false, false),
+        SessionMode::Write => (false, true),
+        SessionMode::Load(LoadStep::Preview) => (true, false),
+        SessionMode::Load(LoadStep::Append) => (true, true),
+    }
+}
+
+/// The mode of a row: a table load's or a statement's, with its `writes`.
+const fn mode(load: bool, writes: bool) -> SessionMode {
+    match (load, writes) {
+        (false, false) => SessionMode::Read,
+        (false, true) => SessionMode::Write,
+        (true, false) => SessionMode::Load(LoadStep::Preview),
+        (true, true) => SessionMode::Load(LoadStep::Append),
     }
 }
 
@@ -678,7 +697,8 @@ pub enum Submitting {
 /// answers `Closed`.
 ///
 /// # Errors
-/// The database.
+/// The database, and a `mode` of the other kind than the row's origin: a load's session for a statement's row would let
+/// the statement's text read by path, so nothing is recorded.
 pub async fn submitting(
     store: &Store,
     owner: &Owner,
@@ -687,12 +707,13 @@ pub async fn submitting(
     mode: SessionMode,
     at: Timestamp,
 ) -> Result<Submitting, StoreError> {
+    let (load, writes) = kind(mode);
     let window_start = at
         .checked_sub(RESUBMIT_WINDOW)
         .map_err(|e| StoreError::Refused(format!("console_statements: {at} - window: {e}")))?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
     let row = sqlx::query!(
-        "SELECT member_id, writes, state = 'pending' AND created_at > to_timestamp($5::bigint / 1000000.0) AS \"open!\" \
+        "SELECT member_id, writes, origin, state = 'pending' AND created_at > to_timestamp($5::bigint / 1000000.0) AS \"open!\" \
          FROM console_statements \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 FOR UPDATE",
         owner.org_id,
@@ -703,11 +724,16 @@ pub async fn submitting(
     )
     .fetch_optional(&mut *tx)
     .await?;
+    if row.as_ref().is_some_and(|r| (r.origin == LOAD) != load) {
+        return Err(StoreError::Refused(
+            "console_statements: the session is not of the row's kind".to_owned(),
+        ));
+    }
     let found = match row {
         Some(r) if r.open => match r.member_id {
             None => Submitting::Recorded,
-            Some(m) if m == member_id => Submitting::Same(self::mode(r.writes)),
-            Some(m) => Submitting::Other(m, self::mode(r.writes)),
+            Some(m) if m == member_id => Submitting::Same(self::mode(load, r.writes)),
+            Some(m) => Submitting::Other(m, self::mode(load, r.writes)),
         },
         _ => Submitting::Closed,
     };
@@ -720,7 +746,7 @@ pub async fn submitting(
             id,
             member_id,
             at.as_microsecond(),
-            mode == SessionMode::Write,
+            writes,
         )
         .execute(&mut *tx)
         .await?;
@@ -1392,6 +1418,7 @@ struct HeldRow {
     workspace_id: Uuid,
     id: Uuid,
     mcp: bool,
+    load: bool,
     compute_id: Uuid,
     member_id: Option<Uuid>,
     address: Option<String>,
@@ -1420,7 +1447,7 @@ impl From<HeldRow> for HeldOperation {
             owner_principal: r.owner_principal,
             session_id: r.session_id,
             operation_id: r.operation_id,
-            mode: mode(r.writes),
+            mode: mode(r.load, r.writes),
             engine_handle: r.engine_handle,
         }
     }
@@ -1576,7 +1603,7 @@ impl StatementHousekeeping {
         .await?;
         let pending: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
-            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                     m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
                     (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
@@ -1597,7 +1624,7 @@ impl StatementHousekeeping {
         .collect();
         let due: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
-            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                     m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
                     (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
@@ -1632,7 +1659,7 @@ impl StatementHousekeeping {
                  WHERE org_id = $1 AND workspace_id = $2 AND finished_at IS NOT NULL \
                    AND expires_at <= to_timestamp($3::bigint / 1000000.0) \
                  LIMIT $4) \
-             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
@@ -1659,7 +1686,7 @@ impl StatementHousekeeping {
                  expires_at = greatest(s.expires_at, to_timestamp($6::bigint / 1000000.0)) \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') AND s.origin <> 'mcp' \
                AND coalesce(s.submitted_at, s.created_at) <= to_timestamp($7::bigint / 1000000.0) \
-             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
@@ -1718,7 +1745,7 @@ impl StatementHousekeeping {
                  expires_at = greatest(s.expires_at, to_timestamp($5::bigint / 1000000.0)) \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.origin = 'mcp' AND s.state IN ('pending', 'running') \
                AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
-             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS mcp, s.compute_id, s.member_id, \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS mcp, s.origin = 'load' AS load, s.compute_id, s.member_id, \
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS address, \

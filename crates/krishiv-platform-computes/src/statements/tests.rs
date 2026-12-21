@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 
-//! Unit tests of the statement rows: states, the resubmit window, errors and ends.
+//! Tests of the statement store: states and repeats, SQLSTATE details, and the housekeeping pass that asks members about held rows.
 
 use super::*;
 
