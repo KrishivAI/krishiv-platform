@@ -62,7 +62,7 @@ use crate::webhook_routes::Webhooks;
 /// What the public router's handlers share: the store (tenancy, operations), the statement routes' state and
 /// the compute routes' ([`crate::computes_mount`]).
 #[derive(Debug, Clone)]
-pub(crate) struct PublicState {
+pub struct PublicState {
     store: Store,
     statements: StatementApi,
     computes: ComputeApi,
