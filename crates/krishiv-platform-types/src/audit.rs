@@ -457,6 +457,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("schema.purge", &["purge_schema"]),
     action("schema.undrop", &["undrop_schema"]),
     action("schema.update", &["patch_schema"]),
+    action("secret.create", &["create_secret"]),
+    action("secret.rotate", &["rotate_secret"]),
+    action("secret.update", &["patch_secret"]),
     action("service_principal.create", &["create_service_principal"]),
     action(
         "service_principal.deactivate",
