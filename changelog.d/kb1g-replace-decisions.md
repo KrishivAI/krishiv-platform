@@ -1,0 +1,1 @@
+- Internal: the replace decision for a compute whose size or engine changes: start a member beside, test it, switch, drain, undo; pure and table-tested, not wired into the pass yet (KB1-g, part A).

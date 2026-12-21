@@ -37,6 +37,7 @@ pub mod reconcile;
 pub mod refusal;
 pub mod registered;
 pub mod registered_url;
+pub mod replace;
 pub mod resource_groups;
 pub mod router_stream;
 pub mod router_table;
