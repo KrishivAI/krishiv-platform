@@ -1895,6 +1895,40 @@ async fn a_compute_of_0_1_and_a_registered_one_are_fixed() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_time_limit_is_locked_only_while_every_live_member_takes_it() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    let change = serde_json::json!({ "limits": { "time_limit_seconds": 60 } });
+    let (status, _, after) = w.json("PATCH", &uri, &change, None).await?;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(
+        after["enforcement"]["time_limit_seconds"], "pending",
+        "no member yet"
+    );
+
+    // A member on engine 0.4 takes `perQueryExecutionTimeLimit`.
+    w.running_member(id, r#"{"spark_connect": "db.example:15002"}"#)
+        .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["enforcement"]["time_limit_seconds"], "locked", "{c}");
+
+    // A second live member on 0.2 would refuse the key, so its document leaves the limit out.
+    w.running_member(id, r#"{"spark_connect": "db.example:15012"}"#)
+        .await?;
+    w.exec(
+        "UPDATE compute_members SET engine_version = '0.2.1' WHERE org_id = $1 AND workspace_id = $2 \
+         AND id = (SELECT id FROM compute_members WHERE compute_id = $3 \
+                   AND client_endpoints->>'spark_connect' = 'db.example:15012')",
+        id,
+    )
+    .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["enforcement"]["time_limit_seconds"], "pending", "{c}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() -> TestResult {
     let w = World::new().await?;
     let id = w.compute("etl", "shared", 'e').await?;
