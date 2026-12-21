@@ -7,9 +7,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use crate::internal::{CallerKind, Object};
-use crate::openapi::Doc;
+use crate::openapi::{Doc, SchemaFn};
+use crate::respond::ProtocolErrors;
 
 /// The one `GET` that changes state: the OIDC callback, because a provider redirects with `GET` (`api.md`
 /// section 1 rule 2). A list of one; an addition is an ADR change.
@@ -143,6 +145,16 @@ impl VersionField {
     }
 }
 
+/// The error body of a route that follows another specification than the API's: the OAuth token route's is RFC 6749
+/// section 5.2's.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnErrors {
+    /// Writes an error.
+    pub write: ProtocolErrors,
+    /// The body's schema.
+    pub schema: SchemaFn,
+}
+
 /// One route (`api.md` section 2). Build it with [`RouteEntry::new`] and the `const` setters, as a `static`.
 ///
 /// An internal route ([`RouteEntry::internal`]) also declares its callers' kinds and the object they may
@@ -205,6 +217,14 @@ pub struct RouteEntry {
     pub records_own_denials: bool,
     /// The media type of a request body that is bytes and not JSON ([`RouteEntry::bytes_body`]).
     pub bytes_body: Option<&'static str>,
+    /// The request body is a form (`application/x-www-form-urlencoded`) instead of JSON: the OAuth token request of
+    /// RFC 6749 section 4.1.3. Its schema is [`Doc::request`]'s.
+    pub form_body: bool,
+    /// How the frame writes this route's errors, for a route whose specification has its own error body; `None`:
+    /// the API's envelope.
+    pub errors: Option<OwnErrors>,
+    /// The route's request deadline, in place of the frame's ([`crate::respond::FrameConfig::deadline`]), when set.
+    pub deadline: Option<Duration>,
 }
 
 impl RouteEntry {
@@ -243,6 +263,9 @@ impl RouteEntry {
             body_optional: false,
             records_own_denials: false,
             bytes_body: None,
+            form_body: false,
+            errors: None,
+            deadline: None,
         }
     }
 
@@ -251,6 +274,22 @@ impl RouteEntry {
     #[must_use]
     pub const fn bytes_body(mut self, media_type: &'static str) -> Self {
         self.bytes_body = Some(media_type);
+        self
+    }
+
+    /// The request body is a form instead of JSON ([`RouteEntry::form_body`]).
+    #[must_use]
+    pub const fn form_body(mut self) -> Self {
+        self.form_body = true;
+        self
+    }
+
+    /// Every error of the route, the frame's own too, is written in `errors`' body ([`RouteEntry::errors`]). As under
+    /// a protocol root, the frame drops a request's cookies: the caller is a program that another specification
+    /// describes.
+    #[must_use]
+    pub const fn errors(mut self, errors: OwnErrors) -> Self {
+        self.errors = Some(errors);
         self
     }
 
@@ -301,6 +340,13 @@ impl RouteEntry {
         entry.object = Some(object);
         entry.phase = 1;
         entry
+    }
+
+    /// Sets the route's own request deadline, in place of the frame's.
+    #[must_use]
+    pub const fn deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = Some(deadline);
+        self
     }
 
     /// Sets the largest request body, in bytes.

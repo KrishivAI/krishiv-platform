@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 118;
+const OPERATIONS: usize = 121;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -553,11 +553,12 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 }
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
-/// second step, a running compute and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 10] = [
+/// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
+const WITHOUT_ALLOWED: [&str; 11] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
+    "create_compute_token",
     // `503` until the install has a secrets store; `platformd`'s `webhook_routes` tests make one over a double.
     "create_webhook",
     // The build declares no flag, so the three flag writes answer `404`; `flag_routes` tests them over its own.
@@ -570,7 +571,7 @@ const WITHOUT_ALLOWED: [&str; 10] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 28] = [
+const WITHOUT_FAILED: [&str; 29] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -579,6 +580,8 @@ const WITHOUT_FAILED: [&str; 28] = [
     "approve_device_request",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
+    // `404` for a compute that is not there and `503` without a signer; else only an error of ours.
+    "create_compute_token",
     // `404` for a service principal that is not there; else only an error of ours.
     "deactivate_service_principal",
     // `404` for a credential that is not there; else only an error of ours.
@@ -629,7 +632,7 @@ const WITHOUT_FAILED: [&str; 28] = [
 /// rename) and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
 /// `branch_routes` tests hold the records of their allowed and refused calls. A failed call of one (a stale
 /// `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and this list goes.
-const CATALOG: [&str; 10] = [
+const CATALOG: [&str; 12] = [
     "create_branch",
     "create_catalog",
     "create_schema",
@@ -637,9 +640,11 @@ const CATALOG: [&str; 10] = [
     "drop_catalog",
     "drop_object",
     "drop_schema",
+    "mute_table_stats",
     "patch_catalog",
     "patch_schema",
     "rename_object",
+    "unmute_table_stats",
 ];
 
 /// Catalog rows of the first workspace for the catalog's calls, made in SQL and dropped through the trash. Each pair

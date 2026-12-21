@@ -35,6 +35,24 @@ static OPEN: RouteEntry = RouteEntry::new(
     Audit::ReadNotRecorded,
 );
 
+/// An entry that only sets its own deadline: an API route in all else.
+static WAITS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/auth/waits",
+    Credential::Public,
+    Audit::ReadNotRecorded,
+)
+.deadline(Duration::from_millis(1_000));
+
+/// The same, with a handler slower than its deadline.
+static WAITS_TOO_LONG: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/auth/waits-too-long",
+    Credential::Public,
+    Audit::ReadNotRecorded,
+)
+.deadline(Duration::from_millis(1_000));
+
 /// An entry with a templated segment, for the root checks.
 static IN_WORKSPACE: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -140,11 +158,14 @@ fn long_router() -> Router {
 }
 
 fn app() -> Result<Router, Box<dyn Error>> {
-    let table = RouteTable::new(vec![&OPEN, &MARKED]).map_err(|p| format!("{p:?}"))?;
+    let table = RouteTable::new(vec![&OPEN, &MARKED, &WAITS, &WAITS_TOO_LONG])
+        .map_err(|p| format!("{p:?}"))?;
     Ok(ApiRouter::<()>::new(table, Listener::Public)
         .authenticate(axum::middleware::from_fn(bearer))
         .mount(&OPEN, seen)?
         .mount(&MARKED, marked)?
+        .mount(&WAITS, patient)?
+        .mount(&WAITS_TOO_LONG, slow)?
         .protocol(Protocol::new("/proto", protocol_router(), proto_error))?
         .protocol(
             Protocol::new("/long", long_router(), proto_error)
@@ -411,5 +432,21 @@ async fn a_root_must_be_free_literal_segments() -> TestResult {
         Router::new(),
         proto_error,
     ))?;
+    Ok(())
+}
+
+/// A route that only sets its deadline is an API route in all else: the envelope, not a protocol's body.
+#[tokio::test]
+async fn a_route_with_its_own_deadline_keeps_the_envelope() -> TestResult {
+    // 400 ms: past the frame's 200 ms, inside the route's second.
+    let in_time = call("GET", "/api/v1/auth/waits", &[]).await?;
+    assert_eq!(in_time.status, StatusCode::OK);
+    let late = call("GET", "/api/v1/auth/waits-too-long", &[]).await?;
+    assert_eq!(late.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(late.body["error"]["code"], "unavailable", "{}", late.body);
+    assert_eq!(
+        late.body["error"]["support_id"],
+        request_id(&late)?.as_str()
+    );
     Ok(())
 }
