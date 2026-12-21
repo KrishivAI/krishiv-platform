@@ -2,6 +2,7 @@
   "title": "Settings",
   "intro": "How {ws} works for everyone in it. Only workspace admins see this page.",
   "openSecrets": "Secrets",
+  "openPolicies": "Compute policies",
   "openWebhooks": "Webhooks",
   "formLabel": "Workspace settings",
   "general": "General",

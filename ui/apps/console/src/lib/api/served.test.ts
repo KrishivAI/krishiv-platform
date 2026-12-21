@@ -97,6 +97,14 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
+  // The compute policies: `compute-policies/served.ts` keeps the page out of reach.
+  "KB1-f policies": [
+    "GET /w/{}/compute-policies",
+    "POST /w/{}/compute-policies",
+    "GET /w/{}/compute-policies/compliance",
+    "PATCH /w/{}/compute-policies/{}",
+    "DELETE /w/{}/compute-policies/{}",
+  ],
   // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the page out of reach.
   "CR1-S handlers": [
     "GET /w/{}/secrets",

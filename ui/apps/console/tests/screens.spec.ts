@@ -109,6 +109,7 @@ const PAGES: Screen[] = [
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
   { name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW },
   { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
+  { name: "compute-policies", path: "/w/acme/settings/compute-policies", ready: "Compute policies", at: NOW },
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },

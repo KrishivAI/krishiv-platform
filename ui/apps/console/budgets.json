@@ -37,6 +37,7 @@
     "/(app)/w/[ws]/audit": "home-or-list",
     "/(app)/w/[ws]/settings": "home-or-list",
     "/(app)/w/[ws]/settings/secrets": "home-or-list",
+    "/(app)/w/[ws]/settings/compute-policies": "home-or-list",
     "/(app)/w/[ws]/settings/webhooks": "home-or-list",
     "/(app)/w/[ws]/computes": "home-or-list",
     "/(app)/w/[ws]/computes/new": "home-or-list",
