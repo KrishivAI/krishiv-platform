@@ -493,8 +493,11 @@ async fn read_surface(
         "SELECT c.kind, c.backend, EXISTS (SELECT 1 FROM compute_members m \
              WHERE m.org_id = c.org_id AND m.workspace_id = c.workspace_id AND m.compute_id = c.id \
                AND m.state = 'running' AND m.accepts_new) \
-         FROM computes c WHERE c.id = $1 AND c.deleted_at IS NULL",
+         FROM computes c \
+         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3 AND c.deleted_at IS NULL",
     )
+    .bind(org_id)
+    .bind(workspace_id)
     .bind(compute_id)
     .fetch_optional(&mut *tx)
     .await

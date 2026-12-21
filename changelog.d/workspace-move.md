@@ -1,0 +1,1 @@
+- Internal: `platformd` takes its extensions as a value (`platformd::Extensions`, with the `Tenancy` seam for the workspace lifecycle) and runs its command words through `platformd::run`; the open binary links today's behaviour, so no route or response changes.
