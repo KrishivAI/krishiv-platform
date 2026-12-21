@@ -39,6 +39,7 @@ fn verbs_of(kind: Kind) -> &'static [Verb] {
         Kind::Function | Kind::Compute => &[Run],
         Kind::Job | Kind::Pipeline => &[Read, Write, Run],
         Kind::Project => &[],
+        Kind::Branch => &[],
     }
 }
 

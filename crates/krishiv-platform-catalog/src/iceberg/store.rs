@@ -743,13 +743,46 @@ pub async fn table_by_id(
     .transpose()
 }
 
-/// A page of a schema's Iceberg tables after `after` (a key), filtered by `visible`.
+/// The live, committed Iceberg table with this id in an active workspace, also one with an internal name (`__...`), and
+/// the names of its catalog and schema, which are not in the trash either.
+///
+/// # Errors
+/// The store failed.
+pub async fn committable(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<(TableRow, [String; 2])>, sqlx::Error> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        table_columns!(),
+        ", c.name AS catalog_name, s.name AS schema_name FROM objects o \
+         JOIN tables t ON t.object_id = o.id AND t.org_id = o.org_id AND t.workspace_id = o.workspace_id \
+         JOIN schemas s ON s.org_id = o.org_id AND s.workspace_id = o.workspace_id AND s.id = o.schema_id \
+         JOIN catalogs c ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.catalog_id \
+         JOIN workspaces w ON w.org_id = o.org_id AND w.id = o.workspace_id \
+         WHERE o.id = $1 AND o.kind = 'table' AND o.state = 'live' AND t.format = 'iceberg' \
+           AND o.deleted_at IS NULL AND s.deleted_at IS NULL AND c.deleted_at IS NULL \
+           AND w.deleted_at IS NULL AND w.state = 'active'"
+    ))
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    row.map(|row| {
+        let names = [row.try_get("catalog_name")?, row.try_get("schema_name")?];
+        Ok((table_row(&row)?, names))
+    })
+    .transpose()
+}
+
+/// A page of a schema's Iceberg tables after `after` (a key), filtered by `visible`; with `branch`, only
+/// those the branch holds.
 ///
 /// # Errors
 /// The store failed.
 pub async fn list_tables(
     conn: &mut PgConnection,
     schema_id: Uuid,
+    branch: Option<Uuid>,
     after: Option<String>,
     size: usize,
     visible: &(dyn Fn(&TableRow) -> bool + Sync),
@@ -769,12 +802,16 @@ pub async fn list_tables(
                     " ",
                     table_from!(),
                     " AND o.schema_id = $1 \
+                       AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM branch_tables b \
+                            WHERE b.org_id = o.org_id AND b.workspace_id = o.workspace_id AND b.branch_id = $4 \
+                              AND b.table_id = o.id)) \
                        AND ($2::text IS NULL OR o.name_key COLLATE \"C\" > $2 COLLATE \"C\") \
                      ORDER BY o.name_key COLLATE \"C\" LIMIT $3"
                 ))
                 .bind(schema_id)
                 .bind(position)
                 .bind(LIST_ROUND)
+                .bind(branch)
                 .fetch_all(&mut *conn)
                 .await?;
                 rows.iter().map(table_row).collect()
