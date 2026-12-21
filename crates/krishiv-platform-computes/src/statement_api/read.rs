@@ -21,8 +21,8 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::engine::{
-    CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, NoAnswer, PAGE_CALL, PageRead, Progress, RELEASE_CALL,
-    Target,
+    ActAs, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, NoAnswer, PAGE_CALL, PageRead, Progress,
+    RELEASE_CALL, Target,
 };
 use super::rows::ResultTypes;
 use super::{
@@ -100,6 +100,7 @@ async fn place(
     let target = member_id
         .zip(placement.member_address)
         .map(|(member_id, address)| Target {
+            act_as: ActAs::on(placement.member_act_as_statement, s.id, s.created_at),
             member_id,
             address,
             principal: owner.principal,
@@ -107,7 +108,6 @@ async fn place(
             operation_id: s.operation_id,
             mode: s.mode,
             engine_handle: s.engine_handle.clone(),
-            assertion: None,
         });
     Ok((placement.compute_name, target))
 }
@@ -772,7 +772,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
-            assertion: None,
+            act_as: None,
         };
         let out = Buffer::default();
         let subscriber = tracing_subscriber::registry()

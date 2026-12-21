@@ -107,6 +107,17 @@ async fn member(db: &TestDb, k: &ComputeKey, state: &str) -> Result<Uuid, Box<dy
     Ok(id)
 }
 
+/// The member's catalog calls take a statement's signed assertion from now on (C-6).
+async fn act_as_statement(db: &TestDb, k: &ComputeKey, id: Uuid) -> TestResult {
+    let mut tx = db.store.workspace(k.org_id, k.workspace_id).await?;
+    sqlx::query("UPDATE compute_members SET act_as_path = 'statement' WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 async fn set_member_state(db: &TestDb, k: &ComputeKey, id: Uuid, state: &str) -> TestResult {
     let mut tx = db.store.workspace(k.org_id, k.workspace_id).await?;
     sqlx::query("UPDATE compute_members SET state = $2 WHERE id = $1")
@@ -526,7 +537,18 @@ async fn a_statement_starts_a_stopped_compute_and_takes_a_serving_member_as_it_i
         statements::start_for_statement(&db.store, &k, &CLEAR, &Admission::default()).await?,
         ForStatement::Serving {
             member_id: m,
-            address: "127.0.0.1:15003".to_owned()
+            address: "127.0.0.1:15003".to_owned(),
+            act_as_statement: false,
+        }
+    );
+    // A member started on the statement path says so: its calls carry the statement's assertion.
+    act_as_statement(&db, &k, m).await?;
+    assert_eq!(
+        statements::start_for_statement(&db.store, &k, &CLEAR, &Admission::default()).await?,
+        ForStatement::Serving {
+            member_id: m,
+            address: "127.0.0.1:15003".to_owned(),
+            act_as_statement: true,
         }
     );
     Ok(())
@@ -1022,10 +1044,12 @@ async fn running_rows_are_followed_each_turn_and_end_as_the_engine_says() -> Tes
             (
                 first.owner_principal,
                 first.member_id,
-                first.address.is_some()
+                first.address.is_some(),
+                first.act_as_statement,
+                first.created_at,
             ),
-            (o.principal, Some(m), true),
-            "the session's user and the member's address"
+            (o.principal, Some(m), true, false, t0),
+            "the session's user, the member's address and path, the row's creation"
         );
     }
     let mut both = vec![runs.id, ends.id];
@@ -1469,6 +1493,7 @@ async fn open_rows_end_at_the_time_limit_from_submission_and_are_cancelled() -> 
     let k = compute(&db, "limit1").await?;
     let o = owner(&k, Uuid::new_v4());
     let m = member(&db, &k, "running").await?;
+    act_as_statement(&db, &k, m).await?;
     let t0 = at(0)?;
     let hour = SignedDuration::from_hours(1);
     // Created an hour before its submission: the limit counts from the submission.
@@ -1527,10 +1552,20 @@ async fn open_rows_end_at_the_time_limit_from_submission_and_are_cancelled() -> 
                 s.id,
                 s.member_id,
                 s.engine_handle.as_deref(),
-                s.address.is_some()
+                s.address.is_some(),
+                s.act_as_statement,
+                s.created_at,
             ))
             .collect::<Vec<_>>(),
-        vec![(old.id, Some(m), Some("h"), true)]
+        vec![(
+            old.id,
+            Some(m),
+            Some("h"),
+            true,
+            true,
+            t0.checked_sub(hour)?
+        )],
+        "the member's path and the row's creation: the cancel acts for the statement"
     );
 
     // Ended once: the next turn cancels nothing again (the young row's limit is half an hour on).

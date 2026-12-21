@@ -1028,6 +1028,9 @@ pub struct Placement {
     pub compute_name: String,
     /// The member's address; `None` when the statement names no member or the member is gone.
     pub member_address: Option<String>,
+    /// The member's catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6); `false`
+    /// when the member is gone.
+    pub member_act_as_statement: bool,
 }
 
 /// The [`Placement`] of a statement on `compute_id` with `member_id`. `None` when the compute row is gone.
@@ -1042,7 +1045,7 @@ pub async fn placement(
 ) -> Result<Option<Placement>, StoreError> {
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
     let row = sqlx::query!(
-        "SELECT c.name, m.address \
+        "SELECT c.name, m.address, coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\" \
          FROM computes c \
          LEFT JOIN compute_members m ON m.org_id = c.org_id AND m.workspace_id = c.workspace_id \
               AND m.compute_id = c.id AND m.id = $4 AND m.state NOT IN ('stopped', 'failed') \
@@ -1058,6 +1061,7 @@ pub async fn placement(
     Ok(row.map(|r| Placement {
         compute_name: r.name,
         member_address: r.address,
+        member_act_as_statement: r.act_as_statement,
     }))
 }
 
@@ -1070,6 +1074,8 @@ pub enum ForStatement {
         member_id: Uuid,
         /// Its in-cell address.
         address: String,
+        /// Its catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
+        act_as_statement: bool,
     },
     /// No member takes sessions: the start gate passed and the compute is starting (the row stays `pending`).
     Starting(Asked),
@@ -1099,21 +1105,38 @@ pub async fn start_for_statement(
     }
     let serving = serving_member(&mut tx, key).await?;
     tx.commit().await?;
-    if let Some((member_id, address)) = serving {
-        return Ok(ForStatement::Serving { member_id, address });
+    if let Some(ServingMember {
+        member_id,
+        address,
+        act_as_statement,
+    }) = serving
+    {
+        return Ok(ForStatement::Serving {
+            member_id,
+            address,
+            act_as_statement,
+        });
     }
     Ok(ForStatement::Starting(
         ask_start(store, key, AskedStart::Statement, outside, admission).await?,
     ))
 }
 
-/// The newest member of the compute that takes sessions, with its in-cell address.
+/// A member that takes sessions, as [`serving_member`] reads it.
+struct ServingMember {
+    member_id: Uuid,
+    address: String,
+    act_as_statement: bool,
+}
+
+/// The newest member of the compute that takes sessions, with its in-cell address and act-as path.
 async fn serving_member(
     tx: &mut sqlx::PgConnection,
     key: &ComputeKey,
-) -> Result<Option<(Uuid, String)>, StoreError> {
+) -> Result<Option<ServingMember>, StoreError> {
     let serving = sqlx::query!(
-        "SELECT id, address AS \"address!\" FROM compute_members \
+        "SELECT id, address AS \"address!\", act_as_path = 'statement' AS \"act_as_statement!\" \
+         FROM compute_members \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
            AND state = 'running' AND accepts_new AND address IS NOT NULL \
          ORDER BY created_at DESC, id LIMIT 1",
@@ -1124,7 +1147,11 @@ async fn serving_member(
     .fetch_optional(&mut *tx)
     .await
     .map_err(StoreError::Database)?;
-    Ok(serving.map(|m| (m.id, m.address)))
+    Ok(serving.map(|m| ServingMember {
+        member_id: m.id,
+        address: m.address,
+        act_as_statement: m.act_as_statement,
+    }))
 }
 
 /// Where a start a statement waits on is, read **without writing**: the route that waits polls this, so a wait
@@ -1137,6 +1164,8 @@ pub enum Waiting {
         member_id: Uuid,
         /// Its in-cell address.
         address: String,
+        /// Its catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
+        act_as_statement: bool,
     },
     /// The compute should run and the gate passes, but no member takes sessions yet.
     Starting,
@@ -1180,7 +1209,11 @@ pub async fn waiting_for_start(
         (Gate::Closed, _) => Waiting::Off(ended.map_or(NotRun::NoMember, NotRun::from)),
         (Gate::Queued, _) => Waiting::Queued,
         (Gate::Open, None) => Waiting::Starting,
-        (Gate::Open, Some((member_id, address))) => Waiting::Serving { member_id, address },
+        (Gate::Open, Some(m)) => Waiting::Serving {
+            member_id: m.member_id,
+            address: m.address,
+            act_as_statement: m.act_as_statement,
+        },
     })
 }
 
@@ -1238,6 +1271,10 @@ pub struct HeldOperation {
     pub member_id: Option<Uuid>,
     /// That member's in-cell address, while it is not stopped or failed.
     pub address: Option<String>,
+    /// That member's catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
+    pub act_as_statement: bool,
+    /// `created_at`: the time the statement's assertion is signed at.
+    pub created_at: Timestamp,
     /// `owner_principal`: the session's user.
     pub owner_principal: Uuid,
     /// `session_id`.
@@ -1305,6 +1342,8 @@ struct HeldRow {
     compute_id: Uuid,
     member_id: Option<Uuid>,
     address: Option<String>,
+    act_as_statement: bool,
+    created_us: i64,
     owner_principal: Uuid,
     session_id: Uuid,
     operation_id: Uuid,
@@ -1322,6 +1361,9 @@ impl From<HeldRow> for HeldOperation {
             compute_id: r.compute_id,
             member_id: r.member_id,
             address: r.address,
+            act_as_statement: r.act_as_statement,
+            // A time out of jiff's range (none Postgres writes for `now()`) signs an assertion already expired.
+            created_at: Timestamp::from_microsecond(r.created_us).unwrap_or(Timestamp::UNIX_EPOCH),
             owner_principal: r.owner_principal,
             session_id: r.session_id,
             operation_id: r.operation_id,
@@ -1474,7 +1516,8 @@ impl StatementHousekeeping {
         let pending: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
             "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
-                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
+                    m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
+                    (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
@@ -1494,7 +1537,8 @@ impl StatementHousekeeping {
         let due: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
             "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
-                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
+                    m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
+                    (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
@@ -1531,7 +1575,10 @@ impl StatementHousekeeping {
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
-                 s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+                 coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS \"act_as_statement!\", \
+                 (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
             holder.org_id,
             holder.workspace_id,
             now.as_microsecond(),
@@ -1555,7 +1602,10 @@ impl StatementHousekeeping {
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
-                 s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+                 coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS \"act_as_statement!\", \
+                 (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
             holder.org_id,
             holder.workspace_id,
             TIME_LIMIT,
@@ -1835,6 +1885,8 @@ mod tests {
                 mode: krishiv_platform_engine_client::SessionMode::Read,
                 engine_handle: None,
                 address: Some("127.0.0.1:1".to_owned()),
+                act_as_statement: false,
+                created_at: Timestamp::UNIX_EPOCH,
                 owner_principal: Uuid::nil(),
             })
             .collect()

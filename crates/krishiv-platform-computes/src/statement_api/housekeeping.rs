@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 
-use super::engine::{Progress, RELEASE_CALL, StatementEngine, Target};
+use super::engine::{ActAs, Progress, RELEASE_CALL, StatementEngine, Target};
 use crate::statements::{
     End, ErrorDetail, HeldOperation, OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Reattach, Reattached,
 };
@@ -50,7 +50,7 @@ fn target(s: &HeldOperation) -> Option<Target> {
         operation_id: s.operation_id,
         mode: s.mode,
         engine_handle: s.engine_handle.clone(),
-        assertion: None,
+        act_as: ActAs::on(s.act_as_statement, s.id, s.created_at),
     })
 }
 

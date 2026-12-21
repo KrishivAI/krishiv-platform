@@ -30,7 +30,7 @@ fn target() -> Target {
         operation_id: Uuid::new_v4(),
         mode: krishiv_platform_engine_client::SessionMode::Read,
         engine_handle: None,
-        assertion: None,
+        act_as: None,
     }
 }
 

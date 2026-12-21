@@ -5,13 +5,13 @@
 
 use std::error::Error;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use krishiv_platform_computes::statement_api::{
-    CancelAnswer, ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST,
-    EngineReattach, NO_PATH_GRANT_MESSAGE, NOT_BY_NAME, NOT_BY_NAME_MESSAGE, Progress, READ_ONLY,
-    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, StatementEngine, Submission,
-    Submitted, Target, WRITE_GROUPS,
+    ActAs, CancelAnswer, ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE,
+    ERROR_LOST, EngineReattach, NO_PATH_GRANT_MESSAGE, NOT_BY_NAME, NOT_BY_NAME_MESSAGE, Progress,
+    READ_ONLY, READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, StatementEngine,
+    StatementSigner, Submission, Submitted, Target, WRITE_GROUPS,
 };
 use krishiv_platform_computes::statements::{
     End, HeldOperation, OUTCOME_UNKNOWN, Reattach, Reattached,
@@ -39,7 +39,7 @@ async fn engine() -> Result<(Fake, ConnectEngine, Target), Box<dyn Error>> {
         operation_id: Uuid::now_v7(),
         mode: SessionMode::Read,
         engine_handle: None,
-        assertion: None,
+        act_as: None,
     };
     Ok((fake, ConnectEngine::plain(KEEP), target))
 }
@@ -131,11 +131,54 @@ async fn no_error_info_or_no_member_is_no_answer() -> TestResult {
     Ok(())
 }
 
+/// Signs a token that spells what it was asked for, or none when `refuse`.
+struct Spelling {
+    refuse: bool,
+}
+
+impl StatementSigner for Spelling {
+    fn assertion(
+        &self,
+        member_id: Uuid,
+        principal: Uuid,
+        groups: &[&str],
+        act_as: ActAs,
+    ) -> Option<String> {
+        let at = act_as.submitted.duration_since(UNIX_EPOCH).ok()?.as_secs();
+        (!self.refuse).then(|| {
+            format!(
+                "{member_id}.{principal}.{}.{}.{at}",
+                groups.join(","),
+                act_as.statement_id
+            )
+        })
+    }
+}
+
+fn spelled(target: &Target, act_as: ActAs, groups: &[&str]) -> String {
+    let at = act_as
+        .submitted
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    format!(
+        "{}.{}.{}.{}.{at}",
+        target.member_id,
+        target.principal,
+        groups.join(","),
+        act_as.statement_id
+    )
+}
+
 #[tokio::test]
-async fn a_targets_assertion_reaches_the_engine_on_every_call() -> TestResult {
-    let (fake, engine, target) = engine().await?;
+async fn a_statement_targets_every_call_carries_its_signed_assertion() -> TestResult {
+    let (fake, _, target) = engine().await?;
+    let engine = ConnectEngine::plain_signing(Arc::new(Spelling { refuse: false }), KEEP);
+    let act_as = ActAs {
+        statement_id: Uuid::now_v7(),
+        submitted: UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+    };
     let target = Target {
-        assertion: Some("h.p.s".to_owned()),
+        act_as: Some(act_as),
         ..target
     };
     let s = Submission {
@@ -143,9 +186,58 @@ async fn a_targets_assertion_reaches_the_engine_on_every_call() -> TestResult {
         ..submission(&target, "SELECT 1")
     };
     engine.submit(&s).await?;
+    engine.progress(&target, Duration::ZERO).await?;
+    let read = spelled(&target, act_as, STATEMENT_GROUPS);
+    {
+        let st = fake.lock();
+        assert!(st.assertions.len() >= 3);
+        assert!(
+            st.assertions
+                .iter()
+                .all(|a| a.as_deref() == Some(read.as_str()))
+        );
+    }
+    // Asking whether the member takes writes names the writes group, and its assertion names the same.
+    let before = fake.lock().assertions.len();
+    let _ = engine.takes_writes(&target).await;
+    let write = spelled(&target, act_as, WRITE_GROUPS);
     let st = fake.lock();
-    assert!(st.assertions.len() >= 2);
-    assert!(st.assertions.iter().all(|a| a.as_deref() == Some("h.p.s")));
+    assert!(st.assertions.len() > before);
+    assert!(
+        st.assertions[before..]
+            .iter()
+            .all(|a| a.as_deref() == Some(write.as_str()))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_assertion_without_a_statement_or_a_signature() -> TestResult {
+    let (fake, _, target) = engine().await?;
+    // A member_token member's target: the signer is never asked.
+    let signing = ConnectEngine::plain_signing(Arc::new(Spelling { refuse: false }), KEEP);
+    signing.submit(&submission(&target, "SELECT 1")).await?;
+    // A statement the signer cannot sign for now: the call goes without a token.
+    let refusing = ConnectEngine::plain_signing(Arc::new(Spelling { refuse: true }), KEEP);
+    let acting = Target {
+        operation_id: Uuid::now_v7(),
+        act_as: Some(ActAs {
+            statement_id: Uuid::now_v7(),
+            submitted: SystemTime::now(),
+        }),
+        ..target.clone()
+    };
+    refusing.submit(&submission(&acting, "SELECT 1")).await?;
+    // An engine with no signer sends none either.
+    let unsigned = ConnectEngine::plain(KEEP);
+    let other = Target {
+        operation_id: Uuid::now_v7(),
+        ..acting
+    };
+    unsigned.submit(&submission(&other, "SELECT 1")).await?;
+    let st = fake.lock();
+    assert!(st.assertions.len() >= 3);
+    assert!(st.assertions.iter().all(Option::is_none));
     Ok(())
 }
 
@@ -477,6 +569,8 @@ fn held(target: &Target) -> HeldOperation {
         compute_id: Uuid::nil(),
         member_id: Some(target.member_id),
         address: Some(target.address.clone()),
+        act_as_statement: false,
+        created_at: jiff::Timestamp::UNIX_EPOCH,
         owner_principal: target.principal,
         session_id: target.session_id,
         operation_id: target.operation_id,

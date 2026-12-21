@@ -15,7 +15,7 @@ use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, Platf
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::engine::{CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
+use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
 use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::{
@@ -407,7 +407,11 @@ impl Task {
                 return;
             }
             match waiting {
-                Ok(Waiting::Serving { member_id, address }) => {
+                Ok(Waiting::Serving {
+                    member_id,
+                    address,
+                    act_as_statement,
+                }) => {
                     let mut target = Target {
                         member_id,
                         address,
@@ -416,7 +420,7 @@ impl Task {
                         operation_id: self.row.operation_id,
                         mode: SessionMode::Read,
                         engine_handle: self.row.engine_handle.clone(),
-                        assertion: None,
+                        act_as: ActAs::on(act_as_statement, self.row.id, self.row.created_at),
                     };
                     if let Some(mode) = self.mode(&target).await {
                         target.mode = mode;

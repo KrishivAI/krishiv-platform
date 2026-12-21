@@ -71,9 +71,9 @@ use uuid::Uuid;
 
 pub use connect::{ConnectEngine, KEEP_EVERY, PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, TlsSource};
 pub use engine::{
-    CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL, Page,
-    PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine, Submission,
-    Submitted, Target,
+    ActAs, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL,
+    Page, PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine,
+    StatementSigner, Submission, Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
 pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
