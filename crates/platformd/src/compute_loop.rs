@@ -46,7 +46,6 @@ use krishiv_platform_computes::start_queue;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ProgramCertificate;
 use krishiv_platform_identity::compute_token::SignerSlot;
-use krishiv_platform_identity::routes::McpSigner;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::{Store, StoreError};
@@ -390,19 +389,16 @@ pub(crate) struct SignerReaders {
 
 /// Who in this process waits for the install's signer, which the compute loop loads.
 pub(crate) struct SignerUsers {
-    /// The process's platform key set (the compute-internal listener's and the MCP token check's): asked to reload
-    /// once the signer's key is stored for others to read, so a first token is known.
-    pub(crate) keys: PlatformKeys,
-    /// The MCP clients' token route's signer.
-    pub(crate) mcp: McpSigner,
+    /// The compute-internal listener's verifier's key set: asked to reload, so a member's first token is known.
+    pub(crate) keys: Option<PlatformKeys>,
 }
 
 impl SignerUsers {
     /// The signer is there and its key is published.
-    fn announce(&self, signer: &Arc<Signer>) {
-        self.keys.reload_soon();
-        // The token route of MCP clients signs with the signer from now on.
-        let _ = self.mcp.set(Arc::clone(signer));
+    fn announce(&self) {
+        if let Some(keys) = &self.keys {
+            keys.reload_soon();
+        }
     }
 }
 
@@ -457,8 +453,8 @@ pub(crate) async fn run(
         };
         match started {
             Ok(Some(ready)) => {
-                if let Some(signer) = readers.slot.get() {
-                    users.announce(&signer);
+                if readers.slot.get().is_some() {
+                    users.announce();
                 }
                 break ready;
             }

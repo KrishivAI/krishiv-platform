@@ -126,7 +126,7 @@ use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
-use krishiv_platform_identity::routes::{AuthApi, McpSigner};
+use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
@@ -774,9 +774,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
-    /// Filled by the local compute loop, read by the token route of MCP clients.
-    mcp_signer: McpSigner,
-    /// Where the compute loop puts the signer for the public listener's compute token route.
+    /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
+    /// route and the notebook tickets.
     signer: TokenSignerSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
@@ -936,7 +935,6 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let signer = TokenSignerSlot::default();
     computes.metrics = Arc::clone(&metrics);
     // Setup's redeem also makes the compute `default` (I12).
-    let mcp_signer = McpSigner::default();
     let auth = AuthApi::new(
         store.clone(),
         sign_in_host(&config.console_url),
@@ -944,7 +942,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
-    .with_mcp_signer(Arc::clone(&mcp_signer))
+    .with_mcp_signer(signer.clone())
     .with_compute_tokens(
         Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
         signer.clone(),
@@ -1265,7 +1263,6 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
-        mcp_signer,
         signer,
         admission: config.admission,
     })
@@ -1584,8 +1581,7 @@ impl Started {
                 slot: self.signer,
             };
             let signer_users = compute_loop::SignerUsers {
-                keys: self.keys,
-                mcp: self.mcp_signer,
+                keys: Some(self.keys),
             };
             let admission = self.admission;
             let metrics = Arc::clone(&self.ready.metrics);

@@ -16,7 +16,7 @@
 //! with no audit record.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::connect_info::ConnectInfo;
@@ -62,8 +62,9 @@ pub const FAILED_SIGN_IN: &str = "The address or the password is not right.";
 pub const PASSWORD_SIGN_IN_OFF: &str = "KRISHIV_PASSWORD_SIGN_IN_OFF";
 
 /// Where the install's signer appears once it is loaded, which is after the listener is up: the local compute loop
-/// loads it, and [`crate::mcp_token`] signs with it.
-pub type McpSigner = Arc<OnceLock<Arc<Signer>>>;
+/// loads it and puts each rotated key in, and [`crate::mcp_token`] signs with the current one. It is the same slot as
+/// the compute tokens'.
+pub type McpSigner = SignerSlot;
 
 /// What the handlers need: the store, the host name and version `GET /auth/setup/{code}` shows, the routes'
 /// rate limits ([`crate::throttle`]) and the OIDC client ([`crate::oidc_sign_in::OidcClient`]), shared by every
@@ -245,8 +246,8 @@ impl AuthApi {
     }
 
     /// The signer of MCP access tokens, when it is loaded.
-    pub(crate) fn mcp_signer(&self) -> Option<&Signer> {
-        self.mcp_signer.get().map(AsRef::as_ref)
+    pub(crate) fn mcp_signer(&self) -> Option<Arc<Signer>> {
+        self.mcp_signer.get()
     }
 
     /// The registered owned kinds.

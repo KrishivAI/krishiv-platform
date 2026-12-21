@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The `platform` issuer's token signer, key-file form, and the mints that use it: the compute-internal token of a
-//! compute's member (the internal-token row), a person's MCP access token ([`Signer::mcp_token`]) and the notebook ticket.
+//! compute's member (the internal-token row), the compute token and the two of a sandbox, a person's MCP access token
+//! ([`Signer::mcp_token`]) and the notebook ticket.
 //!
 //! **The key.** One P-256 key in [`SIGNER_FILE`] beside the install authority's keys (the authority directory,
 //! owner-only), written under a fresh name and put in place without replacing, as the authority's file is; a file
@@ -65,7 +66,6 @@ pub const PLATFORM_ISSUER: &str = "platform";
 pub const COMPUTE_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 /// An MCP access token's life.
 pub const MCP_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
-
 /// A compute token's life. It is neither renewed nor recalled: the holder asks for a new one, which is decided again,
 /// so this is also how long one outlives its holder's `RUN`.
 pub const WORKSPACE_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
