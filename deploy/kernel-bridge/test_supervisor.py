@@ -25,6 +25,9 @@ class FakeProcess:
     def kill(self):
         self.killed = True
 
+    def poll(self):
+        return -9 if self.killed else None
+
 
 class SupervisorTest(unittest.TestCase):
     def setUp(self):
@@ -57,6 +60,20 @@ class SupervisorTest(unittest.TestCase):
         self.assertTrue(self.started[0].killed)
         self.assertEqual(self.started[1].session, {"id": "s2", "endpoint": "e2"})
         self.assertFalse(self.bridge.ledger.busy())
+
+    def test_a_process_that_ended_on_its_own_is_seen(self):
+        self.assertFalse(self.sup.exited())
+        self.sup.start()
+        self.assertFalse(self.sup.exited())
+        self.started[0].killed = True
+        self.assertTrue(self.sup.exited())
+
+    def test_a_restart_or_stop_is_not_an_exit(self):
+        self.sup.start()
+        self.sup.restart()
+        self.assertFalse(self.sup.exited())
+        self.sup.stop()
+        self.assertFalse(self.sup.exited())
 
 
 if __name__ == "__main__":

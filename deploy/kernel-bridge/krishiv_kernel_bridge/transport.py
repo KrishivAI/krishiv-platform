@@ -79,6 +79,25 @@ async def pump_kernel(bridge, client):
         bridge.on_kernel(msg)
 
 
+async def watch_kernel(bridge, interval=0.2):
+    """Returns when the kernel process has ended on its own."""
+    while not bridge.supervisor.exited():
+        await asyncio.sleep(interval)
+
+
+async def end_gone(bridge, grace=0.5, timeout=2.0):
+    """Ends the connections of a bridge whose kernel is gone: what the kernel sent last goes out first.
+
+    No new process is started: after a crash the next kernel is a new one, with a new id.
+    """
+    await asyncio.sleep(grace)
+    bridge.gone()
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while bridge.attached() and loop.time() < end:
+        await asyncio.sleep(0.05)
+
+
 def to_kernel(client):
     """The bridge's `to_kernel` callback for a client: the send runs as a task, in order."""
     queue = asyncio.Queue()

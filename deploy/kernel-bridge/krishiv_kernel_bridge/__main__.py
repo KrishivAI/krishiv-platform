@@ -17,10 +17,16 @@ import tempfile
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from .bridge import Bridge
+from .bridge import KERNEL_GONE, Bridge
 from .kernel import Client, make_connection_file, spawner
 from .supervisor import Supervisor
-from .transport import pump_kernel, serve_connection, to_kernel
+from .transport import (
+    end_gone,
+    pump_kernel,
+    serve_connection,
+    to_kernel,
+    watch_kernel,
+)
 
 # The largest frame a connection may send: a notebook cell, not a file.
 MAX_FRAME = 16 * 1024 * 1024
@@ -42,11 +48,14 @@ class Socket:
         await self._ws.send(text)
 
     async def close(self, code):
-        await self._ws.close(code)
+        await self._ws.close(code, "KRISHIV_KERNEL_GONE" if code == KERNEL_GONE else "")
 
 
 async def run(port, kernel_no, kernel_python, stop, ready=None):
-    """Runs one kernel and its bridge until `stop` is set; `ready` is called with the bound port."""
+    """Runs one kernel and its bridge until `stop` is set; `ready` is called with the bound port.
+
+    Returns `False` when it ended because the kernel process exited on its own.
+    """
     with tempfile.TemporaryDirectory() as directory:
         connection_file = make_connection_file(directory)
         client = Client(connection_file)
@@ -54,8 +63,14 @@ async def run(port, kernel_no, kernel_python, stop, ready=None):
         bridge = Bridge(kernel_no, send, session=None)
         bridge.supervisor = Supervisor(bridge, spawner(kernel_python, connection_file))
         bridge.supervisor.start()
+        watcher = asyncio.ensure_future(watch_kernel(bridge))
         try:
-            await client.start()
+            starting = asyncio.ensure_future(client.start())
+            await asyncio.wait({starting, watcher}, return_when=asyncio.FIRST_COMPLETED)
+            if watcher.done():
+                starting.cancel()
+                return False
+            starting.result()
             pump = asyncio.ensure_future(pump_kernel(bridge, client))
             names = itertools.count(1)
 
@@ -68,9 +83,16 @@ async def run(port, kernel_no, kernel_python, stop, ready=None):
             async with serve(handle, "127.0.0.1", port, max_size=MAX_FRAME) as server:
                 if ready is not None:
                     ready(server.sockets[0].getsockname()[1])
-                await stop.wait()
+                stopping = asyncio.ensure_future(stop.wait())
+                await asyncio.wait({stopping, watcher}, return_when=asyncio.FIRST_COMPLETED)
+                died = not stopping.done()
+                if died:
+                    stopping.cancel()
+                    await end_gone(bridge)
             pump.cancel()
+            return not died
         finally:
+            watcher.cancel()
             sender.cancel()
             client.close()
             bridge.supervisor.stop()
@@ -79,12 +101,15 @@ async def run(port, kernel_no, kernel_python, stop, ready=None):
 async def main():
     stop = asyncio.Event()
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
-    await run(
+    ended_well = await run(
         int(os.environ["PORT"]),
         int(os.environ.get("KRISHIV_KERNEL_NO", "1")),
         os.environ.get("KRISHIV_KERNEL_PYTHON", "python3"),
         stop,
     )
+    if not ended_well:
+        # A non-zero exit is how the sandbox learns of the crash. No content in the line.
+        raise SystemExit("the kernel process ended")
 
 
 if __name__ == "__main__":

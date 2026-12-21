@@ -17,6 +17,10 @@ class Supervisor:
         """Starts the kernel process with the session the bridge holds now."""
         self._process = self._spawn(self._bridge.session)
 
+    def exited(self):
+        """Whether the process ended without the bridge ending it."""
+        return self._process is not None and self._process.poll() is not None
+
     def interrupt(self):
         """`SIGINT` to the kernel process; nothing when none runs."""
         if self._process is not None:

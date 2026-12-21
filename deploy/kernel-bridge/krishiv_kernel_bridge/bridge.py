@@ -14,6 +14,7 @@ from .ledger import Ledger
 from .masking import Masker
 
 REFUSED = 4400
+KERNEL_GONE = 4410
 
 
 class Bridge:
@@ -49,6 +50,15 @@ class Bridge:
         storer = self.ledger.storer()
         if storer != before and storer in self._connections:
             self._connections[storer][0].send(_message("krishiv_attached", self.ledger.status(storer)))
+
+    def attached(self):
+        """Whether any connection is attached."""
+        return bool(self._connections)
+
+    def gone(self):
+        """The kernel process is gone: closes every connection with 4410."""
+        for connection, _ in list(self._connections.values()):
+            connection.close(KERNEL_GONE)
 
     def on_frame(self, name, msg):
         """A frame a connection sent."""

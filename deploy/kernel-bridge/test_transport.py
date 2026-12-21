@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from krishiv_kernel_bridge.bridge import Bridge  # noqa: E402
-from krishiv_kernel_bridge.transport import pump_kernel, serve_connection, to_kernel  # noqa: E402
+from krishiv_kernel_bridge.transport import end_gone, pump_kernel, serve_connection, to_kernel, watch_kernel  # noqa: E402
 
 
 class FakeWs:
@@ -106,6 +106,35 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.01)
         self.assertTrue(any(m["header"]["msg_type"] == "execute_reply" for m in ws.sent))
         task.cancel()
+
+    async def test_a_gone_kernel_sends_what_it_has_then_closes_with_4410(self):
+        bridge = Bridge(1, lambda m: None, session=None)
+        ws = FakeWs([])
+        closed = asyncio.Event()
+
+        async def recv():
+            await closed.wait()
+            raise EOFError
+
+        async def close(code):
+            ws.closed = code
+            closed.set()
+
+        ws.recv, ws.close = recv, close
+        task = asyncio.ensure_future(serve_connection(bridge, "relay", ws, "relay"))
+        await asyncio.sleep(0)
+        bridge.on_kernel(reply("m9"))
+        await end_gone(bridge, grace=0, timeout=1)
+        await task
+        self.assertEqual(ws.sent[-1]["header"]["msg_type"], "execute_reply")
+        self.assertEqual(ws.closed, 4410)
+        self.assertFalse(bridge.attached())
+
+    async def test_the_watcher_returns_when_the_process_has_ended(self):
+        bridge = Bridge(1, lambda m: None, session=None)
+        states = iter([False, False, True])
+        bridge.supervisor = type("S", (), {"exited": lambda self: next(states)})()
+        await asyncio.wait_for(watch_kernel(bridge, interval=0), 1)
 
 
 if __name__ == "__main__":
