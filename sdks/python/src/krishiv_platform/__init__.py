@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv AI
 """Python SDK of the Krishiv Platform API."""
 
-from ._client import ApiError, Client, OperationFailed, Response
+from ._client import ApiDeprecationWarning, ApiError, Client, OperationFailed, Response
 from ._generated import OPERATIONS
 
-__all__ = ["OPERATIONS", "ApiError", "Client", "OperationFailed", "Response"]
+__all__ = ["OPERATIONS", "ApiDeprecationWarning", "ApiError", "Client", "OperationFailed", "Response"]

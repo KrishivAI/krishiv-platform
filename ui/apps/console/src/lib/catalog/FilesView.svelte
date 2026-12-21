@@ -1,0 +1,317 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- A volume's Files tab on the files API's shapes: the files by folder
+     (`?prefix=` in the address), and up to 100 uploads at once, each planned, sent part by part to its own URL with
+     no cookie, then completed; a failed one was aborted and offers "Upload again". Each file downloads from a link
+     asked for at its click (`read_file`). Loaded only when the tab opens, so the object page's chunk stays inside its
+     budget. -->
+<script lang="ts">
+  import { goto } from "$app/navigation";
+  import { page } from "$app/state";
+  import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { ApiError } from "#lib/api/client.ts";
+  import { dataBytes } from "#lib/format.ts";
+  import * as m from "#lib/i18n/gen/catalog.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { catalogKeys as keys } from "#lib/catalog/keys.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
+  import {
+    cleanPrefix,
+    crumbs,
+    DownloadFailed,
+    downloadUrl,
+    filesQuery,
+    levelOf,
+    MAX_FILES_AT_ONCE,
+    UploadFailed,
+    uploadFile,
+  } from "./files.ts";
+
+  let { ws, vol, name }: { ws: string; vol: string; name: string } = $props();
+
+  const client = useQueryClient();
+  let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
+  const list = createInfiniteQuery(() => filesQuery(ws, vol, prefix));
+  const level = $derived(levelOf(list.data?.pages ?? [], prefix));
+
+  function open(next: string) {
+    prefix = next;
+    const url = new URL(page.url.href);
+    if (next === "") url.searchParams.delete("prefix");
+    else url.searchParams.set("prefix", next);
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
+    void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
+  }
+
+  const when = $derived(
+    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
+  );
+  const dateText = (iso: string) => {
+    const t = Date.parse(iso);
+    return Number.isFinite(t) ? when.format(t) : iso;
+  };
+
+  type Upload = {
+    key: number;
+    file: File;
+    /** The volume and path it goes to, kept: it may end after the person has left the page. */
+    ws: string;
+    vol: string;
+    path: string;
+    /** Bytes checked, then bytes sent. */
+    at: number;
+    state: "waiting" | "checking" | "sending" | "done" | "failed";
+    why?: string;
+  };
+  let uploads = $state<Upload[]>([]);
+  let tooMany = $state(false);
+  let nextKey = 0;
+
+  function why(e: unknown): string {
+    if (!(e instanceof UploadFailed)) return m.filesFailedPart();
+    switch (e.step) {
+      case "too_large":
+        return m.filesFailedTooLarge();
+      case "insecure":
+        return m.filesFailedInsecure();
+      case "start":
+        return e.error instanceof ApiError ? e.error.message : m.filesFailedStart();
+      case "part":
+        return e.status === undefined ? m.filesFailedPart() : m.filesFailedPartStatus({ status: e.status });
+      case "no_etag":
+        return m.filesFailedNoEtag();
+      default:
+        return e.error instanceof ApiError ? e.error.message : m.filesFailedComplete();
+    }
+  }
+
+  async function send(u: Upload) {
+    u.state = "checking";
+    try {
+      await uploadFile(u.ws, u.vol, u.path, u.file, {
+        onCheck: (n) => {
+          u.at = n === u.file.size ? 0 : n;
+          if (n === u.file.size) u.state = "sending";
+        },
+        onProgress: (n) => (u.at = n),
+      });
+      u.state = "done";
+      await client.invalidateQueries({ queryKey: keys.filesAll(u.ws, u.vol) });
+    } catch (e) {
+      u.state = "failed";
+      u.why = why(e);
+    }
+  }
+
+  // One file at a time, over every choice and "Upload again", keeps the parts of each upload in order on a slow link.
+  let queue: Promise<void> = Promise.resolve();
+  function enqueue(u: Upload) {
+    u.state = "waiting";
+    u.at = 0;
+    u.why = undefined;
+    queue = queue.then(() => send(u));
+  }
+
+  function chosen(e: Event & { currentTarget: HTMLInputElement }) {
+    const files = [...(e.currentTarget.files ?? [])];
+    e.currentTarget.value = "";
+    tooMany = files.length > MAX_FILES_AT_ONCE;
+    if (tooMany) return;
+    const added = files.map((file) => ({
+      key: nextKey++,
+      file,
+      ws,
+      vol,
+      path: prefix + file.name,
+      at: 0,
+      state: "waiting" as const,
+    }));
+    uploads = [...added, ...uploads];
+    for (const a of added) {
+      const u = uploads.find((x) => x.key === a.key);
+      if (u) enqueue(u);
+    }
+  }
+
+  // One download at a time: the link is asked for at each click (it lasts at most 15 minutes) and followed in this
+  // tab; the store answers it as an attachment, so the page stays. A 404 from it (the file was written meanwhile)
+  // is the browser's: clicking again asks for a fresh link.
+  let fetching = $state<string | undefined>();
+  let downloadError = $state<string | undefined>();
+  async function download(path: string) {
+    fetching = path;
+    downloadError = undefined;
+    try {
+      const a = document.createElement("a");
+      a.href = await downloadUrl(ws, vol, path);
+      a.rel = "noopener noreferrer";
+      a.click();
+    } catch (e) {
+      if (e instanceof DownloadFailed && e.reason === "folder_store") downloadError = m.filesDownloadFolderStore();
+      else if (e instanceof DownloadFailed && e.reason === "bad_url") downloadError = m.filesDownloadBadUrl();
+      else {
+        const inner = e instanceof DownloadFailed ? e.error : e;
+        downloadError = m.filesDownloadFailed({ reason: inner instanceof Error ? inner.message : String(inner) });
+      }
+    } finally {
+      fetching = undefined;
+    }
+  }
+
+  const percent = (u: Upload) => (u.file.size === 0 ? 100 : Math.floor((u.at / u.file.size) * 100));
+</script>
+
+<div class="f-wrap">
+  <nav class="f-crumbs" aria-label={m.filesBreadcrumb()}>
+    <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open("")}>{name}</button>
+    {#each crumbs(prefix) as c (c.prefix)}
+      <span aria-hidden="true">/</span>
+      <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open(c.prefix)}>{c.name}</button>
+    {/each}
+  </nav>
+
+  <div class="f-actions">
+    <label class="k-btn k-btn--sm">
+      {m.filesUpload()}
+      <input class="f-input" type="file" multiple onchange={chosen} />
+    </label>
+    <span class="f-muted">{m.filesUploadTo({ folder: prefix === "" ? m.filesRoot() : prefix })}</span>
+  </div>
+  {#if tooMany}<p role="alert">{m.filesTooMany({ max: MAX_FILES_AT_ONCE })}</p>{/if}
+
+  {#if uploads.length > 0}
+    <ul class="f-uploads" aria-label={m.filesUploadsLabel()}>
+      {#each uploads as u (u.key)}
+        <li>
+          <span class="f-path">{u.path}</span>
+          {#if u.state === "waiting"}
+            <span role="status">{m.filesWaiting()}</span>
+          {:else if u.state === "checking"}
+            <span role="status">{m.filesChecking({ percent: percent(u) })}</span>
+          {:else if u.state === "sending"}
+            <span role="status">{m.filesUploading({ percent: percent(u) })}</span>
+          {:else if u.state === "done"}
+            <span role="status">{m.filesUploaded()}</span>
+          {:else}
+            <span role="alert">{u.why}</span>
+            <button class="k-btn k-btn--sm" type="button" onclick={() => enqueue(u)}>{m.filesUploadAgain()}</button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  {#if downloadError}<p role="alert">{downloadError}</p>{/if}
+
+  {#if list.isPending}
+    <Loading />
+  {:else if list.isError && !list.isFetchNextPageError}
+    <ErrorState read error={list.error} onRetry={() => list.refetch()} />
+  {:else if level.folders.length === 0 && level.files.length === 0 && !list.hasNextPage}
+    <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
+  {:else}
+    <div class="k-grid-wrap">
+      <table class="k-grid k-grid--cards" aria-label={m.tabFiles()}>
+        <thead>
+          <tr>
+            <th scope="col">{m.filesName()}</th><th scope="col">{m.filesSize()}</th><th scope="col">
+              {m.filesModified()}
+            </th><th scope="col"><span class="f-sr">{m.filesActions()}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each level.folders as f (f)}
+            <tr>
+              <td class="lead">
+                <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open(`${prefix}${f}/`)}>
+                  {f}/
+                </button>
+              </td>
+              <td class="f-muted" data-label={m.filesSize()}>{m.filesFolder()}</td>
+              <td class="f-none"></td>
+              <td class="f-none"></td>
+            </tr>
+          {/each}
+          {#each level.files as f (f.file_id)}
+            <tr>
+              <td class="lead">{f.path.slice(prefix.length)}</td>
+              <td data-label={m.filesSize()}>{dataBytes(f.size, locale())}</td>
+              <td data-label={m.filesModified()}>{dateText(f.modified_at)}</td>
+              <td>
+                <button
+                  class="k-btn k-btn--sm k-btn--ghost"
+                  type="button"
+                  aria-label={m.filesDownload({ name: f.path.slice(prefix.length) })}
+                  disabled={fetching !== undefined}
+                  onclick={() => download(f.path)}
+                >
+                  {m.filesDownloadShort()}
+                </button>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <More {list} label={m.filesMore()} />
+  {/if}
+</div>
+
+<style>
+  .f-wrap {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .f-crumbs,
+  .f-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+  .f-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+  }
+  .f-actions label:focus-within {
+    outline: 2px solid var(--focus, currentColor);
+  }
+  .f-uploads {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .f-uploads li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    align-items: center;
+  }
+  .f-path {
+    overflow-wrap: anywhere;
+  }
+  .f-muted {
+    color: var(--muted);
+  }
+  /* A folder has no time and no download: no empty line on its card on a phone. */
+  @media (max-width: 767px) {
+    .k-grid--cards td.f-none {
+      display: none;
+    }
+  }
+  .f-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+</style>

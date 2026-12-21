@@ -8,12 +8,13 @@
 //! **Never the compute's endpoint:** every call names one member ([`Target`]), the one the row recorded, since after
 //! a replace's switch the endpoint would reach a member that never saw the operation.
 //!
-//! **The engine's message** ([`EngineFailure::message`]) is answered to the statement's owner while the member
+//! **The engine's message** (`EngineFailure::message`) is answered to the statement's owner while the member
 //! holds the result and is **never stored**; the row keeps the class, the SQLSTATE and the position
 //! ([`crate::statements::ErrorDetail`]).
 
 use std::time::Duration;
 
+use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
 use serde_json::Value;
@@ -51,12 +52,15 @@ pub struct Target {
     pub session_id: Uuid,
     /// The engine operation id `platformd` chose.
     pub operation_id: Uuid,
+    /// What the session may do, as the row keeps it: every call of a session names the same. A statement started as one
+    /// that only reads has [`SessionMode::Read`], whatever its owner may.
+    pub mode: SessionMode,
     /// The engine's handle from the submit's answer, when it gave one.
     pub engine_handle: Option<String>,
 }
 
 /// One statement to submit. Its `Debug` leaves the text out (the text is never logged: it can hold literals).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub struct Submission {
     /// Where, under which ids, and for whom.
     pub target: Target,
@@ -66,6 +70,8 @@ pub struct Submission {
     pub catalog: Option<String>,
     /// The session's current schema, if the request named one.
     pub schema: Option<String>,
+    /// The statement's parameters, checked (their `Debug` shows names and types, never values).
+    pub parameters: Parameters,
 }
 
 impl std::fmt::Debug for Submission {
@@ -75,6 +81,7 @@ impl std::fmt::Debug for Submission {
             .field("text_len", &self.text.len())
             .field("catalog", &self.catalog)
             .field("schema", &self.schema)
+            .field("parameters", &self.parameters)
             .finish()
     }
 }
@@ -164,6 +171,9 @@ pub struct PageLimits {
     pub bytes: u64,
     /// A row over this is never sent (`KRISHIV_STATEMENT_ROW_TOO_LARGE`).
     pub row_bytes: u64,
+    /// How long one read waits for a running statement's rows before it answers with those it has; an engine may
+    /// wait less ([`PAGE_WAIT`](super::PAGE_WAIT)).
+    pub wait: Duration,
 }
 
 /// The console's page bounds: 10,000 rows or 16 MiB, a single row up to 64 MiB.
@@ -171,6 +181,7 @@ pub const CONSOLE_PAGE: PageLimits = PageLimits {
     rows: 10_000,
     bytes: 16 << 20,
     row_bytes: 64 << 20,
+    wait: super::connect::PAGE_WAIT,
 };
 
 /// One result column.
@@ -256,6 +267,11 @@ pub struct NoAnswer(pub Cause);
 
 /// A member's engine, as the statement routes call it. Every call but `submit` is bounded by its caller.
 pub trait StatementEngine: Send + Sync {
+    /// Whether the member gives `target`'s principal a session that may write, and never by a path
+    /// ([`SessionMode::Write`]), asked without opening one. `false`: its engine does not know such sessions, or was
+    /// started before the platform had a group for them; its statements only read.
+    fn takes_writes<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>>;
+
     /// Opens (or finds) the session `submission.target.session_id` for `submission.target.principal` and submits the
     /// statement under `submission.target.operation_id`.
     fn submit<'a>(

@@ -32,6 +32,58 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/queries.rs",
         "AssertSqlSafe",
     ),
+    // The job and run routes build their reads from fixed column lists and fixed fragments per filter (a
+    // lock suffix, an owner condition, a cursor); every value the caller gives is a bound `$n`, never statement text.
+    ("crates/krishiv-platform-jobs/src/jobs.rs", "AssertSqlSafe"),
+    ("crates/krishiv-platform-jobs/src/runs.rs", "AssertSqlSafe"),
+    // `repair.rs`: the states of an active run, a constant of the crate.
+    (
+        "crates/krishiv-platform-jobs/src/repair.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Trigger loop fires the due triggers of every organization: it reads
+    // them with no holder set and writes each fire under its holder's settings. Its unchecked texts differ only by
+    // the fixed list of active states.
+    (
+        "crates/krishiv-platform-jobs/src/trigger.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/trigger.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Dispatch loop finds the ready attempts of every organization with no
+    // holder set and claims them under their holder's settings. Its unchecked texts share one fixed fragment.
+    (
+        "crates/krishiv-platform-jobs/src/dispatch.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/dispatch.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
+    // holder's settings.
+    (
+        "crates/krishiv-platform-jobs/src/reaper.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/scheduler.rs",
+        ".cross_organization()",
+    ),
+    // The jobs Sweeper finds the runs past their timeout and the session closes still owed of every organization with no
+    // holder set, and writes each under its holder's settings (the jobs specification, section 3).
+    (
+        "crates/krishiv-platform-jobs/src/sweeper.rs",
+        ".cross_organization()",
+    ),
+    // The jobs metric of waiting runs: one number per wait reason over every organization, no tenant's row or id
+    // (the jobs specification, section 14). It writes nothing.
+    (
+        "crates/krishiv-platform-jobs/src/metrics.rs",
+        ".cross_organization()",
+    ),
     // The sandbox manager's loop, admission and orphan sweep (NB1-2): they find the rows of every organization, set a
     // row's holder before they write it, and hand no row to a caller.
     (
@@ -55,6 +107,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
+    // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
+    (
+        "crates/platformd/src/webhook_sender.rs",
+        ".cross_organization()",
+    ),
     // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and
     // touch text, `&'static str` constants the modules register at compile time (catalog's and computes'
     // `OWNED_KINDS`); every value is a `$n` placeholder, never text in the statement.
@@ -69,8 +127,14 @@ const ALLOWED: &[(&str, &str)] = &[
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
     ("crates/platformd/src/init.rs", ".cross_organization()"),
-    // `platformd serve`'s compute loop publishes the `platform` signer's public key through the definer function
-    // `signing_key_publish_current` (J6-A2); install-wide, it reads no tenant row.
+    // `platformd serve` puts the `platform` signer's set of public keys through the definer function
+    // `signing_keys_put_set` (J6-A2, ID1-g); install-wide, it reads no tenant row.
+    (
+        "crates/platformd/src/signer_keys.rs",
+        ".cross_organization()",
+    ),
+    // `platformd serve`'s compute loop gives the install's admission row the settings file's bounds on start
+    // (`start_limits`); install-wide, it reads no tenant row.
     (
         "crates/platformd/src/compute_loop.rs",
         ".cross_organization()",
@@ -117,6 +181,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // writes nothing.
     (
         "crates/krishiv-platform-computes/src/router_stream.rs",
+        ".cross_organization()",
+    ),
+    // `platformd upgrade-check` lists, for the install's operator, the computes of every organization whose stored
+    // limits wait for confirmation (T8 K2.1): ids, the name and the limits, read with no holder set and rolled back.
+    (
+        "crates/krishiv-platform-computes/src/stored_limits.rs",
         ".cross_organization()",
     ),
 ];
@@ -179,8 +249,8 @@ fn library_code(relative: &str, text: &str) -> Result<String, String> {
     }
 }
 
-/// Library and binary files of the workspace with their text, relative to the repository root; tests and the test
-/// harness crate are left out.
+/// Library and binary files of the workspace with their text, relative to the repository root; tests, benchmarks
+/// and the test harness crate are left out.
 fn library_files() -> Result<Vec<(String, String)>, Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
@@ -209,8 +279,11 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let path = entry?.path();
         if path.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            // Test code, and the test harness crate, may use the entry points freely.
-            if !matches!(name, "tests" | "target" | "krishiv-platform-testkit") {
+            // Test code, benchmarks and the test harness crate are not shipped: they may use the entry points freely.
+            if !matches!(
+                name,
+                "tests" | "benches" | "target" | "krishiv-platform-testkit"
+            ) {
                 rust_files(&path, out)?;
             }
         } else if path.extension().is_some_and(|e| e == "rs") {
@@ -283,6 +356,9 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // The router's wake call: one HTTP request to `platformd` over its program Unix socket (router.md 5.3); no
     // database.
     ("crates/krishiv-router/src/wake_call.rs", "::connect("),
+    // The data plane's load of the notebook ticket keys: one HTTP request to `platformd` over its program Unix
+    // socket; no database.
+    ("crates/krishiv-dataplane/src/keys.rs", "::connect("),
     // `platformd migrate` reads the owner's URL file into connection options and hands them to the store's
     // `migrate`, which opens the connection; it opens none itself (AO1-1 CLI).
     ("crates/platformd/src/migrate.rs", "PgConnectOptions"),
@@ -292,6 +368,9 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // compute member (RT-T1).
     ("crates/krishiv-router/src/stream.rs", "::connect("),
     ("crates/krishiv-router/src/conn.rs", "::connect("),
+    // The sandbox agent's `dial` sees which TCP ports answer, no database: the check that the machine's firewall
+    // closes them to sandboxes (NB1-4).
+    ("crates/krishiv-sandboxd/src/dial.rs", "::connect("),
     // The S3 test transport opens a TCP socket to the object store (`TcpStream::connect`), not a database
     // connection; it is test infrastructure (krishiv-platform-ext-tests, `publish = false`).
     (
@@ -305,6 +384,21 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // checked resolver gave, ID1-4 part 1b), not a database connection.
     (
         "crates/krishiv-platform-outbound/src/client.rs",
+        "::connect(",
+    ),
+    // The sandbox agent's channel, no database: `local-process` probes whether an agent listens on its sandbox's
+    // Unix socket, and the conformance suite opens its client's side of the channel (NB1-4).
+    (
+        "crates/krishiv-platform-sandbox-local/src/lib.rs",
+        "::connect(",
+    ),
+    (
+        "crates/krishiv-platform-sandbox-conformance/src/client.rs",
+        "::connect(",
+    ),
+    // `docker` asks whether the agent in a sandbox's container accepts a TCP connection yet; no database (NB1-4).
+    (
+        "crates/krishiv-platform-sandbox-docker/src/lib.rs",
         "::connect(",
     ),
 ];
@@ -349,6 +443,77 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
+/// Every way into an engine's session, each with the files that may use it. A session outside this list could be a plain
+/// one, or one that writes for a person whose statements only read: `EngineClient` asks for a mode on every call, so
+/// nothing else may name the engine's service or its act-as headers, and whoever names `SessionMode::Write` decides who writes.
+const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
+    (
+        "EngineClient::connect",
+        &["crates/krishiv-platform-computes/src/statement_api/connect.rs"],
+    ),
+    (
+        "SessionMode::Write",
+        &[
+            // The question to the member, whether it takes such sessions: it carries no statement.
+            "crates/krishiv-platform-computes/src/statement_api/connect.rs",
+            // The decision: the owner may write, and the member takes it.
+            "crates/krishiv-platform-computes/src/statement_api/run.rs",
+            // The groups that go with the mode.
+            "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // The mode of a stored row.
+            "crates/krishiv-platform-computes/src/statements.rs",
+        ],
+    ),
+    // A mode named without its type would pass the line above.
+    ("SessionMode::{", &[]),
+    ("SessionMode::*", &[]),
+    (
+        "SparkConnectService/",
+        &["crates/krishiv-platform-engine-client/src/client.rs"],
+    ),
+    (
+        "\"x-krishiv-act-as-",
+        &[
+            "crates/krishiv-platform-engine-client/src/client.rs",
+            // The other direction: what a compute sends to the platform's catalog.
+            "crates/platformd/src/act_as.rs",
+        ],
+    ),
+    (
+        "\"x-krishiv-no-paths\"",
+        &["crates/krishiv-platform-engine-client/src/client.rs"],
+    ),
+];
+
+#[test]
+fn engine_sessions_open_in_their_listed_files_only() -> Result<(), Box<dyn Error>> {
+    let mut found = Vec::new();
+    for (relative, library) in library_files()? {
+        // The scripted engine of the tests is the other side of the wire.
+        if relative.ends_with("krishiv-platform-engine-client/src/fake.rs") {
+            continue;
+        }
+        let code: Vec<_> = library
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        for (pattern, _) in ENGINE_SESSIONS {
+            if code.iter().any(|line| line.contains(pattern)) {
+                found.push((*pattern, relative.clone()));
+            }
+        }
+    }
+    let mut listed: Vec<_> = ENGINE_SESSIONS
+        .iter()
+        .flat_map(|(pattern, files)| files.iter().map(|f| (*pattern, (*f).to_owned())))
+        .collect();
+    found.sort();
+    listed.sort();
+    // Equal, not a subset: an entry nobody uses is a hole the next change could fill unseen.
+    assert_eq!(found, listed, "ENGINE_SESSIONS does not match the code");
+    Ok(())
+}
+
 /// The tables of the access decision that have one writer ("One writer"; the permission version), each with the
 /// files that may write it. A new writer fails [`access_tables_have_their_listed_writers_only`] until it is added
 /// here, so it is seen in review. The purge (`access/src/purge.rs`) deletes a purged securable's grants and their
@@ -360,8 +525,11 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
 /// the one statement that deletes the `grants` a principal holds and raises those versions. A service principal's
 /// delete refuses while it holds any grant or binding in a workspace that is not deleted. It deletes the
 /// `org_grants` whose object it is (`MANAGE` on the service principal, as a team's delete does for the team): a
-/// grant on a removed object goes with it. What it holds in a deleted workspace, which no route reaches, it deletes
-/// too: the `grants` through `GRANTS_DELETE` and the `role_bindings` itself.
+/// grant on a removed object goes with it. What it holds in a deleted workspace, which no route reaches, it
+/// deletes too: the `grants` through `GRANTS_DELETE` and the `role_bindings` itself.
+/// An agent's admission to a workspace is its `viewer` binding (`identity/src/agent.rs`): admitting writes it and
+/// leaving deletes it, both under that workspace's version row, which they raise. An agent's delete leaves every
+/// workspace and deletes the `org_grants` it holds.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
     // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version;
     // `purge_grants` deletes both with a purged securable's row.
@@ -391,6 +559,8 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-tenancy/src/runner.rs",
             "crates/krishiv-platform-identity/src/team.rs",
             "crates/krishiv-platform-identity/src/service_principal.rs",
+            "crates/krishiv-platform-identity/src/agent.rs",
+            "crates/krishiv-platform-identity/src/workspace_member.rs",
         ],
     ),
     // Raised by a changed grant and by a changed workspace role binding; `read::lock_permissions` takes the row
@@ -404,6 +574,8 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/role_routes.rs",
             "crates/krishiv-platform-access/src/read.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
+            "crates/krishiv-platform-identity/src/agent.rs",
+            "crates/krishiv-platform-identity/src/workspace_member.rs",
         ],
     ),
     // `org_grant_write`, the `/org/grants` routes' one writer.
@@ -413,6 +585,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/org_grant_routes.rs",
             "crates/krishiv-platform-identity/src/team.rs",
             "crates/krishiv-platform-identity/src/service_principal.rs",
+            "crates/krishiv-platform-identity/src/agent.rs",
         ],
     ),
 ];
@@ -494,6 +667,180 @@ fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> 
     assert!(
         unlisted.is_empty(),
         "a writer of an access table outside ACCESS_WRITERS (one writer): {unlisted:?}"
+    );
+    Ok(())
+}
+
+/// The functions of the platform's signer that make a token.
+const MINTS: [&str; 5] = [
+    "compute_internal_token",
+    "compute_token",
+    "git_sandbox_token",
+    "notebook_ticket",
+    "sandbox_token",
+];
+
+/// The library code that asks the signer for a token, as `(file, mint, uses)`. A token cannot be recalled,
+/// so each entry must decide that its subject may have one before it mints: the compute loop for its own member, the
+/// route after `RUN` on the compute, the notebook ticket route (through `TicketMint`) after reading the file, with
+/// write access for an edit ticket and the caller's own kernel for a run ticket. Nothing asks for a sandbox's tokens yet; whoever does decides, at each renewal
+/// too, that the sandbox's principal may still run there.
+const MINT_CALLERS: &[(&str, &str, usize)] = &[
+    (
+        "crates/krishiv-platform-identity/src/compute_token.rs",
+        "compute_token",
+        1,
+    ),
+    (
+        "crates/platformd/src/compute_loop.rs",
+        "compute_internal_token",
+        1,
+    ),
+    (
+        "crates/platformd/src/notebooks_mount.rs",
+        "notebook_ticket",
+        1,
+    ),
+];
+
+/// How often `library` uses the method `mint`: called on a value (`.mint(`) or named by its path (`Signer::mint`, also
+/// as a function value). Comment lines, the definition and a free function of the same name do not count; `::mint::`
+/// is a module.
+fn mint_uses(library: &str, mint: &str) -> usize {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    library
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .map(|line| {
+            line.match_indices(mint)
+                .filter(|(at, _)| {
+                    let before = line[..*at].trim_end();
+                    let after = line[at + mint.len()..].trim_start();
+                    let path = before
+                        .strip_suffix("::")
+                        .and_then(|b| b.rsplit(|c| !word(c)).next())
+                        .is_some_and(|ty| {
+                            ty.starts_with(char::is_uppercase) || before.ends_with(">::")
+                        });
+                    !after.starts_with(word) && (before.ends_with('.') || path)
+                })
+                .count()
+        })
+        .sum()
+}
+
+#[test]
+fn mint_uses_sees_calls_and_function_values_only() {
+    for (line, uses) in [
+        ("    .compute_token(subject, now)", 1),
+        ("let t = signer.compute_token(subject, now)?;", 1),
+        ("        Signer::compute_token,", 1),
+        ("let f = <Signer>::compute_token;", 1),
+        ("a.compute_token(x); b.compute_token(y);", 2),
+        ("signer.git_compute_token(org)", 0),
+        ("pub fn compute_token(", 0),
+        ("    .mount(&workspace::COMPUTE_TOKEN, compute_token)?", 0),
+        ("use crate::compute_token::{ComputeRun, SignerSlot};", 0),
+        ("krishiv_platform_identity::compute_token::mount(router)", 0),
+        ("api.compute_tokens()", 0),
+        ("/// [`Signer::compute_token`]", 0),
+    ] {
+        assert_eq!(mint_uses(line, "compute_token"), uses, "{line}");
+    }
+}
+
+#[test]
+fn tokens_are_minted_by_the_listed_callers_only() -> Result<(), Box<dyn Error>> {
+    let mut found = Vec::new();
+    for (relative, library) in library_files()? {
+        for mint in MINTS {
+            let uses = mint_uses(&library, mint);
+            if uses > 0 {
+                found.push((relative.clone(), mint, uses));
+            }
+        }
+    }
+    found.sort();
+    let listed: Vec<(String, &str, usize)> = MINT_CALLERS
+        .iter()
+        .map(|(file, mint, uses)| ((*file).to_owned(), *mint, *uses))
+        .collect();
+    assert_eq!(
+        found, listed,
+        "a new caller of a mint is a review question: list it in MINT_CALLERS with the decision it takes first"
+    );
+    Ok(())
+}
+
+/// Where a row of `query_history` is inserted (OP-1 piece 6): each place also queues the diagnosis of a failed or
+/// cancelled end, so a new place would leave its failures undiagnosed. The ingest's two definer functions (their
+/// first versions, and the diagnoses migration that makes both again with the queue) and the platform's end of a
+/// statement (`record_ends`).
+const HISTORY_INSERTS: &[&str] = &[
+    "crates/krishiv-platform-computes/src/statement_history.rs",
+    "crates/krishiv-platform-store/migrations/20261208174000_records_ingest.sql",
+    "crates/krishiv-platform-store/migrations/20261208174100_records_ingest_end.sql",
+    "crates/krishiv-platform-store/migrations/20261220100000_records_diagnoses.sql",
+];
+
+/// Whether `text` inserts into `table`: lower case with whitespace and quotes folded, as [`written_tables`].
+fn inserts_into(text: &str, table: &str) -> bool {
+    let folded = text
+        .to_lowercase()
+        .replace(['"', '\\'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("public.", "");
+    let needle = format!("insert into {table}");
+    folded.match_indices(&needle).any(|(at, _)| {
+        folded[at + needle.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+    })
+}
+
+#[test]
+fn inserts_into_sees_the_table_only() {
+    assert!(inserts_into(
+        "\"INSERT INTO\n query_history (org_id)",
+        "query_history"
+    ));
+    assert!(inserts_into(
+        "INSERT INTO public.query_history(",
+        "query_history"
+    ));
+    assert!(!inserts_into(
+        "INSERT INTO query_history_x (",
+        "query_history"
+    ));
+    assert!(!inserts_into("DELETE FROM query_history", "query_history"));
+}
+
+#[test]
+fn query_history_is_inserted_only_where_the_diagnosis_is_queued() -> Result<(), Box<dyn Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut found: Vec<String> = library_files()?
+        .into_iter()
+        .filter(|(_, library)| inserts_into(library, "query_history"))
+        .map(|(relative, _)| relative)
+        .collect();
+    let migrations = root.join("crates/krishiv-platform-store/migrations");
+    for entry in fs::read_dir(&migrations)? {
+        let path = entry?.path();
+        if inserts_into(&fs::read_to_string(&path)?, "query_history") {
+            found.push(
+                path.strip_prefix(&root)?
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    found.sort();
+    assert_eq!(
+        found, HISTORY_INSERTS,
+        "an insert into query_history outside HISTORY_INSERTS: it must queue the diagnosis of a failed end"
     );
     Ok(())
 }

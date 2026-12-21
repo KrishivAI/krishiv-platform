@@ -311,6 +311,11 @@ async fn a_commit_and_a_delete_wake_the_loop() -> TestResult {
         })
         .await;
     });
+    // The initial pass runs before any save: it must find nothing, so the commit notification is what wakes the next.
+    let initial = tokio::time::timeout(Duration::from_secs(30), passes.recv())
+        .await?
+        .ok_or("the loop ended")??;
+    assert_eq!(initial, 0, "the initial pass finds no file");
     let mut finished = async || -> Result<u64, Box<dyn Error>> {
         loop {
             let pass = tokio::time::timeout(Duration::from_secs(30), passes.recv())

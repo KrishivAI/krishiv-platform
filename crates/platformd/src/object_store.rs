@@ -6,7 +6,7 @@
 //! `install.sh` writes it). `KRISHIV_OBJECT_STORE_REGION` is optional (`us-east-1`, the region MinIO signs for), and
 //! so is `KRISHIV_OBJECT_STORE_PUBLIC_URL`: the store's address outside the install's network (the first one may be
 //! a container's name). A signature covers the host, so a URL given to a browser is signed for the public address,
-//! and the console's `connect-src` names the same one (`serve` adds it, `Console::connecting_to`). Where people could not reach that address there is none
+//! and the console's `connect-src` names the same one (`serve` adds it, `Console::connect_to`). Where people could not reach that address there is none
 //! ([`ObjectStoreConfig::public_address`]), and no URL is given.
 //!
 //! An `https` store is checked against the public certificate roots only: one with a certificate of the operator's own
@@ -101,8 +101,7 @@ impl ObjectStoreConfig {
             set(file, CREDENTIALS_FILE)?,
         );
         let address = |name: &str, url: &str| {
-            endpoint(url)
-                .ok_or_else(|| config(format!("{name}: `{url}` is not http(s)://host[:port]")))
+            endpoint(url).ok_or_else(|| config(format!("{name} is not http(s)://host[:port]")))
         };
         let endpoint = address(URL, &url)?;
         let public_endpoint = match var(PUBLIC_URL) {

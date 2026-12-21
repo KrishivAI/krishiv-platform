@@ -293,7 +293,8 @@ pub async fn any(
 /// (personal ones too) and the person's `mcp_token_ids` in each workspace. The caller holds the row lock
 /// ([`active`]) and makes the reset code in the same transaction. OIDC subjects stay: the provider owns them. Their
 /// approved device requests not yet redeemed are denied (as [`crate::token::end_cli`] does), else a waiting CLI
-/// would get a new token at its next poll after the reset.
+/// would get a new token at its next poll after the reset. Every MCP client they allowed is signed out, its code and
+/// refresh tokens with it ([`crate::mcp_sign_in::end_all`]); after the sessions, whose rows a consent being given holds.
 ///
 /// # Errors
 /// The database.
@@ -312,6 +313,7 @@ pub async fn reset(conn: &mut PgConnection, org_id: Uuid, id: Uuid) -> Result<()
             .execute(&mut *conn)
             .await?;
     }
+    crate::mcp_sign_in::end_all(conn, org_id, id).await?;
     crate::service_principal::in_each_workspace(
         conn,
         org_id,
@@ -357,6 +359,8 @@ pub struct Deactivated {
     pub changed: bool,
     /// What moved to the new owner; `None` without `reassign_to`.
     pub moved: Option<Moved>,
+    /// The agents that were suspended because nobody answers for them now.
+    pub suspended_agents: Vec<ServicePrincipalId>,
 }
 
 /// The objects a [`deactivate`] moved.
@@ -476,15 +480,18 @@ async fn not_member(
 }
 
 /// Deactivates a person (`:deactivate`): their sessions,
-/// waiting sign-ins, tokens and `mcp_token_ids` rows are deleted and their live invitation voided, the state is
+/// waiting sign-ins, tokens, MCP clients' sign-ins and `mcp_token_ids` rows are deleted (a later reactivation brings
+/// none of them back) and their live invitation voided, the state is
 /// `deactivated` and `principal_state::announce` tells the decision cache, all in `tx`. With `reassign_to`, every
 /// live object of `kinds` the person owns moves to that principal first; a target who is not a member of an owning
 /// workspace refuses the whole call ([`Refused::ReassignNotMember`]) and nothing moves. A person who is deactivated
-/// already is not changed again, but a `reassign_to` still moves what they own. `actor` is who did it.
+/// already is not changed again, but a `reassign_to` still moves what they own. `actor` is who did it. The agents
+/// nobody answers for then are suspended (`agent::person_left`); reactivating the person does not resume them.
 ///
 /// With a `reassign_to` that parses, the person's row and the new owner's are held `FOR NO KEY UPDATE` first, in
 /// id order in one statement, so two crossed reassigns (X to Y, Y to X) queue instead of deadlocking: the second
-/// then reads its new owner `deactivated` ([`Refused::ReassignInactive`]). Then the admin bindings. The person's
+/// then reads its new owner `deactivated` ([`Refused::ReassignInactive`]). Then the admin bindings, then the rows of
+/// the person's teams (`agent::lock_teams`) before anything is written, as a resume takes them. The person's
 /// sessions, sign-ins and tokens are deleted before the owned objects are read, and the record lists what
 /// [`owned::reassign`] moved (`RETURNING`), not what was read.
 ///
@@ -522,6 +529,13 @@ pub async fn deactivate(
     if changed && last_admin(tx, org_id, id).await? {
         return Ok(Err(Refused::LastAdmin));
     }
+    // The teams' rows before anything is written: a resume of a team's agent holds the team's row and then raises
+    // the workspaces' versions, which this raises below.
+    let teams = if changed {
+        crate::agent::lock_teams(tx, org_id, id).await?
+    } else {
+        Vec::new()
+    };
     if changed {
         for &statement in &[
             "DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2",
@@ -534,6 +548,7 @@ pub async fn deactivate(
                 .execute(&mut **tx)
                 .await?;
         }
+        crate::mcp_sign_in::end_all(tx, org_id, id).await?;
         crate::service_principal::in_each_workspace(
             tx,
             org_id,
@@ -557,15 +572,18 @@ pub async fn deactivate(
             })
         }
     };
+    let mut suspended_agents = Vec::new();
     if changed {
         crate::invitation::void(tx, org_id, id).await?;
         set_state(tx, org_id, id, "deactivated").await?;
         principal_state::announce(tx, org_id, id, actor, Change::Deactivated).await?;
+        suspended_agents = crate::agent::person_left(tx, org_id, id, &teams, actor).await?;
     }
     Ok(Ok(Deactivated {
         name,
         changed,
         moved,
+        suspended_agents,
     }))
 }
 

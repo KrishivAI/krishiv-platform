@@ -45,6 +45,9 @@ pub trait Work: Send + Sync {
     fn name(&self) -> &'static str;
     /// How long after a finished run it is due again.
     fn period(&self) -> SignedDuration;
+    /// Called once for each claim, before its first step. Work that keeps a place between its steps starts over here: a
+    /// run can end without a last call of [`run`](Self::run), when its claim is lost or a commit fails.
+    fn begin(&self) {}
     /// One step, as of `now` (the loop's clock).
     fn run<'a>(
         &'a self,
@@ -65,8 +68,8 @@ pub struct PassReport {
 }
 
 /// The store's own work, registered by every process that runs the loop: the removal of expired setup and
-/// recovery links (`tenancy.md` section 5, `setup_links`), of ended sign-in steps and passkey ceremonies
-/// ([`ExpiredSignIns`]) and of the outbox's old rows
+/// recovery links (`tenancy.md` section 5, `setup_links`), of ended sign-in steps, passkey ceremonies and
+/// consents to MCP clients ([`ExpiredSignIns`]) and of the outbox's old rows
 /// ([`OutboxRemoval`](crate::outbox::OutboxRemoval), which keeps what a webhook endpoint has not been sent:
 /// [`EndpointHold`](crate::webhooks::EndpointHold)).
 #[must_use]
@@ -78,6 +81,8 @@ pub fn store_work() -> Vec<Arc<dyn Work>> {
             crate::outbox::OutboxRemoval::default()
                 .holding(Arc::new(crate::webhooks::EndpointHold)),
         ),
+        Arc::new(crate::webhooks::DeliveriesRemoval),
+        Arc::new(crate::table_stats::StatsRetention::default()),
     ]
 }
 
@@ -111,12 +116,14 @@ impl Work for ExpiredSetupLinks {
     }
 }
 
-/// Deletes the sign-in steps and passkey ceremonies past their expiry, every ten minutes. Both are organization
-/// tables: each organization's rows go under its own settings, through the table's `tenancy` policy (as
+/// Deletes the sign-in steps, passkey ceremonies and consents to MCP clients past their expiry, every ten minutes. A
+/// consent's refresh and access tokens go with it (`ON DELETE CASCADE`). All three are organization tables: each
+/// organization's rows go under its own settings, through the table's `tenancy` policy (as
 /// [`OutboxRemoval`](crate::outbox::OutboxRemoval)). A step takes the organizations of the first `batch` ended rows
 /// of each table and deletes all their ended rows; it answers [`Step::More`] while it deleted any. The read is
 /// bounded by `batch`, the delete of one organization is not: that bound rests on the per-address limit (PL5) on the
-/// public `/auth/passkey:begin` and on the password sign-in, the only writers of these rows.
+/// public `/auth/passkey:begin` and on the password sign-in, the only writers of steps and ceremonies. A consent needs
+/// a signed-in person.
 #[derive(Debug, Clone, Copy)]
 pub struct ExpiredSignIns {
     batch: i64,
@@ -189,6 +196,7 @@ impl ExpiredSignIns {
 enum SignInTable {
     Steps,
     Ceremonies,
+    Consents,
 }
 
 impl SignInTable {
@@ -196,6 +204,7 @@ impl SignInTable {
         match self {
             Self::Steps => "sign_in_steps",
             Self::Ceremonies => "passkey_ceremonies",
+            Self::Consents => "oauth_consents",
         }
     }
 
@@ -207,6 +216,10 @@ impl SignInTable {
             }
             Self::Ceremonies => {
                 "SELECT EXISTS (SELECT 1 FROM passkey_ceremonies \
+                 WHERE expires_at < to_timestamp($1::bigint / 1000000.0))"
+            }
+            Self::Consents => {
+                "SELECT EXISTS (SELECT 1 FROM oauth_consents \
                  WHERE expires_at < to_timestamp($1::bigint / 1000000.0))"
             }
         }
@@ -226,6 +239,11 @@ impl SignInTable {
                 "SELECT DISTINCT org_id FROM (SELECT org_id FROM passkey_ceremonies \
                  WHERE expires_at < to_timestamp($1::bigint / 1000000.0) LIMIT $2) ended",
                 "DELETE FROM passkey_ceremonies WHERE expires_at < to_timestamp($1::bigint / 1000000.0)",
+            ),
+            Self::Consents => (
+                "SELECT DISTINCT org_id FROM (SELECT org_id FROM oauth_consents \
+                 WHERE expires_at < to_timestamp($1::bigint / 1000000.0) LIMIT $2) ended",
+                "DELETE FROM oauth_consents WHERE expires_at < to_timestamp($1::bigint / 1000000.0)",
             ),
         }
     }
@@ -249,7 +267,8 @@ impl Work for ExpiredSignIns {
             let micros = now.as_microsecond();
             let steps = self.sweep(tx, SignInTable::Steps, micros).await?;
             let ceremonies = self.sweep(tx, SignInTable::Ceremonies, micros).await?;
-            Ok(if steps || ceremonies {
+            let consents = self.sweep(tx, SignInTable::Consents, micros).await?;
+            Ok(if steps || ceremonies || consents {
                 Step::More
             } else {
                 Step::Done
@@ -378,6 +397,7 @@ impl Housekeeping {
 
     /// Runs a claimed piece step by step; `false` when the claim was lost before a step committed.
     async fn run_claimed(&self, claim: &Claim, work: &dyn Work) -> Result<bool, StoreError> {
+        work.begin();
         loop {
             let mut tx = self.store.cross_organization().await?;
             let now = self.clock.now();

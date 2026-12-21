@@ -6,7 +6,8 @@
 //! validates the full document before it writes. A save names the version it read (`If-Match`); a stale one is
 //! refused before anything is written. Each save keeps a version row, except that a save by the same author within
 //! a minute of when their last kept row was first written replaces that row's document: `n` has no gaps
-//! and history only grows. The window does not slide: a replace leaves `started_at` alone.
+//! and history only grows. The window does not slide: a replace leaves `started_at` alone. A restore always adds a
+//! row: replacing the newest would drop the version it undoes.
 
 use krishiv_platform_http::IfMatch;
 use serde::Serialize;
@@ -51,6 +52,8 @@ struct Statements {
     save: &'static str,
     delete: &'static str,
     lock: &'static str,
+    head: &'static str,
+    list: &'static str,
 }
 
 macro_rules! statements {
@@ -62,9 +65,12 @@ macro_rules! statements {
                 " (org_id, workspace_id, id, name, document, created_by) VALUES ($1, $2, $3, $4, $5::text::jsonb, $6)"
             ),
             get: concat!(
-                "SELECT name, document::text, version FROM ",
+                "SELECT o.name, o.document::text, o.version, o.created_by, p.kind, \
+                 (extract(epoch FROM o.created_at) * 1000000)::bigint, \
+                 (extract(epoch FROM o.updated_at) * 1000000)::bigint FROM ",
                 $table,
-                " WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL"
+                " o LEFT JOIN principals p ON p.org_id = o.org_id AND p.id = o.created_by \
+                 WHERE o.org_id = $1 AND o.workspace_id = $2 AND o.id = $3 AND o.deleted_at IS NULL"
             ),
             save: concat!(
                 "UPDATE ",
@@ -82,6 +88,24 @@ macro_rules! statements {
                 "SELECT name, version FROM ",
                 $table,
                 " WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE"
+            ),
+            head: concat!(
+                "SELECT o.name, o.created_by, p.kind, (extract(epoch FROM o.created_at) * 1000000)::bigint, \
+                 (extract(epoch FROM o.updated_at) * 1000000)::bigint FROM ",
+                $table,
+                " o LEFT JOIN principals p ON p.org_id = o.org_id AND p.id = o.created_by \
+                 WHERE o.org_id = $1 AND o.workspace_id = $2 AND o.id = $3 AND o.deleted_at IS NULL"
+            ),
+            list: concat!(
+                "SELECT o.id, o.name, o.document ->> 'title', o.version, o.created_by, p.kind, \
+                 (extract(epoch FROM o.created_at) * 1000000)::bigint, \
+                 (extract(epoch FROM o.updated_at) * 1000000)::bigint FROM ",
+                $table,
+                " o LEFT JOIN principals p ON p.org_id = o.org_id AND p.id = o.created_by \
+                 WHERE o.org_id = $1 AND o.workspace_id = $2 AND o.deleted_at IS NULL \
+                   AND ($3::uuid IS NULL OR o.created_by = $3) AND ($4::text IS NULL OR o.name = $4) \
+                   AND ($5::text IS NULL OR o.name COLLATE \"C\" > $5) \
+                 ORDER BY o.name COLLATE \"C\" LIMIT $6"
             ),
         }
     };
@@ -140,6 +164,45 @@ pub struct Stored<D> {
     pub version: u64,
 }
 
+/// Who made a live object and when; times in microseconds since the Unix epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Head {
+    /// Its creator.
+    pub created_by: Uuid,
+    /// The creator's principal kind; `None` when no principal row is left.
+    pub created_by_kind: Option<String>,
+    /// When it was created.
+    pub created_micros: i64,
+    /// When it last changed.
+    pub updated_micros: i64,
+}
+
+/// One object in a list, without its document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListRow {
+    /// The object's id.
+    pub id: Uuid,
+    /// Its name.
+    pub name: String,
+    /// Its document's title.
+    pub title: String,
+    /// The current version.
+    pub version: u64,
+    /// Who made it and when.
+    pub head: Head,
+}
+
+/// Which objects a list keeps, and where it goes on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ListFilter<'a> {
+    /// Only this principal's.
+    pub created_by: Option<Uuid>,
+    /// Only the one of this name.
+    pub name: Option<&'a str>,
+    /// Only names after this one.
+    pub after: Option<&'a str>,
+}
+
 /// One kept version of an object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VersionRow {
@@ -147,6 +210,8 @@ pub struct VersionRow {
     pub n: u64,
     /// Who saved it.
     pub author: Uuid,
+    /// The author's principal kind; `None` when no principal row is left.
+    pub author_kind: Option<String>,
     /// When, in microseconds since the Unix epoch.
     pub at_micros: i64,
     /// The note given with the save.
@@ -170,11 +235,12 @@ pub enum StoreError {
     /// The `If-Match` version is not the current one (`412`).
     #[error("the object changed since it was read")]
     Stale,
-    /// The document reads a saved query that the workspace does not have.
+    /// The document reads a saved query that the workspace does not have, or starts to read one that its author may
+    /// not read.
     #[error("there is no saved query '{0}'")]
     NoSavedQuery(String),
     /// The note is longer than 500 characters.
-    #[error("a version note holds at most 500 characters")]
+    #[error("a version note holds at most 500 characters, none of them U+0000")]
     Note,
     /// A stored document no longer reads as this crate's shape.
     #[error("a stored document does not read: {0}")]
@@ -182,6 +248,25 @@ pub enum StoreError {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] sqlx::Error),
+}
+
+/// Who writes a document, and which saved queries they may read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Author {
+    /// The principal.
+    pub id: Uuid,
+    /// Whether they may read every saved query of the workspace, not only those they made.
+    pub reads_all_queries: bool,
+}
+
+/// A principal alone reads only the saved queries they made.
+impl From<Uuid> for Author {
+    fn from(id: Uuid) -> Self {
+        Self {
+            id,
+            reads_all_queries: false,
+        }
+    }
 }
 
 /// Most characters in a version note.
@@ -197,15 +282,13 @@ pub async fn create<D: Document + Clone>(
     (org_id, workspace_id): (Uuid, Uuid),
     name: &str,
     document: &D,
-    author: Uuid,
+    author: impl Into<Author>,
     note: Option<&str>,
 ) -> Result<Stored<D>, StoreError> {
-    if crate::document::check_name(name).is_err() {
-        return Err(StoreError::Name(name.to_owned()));
-    }
-    check_note(note)?;
-    document.check()?;
-    check_references(conn, (org_id, workspace_id), document).await?;
+    check_create(name, note, document)?;
+    let author = author.into();
+    check_references(conn, (org_id, workspace_id), document, author, &[]).await?;
+    let author = author.id;
     let json = serde_json::to_string(document)?;
     let id = Uuid::now_v7();
     let inserted = sqlx::query(D::KIND.sql().insert)
@@ -254,20 +337,44 @@ pub async fn get<D: Document>(
     (org_id, workspace_id): (Uuid, Uuid),
     id: Uuid,
 ) -> Result<Option<Stored<D>>, StoreError> {
-    let row: Option<(String, String, i64)> = sqlx::query_as(D::KIND.sql().get)
+    let read = read(conn, (org_id, workspace_id), id).await?;
+    Ok(read.map(|(stored, _)| stored))
+}
+
+/// Reads a live object with who made it and when, in one statement, so the parts are of one version; `None` for an
+/// unknown or deleted one.
+///
+/// # Errors
+/// As [`get`].
+pub async fn read<D: Document>(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    id: Uuid,
+) -> Result<Option<(Stored<D>, Head)>, StoreError> {
+    type Row = (String, String, i64, Uuid, Option<String>, i64, i64);
+    let row: Option<Row> = sqlx::query_as(D::KIND.sql().get)
         .bind(org_id)
         .bind(workspace_id)
         .bind(id)
         .fetch_optional(&mut *conn)
         .await?;
-    row.map(|(name, document, version)| {
-        Ok(Stored {
-            id,
-            name,
-            document: serde_json::from_str(&document)?,
-            version: version_of(version),
-        })
-    })
+    row.map(
+        |(name, document, version, created_by, created_by_kind, created_micros, updated_micros)| {
+            let stored = Stored {
+                id,
+                name,
+                document: serde_json::from_str(&document)?,
+                version: version_of(version),
+            };
+            let head = Head {
+                created_by,
+                created_by_kind,
+                created_micros,
+                updated_micros,
+            };
+            Ok((stored, head))
+        },
+    )
     .transpose()
 }
 
@@ -275,26 +382,85 @@ pub async fn get<D: Document>(
 /// deleted object.
 ///
 /// # Errors
-/// [`StoreError::Invalid`], [`StoreError::Stale`], [`StoreError::NoSavedQuery`], [`StoreError::Note`] or a database
-/// error.
+/// [`StoreError::Invalid`], [`StoreError::Stale`], [`StoreError::NoSavedQuery`], [`StoreError::Note`],
+/// [`StoreError::Json`] for a current document that does not read, or a database error.
 pub async fn save<D: Document + Clone>(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
     id: Uuid,
     if_match: &IfMatch,
     document: &D,
-    author: Uuid,
+    author: impl Into<Author>,
     note: Option<&str>,
 ) -> Result<Option<Stored<D>>, StoreError> {
-    check_note(note)?;
-    document.check()?;
+    write(
+        conn,
+        (org_id, workspace_id),
+        id,
+        if_match,
+        document,
+        (author.into(), note),
+        Keep::Fold,
+    )
+    .await
+}
+
+/// As [`save`], for a document of an old version: always a version of its own, so the newest one stays too.
+///
+/// # Errors
+/// As [`save`].
+pub async fn restore<D: Document + Clone>(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    id: Uuid,
+    if_match: &IfMatch,
+    document: &D,
+    author: impl Into<Author>,
+    note: Option<&str>,
+) -> Result<Option<Stored<D>>, StoreError> {
+    write(
+        conn,
+        (org_id, workspace_id),
+        id,
+        if_match,
+        document,
+        (author.into(), note),
+        Keep::Add,
+    )
+    .await
+}
+
+/// How a write keeps its version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// In the author's newest row when that was first written under a minute ago, else in a row of its own.
+    Fold,
+    /// In a row of its own.
+    Add,
+}
+
+async fn write<D: Document + Clone>(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    id: Uuid,
+    if_match: &IfMatch,
+    document: &D,
+    (author, note): (Author, Option<&str>),
+    keep: Keep,
+) -> Result<Option<Stored<D>>, StoreError> {
+    check_save(note, document)?;
     let Some((name, version)) = lock_live(conn, D::KIND, (org_id, workspace_id), id).await? else {
         return Ok(None);
     };
     if if_match.check(version).is_err() {
         return Err(StoreError::Stale);
     }
-    check_references(conn, (org_id, workspace_id), document).await?;
+    // Read under the lock: the document this save replaces. One of a later release does not read, and is not replaced.
+    let Some(current) = get::<D>(conn, (org_id, workspace_id), id).await? else {
+        return Ok(None);
+    };
+    let had = current.document.saved_query_names();
+    check_references(conn, (org_id, workspace_id), document, author, &had).await?;
     let json = serde_json::to_string(document)?;
     let new_version: i64 = sqlx::query_scalar(D::KIND.sql().save)
         .bind(org_id)
@@ -309,8 +475,8 @@ pub async fn save<D: Document + Clone>(
         D::KIND,
         id,
         &json,
-        author,
-        note,
+        (author.id, note),
+        keep,
     )
     .await?;
     Ok(Some(Stored {
@@ -347,7 +513,102 @@ pub async fn delete(
     Ok(true)
 }
 
-/// An object's kept versions, newest first, at most `limit`.
+/// The name of a live object, who made it and when; `None` for an unknown or deleted one.
+///
+/// # Errors
+/// A database error.
+pub async fn head(
+    conn: &mut PgConnection,
+    kind: Kind,
+    (org_id, workspace_id): (Uuid, Uuid),
+    id: Uuid,
+) -> Result<Option<(String, Head)>, StoreError> {
+    let row: Option<(String, Uuid, Option<String>, i64, i64)> = sqlx::query_as(kind.sql().head)
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(row.map(
+        |(name, created_by, created_by_kind, created_micros, updated_micros)| {
+            let head = Head {
+                created_by,
+                created_by_kind,
+                created_micros,
+                updated_micros,
+            };
+            (name, head)
+        },
+    ))
+}
+
+/// The columns of one [`ListRow`].
+type ListColumns = (
+    Uuid,
+    String,
+    Option<String>,
+    i64,
+    Uuid,
+    Option<String>,
+    i64,
+    i64,
+);
+
+/// The live objects of a kind in the byte order of their names, at most `limit`.
+///
+/// # Errors
+/// A database error.
+pub async fn list(
+    conn: &mut PgConnection,
+    kind: Kind,
+    (org_id, workspace_id): (Uuid, Uuid),
+    filter: ListFilter<'_>,
+    limit: u32,
+) -> Result<Vec<ListRow>, StoreError> {
+    let rows: Vec<ListColumns> = sqlx::query_as(kind.sql().list)
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(filter.created_by)
+        .bind(filter.name)
+        .bind(filter.after)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *conn)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(
+                id,
+                name,
+                title,
+                version,
+                created_by,
+                created_by_kind,
+                created_micros,
+                updated_micros,
+            )| ListRow {
+                id,
+                name,
+                title: title.unwrap_or_default(),
+                version: version_of(version),
+                head: Head {
+                    created_by,
+                    created_by_kind,
+                    created_micros,
+                    updated_micros,
+                },
+            },
+        )
+        .collect())
+}
+
+/// The columns of one [`VersionRow`].
+type VersionColumns = (i64, Uuid, Option<String>, i64, Option<String>);
+
+/// The same with the document's text.
+type VersionDocumentColumns = (i64, Uuid, Option<String>, i64, Option<String>, String);
+
+/// An object's kept versions before `before` (all when `None`), newest first, at most `limit`.
 ///
 /// # Errors
 /// A database error.
@@ -355,31 +616,118 @@ pub async fn versions(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
     id: Uuid,
+    before: Option<u64>,
     limit: u32,
 ) -> Result<Vec<VersionRow>, StoreError> {
-    let rows: Vec<(i64, Uuid, i64, Option<String>)> = sqlx::query_as(
-        "SELECT n, author, (extract(epoch FROM at) * 1000000)::bigint, note FROM object_versions \
-         WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3 ORDER BY n DESC LIMIT $4",
+    let before = before.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
+    let rows: Vec<VersionColumns> = sqlx::query_as(
+        "SELECT v.n, v.author, p.kind, (extract(epoch FROM v.at) * 1000000)::bigint, v.note \
+         FROM object_versions v LEFT JOIN principals p ON p.org_id = v.org_id AND p.id = v.author \
+         WHERE v.org_id = $1 AND v.workspace_id = $2 AND v.object_id = $3 AND ($4::bigint IS NULL OR v.n < $4) \
+         ORDER BY v.n DESC LIMIT $5",
     )
     .bind(org_id)
     .bind(workspace_id)
     .bind(id)
+    .bind(before)
     .bind(i64::from(limit))
     .fetch_all(&mut *conn)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(n, author, at_micros, note)| VersionRow {
-            n: version_of(n),
-            author,
-            at_micros,
-            note,
-        })
-        .collect())
+    Ok(rows.into_iter().map(version_row).collect())
 }
 
-/// Locks a live object's row; its name and version.
-async fn lock_live(
+/// One kept version with its document as stored; `None` when the object has no version `n`.
+///
+/// # Errors
+/// [`StoreError::Json`] for a document that is no JSON, or a database error.
+pub async fn version(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    id: Uuid,
+    n: u64,
+) -> Result<Option<(VersionRow, serde_json::Value)>, StoreError> {
+    let Ok(n) = i64::try_from(n) else {
+        return Ok(None);
+    };
+    let row: Option<VersionDocumentColumns> = sqlx::query_as(
+        "SELECT v.n, v.author, p.kind, (extract(epoch FROM v.at) * 1000000)::bigint, v.note, v.document::text \
+         FROM object_versions v LEFT JOIN principals p ON p.org_id = v.org_id AND p.id = v.author \
+         WHERE v.org_id = $1 AND v.workspace_id = $2 AND v.object_id = $3 AND v.n = $4",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(id)
+    .bind(n)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(n, author, kind, at, note, document)| {
+        Ok((
+            version_row((n, author, kind, at, note)),
+            serde_json::from_str(&document)?,
+        ))
+    })
+    .transpose()
+}
+
+/// Two kept versions' documents as stored, read in one statement so that no save comes between them: version `from`,
+/// and version `to` (the newest when `None`) with its number. `None` when the object lacks either.
+///
+/// # Errors
+/// As [`version`].
+pub async fn version_pair(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    id: Uuid,
+    from: u64,
+    to: Option<u64>,
+) -> Result<Option<(serde_json::Value, (u64, serde_json::Value))>, StoreError> {
+    let (Ok(from), Ok(to)) = (i64::try_from(from), to.map(i64::try_from).transpose()) else {
+        return Ok(None);
+    };
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT n, document::text FROM object_versions \
+         WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3 \
+           AND (n = $4 OR n = COALESCE($5::bigint, (SELECT max(n) FROM object_versions \
+                WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3))) \
+         ORDER BY n",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *conn)
+    .await?;
+    let before = rows.iter().find(|(n, _)| *n == from);
+    let after = match to {
+        Some(to) => rows.iter().find(|(n, _)| *n == to),
+        None => rows.last(),
+    };
+    let (Some((_, before)), Some((n, after))) = (before, after) else {
+        return Ok(None);
+    };
+    Ok(Some((
+        serde_json::from_str(before)?,
+        (version_of(*n), serde_json::from_str(after)?),
+    )))
+}
+
+fn version_row((n, author, author_kind, at_micros, note): VersionColumns) -> VersionRow {
+    VersionRow {
+        n: version_of(n),
+        author,
+        author_kind,
+        at_micros,
+        note,
+    }
+}
+
+/// Locks a live object's row until the transaction ends; its name and version. What is read after it is what a save
+/// in the same transaction replaces.
+///
+/// # Errors
+/// A database error.
+pub async fn lock_live(
     conn: &mut PgConnection,
     kind: Kind,
     (org_id, workspace_id): (Uuid, Uuid),
@@ -404,26 +752,30 @@ async fn keep_version(
     kind: Kind,
     id: Uuid,
     json: &str,
-    author: Uuid,
-    note: Option<&str>,
+    (author, note): (Uuid, Option<&str>),
+    keep: Keep,
 ) -> Result<(), StoreError> {
-    let replaced = sqlx::query(
-        "UPDATE object_versions v \
+    let replaced = match keep {
+        Keep::Add => 0,
+        Keep::Fold => sqlx::query(
+            "UPDATE object_versions v \
          SET document = $4::text::jsonb, at = statement_timestamp(), note = COALESCE($6, v.note) \
          WHERE v.org_id = $1 AND v.workspace_id = $2 AND v.object_id = $3 AND v.author = $5 \
            AND v.started_at > statement_timestamp() - interval '1 minute' \
            AND v.n = (SELECT max(n) FROM object_versions \
                       WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3)",
-    )
-    .bind(org_id)
-    .bind(workspace_id)
-    .bind(id)
-    .bind(json)
-    .bind(author)
-    .bind(note)
-    .execute(&mut *conn)
-    .await?;
-    if replaced.rows_affected() == 0 {
+        )
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(id)
+        .bind(json)
+        .bind(author)
+        .bind(note)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected(),
+    };
+    if replaced == 0 {
         sqlx::query(
             "INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author, note) \
              SELECT $1, $2, $3, $4, COALESCE(max(n), 0) + 1, $5::text::jsonb, $6, $7 FROM object_versions \
@@ -442,19 +794,23 @@ async fn keep_version(
     Ok(())
 }
 
-/// Refuses a document that reads a saved query the workspace does not have. The rows found are share-locked, so
-/// none is deleted before the caller's write commits.
+/// Refuses a document that reads a saved query the workspace does not have, or starts to read one its author may
+/// not read: `had` are the names the document it replaces already reads. One statement and one answer for both, so
+/// that the first name refused does not tell which it was. The rows found are share-locked, so none is deleted
+/// before the caller's write commits.
 async fn check_references<D: Document>(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
     document: &D,
+    author: Author,
+    had: &[&str],
 ) -> Result<(), StoreError> {
     let names = document.saved_query_names();
     if names.is_empty() {
         return Ok(());
     }
-    let found: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM saved_queries \
+    let found: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT name, created_by FROM saved_queries \
          WHERE org_id = $1 AND workspace_id = $2 AND name = ANY($3) AND deleted_at IS NULL FOR SHARE",
     )
     .bind(org_id)
@@ -462,17 +818,63 @@ async fn check_references<D: Document>(
     .bind(&names)
     .fetch_all(&mut *conn)
     .await?;
-    match names.iter().find(|n| !found.iter().any(|f| f == *n)) {
-        Some(missing) => Err(StoreError::NoSavedQuery((*missing).to_owned())),
+    let readable = |name: &str| {
+        found.iter().any(|(live, created_by)| {
+            live == name
+                && (author.reads_all_queries || *created_by == author.id || had.contains(&name))
+        })
+    };
+    match names.iter().find(|name| !readable(name)) {
+        Some(refused) => Err(StoreError::NoSavedQuery((*refused).to_owned())),
         None => Ok(()),
     }
 }
 
 fn check_note(note: Option<&str>) -> Result<(), StoreError> {
-    if note.is_some_and(|n| n.chars().count() > MAX_NOTE_CHARS) {
+    if note.is_some_and(|n| n.contains('\0') || n.chars().count() > MAX_NOTE_CHARS) {
         return Err(StoreError::Note);
     }
     Ok(())
+}
+
+/// What [`create`] refuses before it asks the database anything.
+///
+/// # Errors
+/// [`StoreError::Name`], [`StoreError::Note`], [`StoreError::Invalid`] or [`StoreError::Json`].
+pub fn check_create<D: Document>(
+    name: &str,
+    note: Option<&str>,
+    document: &D,
+) -> Result<(), StoreError> {
+    if crate::document::check_name(name).is_err() {
+        return Err(StoreError::Name(name.to_owned()));
+    }
+    check_save(note, document)
+}
+
+/// What [`save`] and [`restore`] refuse before they ask the database anything.
+///
+/// # Errors
+/// [`StoreError::Note`], [`StoreError::Invalid`] or [`StoreError::Json`].
+pub fn check_save<D: Document>(note: Option<&str>, document: &D) -> Result<(), StoreError> {
+    check_note(note)?;
+    document.check()?;
+    if holds_nul(&serde_json::to_value(document)?) {
+        return Err(DocumentError::Nul.into());
+    }
+    Ok(())
+}
+
+/// Whether a text of `value`, a key included, holds U+0000: JSON can carry it and Postgres cannot store it.
+fn holds_nul(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(text) => text.contains('\0'),
+        serde_json::Value::Array(items) => items.iter().any(holds_nul),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| key.contains('\0') || holds_nul(value)),
+        _ => false,
+    }
 }
 
 /// A stored version or `n`, always positive (the tables' checks).

@@ -69,6 +69,12 @@ impl MemberState {
     pub const fn is_live(self) -> bool {
         !self.is_final()
     }
+
+    /// Whether the member is on its way to `running` (it holds its compute's start slot, [`crate::start_queue`]).
+    #[must_use]
+    pub const fn is_starting(self) -> bool {
+        matches!(self, Self::Pending | Self::Queued | Self::Starting)
+    }
 }
 
 impl fmt::Display for MemberState {

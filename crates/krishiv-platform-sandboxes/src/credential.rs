@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The credential of a sandbox's control channel.
+//! What is derived for one sandbox: the credential of its control channel and the TLS key of its agent.
 //!
-//! It is derived, not stored: HMAC-SHA256 of the sandbox's id under a key of the install that has no other use. So a
+//! Neither is stored: each is an HMAC-SHA256 of the sandbox's id under a key of the install that has no other use. So a
 //! `platformd` that starts again, or another copy of it, opens the channel of a sandbox it did not make. The row keeps
 //! the id of the key, and a sandbox stays with its key until it ends.
 //!
@@ -16,10 +16,13 @@ use krishiv_sandbox_protocol::Sensitive;
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
-/// What is said before the id. A change of the derivation takes another tag.
-const DOMAIN: &[u8] = b"krishiv-sandbox-control-v1";
+use crate::agent_tls::{AgentKey, AgentKeyError};
 
-/// The install's key for control credentials.
+// What is said before the id. A change of a derivation takes another tag.
+const CREDENTIAL: &[u8] = b"krishiv-sandbox-control-v1";
+const AGENT_KEY: &[u8] = b"krishiv-sandbox-agent-tls-v1";
+
+/// The install's key for what each sandbox gets of its own.
 pub struct ControlKey(Hmac<Sha256>);
 
 impl ControlKey {
@@ -35,16 +38,25 @@ impl ControlKey {
     /// The credential of the sandbox, as 64 hex digits.
     #[must_use]
     pub fn credential(&self, sandbox: SandboxId) -> Sensitive {
-        let mut mac = self.0.clone();
-        mac.update(DOMAIN);
-        mac.update(sandbox.as_uuid().as_bytes());
         let mut hex = String::with_capacity(64);
-        for byte in mac.finalize().into_bytes() {
+        for byte in *self.derive(CREDENTIAL, sandbox) {
             for half in [byte >> 4, byte & 15] {
                 hex.extend(char::from_digit(half.into(), 16));
             }
         }
         Sensitive::new(hex)
+    }
+
+    /// The TLS key of the sandbox's agent.
+    pub fn agent_key(&self, sandbox: SandboxId) -> Result<AgentKey, AgentKeyError> {
+        AgentKey::from_seed(&self.derive(AGENT_KEY, sandbox))
+    }
+
+    fn derive(&self, tag: &[u8], sandbox: SandboxId) -> Zeroizing<[u8; 32]> {
+        let mut mac = self.0.clone();
+        mac.update(tag);
+        mac.update(sandbox.as_uuid().as_bytes());
+        Zeroizing::new(mac.finalize().into_bytes().into())
     }
 }
 

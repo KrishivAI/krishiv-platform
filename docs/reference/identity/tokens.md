@@ -5,7 +5,8 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 # Tokens and drivers
 
 > **Draft.** Personal tokens (`/api/v1/me/tokens`) and CLI tokens (the device sign-in, `krishiv login`) are
-> issued and checked. Service principal and compute tokens have their routes and shapes only. Lifetimes marked
+> issued and checked, and compute tokens are issued. The computes that the platform starts do not accept a compute
+> token yet. Service principal tokens have their routes and shapes only. Lifetimes marked
 > *(design)* are not fixed yet. This page becomes final with the remaining token handlers.
 
 ## Which token for what
@@ -17,6 +18,8 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 | Service token | A service principal's program | Set when it is made; without end only if an admin allows it | It is deleted, or the service principal is deactivated |
 | CLI token | The CLI, or a BI tool or driver after a device sign-in | 30 days idle, 90 days at most *(design)* | `krishiv logout`, sign out everywhere, deleting it, or deactivation |
 | Compute token | A driver connected to a compute | 15 minutes *(design)*, not renewed | It expires |
+| Statement token *(design)* | A console page that runs statements on one compute | 5 minutes, not renewed | It expires |
+| Sandbox token *(design)* | A notebook's kernel, or a job's run, as its person or service principal | 15 minutes; the platform gives the sandbox a new one while the work may go on | It expires |
 
 A personal, service or CLI token is shown once when it is made. Krishiv keeps only its hash. Its lifetime is at
 most the organization's `token.max_days` setting (default and ceiling 365). A token made without a lifetime gets
@@ -42,7 +45,7 @@ credential or approve a device sign-in.
 | `DELETE /api/v1/me/tokens/current` | Ends the token the request presents (the CLI's sign-out). Needs scope `write`: a `read` or `run` token gets `403` `KRISHIV_TOKEN_SCOPE` (delete it from the console's My tokens page). A console session gets `400` `KRISHIV_NOT_A_TOKEN`. |
 | `GET /api/v1/me/sessions`; `DELETE .../{session}`; `POST /api/v1/me/sessions:revoke-all` | Your sessions; sign out everywhere. |
 | `/api/v1/org/service-principals/{service_principal}/tokens` | A service principal's tokens (organization admins). |
-| `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute. |
+| `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute, and a console session or a token with scope `write`: a compute token has no scope, so a `read` or `run` token cannot get one. `503` when the server has no signing key, which it makes when computes are set up. |
 
 ## Revocation and its bounds
 
@@ -55,21 +58,28 @@ credential or approve a device sign-in.
 
 ### If the platform's signing key is stolen
 
-`platformd` signs the internal tokens of its computes with one key. It is in the file `platform-signer.json`, in the
+`platformd` signs two sorts of token with one key: the internal tokens of its computes, and the compute tokens that
+name a person. It is in the file `platform-signer.json`, in the
 folder that `KRISHIV_AUTHORITY_DIR` names, and only `platformd`'s own user can read it. Whoever has a copy can make
-tokens that the install accepts as a compute's. The key is not replaced on a schedule yet, so retire a stolen one by
-hand:
+tokens that the install accepts as a compute's. They can also act as any person, with that person's data grants, at
+every engine that trusts the platform's key set (`GET /api/v1/auth/keys`).
+
+The key is replaced every 90 days by itself. The next key is published an hour before it signs, and the old one is
+accepted for 30 minutes after, so no token is refused. That is too slow for a stolen key, and the file may hold the next
+key as well. Retire both by hand, which leaves them no such time:
 
 1. Stop `platformd`.
 2. Move `platform-signer.json` out of the folder. Leave `keys.json` where it is: `platformd` does not start
    without it.
 3. Start `platformd`, with its compute settings (`KRISHIV_COMPUTES_LOCAL_ENGINE` and the rest) as they were. It
-   makes a new key and retires the old one when its compute loop starts. Until then the old key still works.
+   makes a new key and retires every old one when its compute loop starts. Until then they still work.
 4. Look for two log lines with the event `platform_signer`: `made key <id>` and `retired key <id>`. Within 5
    minutes `platformd` refuses every token of the old key, usually at once, and a retired key cannot come back into use.
 5. Stop and start each compute that was running, so that it takes the new key and a new token at once. One that you
    leave running gets them within minutes, and its reads of the catalog can fail until then.
-6. Delete the file you moved.
+6. If an engine or a service of your own checks the platform's tokens, make it read `GET /api/v1/auth/keys` again, or
+   restart it. Until it has read the new set, it still accepts tokens of the old key.
+7. Delete the file you moved.
 
 If someone could read `platform-signer.json`, they could read `keys.json` beside it too. That file holds the install's
 own certificate authority, which this release cannot replace. Treat the install as compromised then: find out how
@@ -86,6 +96,9 @@ where you have no `RUN`, so a driver loses access when its token runs out (15 mi
 through another compute where you have `RUN`. These checks hold already: the workspace boundary, every data
 grant, and every path that goes through the platform (the console's SQL editor, the statement API and jobs),
 where the platform checks `RUN` itself.
+
+*(design)* Statement tokens are not issued yet: the console runs statements through the statement API. A statement
+token will name its compute, and the engine will check that name when a session opens.
 
 *(design)* Once the engine makes the check, a compute asks the platform whether you have `RUN` on it every time
 a session opens. An allowed answer is kept for 30 seconds for each person and compute, and a refusal is not
@@ -130,3 +143,62 @@ valid until it expires.
 To sign out, the tool calls `DELETE /api/v1/me/tokens/current` with its token, which ends it at once.
 
 Connection strings for each driver are added to this page with the compute endpoints.
+
+## Signing in from an MCP client
+
+An MCP client signs in through your browser and then works as you in one workspace
+([Connect an agent](../../agents/connect-an-agent.md)). The steps, which the client takes by itself except for your
+answer:
+
+1. The client registers itself at `POST /api/v1/auth/clients` (RFC 7591) with a name and 1 to 8 redirect addresses.
+   Each must be an `http` address on your own machine (`127.0.0.1`, `[::1]` or `localhost`). The client gets an id and
+   no secret. One that nobody allows within a day is removed.
+2. The client opens your browser at `GET /api/v1/auth/authorize` with `response_type=code`, its `client_id`, its
+   `redirect_uri` (with any port), a PKCE challenge (`code_challenge_method=S256`), a `state`, and as `resource` the
+   address of one workspace, `<console origin>/w/{ws}/mcp`, where `{ws}` is the workspace's name or id. The address
+   with a compute, `<console origin>/w/{ws}/mcp/c/{compute}`, stands for the same workspace. The browser goes on to the
+   console's `/authorize` page, which names the client, the workspace and the address you are sent back to, and asks
+   you to allow or deny. You sign in first if you have not. No other site can show that page in a frame.
+3. `GET /api/v1/me/client-consent`, with the same query, answers which client asks for which workspace. The name is
+   what the client calls itself; nobody checked it. A workspace you are no member of is `404`,
+   and so is one that does not exist.
+4. `POST /api/v1/me/client-consent` sends your answer, `{"request": {...}, "allow": true}` or `false`, and answers the
+   address the browser goes to, with a code or with `error=access_denied`. It takes a full console session: a token is
+   `403` with the class `KRISHIV_SESSION_REQUIRED`.
+5. `POST /api/v1/auth/mcp-token` trades the code for a token, in OAuth's own form (RFC 6749): an
+   `application/x-www-form-urlencoded` body with `grant_type=authorization_code`, `client_id`, `resource`, `code`,
+   `redirect_uri` and `code_verifier`. A parameter it does not know is ignored.
+
+```json
+{"access_token": "eyJ...", "token_type": "Bearer", "expires_in": 900, "refresh_token": "..."}
+```
+
+The access token is good for 15 minutes, for the MCP address of that one workspace and for nothing else. With
+`grant_type=refresh_token`, `client_id`, `resource` and `refresh_token` the client gets the next pair; a sign-in lasts
+30 days at most. Each code and each refresh token works once. A second use means that somebody else holds it, so it
+ends the sign-in and every token of it at once. Each issue is in the workspace's audit log as `mcp_token.issue`, and
+so is a second use, as `denied` with the reason `reused`. Once you leave the workspace, the client gets no further
+token.
+
+`POST /api/v1/auth/mcp-token` answers a refusal as RFC 6749 section 5.2 does, `{"error": "...", "error_description":
+"..."}`:
+
+| `error` | Meaning |
+| --- | --- |
+| `invalid_request` | A parameter is missing or malformed, or the body is not a form. |
+| `invalid_client` | The client is not registered. |
+| `invalid_grant` | The code or refresh token is wrong, used or past its time, or it is for another workspace, or you may no longer use the workspace. |
+| `invalid_target` | `resource` does not have the form of a workspace's MCP address at this install. |
+| `unsupported_grant_type` | Another `grant_type`. |
+| `temporarily_unavailable` | `503`: the install cannot sign tokens yet. Nothing was used up; try again. An install that runs no compute of its own never can in this release. Or `429`: too many refused requests came from your address; wait the `Retry-After` seconds. |
+
+The classes of the other routes:
+
+| Class | Meaning |
+| --- | --- |
+| `KRISHIV_UNKNOWN_CLIENT` | The client is not registered, or was removed. It registers again. |
+| `KRISHIV_INVALID_REDIRECT_URI` | A redirect address is not on your own machine, or is not one the client registered. |
+| `KRISHIV_INVALID_CLIENT_REQUEST` | Another fault in the request, on the two routes under `/me`. |
+
+`GET /api/v1/auth/authorize` answers the first two itself, as `400`, and never sends the browser to an address it
+cannot tie to the client. It sends every later fault to the client's address as `error` (RFC 6749 section 4.1.2.1).

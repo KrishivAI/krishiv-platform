@@ -12,7 +12,7 @@ use krishiv_platform_logring::header::Header;
 use krishiv_platform_logring::reader::{self, Place};
 use krishiv_platform_logring::writer::RingWriter;
 use krishiv_platform_logring::{
-    End, HEADER_LEN, MAX_LOG_LINE, RingKind, SEGMENT_CAP, make_ring_dir,
+    End, HEADER_LEN, MAX_LOG_LINE, NOTE_LEN, RingKind, SEGMENT_CAP, make_ring_dir,
 };
 
 type Res = Result<(), Box<dyn std::error::Error>>;
@@ -287,5 +287,21 @@ fn the_live_end_reads_the_highest_generation_not_an_older_segment_with_a_mark() 
         reader::live_end(&s.ring(), RingKind::Log),
         Err(reader::ReadError::Version(u8::MAX))
     ));
+    Ok(())
+}
+
+#[test]
+fn the_note_and_the_closing_time_come_back_and_only_from_a_finished_ring() -> Res {
+    for note in [None, Some([7u8; NOTE_LEN])] {
+        let s = Scratch::new(if note.is_some() { "noted" } else { "not-noted" })?;
+        make_ring_dir(&s.ring())?;
+        let mut w = RingWriter::create(&s.ring(), RingKind::Log)?;
+        assert_eq!(reader::closing(&s.ring())?, None);
+        w.push(b"one line\n");
+        w.finish_with(note)?;
+        let closing = reader::closing(&s.ring())?.ok_or("no closing in a finished ring")?;
+        assert_eq!(closing.note, note);
+        assert!(closing.at_ms > 1_700_000_000_000, "{}", closing.at_ms);
+    }
     Ok(())
 }

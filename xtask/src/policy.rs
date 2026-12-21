@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! PR policy checks: the PR size cap, the path filter, the changelog fragment, our own workflow rules and the CLA
+//! PR policy checks: the PR size report, the path filter, the changelog fragment, our own workflow rules and the CLA
 //! verdict. Pure (strings in, verdicts out) so each rule is tested without a checkout; `main.rs` does the I/O.
-//! The size cap and the path filter follow krishiv-engine's `xtask/src/ci.rs`.
+//! The size report and the path filter follow krishiv-engine's `xtask/src/ci.rs`. The size is reported, never a limit:
+//! every review requirement stays, a large PR is only reviewed in more than one sitting.
 
 use std::collections::BTreeSet;
-
-/// A PR may change at most this many counted lines (additions + deletions), as the engine.
-pub(crate) const MAX_CHANGED_LINES: u64 = 10_000;
 
 /// Test code counts at half weight, as the engine.
 const TEST_LINE_DIVISOR: u64 = 2;
 
-/// Machine-written files that never count towards the cap. Widening this list is itself a reviewed change.
+/// Machine-written files that never count in the size report. Widening this list is itself a reviewed change.
 const EXCLUDED_NAMES: &[&str] = &[
     "Cargo.lock",
     "pnpm-lock.yaml",
@@ -28,7 +26,7 @@ const EXCLUDED_PREFIXES: &[&str] = &[
 ];
 const EXCLUDED_SUFFIXES: &[&str] = &[".lock", ".snap", ".gen.ts"];
 
-/// Whether `path` is excluded from the size cap.
+/// Whether `path` is excluded from the size report.
 fn excluded(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     EXCLUDED_NAMES.contains(&name)
@@ -57,13 +55,6 @@ pub(crate) struct SizeReport {
     pub(crate) excluded_lines: u64,
     /// Binary files changed (`-` in numstat); each must be reviewed by name.
     pub(crate) binaries: Vec<String>,
-}
-
-impl SizeReport {
-    /// Whether the PR is within the cap.
-    pub(crate) fn within_cap(&self) -> bool {
-        self.counted <= MAX_CHANGED_LINES
-    }
 }
 
 /// Counts `git diff --numstat` output. A rename (`a => b`, or `{a => b}/c`) counts under its new path.
@@ -155,7 +146,7 @@ pub(crate) fn is_docs(path: &str) -> bool {
         || path.starts_with("changelog.d/")
 }
 
-/// Classifies changed paths. An empty list (a push to `main`) runs everything.
+/// Classifies changed paths. An empty list (no pull request to compare with) runs everything.
 pub(crate) fn changes(paths: &[&str]) -> Changes {
     if paths.is_empty() {
         return Changes {
@@ -252,8 +243,9 @@ const STRANGER_TRIGGERS: &[&str] = &[
 /// runs on a GitHub-hosted runner (go-public, vps2 only for trusted branches). Compared whole, so an expression that
 /// only contains the comparison (and inverts it) is refused. It is a guard against our own mistakes: a fork's pull
 /// request runs the fork's workflow file, so the boundary against a hostile fork is the approval GitHub asks for
-/// outside contributors and the runner's job-started hook (`.github/runner/job-started.sh`).
-pub(crate) const SAME_REPO_GUARD: &str = "${{ github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
+/// outside contributors and the runner's job-started hook (`.github/runner/job-started.sh`). The merge queue runs on
+/// GitHub-hosted runners too: vps2 does one job at a time, and the queue drops an entry after two hours.
+pub(crate) const SAME_REPO_GUARD: &str = "${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
 
 /// The whole `runs-on` value of a light job of `ci.yml` on Celesto CI (a trial on a prepaid credit): a
 /// fork's pull request runs on a GitHub-hosted runner, as with [`SAME_REPO_GUARD`]; a trusted run (a pull request from
@@ -262,7 +254,7 @@ pub(crate) const SAME_REPO_GUARD: &str = "${{ github.event_name != 'pull_request
 /// vps2. The repository variable `KRISHIV_CELESTO` set to `off` sends every job back to exactly what
 /// [`SAME_REPO_GUARD`] gives: the credit has no fallback, and with none left a Celesto job stays queued. A stranger's
 /// job never runs on, or is billed to, a runner we pay for. Compared whole, like [`SAME_REPO_GUARD`].
-pub(crate) const CELESTO_GUARD: &str = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('[\"pull_request\",\"push\",\"merge_group\"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
+pub(crate) const CELESTO_GUARD: &str = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('[\"pull_request\",\"push\",\"merge_group\"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
 
 /// The part every Celesto runner label has (`celesto-memory` and the other sizes). Only [`CELESTO_GUARD`] may name one.
 const CELESTO_LABEL: &str = "celesto";
@@ -464,7 +456,7 @@ pub(crate) fn workflow_lint(file: &str, text: &str) -> Vec<String> {
             .or_else(|| trimmed.strip_prefix("- uses:"))
         {
             let uses = uses.trim().trim_matches(['"', '\'']);
-            if !uses.starts_with("./") && !pinned(uses) {
+            if !uses.starts_with("./") && !own_action(uses) && !pinned(uses) {
                 errors.push(format!(
                     "{at}: `{uses}` is not pinned to a full commit (or a docker digest)"
                 ));
@@ -485,7 +477,10 @@ pub(crate) fn workflow_lint(file: &str, text: &str) -> Vec<String> {
                 || runner.contains("vps2")
                 || runner.contains("group")
             {
-                if !runner.contains("vps2") || runner.contains("group") {
+                // The guard's `merge_group` is an event name, not a runner group.
+                if runner != SAME_REPO_GUARD
+                    && (!runner.contains("vps2") || runner.contains("group"))
+                {
                     errors.push(format!(
                         "{at}: a self-hosted runner other than vps2 (`{}`)",
                         runner.trim()
@@ -762,6 +757,17 @@ fn trigger_named(line: &str, t: &str) -> bool {
             && line
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .any(|w| w == t))
+}
+
+/// `$/.github/actions/<name>`: an action of this repository at the workflow's own commit, as zizmor asks for it. Only
+/// composite actions: the checks of a called workflow (`reusable_permissions`) follow `./` paths and would miss a `$/`.
+fn own_action(uses: &str) -> bool {
+    uses.strip_prefix("$/.github/actions/").is_some_and(|name| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
 }
 
 /// `owner/repo@<40 hex>` or `docker://image@sha256:<64 hex>`.

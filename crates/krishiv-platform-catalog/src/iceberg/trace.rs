@@ -31,6 +31,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::api::wire::dotted;
+use crate::iceberg::cap::Sent;
+use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow, Writer};
 
 /// A write of these routes.
@@ -124,12 +126,35 @@ impl Subject {
 }
 
 /// Who made the call, for its record.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct By<'a> {
     pub(crate) writer: Writer,
     /// The bearer token; `None` for a session.
     pub(crate) token: Option<CallerToken>,
+    /// The client, address and user agent of the call.
+    pub(crate) sent: Sent,
     pub(crate) support_id: &'a str,
+}
+
+impl By<'_> {
+    /// Puts the call's token, client, address, user agent and support id on `record`.
+    fn fill<'r>(&'r self, record: &mut AuditRecord<'r>, token: Option<&'r str>) {
+        fill(record, token, &self.sent, self.support_id);
+    }
+}
+
+/// Puts a call's token, client, address, user agent and support id on `record`.
+fn fill<'r>(
+    record: &mut AuditRecord<'r>,
+    token: Option<&'r str>,
+    sent: &'r Sent,
+    support_id: &'r str,
+) {
+    record.token_id = token;
+    record.client = sent.client;
+    record.client_ip = sent.address;
+    record.user_agent = sent.user_agent.as_deref();
+    record.support_id = Some(support_id);
 }
 
 /// A table's full name in `schema`.
@@ -147,12 +172,50 @@ pub(crate) async fn done(
     version: i64,
     facts: &[(&'static str, Value)],
 ) -> Result<(), StoreError> {
-    let (kind, party) = party(tx, by.writer.principal).await?;
+    let committer = Committer::Caller {
+        principal: by.writer.principal,
+        token: by.token,
+    };
+    done_by(
+        tx,
+        by.writer.workspace_id,
+        (&committer, &by.sent, by.support_id),
+        act,
+        subject,
+        version,
+        facts,
+    )
+    .await
+}
+
+/// [`done`] of a write that may be the platform's own work: its record names no principal, `details.actor` is the
+/// work and the event's actor is `{"system": <work>}`.
+pub(crate) async fn done_by(
+    tx: &mut TenantTx,
+    workspace_id: Uuid,
+    (by, sent, support_id): (&Committer, &Sent, &str),
+    act: Act,
+    subject: &Subject,
+    version: i64,
+    facts: &[(&'static str, Value)],
+) -> Result<(), StoreError> {
+    let (party, token) = match *by {
+        Committer::Caller { principal, token } => (
+            Some(party(tx, principal).await?),
+            token.map(|t| t.0.to_string()),
+        ),
+        Committer::Work(_) => (None, None),
+    };
     let id = subject.id.to_string();
-    let token = by.token.map(|t| t.0.to_string());
-    let texts: Vec<(&str, String)> = facts
-        .iter()
-        .map(|(k, v)| (*k, v.as_str().map_or_else(|| v.to_string(), str::to_owned)))
+    let texts: Vec<(&str, String)> = by
+        .work()
+        .map(|name| ("actor", name.to_owned()))
+        .into_iter()
+        .chain(
+            facts
+                .iter()
+                .map(|(k, v)| (*k, v.as_str().map_or_else(|| v.to_string(), str::to_owned))),
+        )
         .collect();
     let details: Vec<(&str, &str)> = texts.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let mut record = AuditRecord::new(
@@ -161,10 +224,10 @@ pub(crate) async fn done(
         act.action(),
         Outcome::Allowed,
     );
-    record.principal = Some(Party {
-        id: &party,
+    record.principal = party.as_ref().map(|(kind, id)| Party {
+        id,
         name: None,
-        kind,
+        kind: *kind,
     });
     record.object = Some(Object {
         kind: subject.kind,
@@ -172,8 +235,7 @@ pub(crate) async fn done(
         name: Some(&subject.full_name),
     });
     record.details = &details;
-    record.token_id = token.as_deref();
-    record.support_id = Some(by.support_id);
+    fill(&mut record, token.as_deref(), sent, support_id);
     write_record(tx, &record).await?;
 
     let Some(event) = act.event() else {
@@ -188,11 +250,11 @@ pub(crate) async fn done(
         &NewEvent {
             id: Uuid::new_v4(),
             kind: event.to_owned(),
-            workspace_id: Some(by.writer.workspace_id),
+            workspace_id: Some(workspace_id),
             subject_type: "object".to_owned(),
             subject_id: subject.id,
             seq: version,
-            actor: json!({ "principal_id": by.writer.principal.to_string() }).to_string(),
+            actor: by.actor().to_string(),
             data: data.to_string(),
             schema: 1,
         },
@@ -234,8 +296,7 @@ pub(crate) async fn denied(
         name: Some(&subject.full_name),
     });
     record.privilege = Some(privilege);
-    record.token_id = token.as_deref();
-    record.support_id = Some(by.support_id);
+    by.fill(&mut record, token.as_deref());
     let denial = Denial::Data {
         principal_id: &party,
         action: record.action,
@@ -262,4 +323,36 @@ async fn party(tx: &mut TenantTx, id: Uuid) -> Result<(PrincipalKind, String), S
         Some("agent") => (PrincipalKind::Agent, service()),
         _ => (PrincipalKind::Person, PersonId::from_uuid(id).to_string()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_types::{AuditRecords, audit_action};
+
+    use super::Act;
+
+    const ALL: [Act; 9] = [
+        Act::CreateSchema,
+        Act::UpdateSchema,
+        Act::DropSchema,
+        Act::DropTable,
+        Act::RenameTable,
+        Act::CreateTable,
+        Act::CommitTable,
+        Act::RegisterTable,
+        Act::LoadTable,
+    ];
+
+    #[test]
+    fn every_action_is_in_the_registry_and_only_a_read_leaves_no_allowed_record() {
+        for act in ALL {
+            let entry = audit_action(act.action());
+            let records = entry.map(|e| e.records);
+            let expected = match act {
+                Act::LoadTable => AuditRecords::DeniedOnly,
+                _ => AuditRecords::One,
+            };
+            assert_eq!(records, Some(expected), "{act:?}: {}", act.action());
+        }
+    }
 }

@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The workspace's Audit page. A read of other people's records is itself recorded, so most tests here count the
+// reads: one when the page opens, one for each press, and none from anything else.
+import { expect, test, type Page } from "@playwright/test";
+import { AUDIT_FIRST, PRIYA } from "./stubs-audit";
+import { AUDIT_OVERRIDES, NOW, stubApi, type Overrides } from "./stubs";
+
+const LENA = "usr_01jde6x3rgf8xsrbaebxn7q35b";
+const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+
+async function open(page: Page, search = "", overrides: Overrides = {}) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, { ...AUDIT_OVERRIDES, ...overrides });
+  await page.goto(`/w/acme/audit${search}`);
+  await stubs.settled();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Audit");
+  const reads = () =>
+    stubs.sent.filter((s) => s.path === `${WS}/audit`).map((s) => new URL(s.request.url()).searchParams);
+  return { stubs, reads };
+}
+
+const table = (page: Page) => page.getByRole("region", { name: "Audit records" });
+const rows = (page: Page) => table(page).getByRole("row");
+const form = (page: Page) => page.getByRole("search", { name: "Search the audit trail" });
+const search = (page: Page) => form(page).getByRole("button", { name: "Search", exact: true });
+const refused = (status: number, code: string) => ({
+  [`GET ${WS}/audit`]: { status, json: { error: { code, message: "refused", support_id: "stub-1" } } },
+});
+
+test("the last day's records, newest first, with who, what and the outcome", async ({ page }) => {
+  const { reads } = await open(page);
+  await expect(rows(page)).toHaveCount(AUDIT_FIRST.length + 1);
+  await expect(rows(page).nth(1)).toContainText("grant.create");
+  await expect(rows(page).nth(1)).toContainText("main.ops.readings");
+  const denied = rows(page).filter({ hasText: "table.read" });
+  await expect(denied).toContainText("Priya Shah");
+  await expect(denied).toContainText("through nightly-report");
+  await expect(denied).toContainText("Denied");
+  await expect(denied).toContainText("12 times");
+  await expect(rows(page).filter({ hasText: "session.create" })).toContainText("No signed-in person");
+  await expect(rows(page).filter({ hasText: "compute.stop" })).toContainText("The platform");
+  expect(reads()).toHaveLength(1);
+  expect(Object.fromEntries(reads()[0] ?? [])).toEqual({
+    from: "2026-11-27T17:41:00.000Z",
+    to: "2026-11-28T17:41:00.000Z",
+  });
+});
+
+test("nothing but a press reads again: not time, focus or a reconnect, and no event stream is open", async ({
+  page,
+  context,
+}) => {
+  await page.clock.install({ time: new Date(NOW) });
+  const streams: string[] = [];
+  page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (path.endsWith("/events")) streams.push(path);
+  });
+  const stubs = await stubApi(page, AUDIT_OVERRIDES);
+  await page.goto("/w/acme/audit");
+  await stubs.settled();
+  await expect(rows(page)).toHaveCount(AUDIT_FIRST.length + 1);
+  const count = () => stubs.sent.filter((s) => s.path === `${WS}/audit`).length;
+
+  await context.setOffline(true);
+  await context.setOffline(false);
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.clock.runFor("30:00");
+  await stubs.idle();
+  expect(count()).toBe(1);
+  // An event could read the list again only through the area's stream: the page asks for no topic, so none opens.
+  expect(streams).toEqual([]);
+
+  await page.getByRole("button", { name: "Read again" }).click();
+  await expect.poll(count).toBe(2);
+});
+
+test("Read again reads once for each press, even in the same instant", async ({ page }) => {
+  const { stubs, reads } = await open(page);
+  await page.getByRole("button", { name: "Read again" }).click();
+  await expect.poll(() => reads().length).toBe(2);
+  await page.getByRole("button", { name: "Read again" }).click();
+  await expect.poll(() => reads().length).toBe(3);
+  await stubs.idle();
+  expect(reads()).toHaveLength(3);
+});
+
+test("a search reads once, its address shows the same search, and Back returns to the one before", async ({ page }) => {
+  const { stubs, reads } = await open(page);
+  await expect(rows(page).first()).toBeVisible();
+  const person = form(page).getByLabel("Person");
+  await expect(person.getByRole("option", { name: "Me (Asha Rao)" })).toBeAttached();
+  await person.selectOption({ label: "Lena Fischer" });
+  await form(page).getByLabel("Action", { exact: true }).fill("table.");
+  await form(page).getByLabel("Outcome").selectOption("denied");
+  await form(page).getByLabel("Time").selectOption("7d");
+  await stubs.idle();
+  expect(reads(), "the draft asks nothing").toHaveLength(1);
+
+  await search(page).click();
+  await expect(page).toHaveURL(`/w/acme/audit?principal=${LENA}&action=table.&outcome=denied&time=7d`);
+  await expect(rows(page).first()).toBeVisible();
+  await stubs.idle();
+  expect(reads()).toHaveLength(2);
+  expect(Object.fromEntries(reads()[1] ?? [])).toEqual({
+    principal: LENA,
+    action: "table.",
+    outcome: "denied",
+    from: "2026-11-21T17:41:00.000Z",
+    to: "2026-11-28T17:41:00.000Z",
+  });
+
+  await page.goBack();
+  await expect(page).toHaveURL("/w/acme/audit");
+  await expect(person).toHaveValue("");
+  await expect(form(page).getByLabel("Time")).toHaveValue("24h");
+});
+
+test("Show more asks for the next page of the same search", async ({ page }) => {
+  const { stubs, reads } = await open(page);
+  await expect(page.getByText("6 records", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(page.getByText("7 records", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  await stubs.idle();
+  expect(reads()).toHaveLength(2);
+  const [first, second] = reads().map((r) => Object.fromEntries(r));
+  expect(second).toEqual({ ...first, page_token: "more" });
+});
+
+test("one record: its facts, how it was decided, and its object's history", async ({ page }) => {
+  const { stubs, reads } = await open(page);
+  await table(page)
+    .getByRole("button", { name: /^Open the record table\.read/ })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "table.read" });
+  for (const text of [`Priya Shah · ${PRIYA.id}`, "SELECT", "NO_GRANT", "192.0.2.20", "q_01jf0salaries", "sup_7f3k2"])
+    await expect(dialog).toContainText(text);
+  await expect(dialog.getByRole("heading", { name: "How it was decided" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Details" })).toHaveCount(0);
+  await stubs.idle();
+  expect(reads(), "the row already holds the record").toHaveLength(1);
+
+  await dialog.getByRole("button", { name: "This object's history" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL("/w/acme/audit?object_kind=table&object_id=tbl_01jf0salaries&time=30d");
+  await expect(rows(page)).toHaveCount(2);
+  await expect(form(page).getByLabel("Object id")).toHaveValue("tbl_01jf0salaries");
+  await stubs.idle();
+  expect(reads()).toHaveLength(2);
+});
+
+test("a changed secret says only that it changed, and what the server withholds is left out", async ({ page }) => {
+  await open(page);
+  await table(page)
+    .getByRole("button", { name: /^Open the record secret\.update/ })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "secret.update" });
+  await expect(dialog.getByText("Changed (secret, not recorded)")).toHaveCount(2);
+  await expect(dialog.getByRole("heading", { name: "How it was decided" })).toHaveCount(0);
+  await expect(dialog.getByText("Address", { exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("dates are checked before the server is asked", async ({ page }) => {
+  const { stubs, reads } = await open(page);
+  await form(page).getByLabel("Time").selectOption("dates");
+  await search(page).click();
+  await expect(page.getByText("Give both dates.")).toBeVisible();
+  await form(page).getByLabel("From", { exact: true }).fill("2026-11-20");
+  await form(page).getByLabel("To (included)").fill("2026-11-10");
+  await expect(page.getByText("The first date must not be after the last one, or in the future.")).toBeVisible();
+  await form(page).getByLabel("From", { exact: true }).fill("2026-09-01");
+  await expect(page.getByText("Give at most 31 days.")).toBeVisible();
+  await stubs.idle();
+  expect(reads()).toHaveLength(1);
+  await form(page).getByLabel("From", { exact: true }).fill("2026-11-01");
+  await search(page).click();
+  await expect(page).toHaveURL("/w/acme/audit?time=dates&from=2026-11-01&to=2026-11-10");
+  await expect.poll(() => reads().length).toBe(2);
+});
+
+test("Clear filters reads only when the records are of another search", async ({ page }) => {
+  const { stubs, reads } = await open(page);
+  await form(page).getByLabel("Action", { exact: true }).fill("grant.create");
+  await form(page).getByRole("button", { name: "Clear filters" }).click();
+  await expect(form(page).getByLabel("Action", { exact: true })).toHaveValue("");
+  await stubs.idle();
+  expect(reads()).toHaveLength(1);
+});
+
+test("a member who asks for another person's records is told why, once", async ({ page }) => {
+  const { stubs, reads } = await open(page, `?principal=${PRIYA.id}`, refused(403, "forbidden"));
+  await expect(page.getByText("You can search only your own records")).toBeVisible();
+  await stubs.idle();
+  expect(reads(), "a refusal is not retried").toHaveLength(1);
+});
+
+test("a search the server refuses says so and is not retried", async ({ page }) => {
+  const { stubs, reads } = await open(page, "?action=nothing.", refused(400, "invalid_request"));
+  await expect(page.getByText("The server did not accept this search")).toBeVisible();
+  await stubs.idle();
+  expect(reads()).toHaveLength(1);
+});
+
+test("no record in this time", async ({ page }) => {
+  await open(page, "", { [`GET ${WS}/audit`]: { json: { items: [], next_page_token: null } } });
+  await expect(page.getByText("No records")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Read again" })).toBeVisible();
+});
+
+const SIZES = [
+  [360, 800],
+  [390, 844],
+  [768, 1024],
+  [1024, 768],
+  [1280, 800],
+  [1440, 900],
+  [1920, 1080],
+  [2560, 1440],
+  [3440, 1440],
+  [3840, 1600],
+  [5120, 1440],
+] as const;
+for (const theme of ["light", "dark"] as const)
+  test(`the open record fits every screen, ${theme}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    await open(page);
+    await table(page)
+      .getByRole("button", { name: /^Open the record grant\.create/ })
+      .click();
+    const dialog = page.getByRole("dialog");
+    for (const [width, height] of SIZES) {
+      await page.setViewportSize({ width, height });
+      await expect(async () => {
+        const box = (await dialog.boundingBox())!;
+        const size = `${width}x${height}`;
+        expect(box.x, size).toBeGreaterThanOrEqual(0);
+        expect(box.y, size).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, size).toBeLessThanOrEqual(width);
+        expect(box.y + box.height, size).toBeLessThanOrEqual(height);
+        const over = await dialog.evaluate((el) =>
+          [el, ...el.querySelectorAll("*")]
+            .filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== "visible")
+            .map((e) => `${e.tagName}.${e.className}`),
+        );
+        expect(over, size).toEqual([]);
+      }).toPass({ timeout: 5_000 });
+    }
+  });

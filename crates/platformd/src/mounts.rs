@@ -35,13 +35,13 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::FromRef;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::{Caller, CallerToken, store_error};
+use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, routes};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_catalog::samples::install::{BundleFile, CopyFuture, SampleData};
@@ -51,10 +51,13 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_records::queries::{ManagedComputes, ManagedFuture};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
+use krishiv_platform_types::flags::REGISTRY;
 use uuid::Uuid;
 
+use crate::flag_routes::Flags;
 use crate::grant_gate::GrantGate;
 use crate::statement_access::DecisionStatements;
+use crate::webhook_routes::Webhooks;
 
 /// What the public router's handlers share: the store (tenancy, operations), the statement routes' state and
 /// the compute routes' ([`crate::computes_mount`]).
@@ -64,6 +67,8 @@ pub(crate) struct PublicState {
     statements: StatementApi,
     computes: ComputeApi,
     auth: AuthApi,
+    webhooks: Webhooks,
+    flags: Flags,
 }
 
 impl PublicState {
@@ -73,19 +78,25 @@ impl PublicState {
         auth: AuthApi,
         computes: ComputeApi,
         engine: Arc<dyn StatementEngine>,
+        webhooks: Webhooks,
     ) -> Self {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-        let statements = StatementApi::new(
+        let mut statements = StatementApi::new(
             store.clone(),
             Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
             engine,
             clock,
         );
+        // One set of bounds for every path into the queue of starts.
+        statements.admission = computes.rules.admission;
+        statements.metrics = Arc::clone(&computes.metrics);
         Self {
+            flags: Flags::new(store.clone(), REGISTRY),
             store,
             statements,
             computes,
             auth,
+            webhooks,
         }
     }
 }
@@ -105,6 +116,18 @@ impl FromRef<PublicState> for Store {
 impl FromRef<PublicState> for StatementApi {
     fn from_ref(state: &PublicState) -> Self {
         state.statements.clone()
+    }
+}
+
+impl FromRef<PublicState> for Webhooks {
+    fn from_ref(state: &PublicState) -> Self {
+        state.webhooks.clone()
+    }
+}
+
+impl FromRef<PublicState> for Flags {
+    fn from_ref(state: &PublicState) -> Self {
+        state.flags.clone()
     }
 }
 
@@ -153,20 +176,20 @@ pub(crate) struct NoCommits;
 const NO_COMMITS: &str = "this server has no managed storage root (KRISHIV_STORAGE_ROOT)";
 
 impl Commits for NoCommits {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         Arc::new(NoCommits)
     }
 
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async { Err(sqlx::Error::Protocol(NO_COMMITS.to_owned())) })
     }
 
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         Arc::new(NoCommits)
     }
 
@@ -276,8 +299,8 @@ mod tests {
             org_id: Uuid::new_v4(),
             principal_id: Uuid::new_v4(),
         };
-        let _recheck = NoCommits.recheck(&caller, None);
-        let files = NoCommits.files(&caller, &table());
+        let _recheck = NoCommits.recheck(caller.org_id, &Committer::caller(&caller, None));
+        let files = NoCommits.files(caller.org_id, &Committer::caller(&caller, None), &table());
         assert!(matches!(
             files.read("s3://b/t/metadata/v1.json", 1024).await,
             Err(ReadError::Store(_))

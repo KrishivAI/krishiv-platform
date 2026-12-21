@@ -6,6 +6,7 @@ import type { components } from "#lib/api/schema.gen.ts";
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/access.ts";
 import { keys } from "#lib/query.ts";
+import { endText } from "./ends.ts";
 
 export type Member = components["schemas"]["Member"];
 export type RoleBinding = components["schemas"]["RoleBinding"];
@@ -134,8 +135,14 @@ export function warningText(w: ObjectGrants["warnings"][number]): string {
   return m.warnOther({ name, code: w.code });
 }
 
-/** One link of an explanation's chain; `held_by` is an open value. */
-export function chainText({ verb, object, held_by, through }: ChainLink): string {
+/** One link of an explanation's chain, with its end when it has one. */
+export function chainText(link: ChainLink): string {
+  const text = heldText(link);
+  return link.expires_at ? m.chainEnds({ link: text, when: endText(link.expires_at) }) : text;
+}
+
+/** How a link is held; `held_by` is an open value. */
+function heldText({ verb, object, held_by, through }: ChainLink): string {
   if (held_by === "direct") return m.chainDirect({ verb, object });
   if (held_by === "team") return m.chainTeam({ verb, object, through: through ?? "" });
   if (held_by === "role") return m.chainRole({ verb, object, through: through ?? "" });
@@ -191,5 +198,18 @@ export const grantsQuery = (ws: string, object: string, grantee: string) => ({
         params: { path: { ws }, query: { object, ...(grantee ? { grantee } : {}) } },
       }),
     ),
+  enabled: object !== "",
+});
+
+/**
+ * Whether the caller may grant and revoke on `object`: `access:explain` of `MANAGE` about the caller itself (no
+ * principal, so it is read and not recorded). A refusal or a failure reads as no: the server decides each change anyway.
+ */
+export const managesQuery = (ws: string, object: string) => ({
+  queryKey: keys.manages(ws, object),
+  queryFn: async () =>
+    body(
+      await api.POST("/api/v1/w/{ws}/access:explain", { params: { path: { ws } }, body: { verb: "MANAGE", object } }),
+    ).allowed,
   enabled: object !== "",
 });

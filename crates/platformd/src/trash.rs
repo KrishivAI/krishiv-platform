@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use krishiv_platform_access::purge::purge_grants;
+use krishiv_platform_catalog::api::branch_routes::BranchRoutes;
 use krishiv_platform_catalog::api::browse::BrowseRoutes;
 use krishiv_platform_catalog::api::trash_routes::TrashRoutes;
 use krishiv_platform_catalog::iceberg::commit::route::Commits;
@@ -83,7 +84,13 @@ pub fn trash_routes(store: Store) -> TrashRoutes {
 /// The catalog's browse routes, decided by the caller's grants; `files` reads the tables' metadata files.
 #[must_use]
 pub fn browse_routes(store: Store, files: Arc<dyn Commits>) -> BrowseRoutes {
-    BrowseRoutes::new(store, Arc::new(TrashGrants), files)
+    BrowseRoutes::new(store, Arc::new(TrashGrants), files).with_trash(trash())
+}
+
+/// The routes of zero-copy branches, decided by the caller's grants.
+#[must_use]
+pub fn branch_routes(store: Store) -> BranchRoutes {
+    BranchRoutes::new(store, Arc::new(TrashGrants))
 }
 
 #[cfg(test)]

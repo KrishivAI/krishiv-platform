@@ -1,0 +1,96 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The Usage page: its two choices in a row that wraps, and its quiet lines. */
+.us-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: var(--space-3);
+}
+.us-filter {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  max-width: 100%;
+  color: var(--muted);
+}
+.us-filter .k-select {
+  width: auto;
+  max-width: 100%;
+}
+.us-line {
+  margin: var(--space-2) 0 var(--space-3);
+  color: var(--muted);
+  font-size: 13px;
+}
+.us-notes {
+  margin: var(--space-2) 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+  max-width: 70ch;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* `3 h 5 min` is longer than a plain number in some languages: it wraps in its cell on a phone. */
+.us-totals dd {
+  white-space: normal;
+}
+/* With hours and cost the table has eight columns. From 1024 px its headers and names wrap; they do not fit a tablet,
+   so from 768 to 1023 px the list is cards too, as `.k-grid--cards` makes it below 768 px (the same rules, ui.css). */
+@media (min-width: 1024px) {
+  .us-wide th,
+  .us-wide td.lead {
+    white-space: normal;
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .us-wide thead,
+  .us-wide thead th {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .us-wide,
+  .us-wide tbody,
+  .us-wide tr,
+  .us-wide td {
+    display: block;
+    width: 100%;
+  }
+  .us-wide tr {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .us-wide tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .us-wide td {
+    height: auto;
+    border: 0;
+    padding: 2px 0;
+    white-space: normal;
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    text-align: right;
+  }
+  .us-wide td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font: 500 13px/20px var(--font-text);
+    text-align: left;
+  }
+  .us-wide td.lead {
+    display: block;
+    text-align: left;
+    padding-bottom: 6px;
+  }
+  .us-wide td.lead::before {
+    display: none;
+  }
+}

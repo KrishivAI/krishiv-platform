@@ -88,6 +88,20 @@ pub(crate) async fn read_of(
     room(conn, row).await
 }
 
+/// The schema `schema_id`, read as it stands: the caller holds its lock, so the total cannot move before the write.
+pub(crate) async fn of_schema(
+    conn: &mut PgConnection,
+    schema_id: Uuid,
+) -> Result<Option<SchemaRoom>, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT id, schema_bytes, personal_of IS NOT NULL AS personal FROM schemas WHERE id = $1",
+    )
+    .bind(schema_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    room(conn, row).await
+}
+
 /// [`read_of`] with the schema locked against another change of its total until the transaction ends.
 pub(crate) async fn lock_of(
     conn: &mut PgConnection,

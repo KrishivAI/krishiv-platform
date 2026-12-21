@@ -8,7 +8,9 @@ ignore = ["xtask"]
 
 # Allowed layer-3 to layer-3 edges, each `"from -> to"` with its reason: starts empty.
 l3_edges = [
+  "krishiv-platform-identity -> krishiv-platform-agent", # the agents' handlers use the shapes and rules of the agent crate, which has no tables code
   "krishiv-platform-tenancy -> krishiv-platform-identity", # TN1-1 handlers on the tenancy entries and shapes SH1-1 keeps in identity
+  "krishiv-platform-sandbox-docker -> krishiv-platform-egress", # the backend writes the rules the proxy container reads, in the proxy's own types
 ]
 
 # Engine crates the platform may link: a reviewed line each, with its reason. Any other
@@ -38,6 +40,8 @@ krishiv-platform-access = 3
 krishiv-platform-agent = 3
 # The platform MCP role (ARCH-CHANGE-1): a service crate, no store.
 krishiv-platform-mcp = 3
+# The notebook relay (NB-2): read, save and stored outputs, a role of `krishiv-dataplane`; no store.
+krishiv-platform-kernel-relay = 3
 # The compute backend interface and its conformance suite (layer 2): no store, no sqlx.
 krishiv-platform-compute-backend = 1
 # The sandbox backend interface, and the frames of the agent inside every sandbox (an Apache-2.0 island).
@@ -46,28 +50,48 @@ krishiv-sandbox-protocol = 1
 # The records collector: no store, no database role [AU-R15].
 krishiv-platform-collector = 1
 krishiv-platform-compute-conformance = 2
+krishiv-platform-sandbox-conformance = 2
 # The statement path's Spark Connect client of a member (HQ1-1): no store, no sqlx.
 krishiv-platform-engine-client = 1
 # The log writer's rings and its `krishiv-logwriter` binary (sandboxes.md, the log writer): std only, no store.
 krishiv-platform-logring = 1
+# What the backends that run programs on this machine share: cgroups, small file steps, process facts; no store.
+krishiv-platform-backend-common = 1
 # The notebook file (`.ipynb`): read, checked and written; no store, no network. The relay and the jobs runner use it.
 krishiv-notebook-format = 1
 krishiv-platform-catalog = 3
+# The secrets module (TA3.6, O16): envelope, file root, the read path.
+krishiv-platform-secrets = 3
 krishiv-platform-tenancy = 3
 # Test-only (publish = false): product crates take it as a dev-dependency only.
 krishiv-platform-testkit = 4
 krishiv-platform-computes = 3
+krishiv-platform-jobs = 3
 krishiv-platform-projects = 3
+# Notebook sessions, kernels, tickets and editing presence.
+krishiv-platform-notebooks = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3
+# Cost attribution and budgets: the declared cost tag keys; no edge to computes, jobs or records (the rules are the store's).
+krishiv-platform-cost = 3
 # The sandbox manager: rows, leases, the loop, the orphan sweep.
 krishiv-platform-sandboxes = 3
+# The `local-process` sandbox backend: an agent process per sandbox on this machine; no store.
+krishiv-platform-sandbox-local = 3
+# The `docker` sandbox backend: a container and a Docker network per sandbox; no store.
+krishiv-platform-sandbox-docker = 3
+# The egress proxy of sandboxes and its `krishiv-egress-proxy` program: no store.
+krishiv-platform-egress = 3
 krishiv-platform-compute-docker = 3
 krishiv-platform-compute-kubernetes = 3
 platformd = 4
+# The agent inside every sandbox (an Apache-2.0 island): it links the protocol crate and no platform crate.
+krishiv-sandboxd = 4
 # A program of its own (router.md section 8); never Postgres, never a key (walls below).
 krishiv-router = 4
+# A program of its own: the notebook relay now, file transfers later; never Postgres (walls below).
+krishiv-dataplane = 4
 # The KrishivCompute operator: kube only through the wall below, never Postgres.
 krishiv-operator = 4
 
@@ -92,8 +116,15 @@ only_in = [
 # `krishiv-operator fetch` only. ruzstd is the pure-Rust zstd; the `zstd` crate (C library) is not allowed.
 [[forbidden]]
 ta = "TA3.8 (a), fetch"
-packages = ["tar", "ruzstd"]
+packages = ["ruzstd"]
 only_in = ["krishiv-operator"]
+
+# The fetch, and the `docker` sandbox backend: the Docker Engine takes and gives a container's files only as a tar
+# archive. The backend writes one with the agent's own folder and reads one file of a fixed length; it unpacks nothing.
+[[forbidden]]
+ta = "TA3.8 (a), tar"
+packages = ["tar"]
+only_in = ["krishiv-operator", "krishiv-platform-sandbox-docker"]
 
 [[forbidden]]
 ta = "TA3.8 (b)"

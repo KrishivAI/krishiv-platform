@@ -14,7 +14,14 @@ const steps = (page: Page) => page.getByRole("main").getByRole("listitem");
 /** A capability report that may create a connection (the connection form's entry shows then). */
 const CAN_CONNECT = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
-    json: { ...CAPABILITIES, create: [...CAPABILITIES.create, "connection"] },
+    json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
+  },
+};
+
+/** A report that may not create one, in a release that has connections. */
+const MAY_NOT_CONNECT = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: [] } },
   },
 };
 
@@ -354,9 +361,19 @@ test("a failed sample install says so and offers to load again", async ({ page }
 });
 
 test("without the right to create a connection, own data says who can", async ({ page }) => {
-  await stubApi(page, { [READ]: { json: onboarding(2) } });
+  await stubApi(page, { [READ]: { json: onboarding(2) }, ...MAY_NOT_CONNECT });
   await page.goto("/w/acme/onboarding");
   await expect(page.getByText("Connecting your own data needs the right to create a connection.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Connect your own data" })).toBeHidden();
+});
+
+test("in a release without connections, own data shows neither the link nor who can", async ({ page }) => {
+  await stubApi(page, { [READ]: { json: onboarding(2) } });
+  await page.goto("/w/acme/onboarding");
+  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
+  // The menu is drawn from the same report, so the report is in.
+  await expect(page.getByRole("link", { name: "Computes" })).toBeVisible();
+  await expect(page.getByText("Connecting your own data needs the right to create a connection.")).toBeHidden();
   await expect(page.getByRole("link", { name: "Connect your own data" })).toBeHidden();
 });
 
@@ -379,7 +396,7 @@ test("own data goes to the console's connection form", async ({ page }) => {
   await page.goto("/w/acme/onboarding");
   await expect(page.getByRole("link", { name: "Connect your own data" })).toHaveAttribute(
     "href",
-    "/w/acme/catalog?new=connection",
+    "/w/acme/catalog/__connect",
   );
   await expect(page.getByRole("link", { name: "Or run the sample query in the SQL editor" })).toHaveAttribute(
     "href",

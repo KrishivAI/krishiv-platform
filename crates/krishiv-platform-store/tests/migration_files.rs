@@ -50,7 +50,7 @@ fn module_and_what_ok(rest: &str) -> bool {
 /// lines come before it, so it limits every statement's lock wait.
 ///
 /// The one other form is a `-- no-transaction` file (sqlx's marker, which must be its first line, before the SPDX
-/// line) that holds one `CREATE INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY` statement: that cannot run in a
+/// line) that holds one `CREATE [UNIQUE] INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY` statement: that cannot run in a
 /// transaction, and sqlx sends a file's statements as one query, which Postgres runs as one, so a `SET` before it
 /// would make it fail. Its build waits for older transactions rather than for a lock, and blocks no reads or writes.
 fn text_ok(text: &str) -> Result<(), &'static str> {
@@ -76,7 +76,13 @@ fn text_ok(text: &str) -> Result<(), &'static str> {
     let first = code.first().copied();
     if no_tx {
         let concurrent = first.is_some_and(|l| {
-            l.starts_with("CREATE INDEX CONCURRENTLY ") || l.starts_with("DROP INDEX CONCURRENTLY ")
+            [
+                "CREATE INDEX CONCURRENTLY ",
+                "CREATE UNIQUE INDEX CONCURRENTLY ",
+                "DROP INDEX CONCURRENTLY ",
+            ]
+            .iter()
+            .any(|form| l.starts_with(form))
         });
         // One statement: one `;` in all the code, and it ends the code (two statements on one line are two, and
         // Postgres runs them as one implicit transaction, which a concurrent build refuses).
@@ -171,6 +177,8 @@ fn the_rules_refuse_what_they_should() {
     let index = "CREATE INDEX CONCURRENTLY i\n    ON t (a);\n";
     assert!(check(name, &format!("{head}{index}")).is_ok());
     assert!(check(name, &format!("{head}DROP INDEX CONCURRENTLY i;\n")).is_ok());
+    let unique = "CREATE UNIQUE INDEX CONCURRENTLY i ON t (a);\n";
+    assert!(check(name, &format!("{head}{unique}")).is_ok());
     for text in [
         format!("{head}{LOCK_TIMEOUT}\n{index}"),
         format!("{head}{index}CREATE INDEX CONCURRENTLY j ON t (b);\n"),

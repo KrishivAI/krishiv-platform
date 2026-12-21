@@ -143,7 +143,10 @@ impl<B: StorageBackend + 'static> Files<B> {
         let mut answer = json!({ "moved": moved.files });
         if let Some(file_id) = moved.file_id {
             answer["file"] = call.file_answer(&mut tx, file_id).await?;
-            record_of(&mut tx, call, recorder, &MOVE_FILE, file_id).await?;
+            // A move that changed nothing leaves no change record (`AuditRecords::One`).
+            if moved.files > 0 {
+                record_of(&mut tx, call, recorder, &MOVE_FILE, file_id).await?;
+            }
         } else {
             let of = records::Of {
                 volume_id: call.volume_id,
