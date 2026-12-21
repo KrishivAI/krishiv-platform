@@ -259,7 +259,7 @@ sha256_of() {
 }
 missing=
 need() { missing=${missing:+$missing | }$1; }
-form_ports() { if [ "$form" = compose ]; then echo 8470 8471; else echo 8470 8471 8472; fi; }
+form_ports() { if [ "$form" = compose ]; then echo 8470 8471 8473; else echo 8470 8471 8472; fi; }
 check_ports() {
   for p in $(form_ports); do
     if port_in_use "$p"; then need "port $p in use"; fi

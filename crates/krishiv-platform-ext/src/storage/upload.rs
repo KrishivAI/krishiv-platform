@@ -38,6 +38,19 @@ pub struct UploadedPart {
     pub checksum_sha256: String,
 }
 
+/// One part the store holds of an upload not completed yet, as its listing gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredPart {
+    /// The part number, 1 to [`MAX_UPLOAD_PARTS`].
+    pub number: u16,
+    /// The part's size in bytes.
+    pub size: u64,
+    /// The part's `ETag`, quoted as the store sent it.
+    pub etag: String,
+    /// The part's SHA-256, base64; `None` when the store's listing gives none.
+    pub checksum_sha256: Option<String>,
+}
+
 /// One part as the upload's start declared it: its URL signs `size` as the request's `content-length` and
 /// `checksum_sha256` as its `x-amz-checksum-sha256`, so the store takes no other bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,8 +140,8 @@ pub(super) async fn upload_key(
 }
 
 impl<T: S3Transport> S3Store<T> {
-    fn part_request(&self, full: &Prefix, upload_id: &str, part: u16) -> HttpRequest {
-        let mut http = self.request(Method::Put, Some(full.as_str()));
+    /// `http`, a `PUT` of the object's key, as the `UploadPart` of part `part`.
+    fn as_part(mut http: HttpRequest, upload_id: &str, part: u16) -> HttpRequest {
         http.query = vec![
             ("partNumber".to_owned(), part.to_string()),
             ("uploadId".to_owned(), upload_id.to_owned()),
@@ -189,7 +202,8 @@ impl<T: S3Transport> S3Store<T> {
             });
         }
         let full = self.in_bucket(key)?;
-        let mut http = self.part_request(&full, upload_id, part.number);
+        let put = self.public_request(Method::Put, full.as_str())?;
+        let mut http = Self::as_part(put, upload_id, part.number);
         http.headers
             .push(("content-length".to_owned(), part.size.to_string()));
         http.headers.push((
@@ -230,7 +244,8 @@ impl<T: S3Transport> S3Store<T> {
         const OP: &str = "UploadPart";
         check_parts(key, &[part])?;
         let full = self.in_bucket(key)?;
-        let mut http = self.part_request(&full, upload_id, part);
+        let put = self.request(Method::Put, Some(full.as_str()));
+        let mut http = Self::as_part(put, upload_id, part);
         let checksum_sha256 = checksum::base64(&Sha256::digest(&body));
         http.headers
             .push(("x-amz-checksum-sha256".to_owned(), checksum_sha256.clone()));
@@ -251,6 +266,64 @@ impl<T: S3Transport> S3Store<T> {
             etag,
             checksum_sha256,
         })
+    }
+
+    /// `ListParts`, every page: the parts the upload holds, by rising number. An upload the store no longer knows
+    /// is its `404 NoSuchUpload`.
+    pub(super) async fn upload_list_parts(
+        &self,
+        vended: &VendedKey,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<Vec<StoredPart>, StorageError> {
+        const OP: &str = "ListParts";
+        let bad = |reason| StorageError::BadResponse {
+            operation: OP,
+            key: key.to_string(),
+            reason,
+        };
+        let full = self.in_bucket(key)?;
+        let mut parts: Vec<StoredPart> = Vec::new();
+        loop {
+            let mut http = self.request(Method::Get, Some(full.as_str()));
+            http.query = vec![("uploadId".to_owned(), upload_id.to_owned())];
+            if let Some(last) = parts.last() {
+                let marker = ("part-number-marker".to_owned(), last.number.to_string());
+                http.query.push(marker);
+            }
+            let response = self.send_as(vended, http, key.as_str()).await?;
+            if response.status != 200 || !error_code(&response.body).is_empty() {
+                return Err(Self::refused(OP, key, &response));
+            }
+            let doc = std::str::from_utf8(&response.body).map_err(|_| bad("not UTF-8"))?;
+            let page = xml::elements(doc, "Part");
+            let more = xml::first(doc, "IsTruncated").as_deref() == Some("true");
+            if more && page.is_empty() {
+                return Err(bad("a truncated page has no part"));
+            }
+            for part in page {
+                let number = xml::first(part, "PartNumber")
+                    .and_then(|n| n.parse().ok())
+                    .ok_or(bad("a part has no number"))?;
+                // Rising numbers also end the loop: a store that ignored the marker would give page 1 for ever.
+                if parts.last().is_some_and(|last| last.number >= number) {
+                    return Err(bad("the parts' numbers do not rise"));
+                }
+                parts.push(StoredPart {
+                    number,
+                    size: xml::first(part, "Size")
+                        .and_then(|s| s.parse().ok())
+                        .ok_or(bad("a part has no size"))?,
+                    etag: xml::first(part, "ETag")
+                        .filter(|e| !e.is_empty())
+                        .ok_or(bad("a part has no ETag"))?,
+                    checksum_sha256: xml::first(part, "ChecksumSHA256").filter(|c| !c.is_empty()),
+                });
+            }
+            if !more {
+                return Ok(parts);
+            }
+        }
     }
 
     /// `CompleteMultipartUpload` naming `parts` with `If-None-Match: *`. What a failure leaves is told as

@@ -3795,7 +3795,12 @@ name = "platformd"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
  "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "jiff 0.2.46",
  "krishiv-platform-access",
  "krishiv-platform-api",
@@ -3806,6 +3811,7 @@ dependencies = [
  "krishiv-platform-dashboards",
  "krishiv-platform-engine-client",
  "krishiv-platform-ext",
+ "krishiv-platform-ext-tests",
  "krishiv-platform-http",
  "krishiv-platform-identity",
  "krishiv-platform-jobs",
@@ -3826,6 +3832,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "toml",
  "tonic",
  "tower",

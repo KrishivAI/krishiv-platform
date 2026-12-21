@@ -157,6 +157,26 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/samples/sweep.rs",
         ".cross_organization()",
     ),
+    // The copy loop (catalog.md section 5.4.2 step 3) claims its one queue row and lists the files with a pending
+    // version in every organization: three ids a row, no content; each version is then run in its own workspace's
+    // transactions.
+    (
+        "crates/krishiv-platform-catalog/src/volumes/copy_loop.rs",
+        ".cross_organization()",
+    ),
+    // The volumes' two sweeps claim their queue rows here. In the claim's transaction the upload sweep (catalog.md
+    // section 5.4.3) lists the workspaces with an upload open past its handle, two ids a row, and the staging sweep
+    // the live volumes, three ids a row: no content; each is then swept in its own transactions.
+    (
+        "crates/krishiv-platform-catalog/src/volumes/sweep_lease.rs",
+        ".cross_organization()",
+    ),
+    // `serve` reads or draws the install's key for the copy loop's marks (`install_settings`, one row of the install)
+    // once, at start; no organization's data.
+    (
+        "crates/platformd/src/volume_files.rs",
+        ".cross_organization()",
+    ),
     // The router table's stream (router.md section 4.1): one table for the install, read with no holder set, so it
     // writes nothing.
     (
@@ -192,7 +212,8 @@ const WATCHED: [(&str, &str); 7] = [
     ("AssertSqlSafe", "AssertSqlSafe"),
 ];
 
-/// Library code of one file: the text before its `#[cfg(test)] mod tests`, which by convention is the file's tail.
+/// Library code of one file: the text before its `#[cfg(test)] mod tests` (inline, or `mod tests;` with its body in
+/// `<name>/tests.rs`), which by convention is the file's tail.
 /// A `#[cfg(test)]` on anything else would hide what follows it, so the file is refused instead.
 fn library_code(relative: &str, text: &str) -> Result<String, String> {
     let Some(at) = text.find("#[cfg(test)]") else {
@@ -204,6 +225,15 @@ fn library_code(relative: &str, text: &str) -> Result<String, String> {
         )
     };
     let after = text[at + "#[cfg(test)]".len()..].trim_start();
+    // An out-of-line `mod tests;` as the file's last item: its file is under `<name>/tests.rs` and scanned on its own.
+    if after
+        .strip_prefix("mod tests")
+        .map(str::trim_start)
+        .and_then(|b| b.strip_prefix(';'))
+        .is_some_and(|rest| rest.trim().is_empty())
+    {
+        return Ok(text[..at].to_owned());
+    }
     let Some(body) = after
         .strip_prefix("mod tests")
         .map(str::trim_start)
@@ -287,6 +317,10 @@ fn library_code_ends_at_the_tail_test_module() {
         library_code("f.rs", "fn a() {}\n").as_deref(),
         Ok("fn a() {}\n")
     );
+    assert_eq!(
+        library_code("f.rs", "fn a() {}\n#[cfg(test)]\nmod tests;\n").as_deref(),
+        Ok("fn a() {}\n")
+    );
     for hidden in [
         "#[cfg(test)]\nuse x::y;\nfn a() { s.cross_organization() }\n",
         "fn a() {}\n#[cfg(test)]\nfn helper() {}\nfn b() {}\n",
@@ -363,6 +397,9 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
         "crates/krishiv-platform-ext-tests/src/http.rs",
         "::connect(",
     ),
+    // The volumes' object store client opens a TCP socket to the address the operator configured
+    // (`TcpStream::connect`), not a database connection.
+    ("crates/platformd/src/s3_transport.rs", "::connect("),
     // The outbound HTTPS client opens a TCP socket to an identity provider (`TcpStream::connect` to an address its
     // checked resolver gave, ID1-4 part 1b), not a database connection.
     (
@@ -443,11 +480,23 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-computes/src/statement_api/run.rs",
             // The groups that go with the mode.
             "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // A job's SQL task: the grants of its run-as principal decide what it writes.
+            "crates/krishiv-platform-computes/src/statement_api/task_sessions.rs",
             // The mode of a stored row.
             "crates/krishiv-platform-computes/src/statements.rs",
         ],
     ),
-    // A mode named without its type would pass the line above.
+    (
+        // It may read any path its member may, so nobody but the load itself may ask for one.
+        "SessionMode::Load",
+        &[
+            "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // The mode of a load's row, which never takes a statement's session, nor a statement's row a load's.
+            "crates/krishiv-platform-computes/src/statements.rs",
+            "crates/krishiv-platform-engine-client/src/client.rs",
+        ],
+    ),
+    // A mode named without its type would pass the lines above.
     ("SessionMode::{", &[]),
     ("SessionMode::*", &[]),
     (

@@ -36,6 +36,7 @@
 //! `platformd` mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
 
 mod connect;
+mod definite;
 mod engine;
 mod housekeeping;
 mod mcp;
@@ -46,6 +47,7 @@ mod rows;
 mod run;
 mod session_mode;
 mod starts;
+mod task_sessions;
 mod wire;
 
 use std::sync::Arc;
@@ -89,6 +91,7 @@ pub use session_mode::{
     STATEMENT_GROUPS, WRITE_GROUPS, groups,
 };
 pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
+pub use task_sessions::{ConnectSessions, RUN_AS_NOT_ALLOWED, TASK_COMPUTE_GONE};
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
     StatementFailure, StatementPosition, WireState,

@@ -16,6 +16,8 @@
 //!
 //! The writes group's engine role may also run client code and write outside the workspace's catalogs, which only the
 //! no-paths session refuses: the two always go together ([`groups`]), and the mode is confirmed before every plan.
+//! A table load's session ([`SessionMode::Load`]) has neither refusal. It is no statement's: the client sends no text into
+//! one, and only a load's own row names one ([`crate::statements::submitting`]), which no statement route reads.
 //!
 //! - **submit:** the current catalog and schema first when the request named them (their own operations, not
 //!   reattachable), then `ExecutePlan` reattachable under the row's operation id. The first response (or error)
@@ -179,11 +181,19 @@ impl ConnectEngine {
     }
 
     fn client(&self, target: &Target) -> Result<EngineClient, NoAnswer> {
+        self.client_of(target.member_id, &target.address)
+    }
+
+    /// The client of the member at `address`.
+    pub(super) fn client_of(
+        &self,
+        member_id: Uuid,
+        address: &str,
+    ) -> Result<EngineClient, NoAnswer> {
         let tls = match &self.0.tls {
-            Some(source) => Some(source(target.member_id)?),
+            Some(source) => Some(source(member_id)?),
             None => None,
         };
-        let address = target.address.as_str();
         cached(&mut lock(&self.0.clients), address, tls, |tls| {
             EngineClient::connect_lazy(address, tls)
         })
@@ -253,7 +263,10 @@ impl ConnectEngine {
                 Ok(Ok(OperationState::Cancelled | OperationState::Unknown)) => true,
                 // No answer, or a refusal that may pass: ask again, until the result's life is over.
                 Ok(Err(CallError::Engine(ref e))) => session_unknown(e) || over,
-                Ok(Err(CallError::NoAnswer(_) | CallError::NotConfirmed(_))) | Err(_) => over,
+                Ok(Err(
+                    CallError::NoAnswer(_) | CallError::NotConfirmed(_) | CallError::OtherSession,
+                ))
+                | Err(_) => over,
             };
             if matches!(
                 state,
@@ -305,6 +318,7 @@ impl OwnedIds {
             user_id: &self.user,
             groups: groups(self.mode),
             mode: self.mode,
+            observed: None,
         }
     }
 }
@@ -341,6 +355,7 @@ fn no_answer(e: CallError) -> NoAnswer {
         CallError::NotConfirmed(_) => {
             NoAnswer("the engine did not confirm the session's mode".into())
         }
+        CallError::OtherSession => NoAnswer("the plan is not of its session's kind".into()),
         CallError::Engine(e) => NoAnswer(match &e.class {
             Some(class) => Cause::new("unexpected engine answer ").plain(class),
             None => Cause::new("unexpected engine answer without a class"),
@@ -361,7 +376,7 @@ fn not_confirmed() -> Submitted {
 }
 
 /// The session is gone or was never opened (`INVALID_HANDLE.SESSION_NOT_FOUND`, `.SESSION_CLOSED`, ...).
-fn session_unknown(e: &EngineError) -> bool {
+pub(super) fn session_unknown(e: &EngineError) -> bool {
     e.class
         .as_deref()
         .is_some_and(|c| c.starts_with("INVALID_HANDLE.SESSION_"))
@@ -444,7 +459,11 @@ impl ConnectEngine {
     /// or (long parameters leave it out there) the one the engine kept under the `errorId`.
     /// A refusal of the session's mode has the platform's own class and words; one of a place in the engine's files
     /// keeps its class.
-    async fn failure(client: &EngineClient, ids: Ids<'_>, e: EngineError) -> EngineFailure {
+    pub(super) async fn failure(
+        client: &EngineClient,
+        ids: Ids<'_>,
+        e: EngineError,
+    ) -> EngineFailure {
         let mut failure = Self::engine_failure(client, ids, e).await;
         if failure.class == "KRISHIV_MCP_STATEMENT_NOT_ALLOWED" {
             READ_ONLY.clone_into(&mut failure.class);
@@ -487,7 +506,7 @@ impl ConnectEngine {
             Ok(()) => Ok(true),
             // An engine without the mode; a member that does not know the writes group refuses the caller.
             Err(CallError::NotConfirmed(_) | CallError::Engine(_)) => Ok(false),
-            Err(e @ CallError::NoAnswer(_)) => Err(no_answer(e)),
+            Err(e @ (CallError::NoAnswer(_) | CallError::OtherSession)) => Err(no_answer(e)),
         }
     }
 
@@ -601,7 +620,9 @@ impl ConnectEngine {
             Some(CallError::Engine(e)) if !e.is("INVALID_HANDLE") && !e.is("INVALID_CURSOR") => Ok(
                 Progress::Failed(Self::failure(client, owned.ids(), e).await),
             ),
-            Some(e @ (CallError::NoAnswer(_) | CallError::NotConfirmed(_))) => Err(no_answer(e)),
+            Some(
+                e @ (CallError::NoAnswer(_) | CallError::NotConfirmed(_) | CallError::OtherSession),
+            ) => Err(no_answer(e)),
             Some(CallError::Engine(_)) | None => Ok(Progress::Failed(EngineFailure {
                 class: ERROR_LOST.to_owned(),
                 sqlstate: None,
