@@ -2106,6 +2106,57 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/jobs/{job}:backfill": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Starts one run of the job for each step between `start` and `end` (RUN on the job), or with `dry_run` only says what would start. Not yet served. */
+    post: operations["backfill_job"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/jobs/{job}/backfills": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The job's backfills, newest first. Not yet served. */
+    get: operations["list_backfills"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/backfills/{backfill}:cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancels the backfill's queued runs; running ones finish, unless `force`. One that is over is answered unchanged. Not yet served. */
+    post: operations["cancel_backfill"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/projects": {
     parameters: {
       query?: never;
@@ -5750,6 +5801,125 @@ export interface components {
     RunList: {
       items: components["schemas"]["Run"][];
       next_page_token?: string | null;
+    };
+    /** @description One run for each step of a time range. */
+    StartBackfill: {
+      /**
+       * Format: date-time
+       * @description The first step's start.
+       */
+      start: string;
+      /**
+       * Format: date-time
+       * @description Where the last step ends: exclusive.
+       */
+      end: string;
+      /**
+       * @description `<n>d`, `<n>h` or `<n>m`.
+       * @default 1d
+       */
+      step: string;
+      /**
+       * @description Runs of this backfill at once.
+       * @default 2
+       */
+      max_concurrency: number;
+      /**
+       * @description Leaves out the steps that already succeeded.
+       * @default false
+       */
+      skip_succeeded: boolean;
+      /**
+       * @description Answers the plan and starts nothing.
+       * @default false
+       */
+      dry_run: boolean;
+    };
+    /** @description How long the backfill may take, from the job's last succeeded runs. */
+    BackfillEstimate: {
+      duration_seconds: number;
+      /** @description How many runs it is based on. */
+      basis_runs: number;
+    };
+    /** @description What a backfill would start. */
+    BackfillPlan: {
+      /** @description How many runs start. */
+      runs: number;
+      /** @description How many steps the range holds. */
+      steps_total: number;
+      /** @description How many steps `skip_succeeded` leaves out, or would. */
+      succeeded_steps: number;
+      /** @description Their starts, at most 1,000. */
+      succeeded_step_starts: string[];
+      /** @description Steps that hold no fire of the job's cron triggers. */
+      steps_without_fire: number | null;
+      /** @description `used`, `no_cron` or `skipped_too_many_fires`; with the last two only earlier backfills' runs count as succeeded. */
+      fire_match: string;
+      /** @description Null while no run has succeeded. */
+      estimate: components["schemas"]["BackfillEstimate"] | null;
+    };
+    /** @description How many of a backfill's runs are in each state. */
+    BackfillRuns: {
+      queued: number;
+      running: number;
+      succeeded: number;
+      failed: number;
+      cancelled: number;
+    };
+    /** @description One backfill of a job. */
+    Backfill: {
+      /** @description `bf_…`. */
+      id: string;
+      job_id: string;
+      /** @description `creating`, `running`, `stopping`, `stopped`, `finished` or `unknown`. */
+      state: string;
+      /**
+       * Format: date-time
+       * @description The first step's start.
+       */
+      start: string;
+      /**
+       * Format: date-time
+       * @description Where the last step ends: exclusive.
+       */
+      end: string;
+      step: string;
+      /** @description The zone the steps are counted in. */
+      time_zone: string;
+      max_concurrency: number;
+      skip_succeeded: boolean;
+      /** @description Steps left out because they had succeeded. */
+      succeeded_steps: number;
+      runs: components["schemas"]["BackfillRuns"];
+      /**
+       * Format: date-time
+       * @description When it was asked for.
+       */
+      created_at: string;
+      /**
+       * Format: date-time
+       * @description When its first run started.
+       */
+      started_at?: string | null;
+      /**
+       * Format: date-time
+       * @description When it was over.
+       */
+      ended_at?: string | null;
+      operation_id: string;
+    };
+    /** @description One page of a list answer. */
+    BackfillList: {
+      items: components["schemas"]["Backfill"][];
+      next_page_token?: string | null;
+    };
+    /** @description How to stop a backfill. */
+    CancelBackfill: {
+      /**
+       * @description Also cancels the running runs.
+       * @default false
+       */
+      force: boolean;
     };
     /** @description One attempt in `GET /runs/{run}/tasks`. */
     Attempt: {
@@ -13304,6 +13474,8 @@ export interface operations {
         state?: string;
         /** @description Runs of one trigger kind. Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet. */
         trigger?: string;
+        /** @description Runs of one backfill (`bf_…`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet. */
+        backfill?: string;
       };
       header?: never;
       path: {
@@ -13551,6 +13723,152 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Run"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  backfill_job: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        job: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["StartBackfill"];
+      };
+    };
+    responses: {
+      /** @description What the backfill would start (`dry_run`). */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BackfillPlan"];
+        };
+      };
+      /** @description The operation that creates the backfill's runs. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_backfills: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        job: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of backfills. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BackfillList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  cancel_backfill: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        backfill: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CancelBackfill"];
+      };
+    };
+    responses: {
+      /** @description The backfill. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Backfill"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

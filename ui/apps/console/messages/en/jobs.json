@@ -117,7 +117,10 @@
   "repairVersionOriginal": "Version {n}, the one this run started with",
   "repairVersionGone": "Version {n} can no longer be read.",
   "rerunJobDeleted": "This run's job was deleted, so nothing can be run again.",
-  "repairAction": { "one": "Run {count} task", "other": "Run {count} tasks" },
+  "repairAction": {
+    "one": "Run {count} task",
+    "other": "Run {count} tasks"
+  },
   "repairFailed": "The run was not repaired",
   "repairQueued": "Repair queued: the tasks run again in repair pass {n}.",
   "replayRun": "Replay from a task",
@@ -161,5 +164,10 @@
   "editJob": "Edit",
   "scheduleLink": "Schedule",
   "runParamsForm": "Parameters of this run",
-  "startRun": "Start the run"
+  "startRun": "Start the run",
+  "triggerBackfill": "Backfill",
+  "backfillStarted": {
+    "one": "Backfill started: {count} run.",
+    "other": "Backfill started: {count} runs."
+  }
 }

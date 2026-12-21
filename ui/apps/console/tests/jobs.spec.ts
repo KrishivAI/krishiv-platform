@@ -5,7 +5,7 @@
 // none failing, paused).
 import { expect, test, type Page } from "@playwright/test";
 import { DAILY, fullRun, job, JOB_RUNS, ME, NOW, RUN_212_TASKS, stubApi, type Overrides } from "./stubs";
-import { REPLAY_SERVED } from "../src/lib/jobs/served";
+import { BACKFILL_SERVED, REPLAY_SERVED } from "../src/lib/jobs/served";
 import { fitsEverywhere } from "./widths";
 
 const ASHA = { kind: "person", id: "usr_asha", name: "Asha Rao" };
@@ -384,6 +384,187 @@ test("the open Repair and Replay dialogs fit every screen size, light and dark",
   const replay = page.getByRole("dialog", { name: "Replay run run_212" });
   await replay.getByLabel("Start at task").selectOption("aggregate");
   await fitsEverywhere(page, replay, { modal: true });
+});
+
+const backfill = (state: string, runs: Record<string, number>) => ({
+  id: "bf_nov",
+  job_id: "job_daily_device_stats",
+  state,
+  start: "2026-10-31T18:30:00Z",
+  end: "2026-11-25T18:30:00Z",
+  step: "1d",
+  time_zone: "Asia/Kolkata",
+  max_concurrency: 2,
+  skip_succeeded: true,
+  succeeded_steps: 3,
+  runs: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, ...runs },
+  created_at: "2026-11-28T17:21:00Z",
+  started_at: "2026-11-28T17:21:00Z",
+  operation_id: "op_backfill",
+});
+const backfillPlan = (runs: number) => ({
+  runs,
+  steps_total: 25,
+  succeeded_steps: 3,
+  succeeded_step_starts: ["2026-10-31T18:30:00Z", "2026-11-01T18:30:00Z", "2026-11-02T18:30:00Z"],
+  steps_without_fire: 0,
+  fire_match: "used",
+  estimate: { duration_seconds: 2640, basis_runs: 5 },
+});
+const BACKFILL = `POST ${API}/jobs/job_daily_device_stats:backfill`;
+const BACKFILLS = `GET ${API}/jobs/job_daily_device_stats/backfills`;
+const backfillRun = (i: number, state: string) =>
+  fullRun(300 + i, state, {
+    trigger_kind: "backfill",
+    fire_time: new Date(Date.UTC(2026, 9, 31 + i, 18, 30)).toISOString(),
+    ...(state === "queued" ? { started_at: null, ended_at: null } : state === "running" ? { ended_at: null } : {}),
+  });
+
+test("Backfill 25 days: the plan first, then the runs; the days that succeeded are skipped", async ({ page }) => {
+  test.skip(!BACKFILL_SERVED, "the server has no backfill routes yet");
+  const overrides: Overrides = {
+    ...DETAIL,
+    [BACKFILL]: { json: backfillPlan(22) },
+    [BACKFILLS]: { json: { items: [] } },
+  };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats", overrides);
+  await page.getByRole("button", { name: "Backfill", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Backfill daily_device_stats" });
+  // The seven days that ended yesterday in the job's zone.
+  await expect(dialog.getByLabel("First day")).toHaveValue("2026-11-21");
+  await expect(dialog.getByLabel("Last day")).toHaveValue("2026-11-27");
+  await expect(dialog).toContainText("Days are counted in Asia/Kolkata.");
+  await dialog.getByLabel("First day").fill("2026-11-01");
+  await dialog.getByLabel("Last day").fill("2026-11-25");
+  const skip = dialog.getByRole("checkbox", { name: "Skip 3 that already succeeded" });
+  await expect(skip).toBeChecked();
+  await expect(dialog).toContainText("22 runs. Takes about 44 minutes.");
+  await expect(dialog.getByRole("button", { name: "Start 22 runs" })).toBeEnabled();
+
+  overrides[BACKFILL] = { json: backfillPlan(25) };
+  await skip.focus();
+  await skip.uncheck();
+  await expect(dialog.getByRole("button", { name: "Start 25 runs" })).toBeEnabled();
+  await expect(skip).toBeFocused();
+  overrides[BACKFILL] = { json: backfillPlan(22) };
+  await skip.check();
+  await expect(dialog.getByRole("button", { name: "Start 22 runs" })).toBeEnabled();
+
+  overrides[BACKFILL] = { status: 202, json: { operation_id: "op_backfill" } };
+  overrides[BACKFILLS] = { json: { items: [backfill("running", { queued: 20, running: 2 })] } };
+  await dialog.getByRole("button", { name: "Start 22 runs" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("status").filter({ hasText: "Backfill started: 22 runs." })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Backfill Nov 1, 2026 to Nov 25, 2026", exact: true })).toBeVisible();
+  const sent = posted(stubs, "/jobs/job_daily_device_stats:backfill") as Record<string, unknown>[];
+  expect(sent.at(-1)).toEqual({
+    start: "2026-10-31T18:30:00Z",
+    end: "2026-11-25T18:30:00Z",
+    step: "1d",
+    max_concurrency: 2,
+    skip_succeeded: true,
+    dry_run: false,
+  });
+  expect(sent.filter((s) => s.dry_run === false)).toHaveLength(1);
+});
+
+test("Backfill: a refused range says why under the dates; wrong fields ask nothing", async ({ page }) => {
+  test.skip(!BACKFILL_SERVED, "the server has no backfill routes yet");
+  const message = "The range has 43,800 steps; the most is 10,000.";
+  const overrides: Overrides = {
+    ...DETAIL,
+    [BACKFILL]: {
+      status: 400,
+      json: { error: { code: "invalid_argument", message, error_class: "KRISHIV_JOB_BACKFILL_TOO_LARGE" } },
+    },
+    [BACKFILLS]: { json: { items: [] } },
+  };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats", overrides);
+  await page.getByRole("button", { name: "Backfill", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Backfill daily_device_stats" });
+  await dialog.getByLabel("One run for").selectOption("hour");
+  await expect(dialog.getByRole("alert").filter({ hasText: message })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Backfill" })).toBeDisabled();
+
+  await dialog.getByLabel("Last day").fill("2026-11-01");
+  await expect(dialog).toContainText("The last day is before the first day.");
+  await dialog.getByLabel("Last day").fill("2026-11-27");
+  await expect(dialog.getByRole("alert").filter({ hasText: message })).toBeVisible();
+  const asked = posted(stubs, "/jobs/job_daily_device_stats:backfill").length;
+  await dialog.getByLabel("Runs at the same time").fill("51");
+  await expect(dialog).toContainText("Enter a whole number from 1 to 50.");
+  await expect(dialog.getByRole("button", { name: "Backfill" })).toBeDisabled();
+  expect(posted(stubs, "/jobs/job_daily_device_stats:backfill")).toHaveLength(asked);
+});
+
+test("a backfill's progress: failed and running first; stopping keeps the running runs", async ({ page }) => {
+  test.skip(!BACKFILL_SERVED, "the server has no backfill routes yet");
+  const runs = [
+    backfillRun(1, "queued"),
+    backfillRun(2, "running"),
+    backfillRun(3, "running"),
+    backfillRun(4, "succeeded"),
+    backfillRun(5, "failed"),
+  ];
+  const overrides: Overrides = {
+    ...DETAIL,
+    [BACKFILLS]: { json: { items: [backfill("running", { queued: 10, running: 2, succeeded: 9, failed: 1 })] } },
+    [`GET ${API}/runs`]: { json: { items: runs } },
+    [`POST ${API}/backfills/bf_nov:cancel`]: {
+      json: backfill("stopping", { running: 2, succeeded: 9, failed: 1, cancelled: 10 }),
+    },
+  };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats", overrides);
+  const panel = page.getByRole("region", { name: "Backfill Nov 1, 2026 to Nov 25, 2026", exact: true });
+  const said = panel.locator("p[role=status]");
+  await expect(panel).toContainText("10 of 22 runs are over");
+  await expect(said).toHaveText("About 24 minutes left."); // 10 runs took 20 minutes, 12 to go
+  await expect(panel).toContainText("lets the 2 running runs finish");
+  const states = panel
+    .getByRole("row")
+    .getByRole("cell")
+    .filter({ hasText: /^\s*(Failed|Running|Queued|Succeeded)\s*$/ });
+  await expect(states).toHaveText([/Failed/, /Running/, /Running/, /Queued/, /Succeeded/]);
+  await expect(panel.getByRole("link", { name: "run_305" })).toHaveAttribute("href", /\/runs\/run_305$/);
+
+  const stopping = backfill("stopping", { running: 2, succeeded: 9, failed: 1, cancelled: 10 });
+  overrides[BACKFILLS] = { json: { items: [stopping] } };
+  await panel.getByRole("button", { name: "Stop queued runs" }).click();
+  await expect(said).toHaveText("Stopping: 2 running runs finish.");
+  await expect(panel.getByRole("button", { name: "Stop queued runs" })).toHaveCount(0);
+  expect(posted(stubs, "/backfills/bf_nov:cancel")).toEqual([{ force: false }]);
+
+  // It ends while the page is open: its last state stays.
+  overrides[BACKFILLS] = { json: { items: [backfill("stopped", { succeeded: 11, failed: 1, cancelled: 10 })] } };
+  await expect(said).toHaveText("Stopped.", { timeout: 15_000 });
+});
+
+test("the Backfill dialog and a backfill's progress fit every screen size, light and dark", async ({ page }) => {
+  test.skip(!BACKFILL_SERVED, "the server has no backfill routes yet");
+  test.slow();
+  const appends = [{ key: "load", kind: "sql", statements: ["INSERT INTO daily SELECT 1"] }];
+  await open(page, "/w/acme/jobs/daily_device_stats", {
+    [`GET ${API}/jobs/daily_device_stats`]: {
+      json: { ...DAILY, definition: { ...DAILY.definition, tasks: appends } },
+    },
+    [BACKFILL]: { json: { ...backfillPlan(22), steps_without_fire: 2 } },
+    [BACKFILLS]: { json: { items: [backfill("running", { queued: 10, running: 2, succeeded: 9, failed: 1 })] } },
+    [`GET ${API}/runs`]: { json: { items: [1, 2, 3, 4].map((i) => backfillRun(i, i > 2 ? "failed" : "running")) } },
+  });
+  const panel = page.getByRole("region", { name: "Backfill Nov 1, 2026 to Nov 25, 2026", exact: true });
+  await fitsEverywhere(page, panel);
+  await page.getByRole("button", { name: "Backfill", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Backfill daily_device_stats" });
+  await expect(dialog).toContainText("These tasks add rows with INSERT INTO: load.");
+  await expect(dialog.getByRole("button", { name: "Start 22 runs" })).toBeEnabled();
+  await fitsEverywhere(page, dialog, { modal: true });
+
+  // On a screen too low for it the middle scrolls, and the button stays in sight.
+  await page.setViewportSize({ width: 640, height: 360 });
+  await expect(dialog.getByRole("heading", { name: "Backfill daily_device_stats" })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole("button", { name: "Start 22 runs" })).toBeInViewport({ ratio: 1 });
+  await dialog.getByText("Scheduled runs go first.").scrollIntoViewIfNeeded();
+  await expect(dialog.getByText("Scheduled runs go first.")).toBeInViewport();
 });
 
 test("an unknown run says so and links back to its job", async ({ page }) => {

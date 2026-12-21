@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
-import { REPLAY_SERVED } from "#lib/jobs/served.ts";
+import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -51,6 +51,8 @@ const WAITING: Record<string, readonly string[]> = {
   "ID1-l": ["GET /w/{}/principals"],
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
+  // Backfill: the same file keeps its button and its progress off the job page.
+  "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   "JB1-10": [
     "GET /w/{}/projects",
     "GET /w/{}/projects/{}/targets/{}",
@@ -154,6 +156,10 @@ describe("the routes the console calls", () => {
 
   it("open Replay on a finished run exactly when the server answers it", () => {
     expect(REPLAY_SERVED).toBe(served.has("POST /w/{}/runs/{}:replay"));
+  });
+
+  it("open Backfill on a job exactly when the server answers all of it", () => {
+    expect(BACKFILL_SERVED).toBe(WAITING["JB-2 backfill"]?.every((c) => served.has(c)) ?? true);
   });
 
   it("belong to no page the menu opens while they wait", () => {

@@ -169,3 +169,5 @@ export const editJob = (): string => msg("jobs", "editJob", "Edit");
 export const scheduleLink = (): string => msg("jobs", "scheduleLink", "Schedule");
 export const runParamsForm = (): string => msg("jobs", "runParamsForm", "Parameters of this run");
 export const startRun = (): string => msg("jobs", "startRun", "Start the run");
+export const triggerBackfill = (): string => msg("jobs", "triggerBackfill", "Backfill");
+export const backfillStarted = (values: { count: number }): string => plural("jobs", "backfillStarted", {"one":"Backfill started: {count} run.","other":"Backfill started: {count} runs."} as { other: string }, values);

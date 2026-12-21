@@ -164,5 +164,10 @@
   "editJob": "[Édît ·]",
   "scheduleLink": "[Šçhédülé ··]",
   "runParamsForm": "[Párámétérš öf thîš rüñ ·······]",
-  "startRun": "[Štárt thé rüñ ····]"
+  "startRun": "[Štárt thé rüñ ····]",
+  "triggerBackfill": "[Báçkfîll ··]",
+  "backfillStarted": {
+    "one": "[Báçkfîll štártéd: {count} rüñ. ··········]",
+    "other": "[Báçkfîll štártéd: {count} rüñš. ···········]"
+  }
 }
