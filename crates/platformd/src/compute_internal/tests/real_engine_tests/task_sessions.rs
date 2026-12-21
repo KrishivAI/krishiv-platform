@@ -348,7 +348,7 @@ async fn a_tasks_statements_run_in_one_session_with_its_principals_grants() -> T
 
     // Parse and analysis errors are definite; the session goes on after each.
     for (sql, expected) in [
-        ("INSERT INTO lab.n.t SELEC 1", "PARSE_SYNTAX_ERROR"),
+        ("INSERT INTO lab.n.t VALUES (((", "PARSE_SYNTAX_ERROR"),
         (
             "INSERT INTO lab.n.t SELECT b FROM lab.n.t",
             "UNRESOLVED_COLUMN",

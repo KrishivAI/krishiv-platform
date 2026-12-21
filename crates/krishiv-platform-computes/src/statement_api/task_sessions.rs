@@ -612,7 +612,7 @@ mod tests {
     use super::{MESSAGE_MAX, query_operation, text};
 
     #[test]
-    fn a_querys_operation_id_is_its_own_and_always_the_same() {
+    fn the_operation_id_of_a_query_is_its_own_and_always_the_same() {
         let id = "6c7a3dbf-f5fb-4280-8846-155ef27cd6b8";
         let own = query_operation(id);
         assert_eq!(own, query_operation(id));
