@@ -18,7 +18,8 @@
 //! checks is seen. When `shutdown` resolves, `/readyz` turns `503` at once and the public listener stops
 //! accepting and drains its open requests; the ops listener stops only after that, so `/readyz` answers `503`
 //! for the whole drain; the housekeeping loop ends after its current pass. A listener that ends early stops the
-//! process the same way and is reported.
+//! process the same way and is reported. The volumes' copy worker ([`crate::volume_files`]) stops with the
+//! first stage; a copy it was in the middle of is finished by the next run.
 //!
 //! **Caller address:** the public listener gives each request its TCP peer as `ConnectInfo<SocketAddr>` (the
 //! sign-in records' `client_ip` and the per-peer sign-in limit read it). Behind reverse proxies,
@@ -27,13 +28,15 @@
 //! proxies connect from); off by default, and the listener is not served behind a proxy without it.
 //!
 //! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position connections
-//! (the two `LISTEN`s hold 2 of the cross-organization 8), and one housekeeping connection (the records
+//! (the `LISTEN`s of the operations, the housekeeping, the compute loop and the volumes' copy worker hold up to 4 of
+//! the cross-organization 8), and one housekeeping connection (the records
 //! partitions, at start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
 //! [`Caller`](krishiv_platform_api::Caller); none leaves the request without one, so a `Credential::Needs` route answers `401`) and decides
-//! with the access module's minimal checker ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
+//! with [`PublicCheck`]: the access module's decision for a volume (roles, grants, teams, ownership) and its minimal
+//! checker for every other kind ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
@@ -192,6 +195,8 @@ use crate::statement_access::DecisionStatements;
 use crate::system_health::{
     CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
 };
+use crate::volume_access::PublicCheck;
+use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
 
 /// The file holding the application role's database URL.
@@ -668,7 +673,8 @@ impl OpsProbe for Ready {
     }
 }
 
-/// The public listener's entries: the frame's and every mounted module's.
+/// The public listener's entries: the frame's and every mounted module's. [`start`] leaves out the volumes' files
+/// when the install has no store for them ([`crate::volume_files`]).
 #[must_use]
 pub fn public_entries() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
@@ -687,6 +693,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
+    entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
@@ -772,6 +779,8 @@ pub struct Started {
     public_router: Router,
     ready: Arc<Ready>,
     extra_work: Vec<Arc<dyn Work>>,
+    /// The worker that copies and clears the volumes' files; `None` without a store for them.
+    copies: Option<VolumeCopies>,
     authority: Option<Arc<InstallAuthority>>,
     engine: Arc<dyn StatementEngine>,
     /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`]).
@@ -912,7 +921,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             ..FrameConfig::default()
         },
     )?;
-    let public_table = RouteTable::new(public_entries()).map_err(ServeError::Table)?;
+    let volumes = VolumeStore::from_config(config)?;
+    let mut entries = public_entries();
+    if volumes.is_none() {
+        volume_files::leave_out(&mut entries);
+    }
+    let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
     // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
     // which the housekeeping loop's runner ends (see `Started::run`).
     let operations = Operations::new(store.clone()).listen().await;
@@ -984,7 +998,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         ..FrameConfig::default()
     };
     // One check for the gate and for `/me/capabilities`, so the console's menu cannot differ from the routes.
-    let access: Arc<dyn AccessCheck> = Arc::new(RoleCheck::new(store.clone()));
+    let access: Arc<dyn AccessCheck> = Arc::new(PublicCheck::new(&store));
     let router = ApiRouter::new(public_table, Listener::Public)
         .authenticate(axum::middleware::from_fn_with_state(
             auth.clone(),
@@ -1159,6 +1173,23 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = mount_system_health(router, &system_health)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
+    let (router, copies) = match volumes {
+        Some(volumes) => {
+            log("volumes", &format!("files on {volumes}"));
+            let (router, copies) = volumes.mount(router, &store).await?;
+            (router, Some(copies))
+        }
+        None => {
+            log(
+                "volumes",
+                &format!(
+                    "no files routes ({} and {STORAGE_ROOT} unset)",
+                    crate::object_store::URL
+                ),
+            );
+            (router, None)
+        }
+    };
     let router = mount_branches(router, &crate::trash::branch_routes(store.clone()))?;
     // What the workspace wrote about its tables: the routes, and the MCP tools that read the same items.
     let context = ContextItems::new(
@@ -1214,12 +1245,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Some(dir) => Console::dir(dir)?,
         None => Console::compiled(CONSOLE_FILES)?,
     };
-    // Upload part URLs go to the object store's address, so its origin joins `connect-src`.
-    // TODO(uploads, #25): `public_endpoint` (`KRISHIV_OBJECT_STORE_PUBLIC_URL`, the same as `endpoint` unless set).
+    // The page sends a file's parts to the store itself, at the address their URLs are signed for.
     let store_origin = config
         .object_store
         .as_ref()
-        .and_then(|store| browser_origin(&store.endpoint));
+        .and_then(|store| store.public_address(&config.console_url))
+        .and_then(browser_origin);
     let console = console.connect_to(store_origin.as_slice())?;
     log("console", &format!("{console:?}"));
     let public_router = console.serve(public_router);
@@ -1275,6 +1306,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         public_router,
         ready,
         extra_work,
+        copies,
         authority,
         engine,
         computes: config.computes.clone(),
@@ -1485,6 +1517,10 @@ impl Started {
             loop_.register(work)?;
         }
         loop_.start().await?;
+        let mut copies = self.copies;
+        if let Some(copies) = &copies {
+            copies.start().await?;
+        }
 
         // The stage: 0 serving, 1 the public listener drains, 2 the ops listener and the loop stop too.
         let (stage, staged) = watch::channel(0_u8);
@@ -1559,19 +1595,25 @@ impl Started {
         });
         // The loop's shutdown is the stage, never the caller's future: a pass has no bound, and the listeners must
         // not wait for it.
+        // The volumes' copy worker shares the task, so a panic of either ends the process and none stops unseen.
         let mut housekeeping = tokio::spawn({
             let stop = at(staged.clone(), 1);
+            let stop_copies = at(staged.clone(), 1);
             async move {
-                loop_
-                    .run(stop, |pass| match pass {
-                        Err(e) => log_error("housekeeping_failed", None, &e),
-                        Ok(report) => {
-                            for (name, e) in &report.failed {
-                                log_error("housekeeping_work_failed", Some(name), e);
-                            }
+                let copying = async {
+                    if let Some(copies) = &mut copies {
+                        copies.run(stop_copies).await;
+                    }
+                };
+                let passes = loop_.run(stop, |pass| match pass {
+                    Err(e) => log_error("housekeeping_failed", None, &e),
+                    Ok(report) => {
+                        for (name, e) in &report.failed {
+                            log_error("housekeeping_work_failed", Some(name), e);
                         }
-                    })
-                    .await;
+                    }
+                });
+                tokio::join!(passes, copying);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.

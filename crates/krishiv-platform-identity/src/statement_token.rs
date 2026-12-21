@@ -8,8 +8,9 @@
 //! 1. The credential: a console session or a token of scope `write` (`own::may_change`, as the compute token: the
 //!    minted token carries no scope, so a `read` or `run` token must not become one). `403`.
 //! 2. The path: the compute is named by its id (`cmp_...`), since the limits below count it; anything else is `404`.
-//! 3. The limits ([`StatementLimits`]): per principal and compute, then per principal. `429` with `Retry-After`.
-//!    They count before the compute is looked up, so a hidden or refused compute costs a try as a token does.
+//! 3. The limits ([`crate::throttle::StatementLimits`]): per principal and compute, then per principal. `429` with `Retry-After`.
+//!    They count before the body is read and the compute is looked up, so a malformed body or a hidden or refused
+//!    compute costs a try as a token does.
 //! 4. The body: absent, empty or `{}`. The handle-bound form (`statement` and `space`, HQ2a) is `400` until it is
 //!    served; any other body is `400`.
 //! 5. `RUN` on the compute, then its statement surface ([`StatementCompute`]): `404` when hidden, `403` without

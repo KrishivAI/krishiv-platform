@@ -14,7 +14,7 @@
 //! | `kernel_secrets` | boolean | `false` (the same section) |
 //! | `kernel_internet` | boolean | `true` (`sandboxes.md` TM7) |
 //! | `compute.default` | a compute id, or `null` | `null` (console section 2.13) |
-//! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB (`catalog.md` section 4.2) |
+//! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB |
 //! | `results.download_max_rows` | rows `>= 1` | 1,000,000 (*mine*) |
 //! | `statement.read_threshold_bytes` | bytes `>= 0` | 10 GB (`computes.md`, UI8) |
 //!
@@ -41,6 +41,7 @@ use krishiv_platform_identity::tenancy::{SETTING, SETTING_PUT};
 use krishiv_platform_identity::{Setting, SettingValue};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
+use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, PERSONAL_QUOTA_KEY};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, has_id_form};
 use serde_json::{Value, json};
@@ -85,9 +86,9 @@ pub const KEYS: &[(&str, Shape, Initial)] = &[
     ("kernel_internet", Shape::Bool, Initial::Bool(true)),
     ("compute.default", Shape::ComputeOrNull, Initial::Null),
     (
-        "schema.personal_quota_bytes",
+        PERSONAL_QUOTA_KEY,
         Shape::BytesOrNull,
-        Initial::Int(100 * GB),
+        Initial::Int(DEFAULT_PERSONAL_QUOTA_BYTES),
     ),
     (
         "results.download_max_rows",

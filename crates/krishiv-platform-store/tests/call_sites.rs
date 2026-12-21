@@ -157,6 +157,26 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/samples/sweep.rs",
         ".cross_organization()",
     ),
+    // The copy loop (catalog.md section 5.4.2 step 3) claims its one queue row and lists the files with a pending
+    // version in every organization: three ids a row, no content; each version is then run in its own workspace's
+    // transactions.
+    (
+        "crates/krishiv-platform-catalog/src/volumes/copy_loop.rs",
+        ".cross_organization()",
+    ),
+    // The volumes' two sweeps claim their queue rows here. In the claim's transaction the upload sweep (catalog.md
+    // section 5.4.3) lists the workspaces with an upload open past its handle, two ids a row, and the staging sweep
+    // the live volumes, three ids a row: no content; each is then swept in its own transactions.
+    (
+        "crates/krishiv-platform-catalog/src/volumes/sweep_lease.rs",
+        ".cross_organization()",
+    ),
+    // `serve` reads or draws the install's key for the copy loop's marks (`install_settings`, one row of the install)
+    // once, at start; no organization's data.
+    (
+        "crates/platformd/src/volume_files.rs",
+        ".cross_organization()",
+    ),
     // The router table's stream (router.md section 4.1): one table for the install, read with no holder set, so it
     // writes nothing.
     (
@@ -371,6 +391,9 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
         "crates/krishiv-platform-ext-tests/src/http.rs",
         "::connect(",
     ),
+    // The volumes' object store client opens a TCP socket to the address the operator configured
+    // (`TcpStream::connect`), not a database connection.
+    ("crates/platformd/src/s3_transport.rs", "::connect("),
     // The outbound HTTPS client opens a TCP socket to an identity provider (`TcpStream::connect` to an address its
     // checked resolver gave, ID1-4 part 1b), not a database connection.
     (
