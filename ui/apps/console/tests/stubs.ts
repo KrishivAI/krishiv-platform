@@ -1022,6 +1022,30 @@ export const SCHEMAS: Record<string, unknown> = {
   cat_samples: { items: [] },
 };
 
+/** The workspace's governed tags: one with a list of values, one that takes none. */
+export const TAGS = {
+  items: [
+    {
+      id: "tag_level",
+      key: "sensitivity",
+      allowed_values: ["public", "internal", "personal data"],
+      description: "How careful to be with the data.",
+      owner: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-20T09:00:00Z",
+    },
+    {
+      id: "tag_reviewed",
+      key: "reviewed",
+      allowed_values: [],
+      owner: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-02T09:00:00Z",
+    },
+  ],
+} satisfies { items: components["schemas"]["Tag"][] };
 /** The secrets Asha owns or may use (`GET /api/v1/w/{ws}/secrets`): no answer holds a value. */
 export const SECRETS = {
   items: [
@@ -1872,6 +1896,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return SERVICE_PRINCIPALS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
         return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags":
+        return TAGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs":
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":

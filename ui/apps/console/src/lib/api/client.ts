@@ -112,6 +112,8 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/w/{ws}/catalogs",
   // Branches (draft shapes until served): a create makes one branch.
   "POST /api/v1/w/{ws}/branches",
+  // Governed tags.
+  "POST /api/v1/w/{ws}/tags",
   // A job, and Run now.
   "POST /api/v1/w/{ws}/jobs",
   "POST /api/v1/w/{ws}/jobs/{job}:run",

@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* Governed tags: the one open form above the list, and a row's values, description and actions. */
+.tg-form {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 40rem;
+  padding: var(--space-4);
+  margin-block-end: var(--space-4);
+}
+.tg-form h2,
+.tg-form p {
+  margin: 0;
+}
+.tg-form .k-textarea {
+  width: 100%;
+}
+.tg-acts,
+.tg-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.tg-values {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.tg-values li {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.tg-search {
+  margin-block-end: var(--space-3);
+}
+.tg-search input {
+  width: 16rem;
+  max-width: 100%;
+}
+.tg-about {
+  display: block;
+  max-width: 48ch;
+  color: var(--muted);
+  font-weight: normal;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 768px) {
+  .tg-table td {
+    padding-block: var(--space-2);
+  }
+  .tg-table th,
+  .tg-table td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .tg-table th:nth-child(3),
+  .tg-table td:nth-child(3),
+  .tg-table th:nth-child(4),
+  .tg-table td:nth-child(4) {
+    min-width: 7rem;
+  }
+  .tg-table th:last-child,
+  .tg-table td:last-child {
+    min-width: 10rem;
+    overflow: visible;
+  }
+}

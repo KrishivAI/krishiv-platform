@@ -1,0 +1,1 @@
+- Internal: the console has the page for governed tags (a workspace's labels with a fixed list of values); it stays hidden until the server answers their routes.

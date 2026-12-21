@@ -2,6 +2,7 @@
   "title": "Settings",
   "intro": "How {ws} works for everyone in it. Only workspace admins see this page.",
   "openSecrets": "Secrets",
+  "openTags": "Tags",
   "formLabel": "Workspace settings",
   "general": "General",
   "name": "Workspace name",

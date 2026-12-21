@@ -5,6 +5,7 @@
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
+import { TAGS_SERVED } from "../src/lib/tags/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
@@ -108,8 +109,9 @@ const PAGES: Screen[] = [
   },
   { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
-  // Not found until its routes are served (`secrets-unserved.spec.ts`).
+  // Not found until its routes are served (`secrets-unserved.spec.ts`, `tags-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
+  ...(TAGS_SERVED ? [{ name: "tags", path: "/w/acme/settings/tags", ready: "Tags", at: NOW }] : []),
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
