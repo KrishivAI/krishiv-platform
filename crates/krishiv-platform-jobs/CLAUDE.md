@@ -37,7 +37,9 @@ migration `jobs_core`.
 - `src/sweeper.rs`: the Sweeper: `time_out` ends the runs past `timeout_seconds` (one transaction per run), `owed` finds
   the ended attempts whose session close is not recorded, `closed` records one. `Loops` sends the closes through
   `TaskRunner::stop`, one at a time per compute. A lost attempt whose retry is `waiting` is the Reaper's. The removal of
-  job computes is not here yet.
+  job computes is not here yet. `end_queries` ends the `query_live` row that `Executor::hold` wrote for a statement
+  (the store's `records::job_query`) when no engine event reached it. `Executor::refused` (through
+  `sweeper::end_refused`) ends the row of a statement that the engine failed in the attempt's step.
 - `src/reaper.rs`: the Reaper's pass (takes lapsed leases over, at most the copy's free slots) and what a holder
   reports: `work_gone` (ends the attempt `lost`, or `failed` when a statement of it has a recorded outcome; its retry
   stays `waiting` under this copy's lease) and `confirm` (renews that hold, or hands the retry to Dispatch). Stopping the
@@ -66,6 +68,7 @@ migration `jobs_core`.
 - `tests/reaper.rs`: take-overs, the hold of a lost attempt's retry, a copy that dies while it confirms, cancels.
   `tests/common/run.rs`: one run with given tasks, shared with `tests/executor.rs`.
 - `tests/sql_task.rs`: the SQL task against an engine in memory (the statement's text picks what it does).
+- `tests/sql_task.rs` also has those live rows: what the executor writes and what the Sweeper ends.
 - `tests/sweeper.rs`: the run timeout (what it ends, what it leaves alone, two copies) and the owed closes.
 - `tests/repair.rs`: repairs over HTTP, their attempts claimed and ended as the loops do.
 - `tests/loops.rs`: runs that go to their end with the loops alone, the slots, the stop, a held retry, a panic.

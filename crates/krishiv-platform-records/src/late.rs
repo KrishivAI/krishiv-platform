@@ -37,6 +37,7 @@ use crate::hours::{
     ADD_CORRECTIONS, BATCH, BUDGET, Due, HOUR, KEPT, Kept, SETTLE, compute_tags, locked, query_row,
     tags,
 };
+use crate::job::Runs;
 use crate::split::{ByFlag, MemberHour, Party, Query, Running, Share, Span, late, merged};
 
 /// A row of `usage_late_records`.
@@ -279,7 +280,10 @@ async fn history(tx: &mut TenantTx, record: Record) -> Result<Option<Ended>, Sto
     .await?;
     let Some(row) = row else { return Ok(None) };
     let compute = Uuid::parse_str(row.try_get("compute_id")?);
-    let member = Uuid::parse_str(row.try_get("member_id")?);
+    let Some(member) = row.try_get::<Option<&str>, _>("member_id")? else {
+        return Ok(None);
+    };
+    let member = Uuid::parse_str(member);
     let (Ok(compute), Ok(member)) = (compute, member) else {
         return Ok(None);
     };
@@ -471,9 +475,10 @@ async fn pair(
         .collect();
     let of_query = tags(tx, place, kept, found, &shares).await?.of_query;
     let of_query = of_query.into_values().next().unwrap_or_default();
+    let runs = Runs::of(tx, due.org, due.workspace, found).await?;
     let mut rows = Vec::with_capacity(2 * shares.len());
     for share in shares {
-        let gets = query_row(&query.row, &of_query)?;
+        let gets = query_row(&query.row, &runs, &of_query)?;
         let gives = json!({"cost_tags": compute_tags(kept)});
         for (mut row, attribution, micros) in [
             (gets, "late_correction", share.micros),

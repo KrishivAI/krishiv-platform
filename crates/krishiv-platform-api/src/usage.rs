@@ -287,6 +287,10 @@ impl Group {
     }
 }
 
+/// The kinds of task whose queries carry their job. The platform writes that for an SQL task's queries already; `sql`
+/// comes into this list with the engine release that opens and closes a session by its id (E-q), since no SQL task reaches an engine before.
+const METERED_TASK_KINDS: &[&str] = &[];
+
 /// Which work has its job on its time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct JobAttribution {
@@ -588,9 +592,8 @@ impl Usage {
             idle_basis: IdleBasis::Inferred,
             wall_share: (read.attributed_us > 0)
                 .then(|| hours_of(read.by_wall_us) / hours_of(read.attributed_us)),
-            // No engine event names a job yet.
             job_attribution: JobAttribution {
-                task_kinds: Vec::new(),
+                task_kinds: METERED_TASK_KINDS.iter().map(|&k| k.to_owned()).collect(),
             },
             other_keys: read.other_keys,
             not_metered_computes: not_metered
