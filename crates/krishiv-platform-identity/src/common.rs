@@ -176,6 +176,22 @@ pub enum TokenKind {
     Service,
     /// The CLI's token, from the device or the browser flow.
     Cli,
+    /// A service principal's short-lived token, made by the token-exchange grant from a trust rule.
+    Exchange,
+}
+
+impl TokenKind {
+    /// Every kind.
+    pub const ALL: [Self; 4] = [Self::Personal, Self::Service, Self::Cli, Self::Exchange];
+
+    /// Whether a token of this kind acts as a service principal rather than a person.
+    #[must_use]
+    pub const fn is_service(self) -> bool {
+        match self {
+            Self::Service | Self::Exchange => true,
+            Self::Personal | Self::Cli => false,
+        }
+    }
 }
 
 /// What a token may do: a cap on its holder's grants, never wider.

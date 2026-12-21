@@ -2283,7 +2283,7 @@ TlsRoot: TypeAlias = Union[Literal["public", "platform", "admin"], str]
 
 TokenId: TypeAlias = str
 
-TokenKind: TypeAlias = Union[Literal["personal", "service", "cli"], str]
+TokenKind: TypeAlias = Union[Literal["personal", "service", "cli", "exchange"], str]
 
 TokenScope: TypeAlias = Union[Literal["read", "run", "write"], str]
 

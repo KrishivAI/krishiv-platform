@@ -80,11 +80,11 @@ impl Signed {
         }
     }
 
-    /// Whether the caller is a service principal (a service token's) rather than a person (a session's, a personal
-    /// or CLI token's).
+    /// Whether the caller is a service principal (a service or exchange token's) rather than a person (a session's,
+    /// a personal or CLI token's).
     #[must_use]
     pub fn is_service(&self) -> bool {
-        self.token_kind == Some(TokenKind::Service)
+        self.token_kind.is_some_and(TokenKind::is_service)
     }
 
     /// The request's token; `None` for a session.
@@ -118,7 +118,9 @@ pub async fn authenticate(
         request.extensions_mut().insert(match signed.token_kind {
             None => CallerClient::Console,
             Some(TokenKind::Cli) => CallerClient::Cli,
-            Some(TokenKind::Personal | TokenKind::Service) => CallerClient::Api,
+            Some(TokenKind::Personal | TokenKind::Service | TokenKind::Exchange) => {
+                CallerClient::Api
+            }
         });
         if let Some(token) = signed.token() {
             request.extensions_mut().insert(CallerToken(token));

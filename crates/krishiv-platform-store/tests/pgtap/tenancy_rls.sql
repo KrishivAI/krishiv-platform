@@ -375,6 +375,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('api_tokens', 'org_id', 'organization',
          'INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', ''cli'', ''00000000-0000-4000-8000-0000000000c1'', ''x'', now())',
          'name = ''renamed''', false, NULL, false, NULL),
+        ('trust_rules', 'org_id', 'organization',
+         'INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''github'', ''https://x'', ''{}'')',
+         'token_minutes = 30', false, NULL, false, NULL),
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
@@ -912,6 +915,10 @@ BEGIN
     INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at)
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('t' || o, 'UTF8')), 'kp_', 'personal',
            tap_tests.id('p' || o), o, now() + interval '1 day'
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims)
+    SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'github',
+           'https://token.actions.githubusercontent.com', '{}'
     FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at)
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('d' || o, 'UTF8')), sha256(convert_to('u' || o, 'UTF8')),

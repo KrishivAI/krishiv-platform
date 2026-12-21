@@ -8909,7 +8909,8 @@
             "enum": [
               "personal",
               "service",
-              "cli"
+              "cli",
+              "exchange"
             ],
             "type": "string"
           },

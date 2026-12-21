@@ -6040,7 +6040,7 @@ export interface components {
          */
         TokenId: string;
         /** @description The kinds of token (`api_tokens.kind`). */
-        TokenKind: ("personal" | "service" | "cli") | string;
+        TokenKind: ("personal" | "service" | "cli" | "exchange") | string;
         /** @description `POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code. */
         TokenRequest: {
             /** @description For `authorization_code`. */

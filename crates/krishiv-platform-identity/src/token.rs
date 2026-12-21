@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Personal, service and CLI tokens (the "Personal token, service token" row and rule 5; section 5 `api_tokens`;
+//! Personal, service, CLI and exchange tokens (the "Personal token, service token" row and rule 5; section 5 `api_tokens`;
 //! `tenancy.md` section 4 rule 7): made, found by the `Authorization: Bearer` text on each request, deleted, and
 //! the CLI's ended by sign out everywhere.
 //!
 //! **The text.** [`crate::opaque`]'s form with a prefix per kind: `kpat` (personal), `ksat` (service), `kcli`
-//! (CLI). [`parse`] reads the kind and the organization with no database call. Only [`hash`] is stored (SHA-256
+//! (CLI), `kxat` (exchange: a service principal's, made from a trust rule). [`parse`] reads the kind and the organization with no database call. Only [`hash`] is stored (SHA-256
 //! of a domain tag and the whole text, so the kind is bound into it), and `prefix` keeps the kind's prefix and
 //! the first six random characters, so a person can tell tokens apart in a list.
 //!
@@ -55,6 +55,7 @@ pub const fn prefix(kind: TokenKind) -> &'static str {
         TokenKind::Personal => "kpat",
         TokenKind::Service => "ksat",
         TokenKind::Cli => "kcli",
+        TokenKind::Exchange => "kxat",
     }
 }
 
@@ -63,6 +64,7 @@ const fn kind_str(kind: TokenKind) -> &'static str {
         TokenKind::Personal => "personal",
         TokenKind::Service => "service",
         TokenKind::Cli => "cli",
+        TokenKind::Exchange => "exchange",
     }
 }
 
@@ -79,6 +81,7 @@ fn parse_kind(text: &str) -> Option<TokenKind> {
         "personal" => Some(TokenKind::Personal),
         "service" => Some(TokenKind::Service),
         "cli" => Some(TokenKind::Cli),
+        "exchange" => Some(TokenKind::Exchange),
         _ => None,
     }
 }
@@ -96,7 +99,7 @@ fn parse_scope(text: &str) -> Option<TokenScope> {
 /// form.
 #[must_use]
 pub fn parse(text: &str) -> Option<(TokenKind, Uuid)> {
-    [TokenKind::Personal, TokenKind::Service, TokenKind::Cli]
+    TokenKind::ALL
         .into_iter()
         .find_map(|kind| opaque::split(prefix(kind), text).map(|(org, _)| (kind, org)))
 }
@@ -523,7 +526,7 @@ pub struct TokenPage {
 /// `GET /api/v1/me/tokens`: one page of the principal's live tokens, `size` at most, after `after`, oldest
 /// first (by `created_at`, then the id: a total order, so a page token resumes exactly). An ended token is not
 /// listed (nor a CLI token idle [`CLI_IDLE_DAYS`] days): [`find`] no longer answers it and the housekeeping sweep
-/// removes it.
+/// removes it. Nor is an exchange token: one is made per pipeline run, and the rule that made it lists them.
 ///
 /// # Errors
 /// A database refusal as [`CredentialError::Store`]; a stored kind or scope that is not one of ours as a decode
@@ -539,7 +542,7 @@ pub async fn list(
         "SELECT ",
         token_columns!(),
         " FROM api_tokens \
-         WHERE org_id = $1 AND principal_id = $2 \
+         WHERE org_id = $1 AND principal_id = $2 AND kind <> 'exchange' \
            AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
            AND (kind <> 'cli' \
                 OR coalesce(last_used_at, created_at) > clock_timestamp() - make_interval(days => $6)) \
@@ -614,7 +617,7 @@ mod tests {
     #[test]
     fn each_kind_reads_back_from_its_text() -> TestResult {
         let org = Uuid::new_v4();
-        for kind in [TokenKind::Personal, TokenKind::Service, TokenKind::Cli] {
+        for kind in TokenKind::ALL {
             let text = opaque::generate(prefix(kind), org)?;
             assert_eq!(parse(text.expose()), Some((kind, org)));
         }
@@ -636,6 +639,9 @@ mod tests {
             assert_eq!(parse_scope(scope_str(scope)), Some(scope));
         }
         assert_eq!(parse_scope("admin"), None);
-        assert_eq!(kind_str(TokenKind::Cli), "cli");
+        for kind in TokenKind::ALL {
+            assert_eq!(parse_kind(kind_str(kind)), Some(kind));
+        }
+        assert_eq!(parse_kind("session"), None);
     }
 }
