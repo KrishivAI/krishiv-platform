@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use crate::client::{ACT_AS_GROUPS, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
+use crate::client::{ACT_AS_GROUPS, ACT_AS_TOKEN, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
 use crate::codec::ProstCodec;
 use crate::proto::{
     AdminQuery, AdminSession, Any, ArrowBatch, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo,
@@ -139,6 +139,8 @@ pub struct State {
     pub read_only: Vec<Option<String>>,
     /// The [`NO_PATHS`] value of every Spark Connect call, as sent.
     pub no_paths: Vec<Option<String>>,
+    /// The [`ACT_AS_TOKEN`] value of every Spark Connect call, as sent.
+    pub assertions: Vec<Option<String>>,
     /// `GetStatus` is refused (an engine error that names no session).
     pub refuse_status: bool,
     /// Every session released.
@@ -963,6 +965,7 @@ impl tower_service::Service<http::Request<Body>> for Fake {
             // As the engine's layer: every answer to a request whose header was applied carries the confirmation.
             let connect = req.uri().path().starts_with("/spark.connect.");
             let (read_only, no_paths) = (sent(&req, READ_ONLY), sent(&req, NO_PATHS));
+            let assertion = sent(&req, ACT_AS_TOKEN);
             let applied = if connect {
                 let mut state = fake.lock();
                 let on = |v: &Option<String>| v.as_deref() == Some("true");
@@ -974,6 +977,7 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 };
                 state.read_only.push(read_only);
                 state.no_paths.push(no_paths);
+                state.assertions.push(assertion);
                 applied
             } else {
                 None

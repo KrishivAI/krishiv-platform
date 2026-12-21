@@ -50,6 +50,7 @@ fn target(s: &HeldOperation) -> Option<Target> {
         operation_id: s.operation_id,
         mode: s.mode,
         engine_handle: s.engine_handle.clone(),
+        assertion: None,
     })
 }
 

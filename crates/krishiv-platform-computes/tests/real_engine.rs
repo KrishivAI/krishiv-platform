@@ -242,6 +242,7 @@ fn submission(server: &Server, text: &str) -> Submission {
             operation_id: Uuid::now_v7(),
             mode: SessionMode::Read,
             engine_handle: None,
+            assertion: None,
         },
         text: text.to_owned(),
         catalog: None,

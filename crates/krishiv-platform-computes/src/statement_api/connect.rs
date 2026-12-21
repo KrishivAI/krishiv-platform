@@ -277,6 +277,7 @@ struct OwnedIds {
     operation: String,
     user: String,
     mode: SessionMode,
+    assertion: Option<String>,
 }
 
 impl OwnedIds {
@@ -286,6 +287,7 @@ impl OwnedIds {
             operation: target.operation_id.to_string(),
             user: target.principal.to_string(),
             mode: target.mode,
+            assertion: target.assertion.clone(),
         }
     }
 
@@ -295,6 +297,7 @@ impl OwnedIds {
             operation: operation.to_string(),
             user: self.user.clone(),
             mode: self.mode,
+            assertion: self.assertion.clone(),
         }
     }
 
@@ -305,6 +308,7 @@ impl OwnedIds {
             user_id: &self.user,
             groups: groups(self.mode),
             mode: self.mode,
+            assertion: self.assertion.as_deref(),
         }
     }
 }
@@ -1042,6 +1046,7 @@ mod tests {
             operation_id: Uuid::now_v7(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            assertion: None,
         };
         let engine = ConnectEngine::with(None, KEEP, LIFE, wait);
         let submission = Submission {
@@ -1124,6 +1129,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            assertion: None,
         };
         let read = Kept {
             task: Uuid::now_v7(),
@@ -1163,6 +1169,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            assertion: None,
         });
         tokio::time::sleep(LIFE / 2).await;
         assert!(!lock(&engine.0.kept).is_empty());
@@ -1188,6 +1195,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            assertion: None,
         };
         let answer = engine.cancel(&target).await;
         assert_eq!(

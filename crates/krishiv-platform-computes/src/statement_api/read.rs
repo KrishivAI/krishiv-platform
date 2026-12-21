@@ -107,6 +107,7 @@ async fn place(
             operation_id: s.operation_id,
             mode: s.mode,
             engine_handle: s.engine_handle.clone(),
+            assertion: None,
         });
     Ok((placement.compute_name, target))
 }
@@ -771,6 +772,7 @@ mod tests {
             operation_id: Uuid::nil(),
             mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
+            assertion: None,
         };
         let out = Buffer::default();
         let subscriber = tracing_subscriber::registry()

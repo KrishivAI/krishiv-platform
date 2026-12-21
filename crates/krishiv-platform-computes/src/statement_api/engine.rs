@@ -57,6 +57,9 @@ pub struct Target {
     pub mode: SessionMode,
     /// The engine's handle from the submit's answer, when it gave one.
     pub engine_handle: Option<String>,
+    /// The statement's signed act-as assertion, sent on every call, when its member's catalogs act for the
+    /// statement (`compute_members.act_as_path = 'statement'`, C-6); `None` on a `member_token` member.
+    pub assertion: Option<String>,
 }
 
 /// One statement to submit. Its `Debug` leaves the text out (the text is never logged: it can hold literals).

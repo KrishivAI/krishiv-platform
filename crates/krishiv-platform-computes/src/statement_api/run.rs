@@ -416,6 +416,7 @@ impl Task {
                         operation_id: self.row.operation_id,
                         mode: SessionMode::Read,
                         engine_handle: self.row.engine_handle.clone(),
+                        assertion: None,
                     };
                     if let Some(mode) = self.mode(&target).await {
                         target.mode = mode;

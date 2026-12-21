@@ -29,6 +29,7 @@ const IDS: Ids<'static> = Ids {
     user_id: "0193a9a0-0000-7000-8000-0000000000aa",
     groups: &["team a,b", "zürich"],
     mode: SessionMode::Read,
+    assertion: None,
 };
 
 async fn ids_of(stream: tonic::codec::Streaming<ExecutePlanResponse>) -> Vec<Result<String, Code>> {
