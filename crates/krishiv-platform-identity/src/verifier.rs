@@ -19,6 +19,9 @@
 //! trusted and loads at once. Empty (before the first load, or before `init` publishes a key), every token is
 //! refused.
 //!
+//! **The statement assertion** (C-6) is checked here too, by [`PlatformKeys::verify_assertion_at`]: the same key set
+//! and checks, its own `typ` and issuer, so neither kind of token passes as the other.
+//!
 //! *Readings mine (J6-E4):* names `krishiv-jose` for checking; that crate is not in this repository, so this is the
 //! platform's check until it is, on the RustCrypto `p256` the signer uses (no new dependency). The skew is's 60
 //! seconds.
@@ -37,8 +40,12 @@ use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
 use serde_json::Value;
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 use crate::signer::PLATFORM_ISSUER;
+use crate::signer::statement::{
+    ASSERTION_LIFE, ASSERTION_TYPE, AssertedStatement, audience_member, scope_statement,
+};
 
 /// The clock skew a token's times are allowed.
 pub const SKEW: Duration = Duration::from_secs(60);
@@ -185,6 +192,73 @@ impl PlatformKeys {
     /// # Errors
     /// Why it is refused; never the answer. `BearerTokens` logs a fixed cause in its place, not this text.
     pub fn verify_at(&self, token: &str, now: SystemTime) -> Result<Value, String> {
+        self.checked(token, Type::Internal, PLATFORM_ISSUER, now)
+            .map(Value::Object)
+    }
+
+    /// What the statement assertion `token` says, when the `platform` key signed it as one for the listener whose
+    /// root URL is `issuer` and it is live at `now` ([`crate::signer::statement`]'s module doc). Every check of
+    /// [`Self::verify_at`] but the type and the issuer is made; the type is `at+jwt`, never absent, and then: no
+    /// `kind`; the audience one member's; `sub` a principal id; `act.sub` a name; `scope` and `jti` the one statement;
+    /// no longer a life than [`ASSERTION_LIFE`].
+    ///
+    /// # Errors
+    /// Why it is refused; the token route answers `invalid_grant` in its place, not this text.
+    pub fn verify_assertion_at(
+        &self,
+        token: &str,
+        issuer: &str,
+        now: SystemTime,
+    ) -> Result<AssertedStatement, String> {
+        let body = self.checked(token, Type::Assertion, issuer, now)?;
+        if body.contains_key("kind") {
+            return Err("an assertion has no `kind`".to_owned());
+        }
+        let member_id = body
+            .get("aud")
+            .and_then(Value::as_str)
+            .and_then(audience_member)
+            .ok_or("the audience names no member")?;
+        let principal_id = body
+            .get("sub")
+            .and_then(Value::as_str)
+            .and_then(|sub| Uuid::try_parse(sub).ok())
+            .ok_or("the `sub` is not a principal id")?;
+        if body
+            .get("act")
+            .and_then(|act| act.get("sub"))
+            .and_then(Value::as_str)
+            .is_none()
+        {
+            return Err("the assertion names no `act.sub`".to_owned());
+        }
+        let statement_id = body
+            .get("scope")
+            .and_then(Value::as_str)
+            .and_then(scope_statement)
+            .ok_or("the scope names no statement")?;
+        if body.get("jti").and_then(Value::as_str) != Some(statement_id.to_string().as_str()) {
+            return Err("the `jti` is not the scope's statement".to_owned());
+        }
+        let secs = |name: &str| body.get(name).and_then(Value::as_u64).unwrap_or(0);
+        if secs("exp").saturating_sub(secs("iat")) > ASSERTION_LIFE.as_secs() {
+            return Err("the assertion lives longer than a statement may".to_owned());
+        }
+        Ok(AssertedStatement {
+            member_id,
+            principal_id,
+            statement_id,
+        })
+    }
+
+    /// The checks every token of the `platform` key gets: the module doc's, with `typ` and the issuer given.
+    fn checked(
+        &self,
+        token: &str,
+        typ: Type,
+        issuer: &str,
+        now: SystemTime,
+    ) -> Result<serde_json::Map<String, Value>, String> {
         let mut parts = token.split('.');
         let (Some(header), Some(claims), Some(signature), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -198,11 +272,15 @@ impl PlatformKeys {
         if head.contains_key("crit") {
             return Err("the header has `crit`".to_owned());
         }
-        if head
-            .get("typ")
-            .is_some_and(|typ| typ.as_str() != Some("JWT"))
-        {
-            return Err("the type is not JWT".to_owned());
+        let head_typ = head.get("typ").map(Value::as_str);
+        match typ {
+            Type::Internal if head_typ.is_some_and(|t| t != Some("JWT")) => {
+                return Err("the type is not JWT".to_owned());
+            }
+            Type::Assertion if head_typ != Some(Some(ASSERTION_TYPE)) => {
+                return Err(format!("the type is not {ASSERTION_TYPE}"));
+            }
+            Type::Internal | Type::Assertion => {}
         }
         let kid = head
             .get("kid")
@@ -225,8 +303,8 @@ impl PlatformKeys {
                 .map_err(|_| "the signature does not verify".to_owned())?;
         }
         let body = object(claims, "claims")?;
-        if body.get("iss").and_then(Value::as_str) != Some(PLATFORM_ISSUER) {
-            return Err("the issuer is not `platform`".to_owned());
+        if body.get("iss").and_then(Value::as_str) != Some(issuer) {
+            return Err(format!("the issuer is not `{issuer}`"));
         }
         if body.get("sub").and_then(Value::as_str).is_none() {
             return Err("the token has no `sub`".to_owned());
@@ -252,8 +330,17 @@ impl PlatformKeys {
         {
             return Err("the token is not valid yet".to_owned());
         }
-        Ok(Value::Object(body))
+        Ok(body)
     }
+}
+
+/// The header `typ` a token must have.
+#[derive(Clone, Copy)]
+enum Type {
+    /// An internal token's: `JWT`, or none.
+    Internal,
+    /// A statement assertion's: [`ASSERTION_TYPE`], never none.
+    Assertion,
 }
 
 impl VerifyToken for PlatformKeys {
