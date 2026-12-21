@@ -233,6 +233,10 @@ pub async fn find(
 /// Where a version's bytes are: its staging object while it is `pending`; its `versions_key`; or the
 /// path at its store version id, until the version keeper decided to leave it. On a store that keeps no versions the
 /// path holds one object, so only the version the file row says was copied there last has it.
+///
+/// Versions go newest first by row id (a UUID v7 minted in the save's own transaction). `version_seq` cannot be the
+/// key: an outside write no adoption saw has none. Hosts whose clocks differ by more than a save's duration may list
+/// two saves in the wrong order.
 async fn with_bytes(
     conn: &mut PgConnection,
     files: &[Uuid],

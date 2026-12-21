@@ -139,7 +139,7 @@
     }
     let live = true;
     void import("#lib/sql/assist.ts").then((a) => {
-      if (live) v.dispatch({ effects: language.reconfigure(a.sqlSupport(() => undefined)) });
+      if (live) v.dispatch({ effects: language.reconfigure(a.sqlSupport()) });
     });
     return () => {
       live = false;
