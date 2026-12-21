@@ -1,0 +1,1 @@
+- Internal: the closed registry of product-analytics events. Nothing records an event yet.
