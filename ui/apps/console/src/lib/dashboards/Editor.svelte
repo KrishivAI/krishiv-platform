@@ -11,7 +11,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { pickCompute, storedChoice } from "#lib/computes/ComputePicker.svelte";
-  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -81,8 +81,9 @@
   // ---- The rows: the saved dashboard's own run, and a run of its own for each query that is not saved yet ----
   const queries = createQuery(() => savedQueriesQuery(ws));
   const usable = createQuery(() => usableComputesQuery(ws));
+  const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const names = $derived(usable.data?.items.map((c) => c.name) ?? []);
-  const compute = $derived(d.compute ?? pickCompute(usable.data?.items ?? [], storedChoice(ws))?.name);
+  const compute = $derived(d.compute ?? pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data)?.name);
   const run = createQuery(() => ({
     ...runQuery(ws, id, {
       version: saved.version,
