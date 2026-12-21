@@ -470,7 +470,12 @@ impl ComputePlacement for Repair {
                     .fetch_optional(&mut *tx)
                     .await;
                 if let Ok(mut locked) = self.locked.lock() {
-                    *locked = Some(taken.is_err());
+                    // Only "lock not available" (55P03) shows the row is held; any other error is not the lock.
+                    *locked = Some(match &taken {
+                        Ok(_) => false,
+                        Err(sqlx::Error::Database(e)) => e.code().as_deref() == Some("55P03"),
+                        Err(_) => false,
+                    });
                 }
             }
             Ok(())

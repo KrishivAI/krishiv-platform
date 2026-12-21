@@ -583,7 +583,7 @@ impl Target {
     pub(crate) async fn read(tx: &mut TenantTx, job: &str) -> Result<Self, ApiError> {
         let id = job.parse::<JobId>().ok().map(|id| id.as_uuid());
         let found: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, name FROM jobs WHERE CASE WHEN $1::uuid IS NULL THEN name_key = $2 ELSE id = $1 END",
+            "SELECT id, name FROM jobs WHERE CASE WHEN $1::uuid IS NULL THEN name_key = $2 ELSE id = $1 END FOR UPDATE",
         )
         .bind(id)
         .bind(path_key(job))

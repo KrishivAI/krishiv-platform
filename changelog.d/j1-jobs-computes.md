@@ -1,2 +1,2 @@
-- Added: job computes. A compute of kind `job` is made once per run, owned by the run-as identity, and removed after the run ends. Runs are not placed on computes yet, so none is made.
+- Added: job computes. A compute of kind `job` is made once per run, owned by the run-as identity, and removed after the run ends.
 - Upgrade: the migration adds `computes.job_run_id` and an index on it. No action is needed.

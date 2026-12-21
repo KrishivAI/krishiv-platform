@@ -577,6 +577,7 @@ impl JobOf {
                 let detail =
                     json!({ "state": RunState::Cancelled.as_str(), "overlap_outcome": "replaced" });
                 event(tx, key, run, "run.state", detail).await?;
+                record::replaced(tx, key, run).await?;
                 run_ends.push(RunEnd {
                     state: RunState::Cancelled,
                     trigger: TriggerKind::parse(&row.try_get::<String, _>("trigger_kind")?),
@@ -595,6 +596,7 @@ impl JobOf {
                 let (_, end) =
                     outcome::cancel(tx, &key.holder(), Actor::Loop("jobs.trigger"), run).await?;
                 run_ends.extend(end);
+                record::replaced(tx, key, run).await?;
                 let active: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                     "SELECT state IN {ACTIVE} FROM runs WHERE org_id = $2 AND workspace_id = $3 AND id = $1"
                 )))

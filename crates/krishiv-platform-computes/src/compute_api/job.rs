@@ -22,7 +22,7 @@ use super::ComputeApi;
 use super::create::{engine_setting, idle_timeout};
 use super::edit::remove_in;
 use crate::claims::ComputeKey;
-use crate::refusal::GateRefusal;
+use crate::refusal::{GateRefusal, StartRefusal};
 use crate::settings::Profile;
 use crate::start::{self, AskError, AskedStart, Outside};
 
@@ -38,6 +38,8 @@ pub enum JobRefused {
     Gate(GateRefusal),
     /// The workspace holds [`MOST_JOB_COMPUTES`] already.
     Limit,
+    /// The queue of compute starts is full: the system's refusal, asked again later.
+    Busy,
 }
 
 /// The compute, or why none starts.
@@ -399,10 +401,14 @@ async fn record(
         .map(drop)
 }
 
-/// A gate refusal is an answer; anything else is a failure.
+/// A gate refusal, a full quota and a full queue of starts are answers; anything else is a failure.
 fn refused(e: AskError) -> Result<Started, ApiError> {
     match e {
         AskError::Refused(refusal) => Ok(Err(JobRefused::Gate(refusal))),
+        AskError::Quota(_) => Ok(Err(JobRefused::Gate(GateRefusal::Stopped(
+            StartRefusal::Quota,
+        )))),
+        AskError::Full(_) => Ok(Err(JobRefused::Busy)),
         other => Err(failed(super::during("the job compute's start: ", &other))),
     }
 }

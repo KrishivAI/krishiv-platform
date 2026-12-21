@@ -181,6 +181,10 @@ fn placement(started: Started, rule: i16, what: &str) -> Placement {
             PlacementWait::Quota,
             format!("the workspace has {MOST_JOB_COMPUTES} job computes"),
         ),
+        JobRefused::Busy => (
+            PlacementWait::Quota,
+            "the queue of compute starts is full".to_owned(),
+        ),
         JobRefused::Gate(GateRefusal::Stopped(word)) => {
             let reason = if word == StartRefusal::Quota {
                 PlacementWait::Quota

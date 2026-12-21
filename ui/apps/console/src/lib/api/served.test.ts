@@ -48,23 +48,6 @@ const WAITING: Record<string, readonly string[]> = {
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],
-  // Closed in the menu (`WORKSPACE_PAGES`).
-  "JB1-5": [
-    "GET /w/{}/jobs",
-    "POST /w/{}/jobs",
-    "GET /w/{}/jobs/fires",
-    "GET /w/{}/jobs/fires/preview",
-    "GET /w/{}/jobs/{}",
-    "PATCH /w/{}/jobs/{}",
-    "POST /w/{}/jobs/{}:pause",
-    "POST /w/{}/jobs/{}:resume",
-    "POST /w/{}/jobs/{}:run",
-    "GET /w/{}/jobs/{}/versions",
-    "GET /w/{}/runs",
-    "GET /w/{}/runs/{}",
-    "POST /w/{}/runs/{}:cancel",
-    "GET /w/{}/runs/{}/tasks",
-  ],
   "JB1-10": [
     "GET /w/{}/projects",
     "GET /w/{}/projects/{}/targets/{}",

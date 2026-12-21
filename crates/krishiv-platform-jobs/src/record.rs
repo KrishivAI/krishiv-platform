@@ -176,3 +176,31 @@ pub(crate) async fn fired(
     record.details = &details;
     write_held_record(tx, &record).await.map(drop)
 }
+
+/// Writes the record of the run `run` that the trigger `key` cancelled because its job's overlap policy replaces runs.
+pub(crate) async fn replaced(
+    tx: &mut CrossOrgTx,
+    key: &TriggerKey,
+    run: Uuid,
+) -> Result<(), StoreError> {
+    let job = JobId::from_uuid(key.job_id).to_string();
+    let run_id = RunId::from_uuid(run).to_string();
+    let details = [
+        ("actor", "scheduler"),
+        ("job_id", job.as_str()),
+        ("overlap_outcome", "replaced"),
+    ];
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        "run.cancel",
+        Outcome::Allowed,
+    );
+    record.object = Some(Object {
+        kind: "run",
+        id: Some(&run_id),
+        name: None,
+    });
+    record.details = &details;
+    write_held_record(tx, &record).await.map(drop)
+}
