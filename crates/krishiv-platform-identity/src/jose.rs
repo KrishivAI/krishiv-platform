@@ -214,14 +214,23 @@ pub fn parse_pasted_jwks(bytes: &[u8]) -> Result<Vec<Jwk>, JoseError> {
         .collect()
 }
 
-/// An RSA modulus of 2048 to 8192 bits, the sizes the verifier accepts; every P-256 key [`jwk`] keeps.
+/// A key the verifier can use, checked when it is pasted rather than at the first exchange: an odd RSA modulus of
+/// 2048 to 8192 bits, the sizes the verifier accepts, with an odd exponent from 3 to below 2^33 (the verifier's
+/// range); a P-256 point on the curve.
 fn usable(key: &Jwk) -> bool {
     match &key.material {
-        Material::Rsa { n, .. } => n.first().is_some_and(|top| {
-            let bits = n.len() * 8 - top.leading_zeros() as usize;
-            (2048..=8192).contains(&bits)
-        }),
-        Material::P256(_) => true,
+        Material::Rsa { n, e } => {
+            let modulus = n.first().is_some_and(|top| {
+                let bits = n.len() * 8 - top.leading_zeros() as usize;
+                (2048..=8192).contains(&bits)
+            }) && n.last().is_some_and(|low| low & 1 == 1);
+            let exponent = e.len() <= 5
+                && e.iter().fold(0_u64, |v, b| (v << 8) | u64::from(*b)) >= 3
+                && e.iter().fold(0_u64, |v, b| (v << 8) | u64::from(*b)) < 1 << 33
+                && e.last().is_some_and(|low| low & 1 == 1);
+            modulus && exponent
+        }
+        Material::P256(point) => p256::ecdsa::VerifyingKey::from_sec1_bytes(point).is_ok(),
     }
 }
 
@@ -897,10 +906,26 @@ pub(crate) mod tests {
             key["n"] = json!(b64(&[0x7f; 256]));
             key
         };
+        // A point off the curve, an even modulus, even or out-of-range exponents.
+        let mut off = ec.jwk("k4");
+        off["y"] = json!(b64(&[1; 32]));
+        let rsa_with =
+            |member: &str, value: Vec<u8>| -> Result<Value, Box<dyn std::error::Error>> {
+                let mut key = rsa_jwk(KeySize::Rsa2048)?;
+                key[member] = json!(b64(&value));
+                Ok(key)
+            };
+        let even_n = rsa_with("n", [vec![0xc0], vec![0xff; 254], vec![0xfe]].concat())?;
         for bad in [
             enc,
             short,
             small,
+            off,
+            even_n,
+            rsa_with("e", vec![1])?,
+            rsa_with("e", vec![1, 0, 0])?,
+            rsa_with("e", vec![2, 0, 0, 0, 1])?,
+            rsa_with("e", vec![1, 0, 0, 0, 0, 1])?,
             json!({"kty": "EC", "crv": "P-384", "x": "AA", "y": "AA"}),
             json!({"kty": "RSA", "alg": "PS256", "n": "AQAB", "e": "AQAB"}),
             json!("text"),

@@ -91,6 +91,8 @@ struct Principal {
     active: bool,
     /// Its last reactivation, in whole seconds rounded up.
     reactivated_at: Option<i64>,
+    /// The same, exact in microseconds, which the token's statement asks again.
+    reactivated_us: Option<i64>,
 }
 
 /// Why a subject token was refused, for the audit record; never answered.
@@ -102,6 +104,7 @@ enum Why {
     KeysUnavailable,
     Scope,
     Changed,
+    Limited,
 }
 
 impl Why {
@@ -113,6 +116,7 @@ impl Why {
             Self::KeysUnavailable => "the issuer's keys are unavailable",
             Self::Scope => "the scope is wider than the rule's",
             Self::Changed => "the service principal or the rule changed during the exchange",
+            Self::Limited => "the service principal's exchange limit is reached",
         }
     }
 }
@@ -242,18 +246,22 @@ async fn principal(
     org_id: Uuid,
     principal_id: Uuid,
 ) -> Result<Option<Principal>, sqlx::Error> {
-    let row: Option<(bool, Option<i64>)> = sqlx::query_as(
-        "SELECT state = 'active', ceil(extract(epoch FROM reactivated_at))::bigint \
+    let row: Option<(bool, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT state = 'active', ceil(extract(epoch FROM reactivated_at))::bigint, \
+                (extract(epoch FROM reactivated_at) * 1000000)::bigint \
          FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'service'",
     )
     .bind(org_id)
     .bind(principal_id)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(row.map(|(active, reactivated_at)| Principal {
-        active,
-        reactivated_at,
-    }))
+    Ok(
+        row.map(|(active, reactivated_at, reactivated_us)| Principal {
+            active,
+            reactivated_at,
+            reactivated_us,
+        }),
+    )
 }
 
 /// The principal's live rules for `issuer`, in the order they were made.
@@ -297,26 +305,39 @@ enum Tried {
     KeysUnavailable,
 }
 
+/// The checks of one rule's token, with the clock read when they run: a key fetch may have taken seconds.
+struct Expect<'a> {
+    issuer: &'a str,
+    audience: &'a str,
+    not_before: Timestamp,
+}
+
+impl Expect<'_> {
+    fn now(&self, api: &AuthApi) -> ExchangeExpected<'_> {
+        ExchangeExpected {
+            issuer: self.issuer,
+            audience: self.audience,
+            now: api.now(),
+            not_before: self.not_before,
+        }
+    }
+}
+
 /// Tries one rule whole: its keys, the token's checks, its claims.
-async fn try_rule(
-    api: &AuthApi,
-    rule: &Candidate,
-    subject: &str,
-    expected: &ExchangeExpected<'_>,
-) -> Tried {
+async fn try_rule(api: &AuthApi, rule: &Candidate, subject: &str, expect: &Expect<'_>) -> Tried {
     let verified = if let Some(pasted) = &rule.keys {
         let Ok(keys) = jose::parse_pasted_jwks(pasted.as_bytes()) else {
             return Tried::Refused;
         };
-        jose::verify_exchange_token(subject, &keys, expected)
+        verify_with(subject, &keys, &expect.now(api))
     } else {
-        let keys = match api.exchange_keys().keys(expected.issuer).await {
+        let keys = match api.exchange_keys().keys(expect.issuer).await {
             Ok(keys) => keys,
             Err(_) => return Tried::KeysUnavailable,
         };
-        match verify_with(subject, &keys, expected) {
-            Err(JoseError::NoKey) => match api.exchange_keys().refetch(expected.issuer).await {
-                Ok(Some(fresh)) => verify_with(subject, &fresh, expected),
+        match verify_with(subject, &keys, &expect.now(api)) {
+            Err(JoseError::NoKey) => match api.exchange_keys().refetch(expect.issuer).await {
+                Ok(Some(fresh)) => verify_with(subject, &fresh, &expect.now(api)),
                 Ok(None) => Err(JoseError::NoKey),
                 Err(_) => return Tried::KeysUnavailable,
             },
@@ -365,6 +386,7 @@ async fn record_refusal(
         chain: None,
         reason_class: Some(match why {
             Why::Scope => INVALID_SCOPE,
+            Why::Limited => ErrorCode::RateLimited.as_str(),
             _ => INVALID_SUBJECT_TOKEN,
         }),
     };
@@ -468,7 +490,6 @@ pub(crate) async fn exchange(
     }
 
     // Each rule whole, in the order made; the first match is used (section 5 step 3).
-    let now = api.now();
     let mut keys_unavailable = false;
     let mut matched = None;
     for rule in &rules {
@@ -478,13 +499,12 @@ pub(crate) async fn exchange(
         let Ok(not_before) = Timestamp::from_second(not_before) else {
             continue;
         };
-        let expected = ExchangeExpected {
+        let expect = Expect {
             issuer: &issuer,
             audience: shape.audience,
-            now,
             not_before,
         };
-        match try_rule(api, rule, shape.subject, &expected).await {
+        match try_rule(api, rule, shape.subject, &expect).await {
             Tried::Matched(claims) => {
                 matched = Some((rule, claims));
                 break;
@@ -534,13 +554,36 @@ pub(crate) async fn exchange(
         return Err(wider_scope());
     }
     if let Err(limited) = api.exchange_limits().take(principal_id) {
+        record_refusal(
+            api,
+            org_id,
+            from,
+            support,
+            &principal_text,
+            Why::Limited,
+            Some(&issuer),
+        )
+        .await?;
         return Ok(limited.into_response());
     }
 
-    let mut tx = open(api, org_id).await?;
-    let made = token::create_exchange(&mut tx, org_id, rule.id, principal_id, scope)
-        .await
-        .map_err(credential_failure);
+    let mut tx = match open(api, org_id).await {
+        Ok(tx) => tx,
+        Err(e) => {
+            api.exchange_limits().refund(principal_id);
+            return Err(e);
+        }
+    };
+    let made = token::create_exchange(
+        &mut tx,
+        org_id,
+        rule.id,
+        principal_id,
+        scope,
+        found.reactivated_us,
+    )
+    .await
+    .map_err(credential_failure);
     let made = match made {
         Ok(Some(made)) => made,
         Ok(None) => {

@@ -116,11 +116,12 @@ impl World {
             text = format!("kxat_{rest}");
             sqlx::query(
                 "UPDATE api_tokens SET kind = 'exchange', rule_id = $2, hash = $3, \
-                 prefix = 'kxat_' || substr(prefix, 6) WHERE id = $1",
+                 prefix = 'kxat_' || substr(prefix, 6) WHERE org_id = $4 AND id = $1",
             )
             .bind(made.id.as_uuid())
             .bind(rule)
             .bind(token::hash(&text).as_slice())
+            .bind(self.org)
             .execute(&mut *tx)
             .await?;
         }
@@ -135,24 +136,26 @@ impl World {
         Ok(live)
     }
 
-    /// Counts the rows `sql` selects for the service principal, as a superuser.
+    /// Counts the rows `sql` selects for the organization (`$1`) and the service principal (`$2`), as a superuser.
     async fn count(&self, sql: &'static str) -> Result<i64, Box<dyn Error>> {
         let mut admin = self.db.connect_admin().await?;
         Ok(sqlx::query_scalar(sql)
+            .bind(self.org)
             .bind(self.sp.as_uuid())
             .fetch_one(&mut admin)
             .await?)
     }
 
+    /// Runs `sql` for the organization (`$1`) as a superuser.
     async fn admin(&self, sql: &'static str) -> TestResult {
         let mut admin = self.db.connect_admin().await?;
-        sqlx::query(sql).execute(&mut admin).await?;
+        sqlx::query(sql).bind(self.org).execute(&mut admin).await?;
         Ok(())
     }
 }
 
-const TOKENS: &str = "SELECT count(*) FROM api_tokens WHERE principal_id = $1";
-const RULES: &str = "SELECT count(*) FROM trust_rules WHERE principal_id = $1";
+const TOKENS: &str = "SELECT count(*) FROM api_tokens WHERE org_id = $1 AND principal_id = $2";
+const RULES: &str = "SELECT count(*) FROM trust_rules WHERE org_id = $1 AND principal_id = $2";
 
 #[tokio::test]
 async fn an_exchange_token_acts_as_its_service_principal_and_is_not_listed() -> TestResult {
@@ -191,16 +194,19 @@ async fn an_exchange_token_names_its_rule_and_goes_with_it() -> TestResult {
         .token(sp, TokenKind::Service, Expiry::Longest, None)
         .await?;
     let mut tx = w.db.store.organization(w.org).await?;
-    let no_rule = sqlx::query("UPDATE api_tokens SET kind = 'exchange' WHERE id = $1")
-        .bind(other.as_uuid())
-        .execute(&mut *tx)
-        .await;
+    let no_rule =
+        sqlx::query("UPDATE api_tokens SET kind = 'exchange' WHERE org_id = $2 AND id = $1")
+            .bind(other.as_uuid())
+            .bind(w.org)
+            .execute(&mut *tx)
+            .await;
     assert!(no_rule.is_err(), "an exchange token names its rule");
     tx.rollback().await?;
     let mut tx = w.db.store.organization(w.org).await?;
-    let with_rule = sqlx::query("UPDATE api_tokens SET rule_id = $2 WHERE id = $1")
+    let with_rule = sqlx::query("UPDATE api_tokens SET rule_id = $2 WHERE org_id = $3 AND id = $1")
         .bind(other.as_uuid())
         .bind(rule)
+        .bind(w.org)
         .execute(&mut *tx)
         .await;
     assert!(with_rule.is_err(), "only an exchange token names a rule");
@@ -210,18 +216,21 @@ async fn an_exchange_token_names_its_rule_and_goes_with_it() -> TestResult {
         .token(w.asha, TokenKind::Personal, Expiry::Longest, None)
         .await?;
     let mut tx = w.db.store.organization(w.org).await?;
-    let foreign =
-        sqlx::query("UPDATE api_tokens SET kind = 'exchange', rule_id = $2 WHERE id = $1")
-            .bind(asha_token.as_uuid())
-            .bind(rule)
-            .execute(&mut *tx)
-            .await;
+    let foreign = sqlx::query(
+        "UPDATE api_tokens SET kind = 'exchange', rule_id = $2 WHERE org_id = $3 AND id = $1",
+    )
+    .bind(asha_token.as_uuid())
+    .bind(rule)
+    .bind(w.org)
+    .execute(&mut *tx)
+    .await;
     assert!(foreign.is_err(), "the rule is the token holder's");
     tx.rollback().await?;
 
     let mut tx = w.db.store.organization(w.org).await?;
-    sqlx::query("DELETE FROM trust_rules WHERE id = $1")
+    sqlx::query("DELETE FROM trust_rules WHERE org_id = $2 AND id = $1")
         .bind(rule)
+        .bind(w.org)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -237,8 +246,7 @@ async fn deactivation_keeps_the_rules_and_reactivation_records_its_time() -> Tes
     let rule = w.rule().await?;
     w.token(sp, TokenKind::Service, Expiry::Longest, Some(rule))
         .await?;
-    let reactivated =
-        "SELECT count(*) FROM principals WHERE id = $1 AND reactivated_at IS NOT NULL";
+    let reactivated = "SELECT count(*) FROM principals WHERE org_id = $1 AND id = $2 AND reactivated_at IS NOT NULL";
 
     let mut tx = w.db.store.organization(w.org).await?;
     let (off, wrote) = service_principal::deactivate(&mut tx, w.org, w.sp, w.asha)
@@ -261,7 +269,7 @@ async fn deactivation_keeps_the_rules_and_reactivation_records_its_time() -> Tes
 
     // A person has no reactivation time.
     let person = w
-        .admin("UPDATE principals SET reactivated_at = now() WHERE kind = 'person'")
+        .admin("UPDATE principals SET reactivated_at = now() WHERE org_id = $1 AND kind = 'person'")
         .await;
     assert!(person.is_err(), "only a service principal is reactivated");
     Ok(())
@@ -304,7 +312,7 @@ async fn the_sweep_deletes_ended_api_tokens_only() -> TestResult {
     }
     w.token(w.asha, TokenKind::Personal, Expiry::Longest, None)
         .await?;
-    w.admin("UPDATE api_tokens SET expires_at = clock_timestamp() - interval '1 second'")
+    w.admin("UPDATE api_tokens SET expires_at = clock_timestamp() - interval '1 second' WHERE org_id = $1")
         .await?;
     let (live, _) = w
         .token(sp, TokenKind::Service, Expiry::Longest, Some(rule))
@@ -333,5 +341,40 @@ async fn the_sweep_deletes_ended_api_tokens_only() -> TestResult {
     kept.sort();
     assert_eq!(left, kept);
     assert_eq!(w.count(RULES).await?, 1, "the rule stays");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_exchange_is_made_only_for_the_reactivation_it_read() -> TestResult {
+    let w = World::new().await?;
+    let sp = w.sp.as_uuid();
+    let rule = w.rule().await?;
+    let world = &w;
+    let exchange = |reactivated_us: Option<i64>| async move {
+        let w = world;
+        let mut tx = w.db.store.organization(w.org).await?;
+        let made =
+            token::create_exchange(&mut tx, w.org, rule, sp, TokenScope::Read, reactivated_us)
+                .await?;
+        tx.commit().await?;
+        Ok::<_, Box<dyn Error>>(made.is_some())
+    };
+    assert!(exchange(None).await?, "never reactivated");
+
+    w.admin(
+        "UPDATE principals SET reactivated_at = '2026-12-01T00:00:00.123456Z' \
+         WHERE org_id = $1 AND kind = 'service'",
+    )
+    .await?;
+    assert!(!exchange(None).await?, "reactivated after the read");
+    assert!(
+        !exchange(Some(1_796_083_200_123_000)).await?,
+        "the time is compared to the microsecond"
+    );
+    assert!(
+        exchange(Some(1_796_083_200_123_456)).await?,
+        "the read reactivation"
+    );
+    assert_eq!(w.count(TOKENS).await?, 2);
     Ok(())
 }

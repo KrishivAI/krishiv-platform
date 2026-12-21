@@ -4936,7 +4936,9 @@ export interface components {
              *     the platform cannot reach. At most 16 KiB and 10 keys, RS256 (2048 to 8192 bits) or ES256, no private
              *     member. They verify this rule's tokens only.
              */
-            keys?: Record<string, never>;
+            keys?: {
+                [key: string]: unknown;
+            };
             /** @description The rule has no end; an organization admin only, and not with `expires_at`. */
             never_expires?: boolean;
             /**

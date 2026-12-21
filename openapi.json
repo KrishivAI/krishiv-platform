@@ -5900,7 +5900,11 @@
             "type": "string"
           },
           "keys": {
+            "additionalProperties": {},
             "description": "`kubernetes` only: the issuer's public keys as a JWK set (`{\"keys\": [...]}`), for a cluster whose discovery\nthe platform cannot reach. At most 16 KiB and 10 keys, RS256 (2048 to 8192 bits) or ES256, no private\nmember. They verify this rule's tokens only.",
+            "propertyNames": {
+              "type": "string"
+            },
             "type": "object"
           },
           "never_expires": {

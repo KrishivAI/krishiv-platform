@@ -16,7 +16,7 @@ use axum::body::Body;
 use axum::http::{HeaderValue, Request, StatusCode, header};
 use jiff::Timestamp;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
-use krishiv_platform_api::idempotency::Idempotency;
+use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, Idempotency};
 use krishiv_platform_api::{
     ApiRouter, CSRF_HEADER, Caller, FrameConfig, Listener, RouteEntry, RouteTable,
 };
@@ -211,7 +211,22 @@ impl World {
         uri: &str,
         body: Option<Value>,
     ) -> Result<Answer, Box<dyn Error>> {
+        self.keyed(token, method, uri, None, body).await
+    }
+
+    /// [`Self::call`] with an `Idempotency-Key`.
+    async fn keyed(
+        &self,
+        token: &str,
+        method: &str,
+        uri: &str,
+        key: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
         let mut request = Request::builder().method(method).uri(uri);
+        if let Some(key) = key {
+            request = request.header(IDEMPOTENCY_KEY, key);
+        }
         request = if token.starts_with("kses_") {
             request
                 .header(header::COOKIE, format!("{}={token}", session::COOKIE))
@@ -678,6 +693,33 @@ async fn an_environment_rule_carries_the_warning() -> TestResult {
         .await?;
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
     assert_eq!(made.body["warning"], json!(ENVIRONMENT_WARNING));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_make_replays_under_one_idempotency_key() -> TestResult {
+    let w = World::new().await?;
+    let sp = w.service_principal("deployer").await?;
+    let rules = format!("{BASE}/{sp}/trust-rules");
+    let console = w.session_of(w.asha).await?;
+    let body = json!({
+        "provider": "github",
+        "claims": {"repository_id": "123", "repository_owner_id": "45", "environment": "production"},
+    });
+    let first = w
+        .keyed(&console, "POST", &rules, Some("rule-1"), Some(body.clone()))
+        .await?;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let again = w
+        .keyed(&console, "POST", &rules, Some("rule-1"), Some(body))
+        .await?;
+    assert_eq!(again.status, StatusCode::CREATED, "{}", again.body);
+    assert_eq!(
+        again.body, first.body,
+        "the stored answer, warning included"
+    );
+    assert_eq!(w.rows("trust_rules", uuid_of(&sp)?).await?, 1);
+    assert_eq!(w.records("trust_rule.create").await?.len(), 1);
     Ok(())
 }
 

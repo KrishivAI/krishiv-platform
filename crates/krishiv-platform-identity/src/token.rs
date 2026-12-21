@@ -260,7 +260,9 @@ pub struct Exchanged {
 /// Makes the exchange token of one rule (the token exchange note sections 5 step 5 and 6) in the caller's
 /// transaction, in one statement that also asks whether the service principal is still `active` and the rule still
 /// exists and has not ended, holding both rows until the transaction ends so a deactivation or a delete waits for
-/// it. The token has the rule's scope or the narrower `scope`, the rule's workspaces, and ends `token_minutes` on,
+/// it. `reactivated_us` is the principal's `reactivated_at` as read before the subject token was checked (whole
+/// microseconds since the epoch, `None` for never): a reactivation since then moves the token's earliest `iat`, so it
+/// refuses too. The token has the rule's scope or the narrower `scope`, the rule's workspaces, and ends `token_minutes` on,
 /// no later than the rule; the rule's `last_used_at` is set.
 ///
 /// # Errors
@@ -272,6 +274,7 @@ pub async fn create_exchange(
     rule_id: Uuid,
     principal_id: Uuid,
     scope: TokenScope,
+    reactivated_us: Option<i64>,
 ) -> Result<Option<Exchanged>, CredentialError> {
     let kind = TokenKind::Exchange;
     let text = opaque::generate(prefix(kind), org_id)?;
@@ -286,8 +289,9 @@ pub async fn create_exchange(
              JOIN principals p ON p.org_id = r.org_id AND p.id = r.principal_id \
              WHERE r.org_id = $1 AND r.id = $2 AND r.principal_id = $3 \
                AND p.kind = 'service' AND p.state = 'active' \
+               AND (extract(epoch FROM p.reactivated_at) * 1000000)::bigint IS NOT DISTINCT FROM $9::bigint \
                AND (r.expires_at IS NULL OR r.expires_at > clock_timestamp()) \
-             FOR SHARE OF r, p \
+             FOR NO KEY UPDATE OF r FOR SHARE OF p \
          ), made AS ( \
              INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, scope, expires_at, \
                                      workspace_ids, created_at, rule_id) \
@@ -309,6 +313,7 @@ pub async fn create_exchange(
     .bind(shown)
     .bind(kind_str(kind))
     .bind(scope_str(scope))
+    .bind(reactivated_us)
     .fetch_optional(&mut *conn)
     .await?;
     Ok(expires_in.map(|expires_in| Exchanged {

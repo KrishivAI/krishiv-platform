@@ -31,6 +31,7 @@ use krishiv_platform_identity::own::{self, OwnPrincipal};
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::service_principal;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
+use krishiv_platform_identity::throttle::{ExchangeLimits, Limit};
 use krishiv_platform_identity::token_exchange::{
     ACCESS_TOKEN_TYPE, INVALID_SCOPE, INVALID_SUBJECT_TOKEN, JWT_TYPE,
 };
@@ -152,6 +153,11 @@ struct World {
 
 impl World {
     async fn new(keys: &[&Key]) -> Result<Self, Box<dyn Error>> {
+        Self::with_limits(keys, ExchangeLimits::default()).await
+    }
+
+    /// A world whose exchanges are limited by `limits`.
+    async fn with_limits(keys: &[&Key], limits: ExchangeLimits) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let mut tx = db.store.cross_organization().await?;
         let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
@@ -196,7 +202,8 @@ impl World {
             .with_exchange_keys(Arc::new(OutboundExchangeKeys::new(
                 issuer.clone(),
                 clock.clone(),
-            )));
+            )))
+            .with_exchange_limits(limits);
         let app = app(api)?;
         Ok(Self {
             db,
@@ -685,5 +692,34 @@ async fn a_rotated_key_is_fetched_again_once_a_minute() -> TestResult {
         .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(w.issuer.count(JWKS), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_limited_exchange_is_refused_and_recorded() -> TestResult {
+    let key = Key::new("k1")?;
+    let limits = ExchangeLimits::new(Limit {
+        tries: 1,
+        window: std::time::Duration::from_secs(60),
+    });
+    let w = World::with_limits(&[&key], limits).await?;
+    w.rule("github", GITHUB, &repository("acme/app"), None, "read")
+        .await?;
+    let subject = key.sign(&w.github())?;
+    let (status, body) = w.exchange(&w.body(&subject, &json!({}))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = w.exchange(&w.body(&subject, &json!({}))).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(w.exchange_tokens().await?, 1);
+
+    let records = w.records().await?;
+    assert_eq!(records.len(), 2, "{records:?}");
+    let (outcome, details) = &records[1];
+    assert_eq!(outcome, "denied");
+    assert_eq!(
+        details["reason"], "the service principal's exchange limit is reached",
+        "{details}"
+    );
+    assert_eq!(details["issuer"], GITHUB, "{details}");
     Ok(())
 }

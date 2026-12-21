@@ -130,7 +130,7 @@ pub struct NewTrustRule {
     /// the platform cannot reach. At most 16 KiB and 10 keys, RS256 (2048 to 8192 bits) or ES256, no private
     /// member. They verify this rule's tokens only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Object>, nullable = false)]
+    #[schema(value_type = Option<std::collections::HashMap<String, serde_json::Value>>, nullable = false)]
     pub keys: Option<serde_json::Value>,
 }
 

@@ -16,7 +16,7 @@
 //! [`PRINCIPAL_DEACTIVATED`]), the count (`403 quota_exceeded` at [`trust_rule::MAX_RULES`]), the workspaces and
 //! the end (`400`), the row and its record `trust_rule.create` (details `issuer`, `claims` as JSON text, `scope`,
 //! `workspaces` and `service_principal`). The `201` carries the rule and, for a GitHub rule on `environment`, a
-//! warning.
+//! warning. A make honours `Idempotency-Key`: a retry with the same key and body gets the stored `201`.
 //!
 //! **A delete** deletes the rule and the tokens it issued in one transaction, with its record `trust_rule.delete`
 //! (the same details); `204`. Another service principal's rule answers like no rule (`404`).
@@ -30,6 +30,7 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
 use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::audit::Object;
@@ -44,7 +45,7 @@ use crate::org;
 use crate::own::{
     Context, ListQuery, Paging, may_change, next_token, open, paging, session_required, signed,
 };
-use crate::routes::{commit, store_failure};
+use crate::routes::{commit, internal, store_failure};
 use crate::service_principal;
 use crate::service_principal_routes::PRINCIPAL_DEACTIVATED;
 use crate::trust_rule::{
@@ -194,11 +195,16 @@ pub(crate) async fn list(
 }
 
 /// `POST /api/v1/org/service-principals/{service_principal}/trust-rules`: a trust rule.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler takes one argument per extractor: the path and the idempotency key beside the body"
+)]
 pub(crate) async fn create(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
     recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    IdempotentRequest(reservation): IdempotentRequest,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
     ApiJson(body): ApiJson<NewTrustRule>,
@@ -285,10 +291,17 @@ pub(crate) async fn create(
                 &details.pairs(),
             )
             .await?;
-        Ok(CreatedTrustRule {
+        let created = CreatedTrustRule {
             rule,
             warning: checked.warning.map(str::to_owned),
-        })
+        };
+        let json = serde_json::to_value(&created)
+            .map_err(|_| internal("the trust rule cannot be written as JSON"))?;
+        let stored = StoredAnswer::new(StatusCode::CREATED, json);
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok(stored)
     }
     .await;
     let object = Object {
@@ -296,7 +309,7 @@ pub(crate) async fn create(
         id: None,
         name: None,
     };
-    let created = context
+    let stored = context
         .end(
             attempt,
             &org::TRUST_RULE_CREATE,
@@ -308,7 +321,7 @@ pub(crate) async fn create(
             made,
         )
         .await?;
-    Ok((StatusCode::CREATED, ApiJson(created)).into_response())
+    Ok(stored.into_response())
 }
 
 /// `DELETE /api/v1/org/service-principals/{service_principal}/trust-rules/{rule}`: deletes one of its rules and

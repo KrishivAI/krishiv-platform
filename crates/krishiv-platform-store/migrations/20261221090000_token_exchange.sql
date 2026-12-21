@@ -3,6 +3,10 @@
 -- Token exchange for service principals (RFC 8693): the trust rules, the exchange tokens they issue, and the time of a
 -- service principal's last reactivation. Also the sweep of ended API tokens: every exchange is a row of `api_tokens`,
 -- and nothing removed an ended row before.
+--
+-- The checks and the foreign key on existing tables are added NOT VALID, so the locks are held only for the catalog
+-- change: existing rows are validated by 20261221090100 under a lock that lets reads and writes go on. New writes are
+-- checked from here on. The indexes on `api_tokens` are built CONCURRENTLY by 20261221090200 and 20261221090300.
 SET lock_timeout = '5s';
 
 -- What a subject token from an outside issuer must show to be exchanged for a token of one service principal. A rule
@@ -43,20 +47,19 @@ SELECT tenancy_apply('trust_rules', 'organization');
 -- existing check: only a service token may have no end).
 ALTER TABLE api_tokens DROP CONSTRAINT api_tokens_kind_check;
 ALTER TABLE api_tokens ADD CONSTRAINT api_tokens_kind_check
-    CHECK (kind IN ('personal', 'service', 'cli', 'exchange'));
+    CHECK (kind IN ('personal', 'service', 'cli', 'exchange')) NOT VALID;
 ALTER TABLE api_tokens ADD COLUMN rule_id uuid;
-ALTER TABLE api_tokens ADD CONSTRAINT api_tokens_rule_kind CHECK ((kind = 'exchange') = (rule_id IS NOT NULL));
+ALTER TABLE api_tokens ADD CONSTRAINT api_tokens_rule_kind CHECK ((kind = 'exchange') = (rule_id IS NOT NULL)) NOT VALID;
 ALTER TABLE api_tokens ADD CONSTRAINT api_tokens_rule
-    FOREIGN KEY (org_id, rule_id, principal_id) REFERENCES trust_rules (org_id, id, principal_id) ON DELETE CASCADE;
-CREATE INDEX api_tokens_rule ON api_tokens (org_id, rule_id) WHERE rule_id IS NOT NULL;
+    FOREIGN KEY (org_id, rule_id, principal_id) REFERENCES trust_rules (org_id, id, principal_id) ON DELETE CASCADE
+    NOT VALID;
 
 -- When a service principal was last made active again: a subject token issued before it is refused, so that a
 -- deactivation is not undone by a token stolen before it.
 ALTER TABLE principals ADD COLUMN reactivated_at timestamptz;
 ALTER TABLE principals ADD CONSTRAINT principals_reactivated_service
-    CHECK (kind = 'service' OR reactivated_at IS NULL);
+    CHECK (kind = 'service' OR reactivated_at IS NULL) NOT VALID;
 
 -- Housekeeping's sweep of ended tokens (`store.sign_in_expired`), one organization at a time under its settings,
 -- through the table's `tenancy` policy. A token without end is never swept.
 GRANT DELETE ON api_tokens TO krishiv_platform_xorg;
-CREATE INDEX api_tokens_expires ON api_tokens (expires_at) WHERE expires_at IS NOT NULL;

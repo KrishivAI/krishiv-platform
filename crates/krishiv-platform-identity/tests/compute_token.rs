@@ -199,7 +199,9 @@ impl World {
 fn claims(answer: &Value) -> Result<Value, Box<dyn Error>> {
     let token = answer["token"].as_str().ok_or("no token")?;
     let payload = token.split('.').nth(1).ok_or("not a JWS")?;
-    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?)
+    Ok(serde_json::from_slice(
+        &URL_SAFE_NO_PAD.decode(payload).map_err(|e| e.to_string())?,
+    )?)
 }
 
 #[tokio::test]
