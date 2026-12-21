@@ -8,11 +8,16 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { alertPages, LATE_PAGE } from "./alerts-stubs";
+import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
   DROPPED_PAGE,
+  EXTERNAL,
+  GRANTS,
   lookedUp,
+  SCHEMA_PAGE,
   NOW,
   onboarding,
   setupLink,
@@ -69,6 +74,7 @@ const PAGES: {
     },
   },
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
+  { path: "/w/acme/usage", ready: "Usage", controls: 18, part: ".k-stats" },
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
@@ -86,7 +92,7 @@ const PAGES: {
   },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: 31 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 24 },
+  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
   { path: "/w/acme/settings", ready: "Settings", controls: 18 },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
@@ -105,13 +111,14 @@ const PAGES: {
   { path: "/org/sign-in", ready: "Sign-in", controls: 23 },
   { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
-  { path: "/w/acme/catalog", ready: "Catalog", controls: 19 },
+  { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
   {
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
     longReady: "main.sales",
-    controls: 19,
-    overrides: lookedUp("sch_sales", "schema", "main.sales"),
+    controls: 27,
+    part: "form h2",
+    overrides: SCHEMA_PAGE,
   },
   {
     path: "/w/acme/catalog/main/sales/order",
@@ -128,7 +135,86 @@ const PAGES: {
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
   },
-  { path: "/w/acme/catalog/~deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
+  { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
+  { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
+  {
+    path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
+    ready: "Table from a file",
+    controls: 23,
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
+      },
+    },
+  },
+  // The workspace's branches: the form and a row with Discard.
+  {
+    path: "/w/acme/catalog/__branches",
+    ready: "Branches",
+    controls: 19,
+    part: "form + p ~ ul",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches": {
+        json: {
+          items: [
+            {
+              id: "brn_dev",
+              name: "dev",
+              scope: "workspace",
+              state: "live",
+              created_by: "usr_asha",
+              created_at: NOW,
+              expires_at: "2026-12-31T09:00:00Z",
+              warehouse: "acme@dev/<catalog>",
+            },
+          ],
+        },
+      },
+    },
+  },
+  // External databases (J15.3): a new connection's form, the second step, and a connection's page.
+  {
+    path: "/w/acme/catalog/__connect",
+    ready: "Register a database",
+    controls: 22,
+    part: "[id$='-secret']",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+        json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
+      },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections": { json: { items: [] } },
+    },
+  },
+  {
+    path: "/w/acme/catalog/__connect?connection=con_crm",
+    ready: "Register a database",
+    controls: 20,
+    part: "[id$='-schemas']",
+    overrides: EXTERNAL,
+  },
+  {
+    path: "/w/acme/catalog/__connections/con_crm",
+    ready: "crm_pg",
+    longReady: "crm_pg",
+    controls: 17,
+    part: "table",
+    overrides: EXTERNAL,
+  },
+  // A table's Grants tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
+  {
+    path: "/w/acme/catalog/main/sales/order?tab=grants",
+    ready: "main.sales.order",
+    longReady: "main.sales.order",
+    controls: 25,
+    part: "[role=tabpanel] form h2",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
+      },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants": { json: GRANTS },
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
+    },
+  },
   { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
@@ -156,6 +242,33 @@ const PAGES: {
     controls: 49,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 36 },
+  { path: "/w/acme/dashboards", ready: "Dashboards", controls: 21, overrides: salesPage() },
+  { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 37, overrides: salesPage() },
+  {
+    path: HISTORY_PAGE,
+    ready: "Sales",
+    longReady: "Sales",
+    controls: 47,
+    part: "#db-history .k-diff >> nth=0",
+    overrides: historyPage(),
+  },
+  { path: `${SALES_PAGE}/edit`, ready: "Edit Sales", longReady: /Sales/, controls: 50, overrides: editPage() },
+  { path: "/w/acme/alerts", ready: "Alerts", controls: 25, overrides: alertPages() },
+  { path: "/w/acme/alerts/new", ready: "New alert", controls: 30, overrides: alertPages() },
+  {
+    path: LATE_PAGE,
+    ready: "Late orders",
+    longReady: /Late orders/,
+    controls: 44,
+    overrides: alertPages({ query_changed: true }, 3),
+  },
+  {
+    path: `${LATE_PAGE}/edit`,
+    ready: "Edit Late orders",
+    longReady: /Late orders/,
+    controls: 33,
+    overrides: alertPages(),
+  },
   { path: "/w/acme/projects", ready: "Projects", controls: 19 },
   {
     path: "/w/acme/projects/sales/targets/prod",
@@ -421,6 +534,18 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
         return el ? (window as unknown as RingWindow).__ring(el) : [];
       }, String(i));
       await page.keyboard.press("Tab");
+      // A date field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
+      for (let part = 0; part < 8 && i > 0; part++) {
+        const inside = await page.evaluate(
+          (at) => {
+            const el = document.activeElement;
+            return el instanceof HTMLInputElement && el.type === "datetime-local" && el.dataset.kbIndex === at;
+          },
+          String(i - 1),
+        );
+        if (!inside) break;
+        await page.keyboard.press("Tab");
+      }
       seen.push(
         await page.evaluate((prior) => {
           const el = document.activeElement as HTMLElement | null;
