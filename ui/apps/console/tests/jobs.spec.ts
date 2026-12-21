@@ -290,6 +290,48 @@ test("Repair of a job changed since: either version, each with its own tasks; a 
   expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
 });
 
+const SESSION_OPEN = {
+  status: 409,
+  json: {
+    error: {
+      code: "not_ready",
+      message: "A statement of an earlier attempt of this run may still be running.",
+      hint: "Repair the run again in a minute. If this stays, set `accept_unfinished`: the old statement may then still finish, next to the repaired task.",
+      class: "KRISHIV_JOB_SESSION_OPEN",
+      support_id: "s-3",
+    },
+  },
+};
+
+test("Repair refused for a statement that may still run: accepting it is asked for, and only then sent", async ({
+  page,
+}) => {
+  const stubs = await open(page, RUN_PAGE, { [`POST ${API}/runs/run_212:repair`]: SESSION_OPEN });
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const accept = dialog.getByRole("checkbox", { name: /^Repair without waiting/ });
+  const again = dialog.getByRole("button", { name: "Run 2 tasks" });
+  await expect(again).toBeEnabled();
+  await expect(accept).toHaveCount(0);
+  await again.click();
+  await expect(dialog).toContainText("A statement of an earlier attempt of this run may still be running.");
+  await expect(accept).not.toBeChecked();
+  await again.click();
+  await expect.poll(() => posted(stubs, "/runs/run_212:repair")).toHaveLength(2);
+  await expect(again).toBeEnabled();
+  await accept.check();
+  await again.click();
+  await expect
+    .poll(() => posted(stubs, "/runs/run_212:repair"))
+    .toEqual([{ version: "current" }, { version: "current" }, { version: "current", accept_unfinished: true }]);
+  // A dialog opened again starts without the acceptance.
+  await expect(again).toBeEnabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  await expect(again).toBeEnabled();
+  await expect(accept).toHaveCount(0);
+});
+
 test("A run that succeeded offers Repair only for tasks the job gained since", async ({ page }) => {
   const attempts = DAILY.definition.tasks.map((t, i) => ({
     ...RUN_212_TASKS.items[i],
@@ -371,11 +413,18 @@ test("Replay from a task: what runs and what keeps its result, then a link to th
 test("the open Repair and Replay dialogs fit every screen size, light and dark", async ({ page }) => {
   const tasks = [...DAILY.definition.tasks, { key: "report", kind: "sql", statements: ["SELECT 3"] }];
   const changed = { ...DAILY, current_version: 4, definition: { ...DAILY.definition, tasks } };
-  await open(page, RUN_PAGE, { [`GET ${API}/jobs/job_daily_device_stats`]: { json: changed } });
+  await open(page, RUN_PAGE, {
+    [`GET ${API}/jobs/job_daily_device_stats`]: { json: changed },
+    [`POST ${API}/runs/run_212:repair`]: SESSION_OPEN,
+  });
   await page.getByRole("button", { name: "Repair", exact: true }).click();
   const repair = page.getByRole("dialog", { name: "Repair run run_212" });
   await expect(repair.getByRole("radio")).toHaveCount(2);
   await expect(repair.getByRole("listitem")).toHaveCount(3);
+  await fitsEverywhere(page, repair, { modal: true });
+  // The longest form of the dialog: refused, with the acceptance to tick.
+  await repair.getByRole("button", { name: "Run 3 tasks" }).click();
+  await expect(repair.getByRole("checkbox")).toBeVisible();
   await fitsEverywhere(page, repair, { modal: true });
   await repair.getByRole("button", { name: "Cancel" }).click();
 

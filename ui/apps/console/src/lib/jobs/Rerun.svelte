@@ -7,7 +7,7 @@
      Replay is not shown until the server has its route (`served.ts`). -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { api, body } from "#lib/api/client.ts";
+  import { api, ApiError, body } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
@@ -71,12 +71,15 @@
     void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, run.job_id) });
     void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
   };
+  // Set once the server refused because an earlier statement may still run; it stays through the next try.
+  let unfinished = $state(false);
+  let accept = $state(false);
   const repair = createMutation(() => ({
     mutationFn: async () =>
       body(
         await api.POST("/api/v1/w/{ws}/runs/{run}:repair", {
           params: { path: { ws, run: run.id } },
-          body: { version: choice ? version : "current" },
+          body: { version: choice ? version : "current", ...(accept ? { accept_unfinished: true } : {}) },
         }),
       ),
     onSuccess: (done: Run) => {
@@ -84,6 +87,9 @@
       client.setQueryData(jobKeys.run(ws, run.id), done);
       stale(done);
       onrepaired(done);
+    },
+    onError: (error: Error) => {
+      if (error instanceof ApiError && error.errorClass === "KRISHIV_JOB_SESSION_OPEN") unfinished = true;
     },
   }));
   const replay = createMutation(() => ({
@@ -105,6 +111,8 @@
     repair.reset();
     replay.reset();
     version = "current";
+    unfinished = false;
+    accept = false;
     picked = undefined;
     open = which;
     // The job may have a newer version than the one read for an earlier dialog.
@@ -178,6 +186,9 @@
       {/if}
     {/if}
     {#if repair.isError}<ErrorState error={repair.error} title={m.repairFailed()} />{/if}
+    {#if unfinished}
+      <label class="k-check"><input type="checkbox" bind:checked={accept} /> {m.repairAccept()}</label>
+    {/if}
   {/if}
 </Confirm>
 

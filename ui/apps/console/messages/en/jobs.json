@@ -122,6 +122,7 @@
     "other": "Run {count} tasks"
   },
   "repairFailed": "The run was not repaired",
+  "repairAccept": "Repair without waiting (accept_unfinished). The earlier statement may still finish, next to the repaired task.",
   "repairQueued": "Repair queued: the tasks run again in repair pass {n}.",
   "replayRun": "Replay from a task",
   "replayTitle": "Replay run {run}",

@@ -122,6 +122,7 @@
     "other": "[Rüñ {count} táškš ·····]"
   },
   "repairFailed": "[Thé rüñ wáš ñöt répáîréd ········]",
+  "repairAccept": "[Répáîr wîthöüt wáîtîñg (áççépt_üñfîñîšhéd). Thé éárlîér štátéméñt máý štîll fîñîšh, ñéxt tö thé répáîréd tášk. ··········································]",
   "repairQueued": "[Répáîr qüéüéd: thé táškš rüñ ágáîñ îñ répáîr pášš {n}. ····················]",
   "replayRun": "[Répláý fröm á tášk ······]",
   "replayTitle": "[Répláý rüñ {run} ·····]",

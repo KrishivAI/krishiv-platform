@@ -126,6 +126,7 @@ export const repairVersionGone = (values: { n: string | number }): string => msg
 export const rerunJobDeleted = (): string => msg("jobs", "rerunJobDeleted", "This run's job was deleted, so nothing can be run again.");
 export const repairAction = (values: { count: number }): string => plural("jobs", "repairAction", {"one":"Run {count} task","other":"Run {count} tasks"} as { other: string }, values);
 export const repairFailed = (): string => msg("jobs", "repairFailed", "The run was not repaired");
+export const repairAccept = (): string => msg("jobs", "repairAccept", "Repair without waiting (accept_unfinished). The earlier statement may still finish, next to the repaired task.");
 export const repairQueued = (values: { n: string | number }): string => msg("jobs", "repairQueued", "Repair queued: the tasks run again in repair pass {n}.", values);
 export const replayRun = (): string => msg("jobs", "replayRun", "Replay from a task");
 export const replayTitle = (values: { run: string | number }): string => msg("jobs", "replayTitle", "Replay run {run}", values);
