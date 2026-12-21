@@ -5,7 +5,7 @@
 // closes; no idempotency key goes with a value; a 403, 409, 412 and a lost answer said in the page's words.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { liveEvents, NOW, SECRETS, stubApi, type Overrides } from "./stubs";
+import { nextPoll, runningClock, NOW, SECRETS, stubApi, type Overrides } from "./stubs";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const PATH = "/w/acme/settings/secrets";
@@ -65,15 +65,14 @@ test("the list shows what each secret is for, its owner and when its value was r
   await expect(page.getByText("No secret matches")).toBeVisible();
 });
 
-test("the workspace's settings lead to the page and back", async ({ page }) => {
+test("the workspace's settings offer no way to the page while its routes are not served", async ({ page }) => {
+  // `SECRETS_SERVED` (src/lib/secrets/served.ts) is false until the handlers are mounted; then the link comes back.
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page);
   await page.goto("/w/acme/settings");
   await stubs.settled();
-  await page.getByRole("main").getByRole("link", { name: "Secrets" }).click();
-  await expect(page).toHaveURL(new RegExp(`${PATH}$`));
-  await page.getByRole("main").getByRole("link", { name: "Settings" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/settings$/);
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Secrets" })).toHaveCount(0);
 });
 
 test("New secret sends the value once, without a key, and keeps it nowhere", async ({ page }) => {
@@ -240,15 +239,14 @@ test("Delete asks for the name, says the value is gone for good, and sends the v
 
 test("another tab's change is read again, without closing the form", async ({ page }) => {
   const overrides: Overrides = {};
-  await page.clock.setFixedTime(new Date(NOW));
+  await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  const live = await liveEvents(page);
   await page.goto(PATH);
   await stubs.settled();
   await page.getByRole("button", { name: "Replace value: main.sales.git_token" }).click();
   await page.getByRole("textbox", { name: "New value" }).fill(VALUE);
   overrides[`GET ${W}/secrets`] = { json: { items: [GIT] } };
-  await live.send(`${W}/events`, { type: "secret.update", subject: { type: "object", id: PG.id } });
+  await nextPoll(page);
   await expect(row(page, "pg_password")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "New value" })).toHaveValue(VALUE);
 });

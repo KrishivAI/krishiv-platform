@@ -3,7 +3,7 @@
 // The organization's agents: the list, making one, its owner, suspending and resuming, its credentials.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { liveEvents, NOW, stubApi, type Overrides } from "./stubs";
+import { nextPoll, runningClock, NOW, stubApi, type Overrides } from "./stubs";
 import { AGENTS, CREDENTIALS, LOADER, MADE_SECRET, SALES, TRIAGE } from "./stubs-agents";
 
 const LIST = "/api/v1/org/agents";
@@ -215,16 +215,15 @@ test("a new credential shows its secret once; after Done it is nowhere on the pa
 
 test("a read that fails while the secret is shown does not take it away", async ({ page }) => {
   const overrides: Overrides = {};
-  await page.clock.setFixedTime(new Date(NOW));
+  await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  const live = await liveEvents(page);
   await page.goto(PAGE);
   await stubs.settled();
   await page.getByRole("button", { name: "New credential" }).click();
   await page.getByRole("button", { name: "Make credential" }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
   overrides[`GET ${LIST}/${SALES}`] = { status: 400, json: ERROR("invalid") };
-  await live.send("/api/v1/org/events", { type: "agent.update", subject: { type: "agent", id: SALES } });
+  await nextPoll(page);
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
 });
@@ -255,20 +254,16 @@ test("an id that is none of the organization's agents says so", async ({ page })
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("No such agent");
 });
 
-test("an event reads the agent and its credentials again", async ({ page }) => {
+test("the next poll reads the agent and its credentials again", async ({ page }) => {
   const overrides: Overrides = {};
-  await page.clock.setFixedTime(new Date(NOW));
+  await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  const live = await liveEvents(page);
   await page.goto(PAGE);
   await stubs.settled();
   overrides[`GET ${LIST}/${SALES}`] = { json: { ...SALES_AGENT, state: "suspended", suspended_as: "owner" } };
-  await live.send("/api/v1/org/events", { type: "agent.suspend", subject: { type: "agent", id: SALES } });
+  await nextPoll(page);
   await expect(page.getByText("Suspended by its owner.")).toBeVisible();
   const reads = sentTo(stubs, "GET", `${LIST}/${SALES}/credentials`).length;
-  await live.send("/api/v1/org/events", {
-    type: "agent_credential.create",
-    subject: { type: "agent_credential", id: "agc_new" },
-  });
+  await nextPoll(page);
   await expect.poll(() => sentTo(stubs, "GET", `${LIST}/${SALES}/credentials`).length).toBeGreaterThan(reads);
 });

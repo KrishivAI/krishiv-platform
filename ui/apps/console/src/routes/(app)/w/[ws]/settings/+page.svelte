@@ -7,6 +7,7 @@
      admins only: anyone else has no menu entry and reads "not found" (X8). What a plan sets (retention) has no route
      in phase 1 and is not shown. -->
 <script lang="ts">
+  import { SECRETS_SERVED } from "#lib/secrets/served.ts";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -242,11 +243,13 @@
         <h1>{m.title()}</h1>
         <p class="sub">{m.intro({ ws })}</p>
       </div>
-      <div class="actions">
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>
-          <Icon name="key" />{m.openSecrets()}
-        </a>
-      </div>
+      {#if SECRETS_SERVED}
+        <div class="actions">
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>
+            <Icon name="key" />{m.openSecrets()}
+          </a>
+        </div>
+      {/if}
     </div>
     {#if settings.isPending || workspace.isPending}
       <Loading lines={5} />

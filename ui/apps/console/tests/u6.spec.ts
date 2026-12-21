@@ -75,7 +75,7 @@ const PAGES: {
   { path: "/w/acme/access", ready: "Access", controls: 31 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
-  { path: "/w/acme/settings", ready: "Settings", controls: 19 },
+  { path: "/w/acme/settings", ready: "Settings", controls: 18 },
   { path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 },
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },

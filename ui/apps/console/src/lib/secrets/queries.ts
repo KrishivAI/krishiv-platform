@@ -7,8 +7,8 @@ import type { Secret, SecretCreate, SecretRotate } from "./model.ts";
 
 const PAGE = 100;
 
-/** Under `object`, the subject type of `secret.*` events' securables, so another tab's change reads it again. */
-export const secretsKey = (ws: string) => ["w", ws, "object", "secrets"] as const;
+/** Under `secret`, the subject of the `secret.*` topics the page watches, so the frame's poll reads it again. */
+export const secretsKey = (ws: string) => ["w", ws, "secret", "list"] as const;
 
 export const secretsQuery = (ws: string) => ({
   queryKey: secretsKey(ws),
