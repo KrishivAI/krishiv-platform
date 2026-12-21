@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 124;
+const OPERATIONS: usize = 125;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -908,6 +908,16 @@ async fn every_operation_run() -> TestResult {
         .await?;
     run.fails("update_organization", stale("", json!({"name": "Acme"})))
         .await?;
+    run.made(
+        "set_organization_quotas",
+        with("", json!({"compute_vcpus": 64})),
+    )
+    .await?;
+    run.fails(
+        "set_organization_quotas",
+        stale("", json!({"compute_vcpus": 8})),
+    )
+    .await?;
     // Nothing answers at a name under `.invalid`, so the test's checks do not pass.
     let idp = || {
         json!({"name": "Okta", "issuer": "https://idp.invalid", "client_id": "krishiv",

@@ -1011,6 +1011,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/quotas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's quotas. */
+        get: operations["get_organization_quotas"];
+        /** Sets the organization's quotas (the open edition; elsewhere they are the plan's). */
+        put: operations["set_organization_quotas"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/role-bindings": {
         parameters: {
             query?: never;
@@ -5271,6 +5289,27 @@ export interface components {
         OrgNamed: {
             /** @description The organization's name: 1 to 100 characters after surrounding space is dropped, no control or format characters. */
             name: string;
+        };
+        /** @description The body that sets the organization's limits. */
+        OrgQuotaValues: {
+            /**
+             * Format: int64
+             * @description The vCPUs running at once; `null` removes the limit.
+             */
+            compute_vcpus: number | null;
+        };
+        /** @description The organization's limits; `null` is no limit. */
+        OrgQuotas: {
+            /**
+             * Format: int64
+             * @description The vCPUs running at once, over every workspace.
+             */
+            compute_vcpus: number | null;
+            /**
+             * Format: int64
+             * @description Raised by every change, `0` while nothing is set; the `ETag`.
+             */
+            version: number;
         };
         /** @description The caller's organization. */
         Organization: {
@@ -9750,6 +9789,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OneUseCode"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_organization_quotas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The quotas. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgQuotas"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_organization_quotas: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgQuotaValues"];
+            };
+        };
+        responses: {
+            /** @description The quotas. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgQuotas"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
