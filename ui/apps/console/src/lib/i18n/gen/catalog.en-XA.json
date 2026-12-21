@@ -124,11 +124,6 @@
   "sampleNoCompute": "[Ñö çömpüté tö šámplé öñ ········]",
   "sampleNoComputeBody": "[Å šámplé rüñš öñ á çömpüté ýöü máý üšé. Åšk á wörkšpáçé ádmîñ för öñé. ··························]",
   "sampleStopped": "[{compute} îš štöppéd. Šámplîñg štártš ît fîršt, áñd ît îš bîlléd whîlé ît rüñš. ······························]",
-  "sampleEstimating": "[Réádîñg thé pláñ'š éštîmáté öñ {compute}… ···············]",
-  "sampleEstimate": {
-    "one": "[Réádš áböüt {bytes} fröm {count} fîlé öñ {compute}. ···················]",
-    "other": "[Réádš áböüt {bytes} fröm {count} fîléš öñ {compute}. ···················]"
-  },
   "sampleNoEstimate": "[Rüñš öñ {compute}. Ñö éštîmáté öf whát ît réádš. ··················]",
   "sampleRun": "[Rüñ šámplé ··]",
   "sampleAgain": "[Rüñ ágáîñ ··]",

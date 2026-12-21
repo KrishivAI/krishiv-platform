@@ -44,6 +44,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use crate::job::Runs;
 use crate::split::{ByFlag, MemberHour, Party, Query, Running, Share, Span, covered, rate, split};
 use crate::write::EVENTS_STREAM;
 
@@ -744,7 +745,8 @@ async fn split_hour(
         let known = facts.known(&queries);
         let shares = split(&known);
         let tags = tags(tx, place, &kept, &found, &shares).await?;
-        let rows = rows(&kept, &found, shares, &tags.of_query)?;
+        let runs = Runs::of(tx, due.org, due.workspace, &found).await?;
+        let rows = rows(&kept, (&found, &runs), shares, &tags.of_query)?;
         others = tags.others;
         unknown = rows.not_attributed;
         if is_final && unknown != (0, 0) {
@@ -856,7 +858,7 @@ pub(crate) async fn tags(
 /// The hour's rows for its `shares`.
 fn rows(
     kept: &Kept,
-    found: &[PgRow],
+    (found, runs): (&[PgRow], &Runs),
     shares: Vec<Share>,
     tags: &BTreeMap<usize, Tags>,
 ) -> Result<Rows, StoreError> {
@@ -868,7 +870,7 @@ fn rows(
     for share in shares {
         let mut row = match share.party {
             Party::Query(at) => match (found.get(at), tags.get(&at)) {
-                (Some(found), Some(tags)) => query_row(found, tags)?,
+                (Some(found), Some(tags)) => query_row(found, runs, tags)?,
                 // The split answers places of the list it was given.
                 _ => continue,
             },
@@ -893,8 +895,9 @@ fn rows(
 }
 
 /// The columns of a query's row that come from its record.
-pub(crate) fn query_row(found: &PgRow, tags: &Tags) -> Result<Value, StoreError> {
+pub(crate) fn query_row(found: &PgRow, runs: &Runs, tags: &Tags) -> Result<Value, StoreError> {
     let text = |column: &str| found.try_get::<Option<String>, _>(column);
+    let (job, run) = runs.pays(found)?.unzip();
     Ok(json!({
         "attribution": "query",
         "session_id": text("session_id")?,
@@ -905,8 +908,8 @@ pub(crate) fn query_row(found: &PgRow, tags: &Tags) -> Result<Value, StoreError>
         "actor_id": text("actor_id")?,
         "actor_name": text("actor_name")?,
         "actor_kind": text("actor_kind")?,
-        "job_id": text("job_id")?,
-        "job_run_id": text("job_run_id")?,
+        "job_id": job,
+        "job_run_id": run,
         "cost_tags": tags,
     }))
 }

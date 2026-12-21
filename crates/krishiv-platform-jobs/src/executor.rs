@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use krishiv_platform_store::records::job_query::{self, QueryKey, Work};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::json;
@@ -24,7 +25,8 @@ use crate::outcome::{self, End, LockedRun};
 use crate::scheduler::{Actor, AttemptKey, Holder, LEASE, STATEMENT_ENDED, event, stored};
 
 /// The timeline's actor.
-const ACTOR: Actor = Actor::Loop("jobs.executor");
+const ACTOR: Actor = Actor::Loop(EXECUTOR);
+const EXECUTOR: &str = "jobs.executor";
 
 /// One copy's writes for the attempts it holds.
 #[derive(Debug, Clone, Copy)]
@@ -112,8 +114,9 @@ impl Executor<'_> {
         self.hold(claim, None).await
     }
 
-    /// [`Executor::renew`]; with `statement`, the same write stores that it starts, with its query id. A repeat for a
-    /// statement stored before changes nothing but the lease.
+    /// [`Executor::renew`]; with `statement`, the same write stores that it starts, with its query id, and
+    /// writes the query's row in the workspace's live queries ([`job_query`]). A repeat for a statement stored before
+    /// changes nothing but the lease.
     pub(crate) async fn hold(
         &self,
         claim: &Claim,
@@ -121,7 +124,7 @@ impl Executor<'_> {
     ) -> Result<Lease, StoreError> {
         let key = &claim.attempt;
         let mut tx = self.begin(claim).await?;
-        let cancel: Option<bool> = sqlx::query_scalar(
+        let held: Option<(bool, Uuid, Uuid)> = sqlx::query_as(
             "UPDATE task_attempts a SET lease_expires_at = clock_timestamp() + make_interval(secs => $7), \
                     statement_index = coalesce($8, a.statement_index), \
                     query_ids = CASE WHEN $9 = ANY(a.query_ids) THEN a.query_ids \
@@ -131,7 +134,7 @@ impl Executor<'_> {
                AND a.attempt = $4 \
                AND a.state = 'running' AND a.lease_owner = $5 AND a.lease_epoch = $6 \
                AND r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
-             RETURNING r.cancel_requested_at IS NOT NULL",
+             RETURNING r.cancel_requested_at IS NOT NULL, r.job_id, r.run_as_principal",
         )
         .bind(key.run_id)
         .bind(&key.task_key)
@@ -146,12 +149,32 @@ impl Executor<'_> {
         .bind(claim.holder.workspace_id)
         .fetch_optional(&mut *tx)
         .await?;
-        tx.commit().await?;
-        Ok(match cancel {
+        let lease = match held {
             None => Lease::TakenOver,
-            Some(true) => Lease::CancelRequested,
-            Some(false) => Lease::Held,
-        })
+            Some((true, ..)) => Lease::CancelRequested,
+            Some((false, job_id, run_as)) => {
+                // Only now: a statement that is not submitted is no query.
+                if let (Some(statement), Some(session)) = (statement, claim.engine_session_id) {
+                    let query = QueryKey {
+                        org_id: claim.holder.org_id,
+                        workspace_id: claim.holder.workspace_id,
+                        compute_id: claim.compute_id.to_string(),
+                        session_id: session.to_string(),
+                        query_id: statement.query_id.clone(),
+                    };
+                    let work = Work {
+                        job_id,
+                        run_id: key.run_id,
+                        task_key: &key.task_key,
+                        run_as,
+                    };
+                    job_query::queued(&mut tx, &query, work, EXECUTOR).await?;
+                }
+                Lease::Held
+            }
+        };
+        tx.commit().await?;
+        Ok(lease)
     }
 
     /// What the attempt of `claim` runs and how far it came.
@@ -353,6 +376,34 @@ impl Executor<'_> {
         )
         .await?;
         tx.commit().await
+    }
+
+    /// Ends the live row of a statement of `claim` that the engine refused or failed, once [`Executor::finish`] has
+    /// written its end: the platform's end, which an engine event that comes later replaces. `false` when an engine
+    /// event reached the row, it is ended, or the statement has no error. Not fenced: the row's end is the statement's,
+    /// whoever writes it.
+    ///
+    /// # Errors
+    /// The database.
+    pub(crate) async fn refused(
+        &self,
+        claim: &Claim,
+        statement: &Statement,
+    ) -> Result<bool, StoreError> {
+        let Some(session) = claim.engine_session_id else {
+            return Ok(false);
+        };
+        if statement.error_class.is_none() {
+            return Ok(false);
+        }
+        crate::sweeper::end_refused(
+            self.store,
+            &claim.holder,
+            &session.to_string(),
+            &statement.query_id,
+            EXECUTOR,
+        )
+        .await
     }
 }
 

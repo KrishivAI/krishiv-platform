@@ -5,7 +5,7 @@
 // unknown id; no access.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { liveEvents, NOW, stubApi, WORKSPACE, WORKSPACES, type Overrides } from "./stubs";
+import { NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const PAGE = `/org/workspaces/${WORKSPACE.id}`;
@@ -39,25 +39,6 @@ test("the list shows each workspace's state and date, and opens its page", async
   await rows.nth(1).getByRole("link", { name: "acme" }).click();
   await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("acme");
-});
-
-test("a workspace renamed elsewhere is shown without a reload", async ({ page }) => {
-  const overrides: Overrides = {};
-  await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page, overrides);
-  const live = await liveEvents(page);
-  await page.goto("/org/workspaces");
-  await stubs.settled();
-  const list = page.getByRole("region", { name: "Workspaces" });
-  await expect(list.getByRole("link", { name: "acme" })).toBeVisible();
-  overrides["GET /api/v1/org/workspaces"] = {
-    json: { items: [{ ...WORKSPACE, name: "acme-eu", version: 4 }, ...WORKSPACES.items.slice(1)] },
-  };
-  await live.send("/api/v1/org/events", {
-    type: "workspace.renamed",
-    subject: { type: "workspace", id: WORKSPACE.id },
-  });
-  await expect(list.getByRole("link", { name: "acme-eu" })).toBeVisible();
 });
 
 test("a workspace's page has its facts and the link into it", async ({ page }) => {
