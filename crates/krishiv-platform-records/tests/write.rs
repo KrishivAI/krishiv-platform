@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_collector::reader::{Line, Position};
-use krishiv_platform_collector::run::IngestBatch;
+use krishiv_platform_collector::run::{IngestBatch, Loss};
 use krishiv_platform_records::ingest::{Refusal, Window};
 use krishiv_platform_records::write::{IngestError, Member, Written, ingest};
 use krishiv_platform_store::outbox::{APPENDED, query_subject_id};
@@ -134,6 +134,7 @@ fn batch(first: u64, lines: &[String], final_batch: bool) -> IngestBatch {
             generation: 1,
             line,
             text: text.clone(),
+            lost_before: 0,
         })
         .collect();
     let through = Position {
@@ -144,6 +145,8 @@ fn batch(first: u64, lines: &[String], final_batch: bool) -> IngestBatch {
         records,
         through,
         final_batch,
+        read_through: None,
+        lost: None,
     }
 }
 
@@ -1005,5 +1008,214 @@ async fn a_batch_with_events_wakes_the_relay_and_one_without_does_not() -> TestR
             .is_err(),
         "a batch without events woke the relay"
     );
+    Ok(())
+}
+
+/// Microseconds since the epoch of a time `ms` in milliseconds.
+fn us(ms: i64) -> i64 {
+    ms * 1000
+}
+
+/// The member's `read_through`, in microseconds.
+async fn read_through(admin: &mut PgConnection) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT (extract(epoch FROM read_through) * 1000000)::bigint FROM ingest_positions WHERE member_id = 'm1'",
+    )
+    .fetch_one(admin)
+    .await
+}
+
+/// The member's unread stretches: generation, from and to, in microseconds.
+async fn gaps(
+    admin: &mut PgConnection,
+) -> Result<Vec<(i64, Option<i64>, Option<i64>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT generation, (extract(epoch FROM lost_from) * 1000000)::bigint, \
+         (extract(epoch FROM lost_to) * 1000000)::bigint FROM ingest_gaps WHERE member_id = 'm1' ORDER BY generation",
+    )
+    .fetch_all(admin)
+    .await
+}
+
+/// An empty batch through `(generation, line)`.
+fn empty(generation: u64, line: u64, read_through: Option<i64>, lost: Option<u64>) -> IngestBatch {
+    IngestBatch {
+        records: Vec::new(),
+        through: Position { generation, line },
+        final_batch: false,
+        read_through,
+        lost: lost.map(|generation| Loss {
+            generation,
+            segments: 1,
+        }),
+    }
+}
+
+/// `lines` as the first ones of segment `generation`, after a loss.
+fn after_loss(generation: u64, lines: &[String], read_through: Option<i64>) -> IngestBatch {
+    let mut b = batch(1, lines, false);
+    for line in &mut b.records {
+        line.generation = generation;
+    }
+    b.through.generation = generation;
+    b.read_through = read_through;
+    b.lost = Some(Loss {
+        generation,
+        segments: 1,
+    });
+    b
+}
+
+async fn send(f: &Fixture, batch: IngestBatch) -> Result<Written, IngestError> {
+    ingest(&f.db.store, &f.member, batch, f.window).await
+}
+
+#[tokio::test]
+async fn read_through_moves_forward_only_and_never_past_now() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    send(&f, batch(1, &[submitted(1, t - 9000)], false)).await?;
+    assert_eq!(read_through(&mut admin).await?, None, "no read to the end");
+    // An empty batch at the stored position has no new line, and counts.
+    send(&f, empty(1, 1, Some(us(t - 5000) + 7), None)).await?;
+    assert_eq!(read_through(&mut admin).await?, Some(us(t - 5000) + 7));
+    // An older time, none, and one before the epoch change nothing.
+    for earlier in [Some(us(t - 8000)), None, Some(i64::MIN)] {
+        send(&f, empty(1, 1, earlier, None)).await?;
+        assert_eq!(read_through(&mut admin).await?, Some(us(t - 5000) + 7));
+    }
+    // A collector whose clock is ahead: the database's time, not the collector's.
+    for ahead in [us(t + 3_600_000), i64::MAX] {
+        send(&f, empty(1, 1, Some(ahead), None)).await?;
+        let stored = read_through(&mut admin).await?.ok_or("no read_through")?;
+        assert!(
+            stored >= us(t) && stored <= Timestamp::now().as_microsecond() + 1_000_000,
+            "{stored}"
+        );
+    }
+    assert!(gaps(&mut admin).await?.is_empty());
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_loss_is_kept_from_the_read_before_it_to_the_first_record_after_it() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    let mut first = batch(1, &[submitted(1, t - 9000)], false);
+    first.read_through = Some(us(t - 8000));
+    send(&f, first).await?;
+    let lossy = after_loss(
+        3,
+        &[started(2, t - 3000), progress(3, t - 2000)],
+        Some(us(t - 1000)),
+    );
+    send(&f, lossy.clone()).await?;
+    let one = vec![(3, Some(us(t - 8000)), Some(us(t - 3000)))];
+    assert_eq!(gaps(&mut admin).await?, one);
+    assert_eq!(read_through(&mut admin).await?, Some(us(t - 1000)));
+    // The same batch again, and a later record: the stretch stays as it is.
+    let again = send(&f, lossy).await?;
+    assert_eq!(again.counts.duplicates, 2, "{again:?}");
+    let mut later = batch(3, &[progress(4, t - 500)], false);
+    later.records[0].generation = 3;
+    later.through.generation = 3;
+    send(&f, later).await?;
+    assert_eq!(gaps(&mut admin).await?, one);
+    // The rows go with the member's position.
+    sqlx::query("DELETE FROM ingest_positions WHERE member_id = 'm1'")
+        .execute(&mut admin)
+        .await?;
+    assert!(gaps(&mut admin).await?.is_empty());
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_loss_without_a_record_stays_open_until_the_next_one() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    // The member's first segments are gone before anything was read: no start, and nothing after it yet.
+    send(&f, empty(0, 0, Some(us(t - 7000)), Some(2))).await?;
+    send(&f, empty(0, 0, Some(us(t - 6000)), Some(2))).await?;
+    assert_eq!(gaps(&mut admin).await?, [(2, None, None)]);
+    // Its next line is in a later segment still: the loss has a second name, and a line of another kind has no time.
+    send(&f, after_loss(4, &["not an event".to_owned()], None)).await?;
+    assert_eq!(
+        gaps(&mut admin).await?,
+        [(2, None, None), (4, Some(us(t - 6000)), None)]
+    );
+    // The first record ends both.
+    let mut next = batch(2, &[submitted(1, t - 4000)], false);
+    next.records[0].generation = 4;
+    next.through.generation = 4;
+    send(&f, next).await?;
+    assert_eq!(
+        gaps(&mut admin).await?,
+        [
+            (2, None, Some(us(t - 4000))),
+            (4, Some(us(t - 6000)), Some(us(t - 4000)))
+        ]
+    );
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_batch_stores_neither_its_read_nor_its_loss() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    send(&f, empty(1, 1, Some(us(t - 8000)), None)).await?;
+    let other = submitted(1, t - 3000).replace(r#""compute_id":"c1""#, r#""compute_id":"c2""#);
+    let refused = send(&f, after_loss(3, &[other], Some(us(t - 1000)))).await;
+    assert!(
+        matches!(
+            refused,
+            Err(IngestError::Refused(Refusal::OtherMember { .. }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(read_through(&mut admin).await?, Some(us(t - 8000)));
+    assert!(gaps(&mut admin).await?.is_empty());
+    admin.close().await?;
+    Ok(())
+}
+
+/// The end of a query that began hours ago is left for `records.usage_late` in the batch's transaction, by the role that
+/// ingests; an end that replaces it leaves the new one too.
+#[tokio::test]
+async fn an_end_of_a_query_that_began_hours_ago_is_left_for_the_late_records() -> TestResult {
+    const HOUR: i64 = 3_600_000;
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    for (line, lines, waiting) in [
+        (1, vec![started(1, t - 5 * HOUR)], 0),
+        (2, vec![finished(2, t - 4 * HOUR, "succeeded")], 1),
+        (3, vec![finished(3, t - 3 * HOUR, "succeeded")], 2),
+    ] {
+        let w = post(&f, line, &lines).await?;
+        assert_eq!((w.applied, w.rejected), (1, 0), "{w:?}");
+        let found: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM usage_late_records WHERE org_id = $1 AND workspace_id = $2 AND query_id = 'q1'",
+        )
+        .bind(f.member.org_id)
+        .bind(f.member.workspace_id)
+        .fetch_one(&mut admin)
+        .await?;
+        assert_eq!(found, waiting);
+    }
+    // Only the newest names a row that is there.
+    let known: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM usage_late_records JOIN query_history \
+         USING (org_id, workspace_id, compute_id, session_id, query_id, ended_at)",
+    )
+    .fetch_one(&mut admin)
+    .await?;
+    assert_eq!(known, 1);
     Ok(())
 }

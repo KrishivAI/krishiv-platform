@@ -36,6 +36,7 @@ fn line(generation: u64, line: u64, text: &str) -> Line {
         generation,
         line,
         text: text.to_owned(),
+        lost_before: 0,
     }
 }
 
@@ -137,6 +138,25 @@ fn reopen_keeps_live_entries_and_the_head() -> std::io::Result<()> {
         Some(std::io::ErrorKind::InvalidInput),
         "the last pushed id survives a reopen"
     );
+    Ok(())
+}
+
+#[test]
+fn a_loss_is_kept_with_its_line_and_old_entries_are_read() -> std::io::Result<()> {
+    let (_d, file) = dir("loss")?;
+    // The form of a collector from before the number: no loss.
+    std::fs::write(&file, "1 1 {}\n")?;
+    let after_loss = Line {
+        lost_before: 12,
+        ..line(14, 1, "{}")
+    };
+    Buffer::open(file.clone(), DEFAULT_CAPACITY)?.push(std::slice::from_ref(&after_loss))?;
+    assert_eq!(std::fs::read_to_string(&file)?, "1 1 {}\n14+12 1 {}\n");
+    let b = Buffer::open(file.clone(), DEFAULT_CAPACITY)?;
+    assert_eq!(b.peek(10)?, [line(1, 1, "{}"), after_loss]);
+    std::fs::write(&file, "1+x 1 {}\n")?;
+    let err = Buffer::open(file, DEFAULT_CAPACITY).err().map(|e| e.kind());
+    assert_eq!(err, Some(std::io::ErrorKind::InvalidData));
     Ok(())
 }
 

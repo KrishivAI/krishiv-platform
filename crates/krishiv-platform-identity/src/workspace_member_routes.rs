@@ -251,7 +251,7 @@ async fn add(
         .map_err(|e| store_failure(&e))?
         .map_err(|refused| refusal(&refused))?;
         context
-            .record_in_workspace(tx, &MEMBER_ADD, object(&added.id))
+            .record_in_workspace(tx, &MEMBER_ADD, object(&added.id), &[])
             .await?;
         let location = format!("/api/v1/w/{ws}/members/{}", added.id);
         let body = serde_json::to_value(&added)
@@ -264,7 +264,7 @@ async fn add(
     }
     .await;
     let stored = context
-        .end_in_workspace(attempt, &MEMBER_ADD, object(&body.principal), made)
+        .end_in_workspace(attempt, &MEMBER_ADD, object(&body.principal), &[], made)
         .await?;
     Ok(stored.into_response())
 }
@@ -305,12 +305,12 @@ async fn remove(
         .map_err(|e| store_failure(&e))?
         .map_err(|refused| refusal(&refused))?;
         context
-            .record_in_workspace(tx, &MEMBER_REMOVE, object(&text))
+            .record_in_workspace(tx, &MEMBER_REMOVE, object(&text), &[])
             .await
     }
     .await;
     context
-        .end_in_workspace(attempt, &MEMBER_REMOVE, object(&text), made)
+        .end_in_workspace(attempt, &MEMBER_REMOVE, object(&text), &[], made)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

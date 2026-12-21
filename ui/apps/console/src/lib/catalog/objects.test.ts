@@ -8,6 +8,7 @@ import {
   daysLeft,
   groupDropped,
   nameParts,
+  purgeRefusal,
   undropRefusal,
   type DroppedObject,
   detailRows,
@@ -22,10 +23,14 @@ const row = (id: string, name: string, dropped_at: string, within?: string): Dro
   name,
   dropped_at,
   purge_after: "2026-12-18T10:00:00Z",
+  parent_id: within ?? null,
+  parent_dropped: within !== undefined,
   within: within ?? null,
   children: 0,
   grants: 0,
   name_taken: false,
+  purge_rows: 1,
+  purge_bytes: 0,
 });
 
 describe("catalog addresses", () => {
@@ -36,8 +41,8 @@ describe("catalog addresses", () => {
   });
   it("has no name for the root, a console page, an empty part or more than three parts", () => {
     expect(addressName([])).toBeUndefined();
-    expect(addressName(["~new-table"])).toBeUndefined();
-    expect(addressName(["~deleted"])).toBeUndefined();
+    expect(addressName(["__new-table"])).toBeUndefined();
+    expect(addressName(["__deleted"])).toBeUndefined();
     expect(addressName(["a", ""])).toBeUndefined();
     expect(addressName(["a", "b", "c", "d"])).toBeUndefined();
   });
@@ -85,7 +90,15 @@ describe("Recently deleted", () => {
     expect(undropRefusal({ status: 409, code: "not_ready" })).toBe("parent_dropped");
     expect(undropRefusal({ status: 404, code: "not_found" })).toBe("gone");
     expect(undropRefusal({ status: 403, code: "permission_denied" })).toBe("forbidden");
+    expect(undropRefusal({ status: 403, code: "quota_exceeded" })).toBe("other");
     expect(undropRefusal({ status: 500, code: "internal" })).toBe("other");
+  });
+  it("tells a purge past the safety stop from another 409 by its class", () => {
+    expect(purgeRefusal({ status: 409, errorClass: "KRISHIV_PURGE_TOO_LARGE" })).toBe("too_large");
+    expect(purgeRefusal({ status: 409, errorClass: "conflict" })).toBe("other");
+    expect(purgeRefusal({ status: 404, errorClass: "not_found" })).toBe("gone");
+    expect(purgeRefusal({ status: 403, errorClass: "permission_denied" })).toBe("forbidden");
+    expect(purgeRefusal({ status: 500, errorClass: "internal" })).toBe("other");
   });
 });
 
@@ -115,6 +128,13 @@ describe("Recently deleted filters", () => {
     expect(droppedFilters(new URLSearchParams("kind=tables&name=main.sales"))).toEqual({});
     expect(droppedFilters(new URLSearchParams("within=%20"))).toEqual({});
   });
+  it("reads parent (a live folder's own rows) beside within, the name kept for either", () => {
+    expect(droppedFilters(new URLSearchParams("parent=sch_1&name=main.sales"))).toEqual({
+      parent: "sch_1",
+      name: "main.sales",
+    });
+    expect(droppedFilters(new URLSearchParams("parent=%20&name=main"))).toEqual({});
+  });
   it("writes them back in a fixed order, nothing for no filter", () => {
     expect(droppedSearch({})).toBe("");
     expect(droppedSearch({ kind: "view" })).toBe("?kind=view");
@@ -122,6 +142,9 @@ describe("Recently deleted filters", () => {
     expect(droppedSearch({ name: "main" })).toBe("");
     const all = { kind: "volume", within: "cat_1", name: "main" } as const;
     expect(droppedFilters(new URLSearchParams(droppedSearch(all)))).toEqual(all);
+    expect(droppedSearch({ parent: "sch_1", name: "main.sales" })).toBe("?parent=sch_1&name=main.sales");
+    const mine = { kind: "table", parent: "sch_1", name: "main.sales" } as const;
+    expect(droppedFilters(new URLSearchParams(droppedSearch(mine)))).toEqual(mine);
   });
   it("names the folder only when every row listed is under it", () => {
     const rows = [{ name: "main.sales.orders" }, { name: "main.sales.items" }];

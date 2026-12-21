@@ -637,7 +637,7 @@ async fn access_records_name_the_client_like_every_other_record() -> TestResult 
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     let (status, answer) = w
-        .put_roles(w.admin, &w.ws_binding(&sp(w.agent)), json!(["viewer"]))
+        .put_roles(w.admin, &w.ws_binding(&sp(w.sp)), json!(["viewer"]))
         .await?;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let (status, answer) = w
@@ -1503,7 +1503,7 @@ async fn the_locked_decision_of_another_module_follows_the_role_in_the_same_tran
 }
 
 #[tokio::test]
-async fn workspace_role_refusals_and_an_agent_is_never_an_admin() -> TestResult {
+async fn workspace_role_refusals_and_an_agents_roles_are_not_set_here() -> TestResult {
     let w = world().await?;
     // Not a workspace admin: the route's check.
     let (status, body) = w
@@ -1533,18 +1533,38 @@ async fn workspace_role_refusals_and_an_agent_is_never_an_admin() -> TestResult 
         )
         .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    // An agent is never an admin, and the refusal is recorded; viewer is fine.
-    let (status, body) = w
-        .put_roles(w.admin, &w.ws_binding(&sp(w.agent)), json!(["admin"]))
-        .await?;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(class(&body), AGENT_GRANT_NOT_ALLOWED, "{body}");
-    let (status, body) = w
-        .put_roles(w.admin, &w.ws_binding(&sp(w.agent)), json!(["viewer"]))
-        .await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    // An agent's roles come from its admission only, and each refusal is recorded.
+    let agents = [
+        json!(["admin"]),
+        json!(["operator"]),
+        json!(["viewer"]),
+        json!([]),
+    ];
+    for roles in &agents {
+        let (status, body) = w
+            .put_roles(w.admin, &w.ws_binding(&sp(w.agent)), roles.clone())
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{roles}: {body}");
+        assert_eq!(class(&body), AGENT_GRANT_NOT_ALLOWED, "{roles}: {body}");
+    }
+    let (others, of_agents) = {
+        let mut records = w.records().await?;
+        let last = records.split_off(2);
+        (records, last)
+    };
     assert_eq!(
-        w.records().await?,
+        of_agents,
+        vec![
+            (
+                "role_binding.set".to_owned(),
+                "denied".to_owned(),
+                Some(AGENT_GRANT_NOT_ALLOWED.to_owned())
+            );
+            agents.len()
+        ]
+    );
+    assert_eq!(
+        others,
         vec![
             // The route's check, for one who is no admin.
             (
@@ -1558,12 +1578,6 @@ async fn workspace_role_refusals_and_an_agent_is_never_an_admin() -> TestResult 
                 "failed".to_owned(),
                 Some("invalid_request".to_owned())
             ),
-            (
-                "role_binding.set".to_owned(),
-                "denied".to_owned(),
-                Some(AGENT_GRANT_NOT_ALLOWED.to_owned())
-            ),
-            ("role_binding.set".to_owned(), "allowed".to_owned(), None),
         ]
     );
     Ok(())

@@ -15,7 +15,7 @@
   import Frame from "./Frame.svelte";
   import { type Area, streamOf } from "./menu";
 
-  let { area, children }: { area: Area; children: Snippet } = $props();
+  let { area, head, children }: { area: Area; head?: Snippet; children: Snippet } = $props();
   const client = useQueryClient();
   // The frame is remounted for another area, so the first value of `area` is the one this stream is for.
   // svelte-ignore state_referenced_locally
@@ -29,4 +29,4 @@
   onDestroy(() => live.destroy());
 </script>
 
-<Frame {area} {live}>{@render children()}</Frame>
+<Frame {area} {live} {head}>{@render children()}</Frame>

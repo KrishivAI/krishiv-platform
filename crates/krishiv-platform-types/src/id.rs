@@ -319,6 +319,8 @@ ids! {
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
+    /// A budget of a workspace (CO-1; the prefix is ours).
+    BudgetId => "bud", "budget";
     /// A saved query (the prefix is ours, DB-1).
     SavedQueryId => "sqry", "saved query";
     /// A dashboard (the prefix is ours, DB-1).

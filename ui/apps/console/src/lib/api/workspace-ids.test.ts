@@ -115,6 +115,16 @@ describe("the client", () => {
     expect(seen[2]?.key).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it("sends the Idempotency-Key a caller gives, so a retry repeats its first try's key", async () => {
+    const seen: Parameters<typeof server>[0] = [];
+    const client = makeClient({ baseUrl: "http://console.test", fetch: server(seen) });
+    const params = { path: { ws: "acme" } };
+    const headers = { "Idempotency-Key": "k-1" };
+    await client.POST("/api/v1/w/{ws}/members", { params, body: { principal: "usr_1" }, headers });
+    await client.POST("/api/v1/w/{ws}/members", { params, body: { principal: "usr_1" }, headers });
+    expect(seen.filter((s) => s.method === "POST").map((s) => s.key)).toEqual(["k-1", "k-1"]);
+  });
+
   it("keeps the caller's way to give up on the request it builds anew", async () => {
     let sent: Request | undefined;
     const fetch = async (input: RequestInfo | URL) => {

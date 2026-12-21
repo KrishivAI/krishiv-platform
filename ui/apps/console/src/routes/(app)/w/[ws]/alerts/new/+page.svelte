@@ -1,0 +1,42 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- A new alert on a saved query. -->
+<script lang="ts">
+  import "#lib/queries/queries.css";
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import AlertForm, { type AlertSave } from "#lib/alerts/AlertForm.svelte";
+  import { emptyAlert } from "#lib/alerts/form.ts";
+  import { alertKey, alertsKey, createAlert } from "#lib/alerts/queries.ts";
+  import * as m from "#lib/i18n/gen/alerts.ts";
+  import * as e from "#lib/i18n/gen/alerts-edit.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+
+  const ws = $derived(page.params.ws ?? "");
+  const client = useQueryClient();
+  let values = $state(emptyAlert());
+
+  const create = createMutation(() => ({
+    mutationFn: (s: AlertSave) => createAlert(ws, s.name, s.doc, s.queryVersion),
+    onSuccess: async (made) => {
+      client.setQueryData(alertKey(ws, made.id), made);
+      void client.invalidateQueries({ queryKey: [...alertsKey(ws), "list"] });
+      await goto(resolve("/(app)/w/[ws]/alerts/[alert]", { ws, alert: made.id }));
+    },
+  }));
+</script>
+
+<svelte:head><title>{m.newAlert()} · {ws} · {frame.productName()}</title></svelte:head>
+<div class="k-page">
+  <nav class="qy-crumb" aria-label={frame.productName()}>
+    <a href={resolve("/(app)/w/[ws]/alerts", { ws })}>{m.title()}</a>
+  </nav>
+  <div class="k-page-head"><h1>{m.newAlert()}</h1></div>
+  <AlertForm {ws} bind:values busy={create.isPending} error={create.error} onsubmit={(s) => create.mutateAsync(s)}>
+    {#snippet cancel()}
+      <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts", { ws })}>{e.cancel()}</a>
+    {/snippet}
+  </AlertForm>
+</div>

@@ -14,6 +14,45 @@ class AddedPerson(TypedDict):
     person: Required["Person"]
 
 
+class AdmitAgent(TypedDict):
+    """`POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold."""
+
+    agent: Required["ServicePrincipalId"]
+
+
+class Agent(TypedDict):
+    """An agent."""
+
+    created_at: Required[str]
+    id: Required["ServicePrincipalId"]
+    name: Required[str]
+    owner: Required["PrincipalRef"]
+    purpose: Required[str]
+    software: NotRequired[str]
+    state: Required["AgentState"]
+    suspended_as: NotRequired["Standing"]
+    suspension_reason: NotRequired[str]
+    tokens_end_at: NotRequired[str]
+    version: Required[int]
+
+
+class AgentCredential(TypedDict):
+    """A credential, without its secret."""
+
+    client_id: Required[str]
+    created_at: Required[str]
+    expires_at: Required[str]
+    id: Required["AgentCredentialId"]
+    last_used_at: NotRequired[str]
+
+
+class AgentOwner(TypedDict):
+    """The owner a request names: an agent owns nothing, so only a person or a team."""
+
+    id: Required[str]
+    kind: Required["AgentOwnerKind"]
+
+
 class AlertRule(TypedDict):
     """An alert rule as the API answers it."""
 
@@ -171,6 +210,91 @@ class BranchItem(TypedDict):
     warehouse: Required[str]
 
 
+class BudgetAlert(TypedDict):
+    """An alert that a month has used up: it does not come again in that month, also when the spending falls."""
+
+    at: Required[str]
+    day: NotRequired[Union[str, None]]
+    kind: Required["AlertKind"]
+    month: Required[str]
+    sent: Required[bool]
+    threshold: NotRequired[Union[int, None]]
+
+
+class BudgetBody(TypedDict):
+    """A budget."""
+
+    amount: Required[int]
+    anomaly: Required[bool]
+    created_at: Required[str]
+    destination_ids: Required[list[str]]
+    forecast: Required[bool]
+    id: Required[str]
+    name: Required[str]
+    scope: Required["BudgetScope"]
+    scope_name: NotRequired[Union[str, None]]
+    scope_state: Required["ScopeState"]
+    thresholds: Required[list[int]]
+    unit: Required["BudgetUnit"]
+    version: Required[int]
+
+
+class BudgetCreate(TypedDict):
+    """A budget to create."""
+
+    amount: Required[int]
+    anomaly: NotRequired[bool]
+    destination_ids: NotRequired[list[str]]
+    forecast: NotRequired[bool]
+    name: Required[str]
+    scope: Required["BudgetScopeCreate"]
+    thresholds: NotRequired[list[int]]
+    unit: Required[Literal["core_hours", "cost"]]
+
+
+class BudgetList(TypedDict):
+    """A page of budgets."""
+
+    items: Required[list["BudgetBody"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
+class BudgetPatch(TypedDict):
+    """A change of a budget: the fields to set. An absent field stays as it is."""
+
+    amount: NotRequired[int]
+    anomaly: NotRequired[bool]
+    destination_ids: NotRequired[list[str]]
+    forecast: NotRequired[bool]
+    name: NotRequired[str]
+    thresholds: NotRequired[list[int]]
+
+
+class BudgetScopeCreate(TypedDict):
+    """What a new budget counts: the kind and the fields of that kind, no others. A request has one closed object where an
+    answer has [`BudgetScope`], whose kinds may grow."""
+
+    id: NotRequired[str]
+    key: NotRequired[str]
+    kind: Required["BudgetScopeKind"]
+    value: NotRequired[str]
+
+
+class BudgetStatus(TypedDict):
+    """Where a budget stands in the present month."""
+
+    alerts: Required[list["BudgetAlert"]]
+    budget_id: Required[str]
+    cores_missing_sizes: Required[list[str]]
+    cost_missing_sizes: Required[list[str]]
+    forecast: NotRequired[Union[int, None]]
+    forecast_date: NotRequired[Union[str, None]]
+    month: Required[str]
+    spent: NotRequired[Union[int, None]]
+    spent_final: NotRequired[Union[int, None]]
+    state: Required["BudgetState"]
+
+
 class CapabilityReport(TypedDict):
     """What the caller may do in a workspace."""
 
@@ -227,6 +351,13 @@ class Change(TypedDict):
     kind: Required["ChangeKind"]
     lines: NotRequired[list["DiffLine"]]
     path: Required[str]
+
+
+class ChangeAgent(TypedDict):
+    """`PATCH /org/agents/{agent}`, with `If-Match`."""
+
+    purpose: NotRequired[str]
+    software: NotRequired[str]
 
 
 class ClientConsent(TypedDict):
@@ -413,6 +544,42 @@ class ComputeSizeList(TypedDict):
     """The install's sizes."""
 
     items: Required[list["ComputeSize"]]
+
+
+class CostTagKey(TypedDict):
+    """One declared cost tag key."""
+
+    description: NotRequired[str]
+    key: Required[str]
+
+
+class CostTagKeys(TypedDict):
+    """The whole list of declared keys, as a `PUT` sends it."""
+
+    keys: Required[list["CostTagKey"]]
+
+
+class CostTags(TypedDict):
+    """The organization's cost tag keys."""
+
+    built_in: Required[list[str]]
+    keys: Required[list["CostTagKey"]]
+    version: Required[int]
+
+
+class CreateAgent(TypedDict):
+    """`POST /org/agents`."""
+
+    name: Required[str]
+    owner: Required["AgentOwner"]
+    purpose: Required[str]
+    software: NotRequired[str]
+
+
+class CreateCredential(TypedDict):
+    """`POST /org/agents/{agent}/credentials`."""
+
+    expires_at: NotRequired[str]
 
 
 class CreateDashboard(TypedDict):
@@ -676,6 +843,8 @@ class Figures(TypedDict):
 
     bytes_scanned: Required[int]
     compute_hours: NotRequired[Union[float, None]]
+    core_hours: NotRequired[Union[float, None]]
+    cost: NotRequired[Union[int, None]]
     cpu_ns: Required[int]
     queries: Required[int]
     wall_ns: Required[int]
@@ -780,7 +949,7 @@ class GridPos(TypedDict):
 
 
 class Group(Figures):
-    """One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job)."""
+    """One group: a key is null when the answer is not grouped by it or the group has none; `kind` says why."""
 
     agent: NotRequired[Union[str, None]]
     agent_name: NotRequired[Union[str, None]]
@@ -788,9 +957,13 @@ class Group(Figures):
     compute_name: NotRequired[Union[str, None]]
     day: NotRequired[Union[str, None]]
     job: NotRequired[Union[str, None]]
+    kind: Required["Kind"]
     person: NotRequired[Union[str, None]]
     person_kind: NotRequired[Union[str, None]]
     person_name: NotRequired[Union[str, None]]
+    tag: NotRequired[Union[str, None]]
+    team: NotRequired[Union[str, None]]
+    team_name: NotRequired[Union[str, None]]
 
 
 class HealthBody(TypedDict):
@@ -845,6 +1018,12 @@ class IssuedToken(TypedDict):
     access_token: Required["Secret"]
     expires_in: Required[int]
     token_type: Required[str]
+
+
+class JobAttribution(TypedDict):
+    """Which work has its job on its time."""
+
+    task_kinds: Required[list[str]]
 
 
 class Kernel(TypedDict):
@@ -959,6 +1138,12 @@ class NewAlertRule(TypedDict):
     params: NotRequired[dict[str, Any]]
 
 
+class NewCredential(AgentCredential):
+    """The answer to a new credential: the only place its secret is ever shown."""
+
+    client_secret: Required["Secret"]
+
+
 class NewFlagRule(TypedDict):
     """The body of a rule."""
 
@@ -1012,6 +1197,13 @@ class NewWebhook(TypedDict):
     events: Required[list[str]]
     name: Required[str]
     url: Required[str]
+
+
+class NotMetered(TypedDict):
+    """A compute whose running time nobody measures."""
+
+    id: Required[str]
+    name: Required[str]
 
 
 class NotebookHandover(TypedDict):
@@ -1435,7 +1627,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "saved query", "dashboard", "alert", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch"], str]]
 
 
 class RestoreVersion(TypedDict):
@@ -1682,6 +1874,12 @@ class StatementsCapability(TypedDict):
     reason: NotRequired[Union["StatementsUnavailable", None]]
 
 
+class SuspendAgent(TypedDict):
+    """`POST /org/agents/{agent}:suspend`."""
+
+    reason: NotRequired[str]
+
+
 class SwitchNotebookCompute(TypedDict):
     """Moves a session to another compute."""
 
@@ -1740,6 +1938,12 @@ class TokenRequest(TypedDict):
     redirect_uri: NotRequired[str]
 
 
+class TransferAgent(TypedDict):
+    """`POST /org/agents/{agent}:transfer`."""
+
+    owner: Required["AgentOwner"]
+
+
 class UndropAnswer(TypedDict):
     """`POST /{catalogs|schemas|objects}/{id}:undrop` answer: what came back."""
 
@@ -1773,13 +1977,23 @@ UsageBody = TypedDict(
     {
         "basis": "Required[\"UsageBasis\"]",
         "compute_hours": "NotRequired[Union[float, None]]",
+        "core_hours": "NotRequired[Union[float, None]]",
+        "cores_missing_sizes": "Required[list[str]]",
+        "cost": "NotRequired[Union[int, None]]",
+        "cost_missing_sizes": "Required[list[str]]",
         "from": "Required[str]",
         "group_by": "Required[list[str]]",
         "groups": "Required[list[\"Group\"]]",
+        "idle_basis": "Required[\"IdleBasis\"]",
+        "is_final": "Required[bool]",
+        "job_attribution": "Required[\"JobAttribution\"]",
+        "not_metered_computes": "Required[list[\"NotMetered\"]]",
+        "other_keys": "Required[list[str]]",
         "scope": "Required[\"UsageScope\"]",
         "to": "Required[str]",
         "totals": "Required[\"Figures\"]",
         "truncated": "Required[bool]",
+        "wall_share": "NotRequired[Union[float, None]]",
         "workspace_id": "Required[str]",
     },
 )
@@ -1920,9 +2134,25 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+AgentCredentialId: TypeAlias = str
+
+AgentOwnerKind: TypeAlias = Literal["person", "team"]
+
+AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
+
+AlertKind: TypeAlias = Union[Literal["threshold", "forecast", "anomaly", "incomplete"], str]
+
 BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
 
 BranchStateWord: TypeAlias = Union[Literal["live", "discarding"], str]
+
+BudgetScope: TypeAlias = dict[str, Any]
+
+BudgetScopeKind: TypeAlias = Literal["workspace", "team", "compute", "job", "tag"]
+
+BudgetState: TypeAlias = Union[Literal["ok", "incomplete"], str]
+
+BudgetUnit: TypeAlias = Union[Literal["core_hours", "cost"], str]
 
 ChangeKind: TypeAlias = Union[Literal["added", "removed", "changed", "moved"], str]
 
@@ -1956,6 +2186,8 @@ HandoverState: TypeAlias = Union[Literal["handing_over"], str]
 
 HealthState: TypeAlias = Union[Literal["ok", "attention", "failing", "unavailable"], str]
 
+IdleBasis: TypeAlias = Union[Literal["inferred"], str]
+
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
 KernelStage: TypeAlias = Union[Literal["queued", "sandbox", "environment", "kernel", "session"], str]
@@ -1965,6 +2197,8 @@ KernelState: TypeAlias = Union[Literal["starting", "ready", "restarting", "stopp
 KernelStopReason: TypeAlias = Union[Literal["idle", "lifetime"], str]
 
 KernelStopped: TypeAlias = Union[Literal["user", "idle", "lifetime", "admin", "crash"], str]
+
+Kind: TypeAlias = Union[Literal["value", "none", "other", "idle", "not_attributed"], str]
 
 LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 
@@ -2004,6 +2238,8 @@ Refresh: TypeAlias = Literal["off", "one_minute", "five_minutes", "fifteen_minut
 
 Role: TypeAlias = Union[Literal["viewer", "operator", "admin", "org_admin"], str]
 
+ScopeState: TypeAlias = Union[Literal["active", "deleted", "not_declared"], str]
+
 SecondStepKind: TypeAlias = Union[Literal["totp", "passkey"], str]
 
 Secret: TypeAlias = str
@@ -2017,6 +2253,8 @@ SessionId: TypeAlias = str
 SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
+
+Standing: TypeAlias = Union[Literal["owner", "org_admin"], str]
 
 StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_statements", "engine_lacks_compute_audience", "job_compute", "registered"], str]
 
@@ -2036,7 +2274,7 @@ TokenKind: TypeAlias = Union[Literal["personal", "service", "cli"], str]
 
 TokenScope: TypeAlias = Union[Literal["read", "run", "write"], str]
 
-UsageBasis: TypeAlias = Union[Literal["queries"], str]
+UsageBasis: TypeAlias = Union[Literal["queries", "hours"], str]
 
 UsageScope: TypeAlias = Union[Literal["workspace", "own"], str]
 
@@ -2054,6 +2292,14 @@ WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
 __all__ = [
     "OPERATIONS",
     "AddedPerson",
+    "AdmitAgent",
+    "Agent",
+    "AgentCredential",
+    "AgentCredentialId",
+    "AgentOwner",
+    "AgentOwnerKind",
+    "AgentState",
+    "AlertKind",
     "AlertRule",
     "AlertRuleChange",
     "AuditActionInfo",
@@ -2070,12 +2316,24 @@ __all__ = [
     "BranchItem",
     "BranchScopeWord",
     "BranchStateWord",
+    "BudgetAlert",
+    "BudgetBody",
+    "BudgetCreate",
+    "BudgetList",
+    "BudgetPatch",
+    "BudgetScope",
+    "BudgetScopeCreate",
+    "BudgetScopeKind",
+    "BudgetState",
+    "BudgetStatus",
+    "BudgetUnit",
     "CapabilityReport",
     "CatalogColumn",
     "CatalogCreate",
     "CatalogItem",
     "ChainLink",
     "Change",
+    "ChangeAgent",
     "ChangeKind",
     "ClientConsent",
     "ClientDecided",
@@ -2094,6 +2352,11 @@ __all__ = [
     "ComputePrincipal",
     "ComputeSize",
     "ComputeSizeList",
+    "CostTagKey",
+    "CostTagKeys",
+    "CostTags",
+    "CreateAgent",
+    "CreateCredential",
     "CreateDashboard",
     "CreateNotebookSession",
     "CreateSavedQuery",
@@ -2150,16 +2413,19 @@ __all__ = [
     "HealthState",
     "HomeBody",
     "HomeCompute",
+    "IdleBasis",
     "Invitation",
     "InvitationPurpose",
     "InvitedWorkspace",
     "IssuedToken",
+    "JobAttribution",
     "Kernel",
     "KernelList",
     "KernelStage",
     "KernelState",
     "KernelStopReason",
     "KernelStopped",
+    "Kind",
     "LastFailure",
     "LimitEnforcement",
     "LineKind",
@@ -2172,6 +2438,7 @@ __all__ = [
     "Member",
     "Named",
     "NewAlertRule",
+    "NewCredential",
     "NewFlagRule",
     "NewMember",
     "NewOidcProvider",
@@ -2179,6 +2446,7 @@ __all__ = [
     "NewPerson",
     "NewToken",
     "NewWebhook",
+    "NotMetered",
     "NotebookHandover",
     "NotebookPerson",
     "NotebookPresence",
@@ -2252,6 +2520,7 @@ __all__ = [
     "SavedQueryVersion",
     "SchemaCreate",
     "SchemaItem",
+    "ScopeState",
     "SecondStepKind",
     "Secret",
     "SecurableKind",
@@ -2269,12 +2538,14 @@ __all__ = [
     "SignIn",
     "SignInMethods",
     "SignInState",
+    "Standing",
     "StatementBody",
     "StatementFailure",
     "StatementPosition",
     "StatementsCapability",
     "StatementsUnavailable",
     "SupportId",
+    "SuspendAgent",
     "SwitchNotebookCompute",
     "SystemHealthBody",
     "Team",
@@ -2288,6 +2559,7 @@ __all__ = [
     "TokenKind",
     "TokenRequest",
     "TokenScope",
+    "TransferAgent",
     "UndropAnswer",
     "UndropRequest",
     "UpdateDashboard",
@@ -2329,13 +2601,17 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
+    "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "create_agent": ("POST", "/api/v1/org/agents"),
+    "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
     "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
+    "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
@@ -2353,7 +2629,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
+    "declare_cost_tags": ("PUT", "/api/v1/org/cost-tags"),
+    "delete_agent": ("DELETE", "/api/v1/org/agents/{agent}"),
+    "delete_agent_credential": ("DELETE", "/api/v1/org/agents/{agent}/credentials/{credential}"),
     "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
+    "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_dashboard": ("DELETE", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
@@ -2377,12 +2657,16 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
+    "get_budget": ("GET", "/api/v1/w/{ws}/budgets/{budget}"),
+    "get_budget_status": ("GET", "/api/v1/w/{ws}/budgets/{budget}/status"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
+    "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
@@ -2420,9 +2704,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
+    "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
+    "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
@@ -2455,6 +2742,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_teams": ("GET", "/api/v1/org/teams"),
     "list_webhook_deliveries": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}/deliveries"),
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
+    "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
@@ -2469,6 +2757,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
     "release_notebook_presence": ("DELETE", "/api/v1/w/{ws}/notebook-presence/{file}"),
+    "remove_agent": ("DELETE", "/api/v1/w/{ws}/agents/{agent}"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
     "remove_member": ("DELETE", "/api/v1/w/{ws}/members/{principal}"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
@@ -2478,6 +2767,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
     "restore_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries/{saved_query}:restore"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
+    "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
@@ -2499,12 +2789,16 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
+    "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
+    "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
+    "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
+    "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_dashboard": ("PATCH", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),

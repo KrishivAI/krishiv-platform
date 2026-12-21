@@ -6,6 +6,7 @@
 //! `krishiv setup`.
 
 mod act_as;
+pub mod agent_sessions;
 mod capability_lists;
 pub mod catalog_objects;
 pub mod compute_internal;
@@ -58,6 +59,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
+    entries.extend(krishiv_platform_cost::entries());
     entries.push(&krishiv_platform_records::history::OBJECT_HISTORY);
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::planned::entries());

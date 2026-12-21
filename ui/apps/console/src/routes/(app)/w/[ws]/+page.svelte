@@ -10,12 +10,10 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
-  import * as ob from "#lib/i18n/gen/onboarding.ts";
-  import { consolePath } from "#lib/nav.ts";
   import { onboardingQuery, wantsSetupPage } from "#lib/onboarding.ts";
   import { takeSetupRedirect } from "#lib/prefs.ts";
-  import SampleData from "#lib/SampleData.svelte";
   import Empty from "#lib/states/Empty.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const onboarding = createQuery(() => ({ ...onboardingQuery(ws), retry: false }));
@@ -31,10 +29,11 @@
 <div class="k-page">
   <div class="k-page-head"><h1>{m.menuHome()}</h1></div>
   {#if absent}
-    <section class="k-card stack" aria-label={ob.sampleLoad()}>
-      <p>{ob.notAvailable()}</p>
-      <SampleData {ws} editor={consolePath(`/w/${encodeURIComponent(ws)}/sql`)} />
-    </section>
+    <Lazy load={() => import("#lib/HomeSample.svelte")}>
+      {#snippet children(HomeSample)}
+        <HomeSample {ws} />
+      {/snippet}
+    </Lazy>
   {:else}
     <Empty title={m.homeEmptyTitle()} body={m.homeEmptyBody()} icon="home" />
   {/if}
