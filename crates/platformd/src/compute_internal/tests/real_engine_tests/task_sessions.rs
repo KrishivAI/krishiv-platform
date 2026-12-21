@@ -13,13 +13,18 @@ use std::time::{Duration, SystemTime};
 use krishiv_platform_api::task_session::{
     EngineAnswer, OpenAnswer, TaskSession, TaskSessions as _, TaskStatement,
 };
-use krishiv_platform_computes::statement_api::{ConnectEngine, ConnectSessions, NOT_BY_NAME};
+use krishiv_platform_computes::statement_api::{
+    ConnectEngine, ConnectSessions, NOT_BY_NAME, RUN_AS_NOT_ALLOWED,
+};
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ROLE_STATEMENTS;
+use krishiv_platform_types::clock::SystemClock;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::writes::{Hold, Outage, holds, lab_with_a_writer};
+use crate::statement_access::DecisionStatements;
+
 use super::{LONG, Lab, MEMBER, TestResult, start};
 
 const INSERT: &str = "INSERT INTO lab.n.t VALUES (1)";
@@ -69,8 +74,8 @@ impl Task {
         .bind(ben)
         .execute(&mut *tx)
         .await?;
-        let compute: Uuid =
-            sqlx::query_scalar("UPDATE computes SET desired_state = 'running' RETURNING id")
+        let (compute, name): (Uuid, String) =
+            sqlx::query_as("UPDATE computes SET desired_state = 'running' RETURNING id, name")
                 .fetch_one(&mut *tx)
                 .await?;
         sqlx::query(
@@ -104,6 +109,7 @@ impl Task {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        lab.grant(ben, "RUN", "compute", &name).await?;
 
         let program = lab
             .authority
@@ -115,8 +121,9 @@ impl Task {
             domain: MEMBER.to_owned(),
         };
         let engine = ConnectEngine::new(Arc::new(move |_| Ok(tls.clone())), Duration::from_secs(1));
+        let access = DecisionStatements::new(lab.db.store.clone(), Arc::new(SystemClock));
         let mut task = Self {
-            sessions: ConnectSessions::new(lab.db.store.clone(), engine),
+            sessions: ConnectSessions::new(lab.db.store.clone(), engine, Arc::new(access)),
             session: TaskSession {
                 org_id: lab.org,
                 workspace_id: lab.ws,
@@ -282,6 +289,27 @@ fn class(answer: &EngineAnswer) -> &str {
         EngineAnswer::Failed { class, .. } => class,
         _ => "",
     }
+}
+
+/// A person who was deactivated after the run was placed gets no session for its next attempt.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn a_deactivated_run_as_identity_gets_no_further_session() -> TestResult {
+    let mut task = Task::new().await?;
+    task.done(INSERT).await?;
+    let mut tx = task.lab.db.store.organization(task.lab.org).await?;
+    sqlx::query("UPDATE principals SET state = 'deactivated' WHERE id = $1")
+        .bind(task.session.run_as)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    task.session.session_id = Uuid::now_v7();
+    task.session.engine = None;
+    match task.sessions.open(&task.session).await {
+        OpenAnswer::Failed { class, .. } => assert_eq!(class, RUN_AS_NOT_ALLOWED),
+        other => return Err(format!("{other:?}").into()),
+    }
+    Ok(())
 }
 
 /// Tests 9 and 15: the statements of one session, as the run's principal, whose only open work is the attempt.

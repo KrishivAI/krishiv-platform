@@ -9,6 +9,9 @@ description: "How a job's SQL task runs its statements: one session, at most one
 A SQL task runs its statements in order, in one engine session on the task's compute. The session acts as the job's
 run-as principal, so the statements read and write what that principal's grants allow.
 
+Each attempt checks that principal before it opens its session. If it was deactivated since the run started, or lost `RUN`
+on the compute, the attempt fails with `KRISHIV_JOB_RUN_AS_NOT_ALLOWED` and no statement is sent.
+
 ## What a statement may do
 
 - It names tables by name. A file path, a `LOCATION`, client code, `SET` and temporary views are refused with

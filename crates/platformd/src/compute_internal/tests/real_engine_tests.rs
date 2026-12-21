@@ -694,6 +694,7 @@ impl Lab {
             "catalog" => "SELECT id FROM catalogs WHERE workspace_id = $1 AND name = $2",
             "schema" => "SELECT id FROM schemas WHERE workspace_id = $1 AND name = $2",
             "table" => "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2",
+            "compute" => "SELECT id FROM computes WHERE workspace_id = $1 AND name = $2",
             other => return Err(format!("no kind {other}").into()),
         };
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
