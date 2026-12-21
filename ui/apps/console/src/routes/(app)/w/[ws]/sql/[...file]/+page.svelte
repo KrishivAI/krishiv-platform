@@ -64,7 +64,7 @@
     runText,
     shouldReadMore,
   } from "#lib/sql/model.ts";
-  import { drafts } from "#lib/sql/drafts.ts";
+  import { drafts, onDraftAdded } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { Autosave, encodePath, pathProblem, tabName, type SaveState } from "#lib/sql/saved.ts";
@@ -297,6 +297,17 @@
     const [w, f] = [ws, file];
     untrack(() => void open(w, f));
   });
+
+  // Run again from Queries may add to this workspace's new query while it shows here: the editor read `drafts`
+  // when it opened, so it takes the new text now, or its next edit would write the older text over it.
+  $effect(() =>
+    onDraftAdded((w) => {
+      if (!editor || w !== ws || file !== "" || save?.path || opening) return;
+      const text = drafts[w] ?? m.starter();
+      if (editor.read().doc !== text) editor.replace(text);
+      save?.change(text);
+    }),
+  );
 
   function edited(text: string) {
     docVersion++;

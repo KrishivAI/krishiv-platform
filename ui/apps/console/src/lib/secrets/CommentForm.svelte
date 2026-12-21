@@ -19,7 +19,7 @@
   }: {
     ws: string;
     secret: Secret;
-    /** The secret as the server has it now; undefined when it is gone. */
+    /** The secret as the server has it now; undefined when it is gone. Throws when it cannot be read. */
     current: () => Promise<Secret | undefined>;
     onclose: () => void;
     onsaved: (said: string) => void;
@@ -31,6 +31,8 @@
   // svelte-ignore state_referenced_locally
   let comment = $state(secret.comment ?? "");
   let wrong = $state("");
+  /** The last "Load current version" could not read the secret: the draft is kept. */
+  let unread = $state(false);
   let input: HTMLInputElement | undefined = $state();
   onMount(() => input?.focus());
 
@@ -49,7 +51,14 @@
   }
 
   async function reload() {
-    const now = await current();
+    unread = false;
+    let now: Secret | undefined;
+    try {
+      now = await current();
+    } catch {
+      unread = true;
+      return;
+    }
     if (!now) return onclose();
     base = now;
     comment = now.comment ?? "";
@@ -66,6 +75,7 @@
       <Icon name="warn" />
       <div>
         <p>{refused.text}</p>
+        {#if unread}<p>{m.loadFailed({ name: base.name })}</p>{/if}
         {#if refused.stale}<button type="button" class="k-btn" onclick={reload}>{m.loadCurrent()}</button>{/if}
       </div>
     </div>

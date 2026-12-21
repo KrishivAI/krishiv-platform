@@ -18,6 +18,8 @@ export class Live {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   #topics = new Map<string, number>();
   #timer: ReturnType<typeof setInterval> | undefined;
+  /** The id this frame's workspace name led to at the last look; `undefined` before the first. */
+  #wsId: string | undefined;
 
   /** `keyRoot`: the first parts of the query keys of this frame's area. */
   constructor(client: QueryClient, keyRoot: readonly string[]) {
@@ -32,6 +34,8 @@ export class Live {
    */
   watch(topics: readonly string[]): () => void {
     for (const t of topics) this.#topics.set(t, (this.#topics.get(t) ?? 0) + 1);
+    // The id to compare the next look with: a rename before the first tick is caught too.
+    if (this.#wsId === undefined && topics.some(isWorkspaceTopic)) void this.#lookUpId();
     this.#timer ??= setInterval(() => this.#read(), WATCH_POLL_MS);
     return () => {
       for (const t of topics) {
@@ -53,7 +57,10 @@ export class Live {
     if (document.visibilityState !== "visible") return;
     const topics = [...this.#topics.keys()];
     // Before the queries ask again: a rename frees the old name for another workspace.
-    if (topics.some((t) => t.startsWith("workspace."))) workspaceIds.forget();
+    if (topics.some(isWorkspaceTopic)) {
+      workspaceIds.forget();
+      void this.#lookUpId();
+    }
     const filters = topics.flatMap((t) => refreshedBy(t, this.#keyRoot));
     const seen: string[] = [];
     for (const filter of filters) {
@@ -64,6 +71,29 @@ export class Live {
       void this.#client.invalidateQueries(filter, { cancelRefetch: false });
     }
   }
+
+  /**
+   * Looks up which workspace the frame's name leads to now. When it is another one (the workspace was renamed and
+   * the name taken by another, or deleted), everything held under the root was the old workspace's and is read again.
+   */
+  async #lookUpId(): Promise<void> {
+    const [area, ws] = this.#keyRoot;
+    if (area !== "w" || ws === undefined || this.#keyRoot.length !== 2) return;
+    let id: string;
+    try {
+      id = await workspaceIds.idOf(ws);
+    } catch {
+      return; // The list could not be read; the next tick looks again.
+    }
+    const before = this.#wsId;
+    this.#wsId = id;
+    if (before !== undefined && before !== id) void this.#client.invalidateQueries({ queryKey: [...this.#keyRoot] });
+  }
+}
+
+/** A topic about a workspace itself, such as `workspace.renamed`: one that can give its name to another. */
+function isWorkspaceTopic(topic: string): boolean {
+  return topic.startsWith("workspace.");
 }
 
 const LIVE = Symbol("live");

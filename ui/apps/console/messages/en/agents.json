@@ -132,7 +132,7 @@
   "credentialDelete": "Delete",
   "credentialDeleteName": "Delete the credential {id}",
   "credentialDeleteTitle": "Delete this credential?",
-  "credentialDeleteBody": "{id} gets no new tokens. A token it already made lives until it expires, within minutes. To end those at once, suspend the agent.",
+  "credentialDeleteBody": "{id} gets no new tokens. A token it already made lives until it expires, within minutes. Suspending the agent ends those tokens too, but a compute may still take one it already holds for a few minutes.",
   "credentialDeleted": "The credential {id} is deleted.",
   "credentialDeleteFailed": "The credential was not deleted: {reason}",
   "noCredentials": "No credentials",

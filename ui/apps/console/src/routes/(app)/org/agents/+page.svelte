@@ -6,7 +6,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import {
     type Agent,
     AGENT_EVENTS,
@@ -66,11 +66,16 @@
   let purposeInput: HTMLInputElement | undefined = $state();
   let softwareInput: HTMLInputElement | undefined = $state();
 
+  // A create can end after the person went to another page: it does not take them away from there.
+  let left = false;
+  onDestroy(() => (left = true));
+
   type Draft = { name: string; owner: AgentOwner; purpose: string; software?: string };
   const create = createMutation(() => ({
     mutationFn: async (draft: Draft) => body(await api.POST("/api/v1/org/agents", { body: draft })),
     onSuccess: async (made: Agent) => {
       client.setQueryData(keys.agent(made.id), made);
+      if (left) return;
       formOpen = false;
       await goto(resolve("/(app)/org/agents/[agent]", { agent: made.id }));
     },

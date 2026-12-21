@@ -127,7 +127,7 @@ export const neverUsed = (): string => msg("agents", "neverUsed", "Never");
 export const credentialDelete = (): string => msg("agents", "credentialDelete", "Delete");
 export const credentialDeleteName = (values: { id: string | number }): string => msg("agents", "credentialDeleteName", "Delete the credential {id}", values);
 export const credentialDeleteTitle = (): string => msg("agents", "credentialDeleteTitle", "Delete this credential?");
-export const credentialDeleteBody = (values: { id: string | number }): string => msg("agents", "credentialDeleteBody", "{id} gets no new tokens. A token it already made lives until it expires, within minutes. To end those at once, suspend the agent.", values);
+export const credentialDeleteBody = (values: { id: string | number }): string => msg("agents", "credentialDeleteBody", "{id} gets no new tokens. A token it already made lives until it expires, within minutes. Suspending the agent ends those tokens too, but a compute may still take one it already holds for a few minutes.", values);
 export const credentialDeleted = (values: { id: string | number }): string => msg("agents", "credentialDeleted", "The credential {id} is deleted.", values);
 export const credentialDeleteFailed = (values: { reason: string | number }): string => msg("agents", "credentialDeleteFailed", "The credential was not deleted: {reason}", values);
 export const noCredentials = (): string => msg("agents", "noCredentials", "No credentials");

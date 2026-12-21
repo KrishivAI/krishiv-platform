@@ -86,6 +86,7 @@ export const gone = (values: { name: string | number }): string => msg("secrets"
 export const schemaGone = (): string => msg("secrets", "schemaGone", "The schema does not exist any more, or you can no longer see it.");
 export const changedMeanwhile = (values: { name: string | number }): string => msg("secrets", "changedMeanwhile", "Someone else changed {name} in the meantime. Load the current version and try again.", values);
 export const loadCurrent = (): string => msg("secrets", "loadCurrent", "Load current version");
+export const loadFailed = (values: { name: string | number }): string => msg("secrets", "loadFailed", "The current version of {name} could not be read, so your text is kept. Try again in a moment.", values);
 export const deleteTitle = (values: { name: string | number }): string => msg("secrets", "deleteTitle", "Delete {name}?", values);
 export const deleteBody = (): string => msg("secrets", "deleteBody", "The value is gone at once and for good: a secret does not go to Recently deleted. Queries and jobs that read it fail from then on.");
 export const deleteTyped = (values: { name: string | number }): string => msg("secrets", "deleteTyped", "Type {name} to confirm", values);

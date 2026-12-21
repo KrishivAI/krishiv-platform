@@ -174,6 +174,12 @@ test("a comment is saved on the version read, and a newer one is loaded first", 
   await form.getByRole("button", { name: "Save comment" }).click();
   await expect(form.getByRole("alert")).toContainText("Someone else changed git_token");
 
+  // A read that fails is not the current version: the draft stays, and the form says so.
+  overrides[`GET ${W}/secrets`] = { status: 403, json: ERROR("permission_denied") };
+  await form.getByRole("button", { name: "Load current version" }).click();
+  await expect(form.getByRole("alert")).toContainText("The current version of git_token could not be read");
+  await expect(form.getByLabel("Comment")).toHaveValue("Mine");
+
   const theirs = { ...GIT, comment: "Theirs", version: 5 };
   overrides[`GET ${W}/secrets`] = { json: { items: [theirs, PG] } };
   overrides[`PATCH ${path}`] = { json: { ...theirs, comment: null, version: 6 } };

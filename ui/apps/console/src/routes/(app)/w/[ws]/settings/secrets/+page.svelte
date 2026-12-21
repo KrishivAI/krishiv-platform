@@ -61,7 +61,9 @@
   }
   const closing = (which: Open) => (open === which ? close() : undefined);
   async function current(secretId: string): Promise<Secret | undefined> {
-    const { data } = await list.refetch();
+    // A failed read answers the data held from before: that is not the current version.
+    const { data, error } = await list.refetch();
+    if (error) throw error;
     return data?.pages.flatMap((p) => p.items).find((s) => s.id === secretId);
   }
 

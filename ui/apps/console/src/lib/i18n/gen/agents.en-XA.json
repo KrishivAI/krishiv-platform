@@ -132,7 +132,7 @@
   "credentialDelete": "[Délété ·]",
   "credentialDeleteName": "[Délété thé çrédéñtîál {id} ·········]",
   "credentialDeleteTitle": "[Délété thîš çrédéñtîál? ········]",
-  "credentialDeleteBody": "[{id} gétš ñö ñéw tökéñš. Å tökéñ ît álréádý mádé lîvéš üñtîl ît éxpîréš, wîthîñ mîñütéš. Tö éñd thöšé át öñçé, šüšpéñd thé ágéñt. ··················································]",
+  "credentialDeleteBody": "[{id} gétš ñö ñéw tökéñš. Å tökéñ ît álréádý mádé lîvéš üñtîl ît éxpîréš, wîthîñ mîñütéš. Šüšpéñdîñg thé ágéñt éñdš thöšé tökéñš töö, büt á çömpüté máý štîll táké öñé ît álréádý höldš för á féw mîñütéš. ···············································································]",
   "credentialDeleted": "[Thé çrédéñtîál {id} îš délétéd. ···········]",
   "credentialDeleteFailed": "[Thé çrédéñtîál wáš ñöt délétéd: {reason} ··············]",
   "noCredentials": "[Ñö çrédéñtîálš ····]",

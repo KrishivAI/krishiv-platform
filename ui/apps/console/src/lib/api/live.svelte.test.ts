@@ -7,6 +7,7 @@ import { Live, WATCH_POLL_MS } from "./live.svelte.ts";
 
 let live: Live;
 let order: string[];
+let wsId: string;
 const visibility = vi.fn<() => DocumentVisibilityState>();
 
 beforeEach(() => {
@@ -16,7 +17,9 @@ beforeEach(() => {
   const client = new QueryClient();
   live = new Live(client, ["w", "acme"]);
   order = [];
+  wsId = "ws_01h00000000000000000000000";
   vi.spyOn(workspaceIds, "forget").mockImplementation(() => void order.push("forget"));
+  vi.spyOn(workspaceIds, "idOf").mockImplementation(async () => wsId);
   vi.spyOn(client, "invalidateQueries").mockImplementation(async (filter) => {
     order.push((filter?.queryKey ?? []).join("/"));
   });
@@ -72,4 +75,23 @@ it("keeps its interval when a page starts its watch anew", () => {
   live.watch(["setting.update"]);
   vi.advanceTimersByTime(1);
   expect(order).toEqual(["w/acme/setting"]);
+});
+
+it("reads everything under the root again when the name leads to another workspace", async () => {
+  live.watch(["workspace.renamed"]);
+  await vi.advanceTimersByTimeAsync(WATCH_POLL_MS);
+  expect(order).toEqual(["forget", "w/acme/workspace"]);
+  wsId = "ws_01h11111111111111111111111";
+  await vi.advanceTimersByTimeAsync(WATCH_POLL_MS);
+  expect(order).toEqual(["forget", "w/acme/workspace", "forget", "w/acme/workspace", "w/acme"]);
+  await vi.advanceTimersByTimeAsync(WATCH_POLL_MS);
+  expect(order.filter((k) => k === "w/acme")).toHaveLength(1);
+});
+
+it("does not look the workspace up outside a workspace's frame", async () => {
+  live.destroy();
+  live = new Live(new QueryClient(), ["org"]);
+  live.watch(["workspace.renamed"]);
+  await vi.advanceTimersByTimeAsync(WATCH_POLL_MS);
+  expect(workspaceIds.idOf).not.toHaveBeenCalled();
 });

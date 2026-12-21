@@ -15,13 +15,20 @@ test("Home offers the sample data and the SQL editor", async ({ page }) => {
 });
 
 /** Home, whose sample install answers `post` and its operation `states` in turn; a `null` state is a refused read. */
-async function sampleOnly(page: Page, post: { status: number; json: unknown }, states: (object | null)[] = []) {
+async function sampleOnly(
+  page: Page,
+  post: { status: number; json: unknown },
+  states: (object | null)[] = [],
+  held: Promise<void> = Promise.resolve(),
+) {
   const stubs = await stubApi(page, {
     [`POST /api/v1/w/${WORKSPACE.id}/samples:install`]: post,
   });
   let reads = 0;
-  await page.route(`**/api/v1/w/${WORKSPACE.id}/operations/op_1`, (route) => {
+  await page.route(`**/api/v1/w/${WORKSPACE.id}/operations/op_1`, async (route) => {
     const state = states[Math.min(reads++, states.length - 1)];
+    // A finished state waits for `held`: the test sees the running install first, however slowly it runs.
+    if (state && "state" in state && state.state !== "running") await held;
     const json = state ?? { error: { code: "not_found", message: "not found" } };
     return route.fulfill({ status: state ? 200 : 404, json });
   });
@@ -40,9 +47,13 @@ const op = (state: string, error?: object) => ({
 });
 
 test("the button loads the sample data once and follows its operation", async ({ page }) => {
-  const stubs = await sampleOnly(page, { status: 202, json: op("running") }, [op("running"), op("succeeded")]);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const states = [op("running"), op("succeeded")];
+  const stubs = await sampleOnly(page, { status: 202, json: op("running") }, states, held);
   await expect(page.getByRole("status").filter({ hasText: "Loading the sample data" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Load sample data" })).toBeHidden();
+  release();
   await expect(page.getByRole("status").filter({ hasText: "Sample data loaded" })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole("main")).toContainText("FROM samples.tpch.lineitem");
   await expect(page.getByRole("link", { name: "SQL editor" })).toHaveAttribute("href", "/w/acme/sql");

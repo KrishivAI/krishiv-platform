@@ -257,6 +257,26 @@ test("install roots: a download and snippets that trust them for the one connect
   await expect(page.getByLabel("JDBC snippet")).toContainText("&tlsRootCerts=/path/to/krishiv-roots.pem");
 });
 
+test("install roots the server does not serve yet: no download; the note says whom to ask", async ({ page }) => {
+  const off = {
+    ...COMPUTES.items[0],
+    wake: null,
+    endpoints: { spark_connect: "10.0.0.7:15002", flight_sql: "10.0.0.7:32010", port: null, tls_root: "platform" },
+    endpoints_note: null,
+  };
+  const stubs = await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: off },
+  });
+  // Runs either way: closed, no link leads to the roots and the note says to ask for them; open, the test above
+  // checks the download. The snippets need the roots in both cases.
+  await expect(page.getByRole("link", { name: "Download the install's roots" })).toHaveCount(SERVED.roots ? 1 : 0);
+  await expect(page.getByText("Ask your administrator for this file.", { exact: false })).toHaveCount(
+    SERVED.roots ? 0 : 1,
+  );
+  await expect(page.getByLabel("PySpark snippet")).toContainText("root_certificates=ROOTS");
+  expect(stubs.sent.some((s) => s.path.endsWith("/trust-roots.pem"))).toBe(false);
+});
+
 test("a registered compute: its own address, its admin's certificate, no roots download", async ({ page }) => {
   const reg = {
     ...COMPUTES.items[0],

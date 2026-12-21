@@ -111,8 +111,10 @@
     },
     onSuccess: (updated: Agent, sent: Change) => {
       client.setQueryData(keys.agent(updated.id), updated);
-      // A form opened again while the save was in flight saves on top of it, not of the read before.
-      if (base?.id === updated.id) base = updated;
+      // Only the form that sent it moves on to the saved version. A form opened again while the save was in flight
+      // keeps the version it read: its purpose and software are drafts of that one, so sent on top of the saved one
+      // they would undo it unseen; its save is refused instead (412) and shows what was saved.
+      if (base?.id === updated.id && sent.form === opened) base = updated;
       if (agentId !== updated.id) return;
       if (sent.form === opened) form = "";
       done = m.changed({ name: updated.name });
@@ -265,10 +267,12 @@
       });
     },
     onSuccess: async (_: void, one: Agent) => {
-      removeOpen = false;
       client.removeQueries({ queryKey: keys.agent(one.id) });
-      // Back to the list only from the deleted one's own page, not from another opened meanwhile.
-      if (agentId === one.id) await goto(resolve("/(app)/org/agents"));
+      // Back to the list only from the deleted one's own page, not from another opened meanwhile: that one's
+      // confirmation stays open too.
+      if (agentId !== one.id) return;
+      removeOpen = false;
+      await goto(resolve("/(app)/org/agents"));
     },
     onError: (error: unknown, one: Agent) => {
       if (agentId !== one.id) return;
