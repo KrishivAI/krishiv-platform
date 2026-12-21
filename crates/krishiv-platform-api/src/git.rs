@@ -181,6 +181,8 @@ pub struct Before {
 pub struct TiedHandle {
     /// The handle.
     pub handle_id: Uuid,
+    /// The file the handle writes: the path's live file, or the headless file of a new path.
+    pub file_id: Uuid,
     /// The one store key the bytes go to.
     pub staging_key: String,
     /// When it ends.

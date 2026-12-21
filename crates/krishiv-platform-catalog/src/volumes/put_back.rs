@@ -188,6 +188,34 @@ async fn prepare_restore<B: StorageBackend>(
     let version = VersionName::Seq(from.version_seq);
     let (source, head) = held(&mut tx, from.file_id, &version).await?;
     if head {
+        let row = sqlx::query(
+            "SELECT path, head_object, copied_etag, version_seq FROM volume_files WHERE id = $1",
+        )
+        .bind(from.file_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let path: String = row.try_get("path")?;
+        let at = commit_read::HeadRow {
+            staging_key: String::new(),
+            path_key: format!("{}/{path}", location.trim_end_matches('/')),
+            head_object: row.try_get("head_object")?,
+            copied_etag: row.try_get("copied_etag")?,
+            version_seq: row.try_get("version_seq")?,
+        };
+        tx.commit().await?;
+        // Read (ii) of the path, as every commit does: the token alone does not see a write outside the platform.
+        let find = commit_read::read_path(&*files.backend, &at).await?;
+        if find != commit_read::PathFind::Unchanged {
+            let mut tx = files
+                .store
+                .workspace(tenant.org_id, tenant.workspace_id)
+                .await?;
+            let adopted = commit_read::adopt(&mut tx, from.file_id, &at, &find).await?;
+            tx.commit().await?;
+            if adopted {
+                return Err(HandleError::Changed.into());
+            }
+        }
         return Ok(Step::Head {
             file_id: from.file_id,
             token,

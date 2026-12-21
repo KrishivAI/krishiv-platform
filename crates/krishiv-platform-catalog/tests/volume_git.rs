@@ -17,12 +17,45 @@ use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_store::TenantTx;
 use uuid::Uuid;
 
+#[expect(
+    dead_code,
+    reason = "the async tests write through `FolderAsync`, not `put` and `remove`"
+)]
 mod common;
 
 /// Where the fixture's hidden volume of Git repositories keeps its files.
 const SIDES: &str = "w/git/1/";
 
 use common::{Folder, TestResult, Vol, volume};
+
+/// The folder's writes on the blocking pool, for async tests.
+trait FolderAsync {
+    /// `put` on the blocking pool.
+    fn put_async(&self, key: &str, bytes: &[u8]) -> impl Future<Output = TestResult>;
+    /// `remove` on the blocking pool.
+    fn remove_async(&self, key: &str) -> impl Future<Output = TestResult>;
+}
+
+impl FolderAsync for Folder {
+    async fn put_async(&self, key: &str, bytes: &[u8]) -> TestResult {
+        let (root, key, bytes) = (self.root.clone(), key.to_owned(), bytes.to_vec());
+        tokio::task::spawn_blocking(move || {
+            let file = root.join(key);
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(file, bytes)
+        })
+        .await??;
+        Ok(())
+    }
+
+    async fn remove_async(&self, key: &str) -> TestResult {
+        let file = self.root.join(key);
+        tokio::task::spawn_blocking(move || std::fs::remove_file(file)).await??;
+        Ok(())
+    }
+}
 
 /// The Git module: the operations that live.
 #[derive(Default)]
@@ -146,7 +179,7 @@ impl Fixture {
 
     /// Fills the staging key and commits.
     async fn commit(&self, file: Uuid, handle: &TiedHandle) -> Result<(Uuid, i64), Box<dyn Error>> {
-        self.folder.put(&handle.staging_key, b"abc")?;
+        self.folder.put_async(&handle.staging_key, b"abc").await?;
         let done = self
             .files
             .commit_tied(self.tenant(), &self.ops, file, handle.handle_id)
@@ -448,7 +481,7 @@ async fn an_outside_delete_refuses_a_tied_commit() -> TestResult {
     let file = f.file_of(&written).await?;
     let (token, _) = f.commit(file, &written).await?;
     // The copy worker's step, by hand: the head is the path's object.
-    f.folder.put("w/v/1/a.txt", b"abc")?;
+    f.folder.put_async("w/v/1/a.txt", b"abc").await?;
     let mut tx = f.tx().await?;
     sqlx::query(
         "UPDATE volume_files SET head_object = 'w/v/1/a.txt', copied_etag = 'e' WHERE id = $1",
@@ -458,7 +491,7 @@ async fn an_outside_delete_refuses_a_tied_commit() -> TestResult {
     .await?;
     tx.commit().await?;
     let next = f.cut(op, "a.txt", Some(token)).await?;
-    f.folder.remove("w/v/1/a.txt")?;
+    f.folder.remove_async("w/v/1/a.txt").await?;
     assert_eq!(refusal(f.commit(file, &next).await), "KRISHIV_FILE_CHANGED");
     Ok(())
 }
@@ -611,7 +644,9 @@ async fn a_put_back_delete_holds_to_the_judged_token() -> TestResult {
 async fn a_take_writes_the_side_and_no_side_deletes_the_path() -> TestResult {
     let f = fixture().await?;
     f.git_repositories().await?;
-    f.folder.put("w/git/1/r/sides/a.ours", b"ours")?;
+    f.folder
+        .put_async("w/git/1/r/sides/a.ours", b"ours")
+        .await?;
     let take = |path, side_key: Option<&'static str>, if_version| Take {
         volume_id: f.v.volume,
         path,
@@ -672,7 +707,9 @@ async fn a_take_writes_the_side_and_no_side_deletes_the_path() -> TestResult {
 async fn a_take_is_held_to_the_quota_and_a_put_back_is_not() -> TestResult {
     let f = fixture().await?;
     f.git_repositories().await?;
-    f.folder.put("w/git/1/r/sides/a.ours", b"ours")?;
+    f.folder
+        .put_async("w/git/1/r/sides/a.ours", b"ours")
+        .await?;
     let op = f.ops.start();
     let (file, token) = f.written_twice(op, "git/repo/a.txt").await?;
     f.ops.lose(op);

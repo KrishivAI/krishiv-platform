@@ -107,6 +107,7 @@ async fn tied_cut(
         .map_err(store_failed)?;
     Ok(TiedHandle {
         handle_id: handle.id,
+        file_id: handle.file_id,
         staging_key: handle.staging_key,
         expires_at: jiff::Timestamp::from_microsecond(handle.expires_at_micros)
             .map_err(store_failed)?,
