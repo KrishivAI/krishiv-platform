@@ -694,6 +694,18 @@ class Credential(TypedDict):
     remaining: NotRequired[int]
 
 
+class CredentialRename(TypedDict):
+    """`POST /api/v1/me/credentials/{credential}:rename`."""
+
+    name: Required[str]
+
+
+class Credentials(TypedDict):
+    """The caller's credentials."""
+
+    items: Required[list["Credential"]]
+
+
 class Dashboard(TypedDict):
     """A dashboard definition."""
 
@@ -1678,6 +1690,13 @@ class PasskeyResponse(TypedDict):
 
     challenge_id: Required[str]
     credential: Required[dict[str, Any]]
+
+
+class PasswordChange(TypedDict):
+    """`POST /api/v1/me/credentials/password:change`."""
+
+    current: Required["Secret"]
+    new: Required["Secret"]
 
 
 class PasswordSignIn(TypedDict):
@@ -2674,6 +2693,8 @@ __all__ = [
     "Credential",
     "CredentialId",
     "CredentialKind",
+    "CredentialRename",
+    "Credentials",
     "Dashboard",
     "DashboardObject",
     "DashboardVersion",
@@ -2813,6 +2834,7 @@ __all__ = [
     "PartReport",
     "PasskeyChallenge",
     "PasskeyResponse",
+    "PasswordChange",
     "PasswordSignIn",
     "Person",
     "PersonId",
@@ -2947,6 +2969,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
@@ -2983,6 +3006,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_file": ("DELETE", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
+    "delete_my_credential": ("DELETE", "/api/v1/me/credentials/{credential}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
@@ -3028,6 +3052,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
+    "get_org_setting": ("GET", "/api/v1/org/settings/{key}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
@@ -3074,6 +3099,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
     "list_members": ("GET", "/api/v1/w/{ws}/members"),
+    "list_my_credentials": ("GET", "/api/v1/me/credentials"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
@@ -3118,6 +3144,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "remove_member": ("DELETE", "/api/v1/w/{ws}/members/{principal}"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
+    "rename_my_credential": ("POST", "/api/v1/me/credentials/{credential}:rename"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
@@ -3134,6 +3161,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "send_product_events": ("POST", "/api/v1/me/product-events"),
     "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
+    "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
     "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
