@@ -923,7 +923,12 @@ async fn start(f: &Fixture, run: &str) -> Result<(), Box<dyn Error>> {
 }
 
 async fn new_run(app: &Router, jobs: &str) -> Result<String, Box<dyn Error>> {
-    let ran = send(app, "POST", &format!("{jobs}/nightly:run"), None, None).await?;
+    run_now(app, &format!("{jobs}/nightly")).await
+}
+
+/// Runs the job at `uri` by hand; the run's id.
+async fn run_now(app: &Router, uri: &str) -> Result<String, Box<dyn Error>> {
+    let ran = send(app, "POST", &format!("{uri}:run"), None, None).await?;
     assert_eq!(ran.status, StatusCode::ACCEPTED, "{}", ran.body);
     Ok(ran.body["id"].as_str().unwrap_or_default().to_owned())
 }
@@ -1645,5 +1650,105 @@ async fn what_a_path_or_a_cursor_cannot_carry_is_refused() -> Result<(), Box<dyn
     );
     let refused = send(&owner, "GET", &tasks, None, None).await?;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    Ok(())
+}
+
+/// The audit records of the fixture's workspace, oldest first: the action, the principal, the object, the changes and
+/// the details.
+async fn records(f: &Fixture) -> Result<Vec<Value>, Box<dyn Error>> {
+    let mut conn = f.db.connect_admin().await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('action', action, 'outcome', outcome, 'principal', principal_id, \
+                'object', jsonb_build_array(object_kind, object_id, object_name), 'changes', changes, \
+                'details', details, 'support', support_id)::text \
+         FROM audit_records WHERE workspace_id = $1 ORDER BY at",
+    )
+    .bind(f.workspace)
+    .fetch_all(&mut conn)
+    .await?;
+    rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+}
+
+#[tokio::test]
+async fn every_change_leaves_one_record_and_a_call_that_changes_nothing_leaves_none()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app_owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let job = created(&app_owner, &jobs, sql_job("nightly")).await?;
+    let id = job["id"].as_str().ok_or("no id")?.to_owned();
+    let uri = format!("{jobs}/{id}");
+    let tag = |a: &Answer| a.etag.clone().ok_or("no etag");
+    let expect = |a: &Answer, status: StatusCode| assert_eq!(a.status, status, "{}", a.body);
+
+    // A change of the name and the definition; an empty change; a reader's refused change.
+    let read = send(&app_owner, "GET", &uri, None, None).await?;
+    let change = json!({"name": "daily", "definition": sql_job("x")["definition"]});
+    let changed = send(&app_owner, "PATCH", &uri, Some(change), Some(&tag(&read)?)).await?;
+    expect(&changed, StatusCode::OK);
+    let current = tag(&changed)?;
+    let empty = send(&app_owner, "PATCH", &uri, Some(json!({})), Some(&current)).await?;
+    expect(&empty, StatusCode::OK);
+    let same = json!({"name": "daily"});
+    let same = send(&app_owner, "PATCH", &uri, Some(same), Some(&current)).await?;
+    expect(&same, StatusCode::OK);
+    assert_eq!(tag(&same)?, current);
+    let reader = app(&f, &f.other, &["read"])?;
+    let refused = json!({"name": "mine"});
+    let refused = send(&reader, "PATCH", &uri, Some(refused), Some(&current)).await?;
+    expect(&refused, StatusCode::FORBIDDEN);
+
+    // Each of these twice: the second changes nothing.
+    for verb in ["pause", "resume"] {
+        for _ in 0..2 {
+            let answer = send(&app_owner, "POST", &format!("{uri}:{verb}"), None, None).await?;
+            expect(&answer, StatusCode::OK);
+        }
+    }
+    let first = run_now(&app_owner, &uri).await?;
+    let cancel = format!("/api/v1/w/{}/runs/{first}:cancel", f.ws);
+    for _ in 0..2 {
+        let answer = send(&app_owner, "POST", &cancel, None, None).await?;
+        expect(&answer, StatusCode::OK);
+    }
+
+    // A delete that cancels a run makes a record of each, tied by the support id.
+    let second = run_now(&app_owner, &uri).await?;
+    let last = tag(&send(&app_owner, "GET", &uri, None, None).await?)?;
+    let delete = format!("{uri}?cancel_runs=true");
+    let deleted = send(&app_owner, "DELETE", &delete, None, Some(&last)).await?;
+    expect(&deleted, StatusCode::NO_CONTENT);
+
+    let found = records(&f).await?;
+    let principal = PersonId::from_uuid(f.owner.principal_id).to_string();
+    for r in &found {
+        assert_eq!(r["outcome"], "allowed", "{r}");
+        assert_eq!(r["principal"], principal.as_str(), "{r}");
+        assert!(r["support"].is_string(), "{r}");
+    }
+    let what: Vec<Value> = found
+        .iter()
+        .map(|r| json!([r["action"], r["object"], r["changes"], r["details"]]))
+        .collect();
+    let on_job = |name: &str| json!(["job", id, name]);
+    let on_run = |run: &str| json!(["run", run, null]);
+    let renamed = json!([{"field": "name", "before": "nightly", "after": "daily"}]);
+    assert_eq!(
+        what,
+        vec![
+            json!(["job.create", on_job("nightly"), null, {"definition_version": "1"}]),
+            json!(["job.update", on_job("daily"), renamed, {"definition_version": "2"}]),
+            json!(["job.pause", on_job("daily"), null, null]),
+            json!(["job.resume", on_job("daily"), null, null]),
+            json!(["job.run", on_job("daily"), null, {"run_id": first, "trigger": "manual"}]),
+            json!(["run.cancel", on_run(&first), null, {"job_id": id}]),
+            json!(["job.run", on_job("daily"), null, {"run_id": second, "trigger": "manual"}]),
+            json!(["run.cancel", on_run(&second), null, {"job_id": id, "reason": "job.delete"}]),
+            json!(["job.delete", on_job("daily"), null, null]),
+        ]
+    );
+    let support = |i: usize| found.get(i).map(|r| r["support"].clone());
+    assert_eq!(support(7), support(8));
+    assert_ne!(support(6), support(7));
     Ok(())
 }

@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::record::By;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::idempotency::{self, StoredAnswer};
@@ -131,12 +132,13 @@ fn tasks_exist(definition: &JobDefinition, chosen: &[String]) -> Result<(), ApiE
 impl Jobs {
     pub(crate) async fn repair_run(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         run: &str,
         body: &[u8],
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
+        let caller = by.caller;
         let id = run.parse::<RunId>().map_err(|_| run_not_found(run))?;
         let body: RepairRun = if body.trim_ascii().is_empty() {
             RepairRun::default()
@@ -151,6 +153,7 @@ impl Jobs {
         let answer = self
             .repair_in(&mut tx, &caller, ws, (run, id.as_uuid()), &body)
             .await?;
+        by.run(&mut tx, &REPAIR_RUN, id.as_uuid(), &[]).await?;
         idempotency::commit(tx, reservation.as_ref(), &answer).await?;
         Ok(answer.into_response())
     }

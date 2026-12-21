@@ -392,20 +392,22 @@ fn repair_set(
 
 /// Cancels the run `id`: what has not started ends now, and the run with it when nothing of it runs; else it is
 /// `cancelling` until the holders of its running attempts, which read the mark when they renew, have stopped them.
-/// A run that is over, or cancelled before, is left as it is. It starts with the run's lock.
+/// A run that is over, or cancelled before, is left as it is. It starts with the run's lock. Answers whether this call
+/// is the one that cancelled the run.
 pub(crate) async fn cancel<T: HeldTx>(
     tx: &mut T,
     holder: &Holder,
     actor: Actor,
     id: Uuid,
-) -> Result<Option<RunEnd>, StoreError> {
+) -> Result<(bool, Option<RunEnd>), StoreError> {
     let Some(mut run) = lock_run(tx, holder, id).await? else {
-        return Ok(None);
+        return Ok((false, None));
     };
     if run.state.is_some_and(RunState::is_final) {
-        return Ok(None);
+        return Ok((false, None));
     }
-    if !run.cancel {
+    let first = !run.cancel;
+    if first {
         sqlx::query("UPDATE runs SET cancel_requested_at = now() WHERE org_id = $2 AND workspace_id = $3 AND id = $1")
             .bind(id)
             .bind(holder.org_id)
@@ -416,7 +418,7 @@ pub(crate) async fn cancel<T: HeldTx>(
     }
     let end = run_level(tx, holder, actor, &run, None).await?;
     wake_dispatch(tx).await?;
-    Ok(end)
+    Ok((first, end))
 }
 
 /// Ends the run `id` as `timed_out` when it is `running` and its job's timeout has passed since it started: its running

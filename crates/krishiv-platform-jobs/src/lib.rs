@@ -22,6 +22,7 @@ mod metrics;
 pub mod model;
 pub mod outcome;
 pub mod reaper;
+mod record;
 pub mod repair;
 pub mod runs;
 pub mod scheduler;

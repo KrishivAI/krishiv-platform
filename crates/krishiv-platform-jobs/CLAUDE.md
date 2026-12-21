@@ -49,6 +49,8 @@ migration `jobs_core`.
 - `src/outcome.rs`: what one outcome writes under the run's lock, for the Executor and the Reaper: the retry, the
   attempts that became due (`due`, by `run_if` and the repair pass), the run's end. `cancel` is the cancel of a run and of
   a deleted job's runs. Generic over `scheduler::HeldTx`.
+- `src/record.rs`: the module's audit records, each written in the transaction of the change it tells of; `By` is the
+  caller of a request with what its record takes from it. A call that changes nothing leaves none.
 - `src/metrics.rs`: what the module counts (the instruments are the telemetry crate's `JOBS_*`). A transaction
   that ends a run answers a `RunEnd`, and the caller that commits it counts it, never before the commit. `waiting` reads
   the waiting runs by reason; the loops set that gauge after each Reaper pass, in every copy.
