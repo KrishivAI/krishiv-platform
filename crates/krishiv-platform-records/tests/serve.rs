@@ -150,6 +150,7 @@ fn batch(lines: &[String], final_batch: bool) -> IngestBatch {
             generation: 1,
             line,
             text: text.clone(),
+            lost_before: 0,
         })
         .collect();
     let through = Position {
@@ -160,6 +161,8 @@ fn batch(lines: &[String], final_batch: bool) -> IngestBatch {
         records,
         through,
         final_batch,
+        read_through: None,
+        lost: None,
     }
 }
 

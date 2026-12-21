@@ -63,6 +63,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("cancel_statement", [404, 404, 404, 200]),
     ("create_alert_rule", [403, 403, 404, 201]),
     ("create_branch", [403, 403, 404, 201]),
+    ("create_budget", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
     ("create_agent", [403, 403, 403, 201]),
     ("create_agent_credential", [404, 404, 404, 201]),
@@ -82,7 +83,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("deactivate_person", [403, 403, 403, 200]),
     ("deactivate_service_principal", [403, 403, 403, 200]),
     ("decide_client_consent", [400, 400, 400, 400]),
+    ("declare_cost_tags", [403, 403, 403, 412]),
     ("delete_alert_rule", [403, 403, 404, 404]),
+    ("delete_budget", [403, 403, 404, 412]),
     ("delete_compute", [403, 403, 404, 412]),
     ("delete_agent", [403, 403, 403, 412]),
     ("delete_agent_credential", [404, 404, 404, 204]),
@@ -111,10 +114,13 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_alert_rule", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
     ("get_branch", [200, 200, 404, 200]),
+    ("get_budget", [404, 404, 404, 200]),
+    ("get_budget_status", [404, 404, 404, 200]),
     ("get_catalog", [404, 200, 404, 200]),
     ("get_agent", [404, 404, 404, 200]),
     ("get_client_consent", [400, 400, 400, 400]),
     ("get_compute", [200, 200, 404, 200]),
+    ("get_cost_tags", [200, 200, 200, 200]),
     ("get_dashboard", [404, 404, 404, 404]),
     ("get_dashboard_version", [404, 404, 404, 404]),
     ("get_device_request", [404, 404, 404, 404]),
@@ -149,6 +155,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("install_samples", [403, 403, 404, 202]),
     ("list_alert_rules", [200, 200, 404, 200]),
     ("list_branches", [200, 200, 404, 200]),
+    ("list_budgets", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
     ("list_agent_credentials", [404, 404, 404, 200]),
     ("list_agents", [200, 200, 200, 200]),
@@ -228,6 +235,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
     ("update_alert_rule", [403, 403, 404, 404]),
+    ("update_budget", [403, 403, 404, 412]),
     ("update_compute", [403, 403, 404, 412]),
     ("transfer_agent", [403, 403, 403, 200]),
     ("update_agent", [404, 404, 404, 412]),
@@ -246,6 +254,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
 
 /// The lists that answer these callers (by their place in [`ANSWERS`]) with nothing, and the admin with something.
 const EMPTY: &[(&str, &[usize])] = &[
+    ("list_budgets", &[0, 1]),
     ("list_catalogs", &[0]),
     ("list_dropped", &[0, 1]),
     ("list_queries", &[0, 1]),
@@ -621,6 +630,17 @@ impl World {
             )
             .await?;
         self.name("op", OperationId::from_uuid(operation));
+        let made = self
+            .make(
+                boss,
+                "/w/{ws}/budgets",
+                json!({"name": "all", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100}),
+            )
+            .await?;
+        self.name(
+            "budget",
+            made["id"].as_str().ok_or_else(|| made.to_string())?,
+        );
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
         // The same for a dashboard, a saved query and the number of one of their versions.
@@ -769,6 +789,11 @@ impl World {
             }
             "create_agent_credential" | "suspend_agent" => json!({}),
             "admit_agent" => json!({"agent": self.named["agent"]}),
+            "create_budget" => json!({
+                "name": "walked", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100,
+            }),
+            "update_budget" => json!({"amount": 200}),
+            "declare_cost_tags" => json!({"keys": [{"key": "team"}]}),
             "create_dashboard" => {
                 json!({"name": "walk", "document": {"version": 1, "title": "Walk"}})
             }

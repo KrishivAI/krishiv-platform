@@ -54,6 +54,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("agent", "agent"),
     ("alert", "alert"),
     ("branch", "branch"),
+    ("budget", "budget"),
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),

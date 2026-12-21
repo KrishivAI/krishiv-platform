@@ -31,6 +31,13 @@
 //! not hold (counted `unknown_state`) leaves the live row as it was, `running` until the sweep ends it as the
 //! platform's.
 //!
+//! **How far the file was read** (CO-1): `ingest_positions.read_through`
+//! takes the batch's, forward only, and never past the database's clock: a collector whose clock is ahead would
+//! otherwise make time nobody has read count as idle for good. A batch that names a loss writes an `ingest_gaps` row
+//! from the `read_through` before it; the first record ingest takes after the loss closes it, in this batch or a later
+//! one. A loss sent again changes nothing. One loss can have two rows (an empty batch names it, then its first line
+//! comes in a later segment): the same record closes both.
+//!
 //! **`query.state`** (the note's item 2): each record that changes the live row's state raises
 //! `query_live.state_seq` by one under the row's lock and appends one event in the same transaction
 //! ([`outbox::append_holder`]), its `seq` that counter, so a query's events are 1, 2, 3 with no hole. An insert
@@ -53,7 +60,7 @@ use serde_json::{Map, Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::ingest::{IngestCounts, Refusal, Window, prepare};
+use crate::ingest::{Accepted, IngestCounts, Prepared, Refusal, Window, prepare};
 use crate::queries::STATEMENT_SOURCE;
 
 /// The `ingest_positions.stream` of the engine's event file.
@@ -131,7 +138,9 @@ pub async fn ingest(
     let mut tx = store.cross_organization().await?;
     hold(&mut tx, member).await?;
     let stored = stored_position(&mut tx, member).await?;
-    let prepared = match prepare(batch, stored, &member.compute_id, window) {
+    let (position, read_before) =
+        stored.map_or((None, None), |s| (Some(s.position), s.read_through));
+    let prepared = match prepare(batch, position, &member.compute_id, window) {
         Ok(p) => p,
         Err(refusal) => {
             tx.rollback().await?;
@@ -164,7 +173,13 @@ pub async fn ingest(
             Err(e) => return Err(e),
         }
     }
-    put_position(&mut tx, member, prepared.position, prepared.final_batch).await?;
+    put_position(&mut tx, member, &prepared).await?;
+    if let Some(generation) = prepared.lost_before {
+        open_gap(&mut tx, member, generation, read_before).await?;
+    }
+    if let Some(first) = prepared.records.first() {
+        close_gaps(&mut tx, member, first).await?;
+    }
     if written.events > 0 {
         // One wake-up for the batch's `query.state` events.
         outbox::wake_relay(&mut tx).await?;
@@ -216,13 +231,21 @@ async fn hold(tx: &mut CrossOrgTx, member: &Member) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
+/// The member's `ingest_positions` row before the batch.
+#[derive(Debug)]
+struct Stored {
+    position: Position,
+    /// `read_through` as text.
+    read_through: Option<String>,
+}
+
 /// The member's stored position, its row locked to the end of the transaction; `None` before its first batch.
 async fn stored_position(
     tx: &mut CrossOrgTx,
     member: &Member,
-) -> Result<Option<Position>, IngestError> {
-    let stored: Option<Value> = sqlx::query_scalar(
-        "SELECT position FROM ingest_positions WHERE org_id = $1 AND compute_id = $2 AND member_id = $3 \
+) -> Result<Option<Stored>, IngestError> {
+    let stored: Option<(Value, Option<String>)> = sqlx::query_as(
+        "SELECT position, read_through::text FROM ingest_positions WHERE org_id = $1 AND compute_id = $2 AND member_id = $3 \
          AND stream = $4 FOR UPDATE",
     )
     .bind(member.org_id)
@@ -232,34 +255,93 @@ async fn stored_position(
     .fetch_optional(&mut **tx)
     .await?;
     stored
-        .map(serde_json::from_value)
+        .map(|(position, read_through)| {
+            Ok(Stored {
+                position: serde_json::from_value(position).map_err(IngestError::Position)?,
+                read_through,
+            })
+        })
         .transpose()
-        .map_err(IngestError::Position)
 }
 
-/// Writes the member's position; the final batch sets `final_at` once (a replayed final batch keeps the first).
+/// Writes the member's position and how far its file was read; the final batch sets `final_at` once (a replayed
+/// final batch keeps the first). `GREATEST` passes over a null, so a batch without a `read_through` keeps the stored
+/// one.
 async fn put_position(
     tx: &mut CrossOrgTx,
     member: &Member,
-    position: Position,
-    final_batch: bool,
+    prepared: &Prepared,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position, final_at) \
-         VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END) \
+        "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position, final_at, read_through) \
+         VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END, \
+         CASE WHEN $7::bigint IS NOT NULL THEN 'epoch'::timestamptz \
+         + least($7, (extract(epoch FROM now()) * 1000000)::bigint) * interval '1 microsecond' END) \
          ON CONFLICT (org_id, compute_id, member_id, stream) DO UPDATE \
          SET position = excluded.position, updated_at = now(), \
+         read_through = greatest(ingest_positions.read_through, excluded.read_through), \
          final_at = CASE WHEN $6 THEN coalesce(ingest_positions.final_at, now()) ELSE ingest_positions.final_at END",
     )
     .bind(member.org_id)
     .bind(&member.compute_id)
     .bind(&member.member_id)
     .bind(EVENTS_STREAM)
-    .bind(json!({"generation": position.generation, "line": position.line}))
-    .bind(final_batch)
+    .bind(json!({"generation": prepared.position.generation, "line": prepared.position.line}))
+    .bind(prepared.final_batch)
+    .bind(prepared.read_through.map(|t| t.max(0)))
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// Writes the unread stretch before segment `generation`, from `read_before` (the stored `read_through` before this
+/// batch); it stays open until [`close_gaps`]. Keeps the row of a loss sent before.
+async fn open_gap(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    generation: u64,
+    read_before: Option<String>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation, lost_from) \
+         VALUES ($1, $2, $3, $4, $5, $6::timestamptz) ON CONFLICT DO NOTHING",
+    )
+    .bind(member.org_id)
+    .bind(&member.compute_id)
+    .bind(&member.member_id)
+    .bind(EVENTS_STREAM)
+    .bind(segment(generation))
+    .bind(read_before)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Ends the member's open stretches at the time of `first`, the batch's first record.
+async fn close_gaps(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    first: &Accepted,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ingest_gaps SET lost_to = 'epoch'::timestamptz + $6::bigint * interval '1 millisecond' \
+         WHERE org_id = $1 AND compute_id = $2 AND member_id = $3 AND stream = $4 AND generation <= $5 \
+         AND lost_to IS NULL",
+    )
+    .bind(member.org_id)
+    .bind(&member.compute_id)
+    .bind(&member.member_id)
+    .bind(EVENTS_STREAM)
+    .bind(segment(first.at.generation))
+    .bind(first.event.emitted_at_ms.max(0))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// A segment's number as the table holds it.
+fn segment(generation: u64) -> i64 {
+    i64::try_from(generation).unwrap_or(i64::MAX)
 }
 
 /// The live row's columns the role reads.
