@@ -89,6 +89,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_service_token", [403, 403, 403, 201]),
     ("create_team", [403, 403, 403, 201]),
     ("create_trust_rule", [403, 403, 403, 201]),
+    ("create_context_item", [403, 403, 404, 201]),
     ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
@@ -113,6 +114,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_team", [403, 403, 403, 412]),
     ("delete_trust_rule", [403, 403, 403, 204]),
+    ("delete_context_item", [403, 403, 404, 404]),
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
@@ -203,6 +205,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
     ("list_trust_rules", [403, 403, 403, 200]),
+    ("list_context_items", [200, 200, 404, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
     ("list_workspace_agents", [200, 200, 404, 200]),
@@ -266,6 +269,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_saved_query", [404, 404, 404, 404]),
     ("update_service_principal", [403, 403, 403, 412]),
     ("update_team", [403, 403, 403, 412]),
+    ("update_context_item", [403, 403, 404, 404]),
     ("update_webhook", [403, 403, 404, 404]),
     ("update_workspace", [403, 403, 404, 412]),
 ];
@@ -661,6 +665,8 @@ impl World {
         );
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
+        // As a webhook: a context item that is not there.
+        self.name("item", Uuid::new_v4());
         // The same for a dashboard, a saved query and the number of one of their versions.
         self.name("dashboard", DashboardId::from_uuid(Uuid::new_v4()));
         self.name("saved_query", SavedQueryId::from_uuid(Uuid::new_v4()));
@@ -814,6 +820,10 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_context_item" | "update_context_item" => json!({
+                "name": "Churn", "source": "the data team", "published": true,
+                "document": {"kind": "term", "definition": "Customers who left."},
+            }),
             "create_agent" => json!({
                 "name": "second", "owner": {"kind": "person", "id": person}, "purpose": "Walk",
             }),

@@ -23,12 +23,19 @@ use crate::internal::{BackendFuture, CALLERS, StatementBackends};
 use crate::statement::{StatementRequest, uint_arg};
 
 /// The tools [`READS`] answers.
-pub const READ_TOOLS: [&str; 3] = ["get_compute", "list_computes", "query_history"];
+pub const READ_TOOLS: [&str; 6] = [
+    "get_compute",
+    "get_table_context",
+    "list_computes",
+    "list_verified_queries",
+    "query_history",
+    "search_terms",
+];
 
 /// The status words `query_history` takes.
 const STATUSES: [&str; 5] = ["queued", "running", "finished", "failed", "cancelled"];
 
-/// The longest compute name or page token a call may carry, in bytes.
+/// The longest name, search text or page token a call may carry, in bytes.
 const MAX_TEXT: usize = 4096;
 
 /// One read, with its arguments.
@@ -61,6 +68,37 @@ pub enum Read {
         /// Its id or name.
         compute: String,
     },
+    /// What the workspace says about one table.
+    GetTableContext {
+        /// The table, as `catalog.schema.table`.
+        table: String,
+    },
+    /// Questions with the SQL their author vouches for.
+    ListVerifiedQueries {
+        /// Words the question or the SQL must hold.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        /// Only queries that read this table, as `catalog.schema.table`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        table: Option<String>,
+        /// The most queries in the answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        /// The `next_page_token` of the answer before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_token: Option<String>,
+    },
+    /// The business terms of the workspace.
+    SearchTerms {
+        /// Words the term must hold.
+        query: String,
+        /// The most terms in the answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        /// The `next_page_token` of the answer before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_token: Option<String>,
+    },
 }
 
 impl Read {
@@ -73,6 +111,9 @@ impl Read {
             "query_history" => &["limit", "page_token", "status"],
             "list_computes" => &["limit", "page_token"],
             "get_compute" => &["compute"],
+            "get_table_context" => &["table"],
+            "list_verified_queries" => &["limit", "page_token", "query", "table"],
+            "search_terms" => &["limit", "page_token", "query"],
             _ => return Err(format!("`{tool}` is not a read tool")),
         };
         if let Some(key) = args.keys().find(|k| !known.contains(&k.as_str())) {
@@ -82,6 +123,12 @@ impl Read {
             return match text_arg(args, "compute")? {
                 Some(compute) => Ok(Self::GetCompute { compute }),
                 None => Err("`compute` is required: a compute's id or name".to_owned()),
+            };
+        }
+        if tool == "get_table_context" {
+            return match text_arg(args, "table")? {
+                Some(table) => Ok(Self::GetTableContext { table }),
+                None => Err("`table` is required: `catalog.schema.table`".to_owned()),
             };
         }
         let limit = match uint_arg(args, "limit")? {
@@ -94,6 +141,24 @@ impl Read {
         let page_token = text_arg(args, "page_token")?;
         if tool == "list_computes" {
             return Ok(Self::ListComputes { limit, page_token });
+        }
+        if tool == "search_terms" {
+            return match text_arg(args, "query")? {
+                Some(query) => Ok(Self::SearchTerms {
+                    query,
+                    limit,
+                    page_token,
+                }),
+                None => Err("`query` is required: words to search for".to_owned()),
+            };
+        }
+        if tool == "list_verified_queries" {
+            return Ok(Self::ListVerifiedQueries {
+                query: text_arg(args, "query")?,
+                table: text_arg(args, "table")?,
+                limit,
+                page_token,
+            });
         }
         let status = text_arg(args, "status")?;
         if let Some(status) = &status
@@ -284,6 +349,29 @@ mod tests {
                 compute: "local".into()
             })
         );
+        assert_eq!(
+            parse("get_table_context", &json!({"table": "sales.eu.orders"})),
+            Ok(Read::GetTableContext {
+                table: "sales.eu.orders".into()
+            })
+        );
+        assert_eq!(
+            parse("list_verified_queries", &json!({})),
+            Ok(Read::ListVerifiedQueries {
+                query: None,
+                table: None,
+                limit: None,
+                page_token: None
+            })
+        );
+        assert_eq!(
+            parse("search_terms", &json!({"query": "churn", "limit": 2})),
+            Ok(Read::SearchTerms {
+                query: "churn".into(),
+                limit: Some(2),
+                page_token: None
+            })
+        );
     }
 
     #[test]
@@ -301,6 +389,20 @@ mod tests {
             ("list_computes", json!({"page_token": 3}), "`page_token`"),
             ("get_compute", json!({}), "`compute`"),
             ("get_compute", json!({"compute": ""}), "`compute`"),
+            ("get_table_context", json!({}), "`table`"),
+            (
+                "get_table_context",
+                json!({"table": "a.b.c", "limit": 5}),
+                "`limit`",
+            ),
+            ("list_verified_queries", json!({"limit": 0}), "`limit`"),
+            ("list_verified_queries", json!({"term": "x"}), "`term`"),
+            ("search_terms", json!({}), "`query`"),
+            (
+                "search_terms",
+                json!({"query": "x", "table": "a.b.c"}),
+                "`table`",
+            ),
             (
                 "get_compute",
                 json!({"compute": "x".repeat(MAX_TEXT + 1)}),
