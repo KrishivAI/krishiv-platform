@@ -8,19 +8,22 @@ import * as m from "#lib/i18n/gen/admin.ts";
 import { keys } from "#lib/query.ts";
 import type { MenuEntry } from "./menu";
 
-/** The Admin area's menu (open edition): only entries whose page this console build has. */
+/** The Admin area's menu (open edition): only entries whose page this console build has. The frame draws a divider
+ * where the group changes: whom and what the organization has, then its records and settings. */
 export const ORG_MENU: readonly MenuEntry[] = [
-  { id: "people", icon: "user", path: "/people", group: "admin" },
-  { id: "teams", icon: "users", path: "/teams", group: "admin" },
-  { id: "service-principals", icon: "key", path: "/service-principals", group: "admin" },
-  { id: "agents", icon: "cpu", path: "/agents", group: "admin" },
-  { id: "sign-in", icon: "lock", path: "/sign-in", group: "admin" },
-  { id: "workspaces", icon: "layers", path: "/workspaces", group: "admin" },
-  { id: "settings", icon: "sliders", path: "/settings", group: "admin" },
+  { id: "overview", icon: "home", path: "", group: "work" },
+  { id: "people", icon: "user", path: "/people", group: "work" },
+  { id: "teams", icon: "users", path: "/teams", group: "work" },
+  { id: "service-principals", icon: "key", path: "/service-principals", group: "work" },
+  { id: "agents", icon: "cpu", path: "/agents", group: "work" },
+  { id: "sign-in", icon: "lock", path: "/sign-in", group: "work" },
+  { id: "workspaces", icon: "layers", path: "/workspaces", group: "work" },
   { id: "audit", icon: "audit", path: "/audit", group: "admin" },
+  { id: "settings", icon: "sliders", path: "/settings", group: "admin" },
 ];
 
 const LABELS: Record<string, () => string> = {
+  overview: m.overview,
   people: m.people,
   teams: m.teams,
   "service-principals": m.servicePrincipals,

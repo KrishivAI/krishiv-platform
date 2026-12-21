@@ -1728,6 +1728,56 @@
         }
       }
     },
+    "/api/v1/org/overview": {
+      "get": {
+        "operationId": "get_org_overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            },
+            "description": "The organization.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's organization.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/org": {
       "get": {
         "operationId": "get_organization",
@@ -16964,6 +17014,224 @@
   },
   "components": {
     "schemas": {
+      "Attention": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/AttentionKind"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AttentionKind": {
+        "type": "string",
+        "enum": ["system", "single_administrator", "needs_reset", "invitations_expired", "invitations_expiring"]
+      },
+      "Edition": {
+        "type": "string",
+        "enum": ["open", "enterprise", "cloud"]
+      },
+      "HealthState": {
+        "anyOf": [
+          {
+            "enum": ["ok", "attention", "failing", "unavailable"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A part's or the page's state, from the best to the worst; `unavailable` is not on that scale.",
+        "x-krishiv-open": true
+      },
+      "Overview": {
+        "type": "object",
+        "required": ["organization", "people", "sign_in", "workspaces", "administrators", "attention"],
+        "properties": {
+          "organization": {
+            "$ref": "#/components/schemas/OverviewOrganization"
+          },
+          "people": {
+            "$ref": "#/components/schemas/OverviewPeople"
+          },
+          "sign_in": {
+            "$ref": "#/components/schemas/OverviewSignIn"
+          },
+          "workspaces": {
+            "$ref": "#/components/schemas/OverviewWorkspaces"
+          },
+          "administrators": {
+            "$ref": "#/components/schemas/OverviewAdministrators"
+          },
+          "system": {
+            "$ref": "#/components/schemas/OverviewSystem"
+          },
+          "attention": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attention"
+            }
+          }
+        }
+      },
+      "OverviewAdministrators": {
+        "type": "object",
+        "required": ["total", "items"],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            }
+          }
+        }
+      },
+      "OverviewOrganization": {
+        "type": "object",
+        "required": ["name", "edition", "version", "created_at"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "edition": {
+            "$ref": "#/components/schemas/Edition"
+          },
+          "version": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OverviewPeople": {
+        "type": "object",
+        "required": [
+          "active",
+          "invited",
+          "invitations_expiring",
+          "invitations_expired",
+          "deactivated",
+          "needs_reset",
+          "teams",
+          "service_principals",
+          "active_tokens"
+        ],
+        "properties": {
+          "active": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "invited": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "invitations_expiring": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "invitations_expired": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "deactivated": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "needs_reset": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "teams": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "service_principals": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "active_tokens": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "OverviewProvider": {
+        "type": "object",
+        "required": ["name", "enabled"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OverviewSignIn": {
+        "type": "object",
+        "required": ["methods", "oidc_providers"],
+        "properties": {
+          "methods": {
+            "type": "string"
+          },
+          "oidc_providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverviewProvider"
+            }
+          }
+        }
+      },
+      "OverviewSystem": {
+        "type": "object",
+        "required": ["state"],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/HealthState"
+          }
+        }
+      },
+      "OverviewWorkspace": {
+        "type": "object",
+        "required": ["id", "name", "state"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/WorkspaceState"
+          }
+        }
+      },
+      "OverviewWorkspaces": {
+        "type": "object",
+        "required": ["total", "items"],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverviewWorkspace"
+            }
+          }
+        }
+      },
       "Change": {
         "description": "One change between two versions.",
         "properties": {

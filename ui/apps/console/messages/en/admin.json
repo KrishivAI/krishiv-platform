@@ -1,6 +1,7 @@
 {
   "title": "Admin · {organization}",
   "backToWorkspace": "Back to {ws}",
+  "overview": "Overview",
   "people": "People",
   "teams": "Teams",
   "servicePrincipals": "Service principals",

@@ -27,6 +27,52 @@ export const ORGANIZATION = {
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
 };
+/** The organization's overview (`/org`): one line of attention per kind that has a link. */
+export const OVERVIEW = {
+  organization: {
+    name: ORGANIZATION.name,
+    edition: "open",
+    version: "0.2.0",
+    created_at: ORGANIZATION.created_at,
+  },
+  people: {
+    active: 41,
+    invited: 3,
+    invitations_expiring: 1,
+    invitations_expired: 1,
+    deactivated: 6,
+    needs_reset: 2,
+    teams: 5,
+    service_principals: 4,
+    active_tokens: 17,
+  },
+  sign_in: {
+    methods: "password_and_second_step",
+    oidc_providers: [
+      { name: "Acme Entra ID", enabled: true },
+      { name: "Old Okta", enabled: false },
+    ],
+  },
+  workspaces: {
+    total: 2,
+    items: [
+      { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", state: "active" },
+      { id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "acme-staging", state: "creating" },
+    ],
+  },
+  administrators: {
+    total: 1,
+    items: [{ kind: "person", id: "usr_01jde6x3rgf8xsrbaebxn7q35c", name: "Asha Rao" }],
+  },
+  system: { state: "attention" },
+  attention: [
+    { kind: "system" },
+    { kind: "single_administrator" },
+    { kind: "needs_reset", count: 2 },
+    { kind: "invitations_expired", count: 1 },
+    { kind: "invitations_expiring", count: 1 },
+  ],
+};
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -1800,6 +1846,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return ME;
       case "/api/v1/org":
         return ORGANIZATION;
+      case "/api/v1/org/overview":
+        return OVERVIEW;
       case "/api/v1/org/workspaces":
         return WORKSPACES;
       case "/api/v1/version":

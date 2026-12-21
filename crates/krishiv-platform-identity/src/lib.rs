@@ -32,6 +32,7 @@ pub mod oidc_provider_routes;
 pub mod oidc_sign_in;
 pub mod opaque;
 pub mod org;
+pub mod overview;
 pub mod own;
 pub mod passkey_routes;
 pub mod password_change;

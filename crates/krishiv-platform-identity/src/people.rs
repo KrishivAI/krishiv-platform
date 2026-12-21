@@ -57,33 +57,61 @@ type PersonRow = (
     Option<String>,
 );
 
-/// The organization transaction's statement: the persons of the page (`$2` and `$3` the start, `$4` the size plus
-/// one) with their `needs_reset`. The setting's absence is the default method.
-const PEOPLE: &str = concat!(
-    "WITH methods AS (SELECT coalesce(",
-    crate::common::org_setting_text!("sign_in.methods"),
-    ", 'password_and_second_step') AS m) ",
-    "\
-SELECT p.id, p.name, p.name_key, p.email, p.state, \
-       p.state = 'active' AND (p.enrol_until IS NULL OR p.enrol_until <= clock_timestamp()) AND NOT ( \
+/// SQL: the head of a statement that reads [`needs_reset`]: `methods`, the organization's (`$1`) sign-in method. The
+/// setting's absence is the default method.
+macro_rules! methods_cte {
+    () => {
+        concat!(
+            "WITH methods AS (SELECT coalesce(",
+            $crate::common::org_setting_text!("sign_in.methods"),
+            ", 'password_and_second_step') AS m) "
+        )
+    };
+}
+pub(crate) use methods_cte;
+
+/// SQL: whether the person `p` needs a reset (the module doc's rule), after [`methods_cte`] and beside
+/// [`has_credentials`]. One text for the list and the overview's count, so the two never disagree.
+macro_rules! needs_reset {
+    () => {
+        "(p.state = 'active' AND (p.enrol_until IS NULL OR p.enrol_until <= clock_timestamp()) AND NOT ( \
            CASE (SELECT m FROM methods) \
                WHEN 'passkey_only' THEN has.passkey \
                WHEN 'oidc_only' THEN has.oidc \
                ELSE has.passkey OR (has.password AND has.totp) \
-           END) AS needs_reset, \
-       p.version, \
-       to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
-       to_char(p.last_sign_in_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-FROM principals p \
-CROSS JOIN LATERAL ( \
+           END)) "
+    };
+}
+pub(crate) use needs_reset;
+
+/// SQL: the join that gives the person `p` their credentials by kind, as `has`.
+macro_rules! has_credentials {
+    () => {
+        "CROSS JOIN LATERAL ( \
     SELECT bool_or(c.kind = 'passkey') IS TRUE AS passkey, \
            bool_or(c.kind = 'password') IS TRUE AS password, \
            bool_or(c.kind = 'totp') IS TRUE AS totp, \
            EXISTS (SELECT 1 FROM oidc_subjects o JOIN oidc_providers v \
                      ON v.org_id = o.org_id AND v.issuer = o.issuer AND v.enabled \
                    WHERE o.org_id = p.org_id AND o.principal_id = p.id) AS oidc \
-    FROM credentials c WHERE c.org_id = p.org_id AND c.principal_id = p.id) has \
-WHERE p.org_id = $1 AND p.kind = 'person' \
+    FROM credentials c WHERE c.org_id = p.org_id AND c.principal_id = p.id) has "
+    };
+}
+pub(crate) use has_credentials;
+
+/// The organization transaction's statement: the persons of the page (`$2` and `$3` the start, `$4` the size plus
+/// one) with their `needs_reset`.
+const PEOPLE: &str = concat!(
+    methods_cte!(),
+    "SELECT p.id, p.name, p.name_key, p.email, p.state, ",
+    needs_reset!(),
+    "AS needs_reset, \
+       p.version, \
+       to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
+       to_char(p.last_sign_in_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+FROM principals p ",
+    has_credentials!(),
+    "WHERE p.org_id = $1 AND p.kind = 'person' \
   AND ($2::text IS NULL OR (p.name_key, p.id) > ($2, $3)) \
   AND ($5::uuid IS NULL OR p.id = $5) \
 ORDER BY p.name_key, p.id \

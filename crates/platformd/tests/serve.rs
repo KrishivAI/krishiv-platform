@@ -796,6 +796,31 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
     running.stop().await
 }
 
+/// J-ADMIN steps 1 and 4: behind serve's own gate the setup admin reads the Overview with this server's version and
+/// its health, and to a person who is no administrator the page is not there.
+#[tokio::test]
+async fn the_overview_answers_an_administrator_and_is_absent_to_a_person() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let ravi = bearer(&db, acme.org, acme.ravi).await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let path = "/api/v1/org/overview";
+    let (status, _, body) = call(running.public, "GET", path, &admin, "").await?;
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body)?;
+    assert_eq!(answer["organization"]["name"], "Acme");
+    assert_eq!(answer["organization"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(answer["people"]["active"], 3);
+    assert_eq!(answer["people"]["teams"], 1);
+    assert_eq!(answer["workspaces"]["total"], 1);
+    assert_eq!(answer["administrators"]["total"], 1);
+    assert!(answer["system"]["state"].is_string(), "{body}");
+    let (status, _, body) = call(running.public, "GET", path, &ravi, "").await?;
+    assert_eq!(status, 404, "{body}");
+    running.stop().await
+}
+
 /// **Today's gap, pinned so that closing it has to change this test:** serve's gate reads memberships and the roles
 /// bound to the caller itself, the routes write and explain by the full decision. So a role bound to a team, and
 /// `USE` granted to a person who is no member, are stored and `access:explain` says they hold, and the person still

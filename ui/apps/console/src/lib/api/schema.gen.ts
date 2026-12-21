@@ -537,6 +537,23 @@ export interface paths {
     patch: operations["update_organization"];
     trace?: never;
   };
+  "/api/v1/org/overview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's organization. */
+    get: operations["get_org_overview"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/grants": {
     parameters: {
       query?: never;
@@ -7008,6 +7025,79 @@ export interface components {
       line: number;
       column?: number;
     };
+    Attention: {
+      kind: components["schemas"]["AttentionKind"];
+      /** Format: int64 */
+      count?: number;
+    };
+    /** @enum {string} */
+    AttentionKind: "system" | "single_administrator" | "needs_reset" | "invitations_expired" | "invitations_expiring";
+    /** @enum {string} */
+    Edition: "open" | "enterprise" | "cloud";
+    /** @description A part's or the page's state, from the best to the worst; `unavailable` is not on that scale. */
+    HealthState: ("ok" | "attention" | "failing" | "unavailable") | string;
+    Overview: {
+      organization: components["schemas"]["OverviewOrganization"];
+      people: components["schemas"]["OverviewPeople"];
+      sign_in: components["schemas"]["OverviewSignIn"];
+      workspaces: components["schemas"]["OverviewWorkspaces"];
+      administrators: components["schemas"]["OverviewAdministrators"];
+      system?: components["schemas"]["OverviewSystem"];
+      attention: components["schemas"]["Attention"][];
+    };
+    OverviewAdministrators: {
+      /** Format: int64 */
+      total: number;
+      items: components["schemas"]["PrincipalRef"][];
+    };
+    OverviewOrganization: {
+      name: string;
+      edition: components["schemas"]["Edition"];
+      version: string;
+      /** Format: date-time */
+      created_at: string;
+    };
+    OverviewPeople: {
+      /** Format: int64 */
+      active: number;
+      /** Format: int64 */
+      invited: number;
+      /** Format: int64 */
+      invitations_expiring: number;
+      /** Format: int64 */
+      invitations_expired: number;
+      /** Format: int64 */
+      deactivated: number;
+      /** Format: int64 */
+      needs_reset: number;
+      /** Format: int64 */
+      teams: number;
+      /** Format: int64 */
+      service_principals: number;
+      /** Format: int64 */
+      active_tokens: number;
+    };
+    OverviewProvider: {
+      name: string;
+      enabled: boolean;
+    };
+    OverviewSignIn: {
+      methods: string;
+      oidc_providers: components["schemas"]["OverviewProvider"][];
+    };
+    OverviewSystem: {
+      state: components["schemas"]["HealthState"];
+    };
+    OverviewWorkspace: {
+      id: string;
+      name: string;
+      state: components["schemas"]["WorkspaceState"];
+    };
+    OverviewWorkspaces: {
+      /** Format: int64 */
+      total: number;
+      items: components["schemas"]["OverviewWorkspace"][];
+    };
   };
   responses: never;
   parameters: never;
@@ -8232,6 +8322,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Organization"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_org_overview: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The organization. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Overview"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

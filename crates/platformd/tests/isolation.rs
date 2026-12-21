@@ -52,9 +52,10 @@ use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_identity::agent_routes;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
+use krishiv_platform_identity::org::Edition;
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
-use krishiv_platform_identity::{TokenKind, TokenScope, mcp_sign_in, oidc_provider_routes, own};
+use krishiv_platform_identity::{TokenKind, TokenScope, mcp_sign_in, oidc_provider_routes, overview, own};
 use krishiv_platform_records::hours::{Due, Outcome, UsageSplit};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::init_identity;
@@ -392,6 +393,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/org/agents/{agent}", Class::Agent),
     ("/api/v1/org/agents/{agent}/credentials", Class::Agent),
     ("/api/v1/w/{ws}/agents", Class::Workspace),
+    ("/api/v1/org/overview", Class::Org),
     ("/api/v1/org/oidc-providers", Class::Org),
     ("/api/v1/org/oidc-providers/{provider}", Class::Provider),
     (
@@ -464,6 +466,7 @@ fn served() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(routes::entries());
     entries.extend(own::entries());
+    entries.extend(overview::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(agent_routes::entries());
     entries.extend(krishiv_platform_access::entries());
@@ -844,6 +847,14 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         .mount_audit_actions()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
     let router = agent_routes::mount(router)?;
+    let router = overview::mount(
+        router,
+        overview::Install {
+            edition: Edition::Open,
+            version: "0.2.0".to_owned(),
+            health: None,
+        },
+    )?;
     let grants = GrantRoutes::new(db.store.clone());
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
@@ -1755,7 +1766,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             assert_own_only(&answer, me, other, &format!("GET {uri}"));
         }
     }
-    assert_eq!(tested, 8, "the organization and own GETs served");
+    assert_eq!(tested, 9, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

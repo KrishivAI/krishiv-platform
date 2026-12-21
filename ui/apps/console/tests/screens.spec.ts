@@ -111,6 +111,7 @@ const PAGES: Screen[] = [
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
+  { name: "org-overview", path: "/org", ready: "Overview", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
   { name: "person", path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", at: NOW },
   { name: "teams", path: "/org/teams", ready: "Teams", at: NOW },

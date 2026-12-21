@@ -131,6 +131,8 @@ use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
+use krishiv_platform_identity::org::Edition;
+use krishiv_platform_identity::overview::Install;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
@@ -686,6 +688,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
+    entries.extend(krishiv_platform_identity::overview::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
     entries.extend(krishiv_platform_access::entries());
@@ -1165,6 +1168,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         .part(Arc::new(CollectorPart))
         .part(Arc::new(DiskPart::new(disk_folders)));
     let router = mount_system_health(router, &system_health)?;
+    let router = krishiv_platform_identity::overview::mount(
+        router,
+        Install {
+            edition: Edition::Open,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            health: Some(system_health),
+        },
+    )?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
     let (router, copies) = match volumes {

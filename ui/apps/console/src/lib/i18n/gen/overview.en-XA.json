@@ -1,0 +1,53 @@
+{
+  "title": "[Övérvîéw ··]",
+  "intro": "[Thé örgáñîzátîöñ öñ öñé šçrééñ. Éáçh ñümbér áñd ñámé öpéñš îtš págé. ··························]",
+  "forbiddenTitle": "[Öñlý örgáñîzátîöñ ádmîñš šéé thé övérvîéw ···············]",
+  "forbiddenBody": "[Åšk áñ örgáñîzátîöñ ádmîñ tö máké ýöü öñé. ···············]",
+  "attention": "[Ñéédš áttéñtîöñ ····]",
+  "attentionNone": "[Ñöthîñg ñéédš ýöür áttéñtîöñ. ··········]",
+  "systemAttention": "[Å párt öf thé šýštém ñéédš á löök. ············]",
+  "systemFailing": "[Å párt öf thé šýštém döéš ñöt wörk. ············]",
+  "systemUnavailable": "[Thé šýštém'š héálth çöüld ñöt bé réád. ··············]",
+  "attentionSingleAdministrator": "[Thé örgáñîzátîöñ háš öñé ádmîñîštrátör. Máké á šéçöñd öñé, šö löšîñg öñé áççöüñt döéš ñöt löçk ýöü öüt. ········································]",
+  "attentionNeedsReset": {
+    "one": "[{count} áçtîvé péršöñ háš ñö wáý tö šîgñ îñ. Réšét théîr šîgñ-îñ. ························]",
+    "other": "[{count} áçtîvé péöplé hávé ñö wáý tö šîgñ îñ. Réšét théîr šîgñ-îñ. ·························]"
+  },
+  "attentionExpired": {
+    "one": "[{count} îñvîtátîöñ éñdéd béföré ît wáš áççéptéd. Šéñd á ñéw öñé. ························]",
+    "other": "[{count} îñvîtátîöñš éñdéd béföré théý wéré áççéptéd. Šéñd ñéw öñéš. ·························]"
+  },
+  "attentionExpiring": {
+    "one": "[{count} îñvîtátîöñ éñdš wîthîñ twö dáýš. ··············]",
+    "other": "[{count} îñvîtátîöñš éñd wîthîñ twö dáýš. ··············]"
+  },
+  "openPeople": "[Öpéñ Péöplé ···]",
+  "organization": "[Örgáñîzátîöñ ···]",
+  "name": "[Ñámé ·]",
+  "edition": "[Édîtîöñ ·]",
+  "editionOpen": "[Öpéñ ·]",
+  "editionEnterprise": "[Éñtérprîšé ··]",
+  "editionCloud": "[Krîšhîv Çlöüd ····]",
+  "version": "[Véršîöñ ·]",
+  "created": "[Çréátéd ·]",
+  "people": "[Péöplé ·]",
+  "active": "[Åçtîvé ·]",
+  "invited": "[Îñvîtéd ·]",
+  "deactivated": "[Déáçtîvátéd ···]",
+  "teams": "[Téámš ·]",
+  "servicePrincipals": "[Šérvîçé prîñçîpálš ······]",
+  "tokens": "[Åçtîvé tökéñš ····]",
+  "signIn": "[Šîgñ-îñ ·]",
+  "method": "[Höw péöplé šîgñ îñ ······]",
+  "providers": "[Îdéñtîtý prövîdérš ······]",
+  "providersNone": "[Ñöñé ·]",
+  "providerOff": "[Öff ·]",
+  "workspaces": "[Wörkšpáçéš ··]",
+  "administrators": "[Ådmîñîštrátörš ····]",
+  "administratorsNone": "[Ñöbödý höldš thé örgáñîzátîöñ ádmîñ rölé. ···············]",
+  "workspacesNone": "[Ñö wörkšpáçéš ýét. ······]",
+  "more": {
+    "one": "[áñd {count} möré ·····]",
+    "other": "[áñd {count} möré ·····]"
+  }
+}

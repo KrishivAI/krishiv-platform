@@ -1,35 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! J-ADMIN Admin area: an organization admin lands on Admin > Overview, invites a person, adds a team and turns a flag on for one workspace; a non-admin gets not found on /org. Checkpoint: Sat 01-23.
+//! Steps 1 to 4 pass: README.md names the test of each.
 
 use super::common::{Step, pending};
-
-#[test]
-#[ignore = "A3"]
-fn s01_the_overview_answers_for_an_admin() -> Step {
-    pending(
-        "A3",
-        "GET /api/v1/org/overview answers for an admin with the install's counts",
-    )
-}
-
-#[test]
-#[ignore = "A2"]
-fn s02_an_admin_lands_on_the_overview() -> Step {
-    pending("A2", "an admin lands on Admin > Overview from the menu")
-}
-
-#[test]
-#[ignore = "A2"]
-fn s03_the_entry_is_absent_for_a_person() -> Step {
-    pending("A2", "the Admin entry is absent for a non-admin")
-}
-
-#[test]
-#[ignore = "A2"]
-fn s04_a_person_at_org_gets_not_found() -> Step {
-    pending("A2", "a non-admin who opens /org gets not found")
-}
 
 #[test]
 #[ignore = "A1b"]

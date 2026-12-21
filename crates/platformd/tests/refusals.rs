@@ -145,6 +145,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_operation", [200, 200, 404, 200]),
     ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_org_operation", [403, 403, 403, 200]),
+    ("get_org_overview", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
     ("get_organization_quotas", [200, 200, 200, 200]),
     ("get_person", [403, 403, 403, 200]),

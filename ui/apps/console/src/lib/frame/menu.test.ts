@@ -91,11 +91,11 @@ describe("the organization menu", () => {
     for (const { id } of ORG_MENU) expect(orgLabel(id)).not.toBe(id);
   });
 
-  it("marks the entry a path is under, and none at the organization root", () => {
+  it("marks the entry a path is under, and Overview at the organization root", () => {
     expect(currentEntry("/org/people", "/org", ORG_MENU)).toBe("people");
     expect(currentEntry("/org/people/p1", "/org", ORG_MENU)).toBe("people");
     expect(currentEntry("/org/service-principals/sp1/tokens", "/org", ORG_MENU)).toBe("service-principals");
-    expect(currentEntry("/org", "/org", ORG_MENU)).toBeUndefined();
+    expect(currentEntry("/org", "/org", ORG_MENU)).toBe("overview");
     expect(currentEntry("/organization/people", "/org", ORG_MENU)).toBeUndefined();
     expect(currentEntry("/me", "/org", ORG_MENU)).toBeUndefined();
   });

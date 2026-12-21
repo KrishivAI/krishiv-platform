@@ -15,6 +15,158 @@ use crate::common::{
     SettingValue, TEAM_MANAGE, Token,
 };
 
+/// The edition of an install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Edition {
+    /// The open edition.
+    Open,
+    /// The enterprise edition.
+    Enterprise,
+    /// Krishiv Cloud.
+    Cloud,
+}
+
+/// `GET /api/v1/org/overview`: the organization on one screen. A section whose module this install does not have is
+/// absent, never empty.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct Overview {
+    /// The organization and the install.
+    pub organization: OverviewOrganization,
+    /// The people, teams, service principals and tokens, counted.
+    pub people: OverviewPeople,
+    /// How people sign in.
+    pub sign_in: OverviewSignIn,
+    /// The workspaces, by name.
+    pub workspaces: OverviewWorkspaces,
+    /// Who holds the organization admin role, by name.
+    pub administrators: OverviewAdministrators,
+    /// The install's health; absent where the install does not report it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub system: Option<OverviewSystem>,
+    /// What needs an admin's attention, the most urgent first; at most five.
+    pub attention: Vec<Attention>,
+}
+
+/// The overview's organization.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct OverviewOrganization {
+    /// The organization's name.
+    pub name: String,
+    /// The install's edition.
+    pub edition: Edition,
+    /// The platform's version.
+    pub version: String,
+    /// When the organization was made (RFC 3339).
+    #[schema(format = DateTime)]
+    pub created_at: String,
+}
+
+/// The overview's counts of people and of what acts for them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct OverviewPeople {
+    /// People who sign in.
+    pub active: i64,
+    /// People added who have not accepted their invitation.
+    pub invited: i64,
+    /// Those of `invited` whose invitation ends within two days.
+    pub invitations_expiring: i64,
+    /// Those of `invited` whose invitation has ended: they need a new one.
+    pub invitations_expired: i64,
+    /// People who sign in no more.
+    pub deactivated: i64,
+    /// Active people with no credential the sign-in method accepts (the people list's `needs_reset`).
+    pub needs_reset: i64,
+    /// Teams.
+    pub teams: i64,
+    /// Active service principals.
+    pub service_principals: i64,
+    /// API tokens that have not expired, people's and service principals'.
+    pub active_tokens: i64,
+}
+
+/// The overview's sign-in section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct OverviewSignIn {
+    /// The method in force: `password_and_second_step`, `passkey_only` or `oidc_only`.
+    pub methods: String,
+    /// The OIDC providers, by name.
+    pub oidc_providers: Vec<OverviewProvider>,
+}
+
+/// An OIDC provider as the overview names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct OverviewProvider {
+    /// Its name.
+    pub name: String,
+    /// Whether people may sign in with it.
+    pub enabled: bool,
+}
+
+/// The overview's workspaces.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct OverviewWorkspaces {
+    /// How many there are.
+    pub total: i64,
+    /// The first twenty.
+    pub items: Vec<OverviewWorkspace>,
+}
+
+/// A workspace as the overview names it.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct OverviewWorkspace {
+    /// Its id.
+    pub id: krishiv_platform_types::WorkspaceId,
+    /// Its name.
+    pub name: String,
+    /// Its state; one that is deleted is not listed.
+    pub state: crate::tenancy::WorkspaceState,
+}
+
+/// The overview's administrators.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct OverviewAdministrators {
+    /// How many active principals hold the organization admin role.
+    pub total: i64,
+    /// The first twenty.
+    pub items: Vec<PrincipalRef>,
+}
+
+/// The overview's system section; `GET /api/v1/org/system/health` has the parts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct OverviewSystem {
+    /// The install's state.
+    pub state: krishiv_platform_api::health::HealthState,
+}
+
+/// Something that needs an admin's attention.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct Attention {
+    /// What it is.
+    pub kind: AttentionKind,
+    /// How many it concerns; absent when it is not a count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub count: Option<i64>,
+}
+
+/// What needs attention (a closed list; adding one is an API change).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionKind {
+    /// The install's health is not `ok`.
+    System,
+    /// One principal alone holds the organization admin role.
+    SingleAdministrator,
+    /// Active people have no credential the sign-in method accepts.
+    NeedsReset,
+    /// Invitations ended before they were accepted.
+    InvitationsExpired,
+    /// Invitations end within two days.
+    InvitationsExpiring,
+}
+
 /// A person's state (`principals.state`). There is no suspended state: a suspended person is `deactivated`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -361,6 +513,13 @@ const DELETED: &[Answer] = &[Answer::empty(204, "Deleted.")];
 const DONE: &[Answer] = &[Answer::empty(204, "Done.")];
 
 entry!(
+    /// `GET /api/v1/org/overview`.
+    OVERVIEW, Get, "/api/v1/org/overview", Audit::ReadNotRecorded,
+    doc("get_org_overview",
+        "The organization on one screen: counts, who administers it, and what needs attention.", None,
+        &[Answer::json(200, "The overview.", schema::<Overview>)])
+);
+entry!(
     /// `GET /api/v1/org/people`.
     PEOPLE, Get, "/api/v1/org/people", Audit::ReadNotRecorded,
     doc("list_people", "The organization's people, by name.", None,
@@ -623,8 +782,9 @@ entry!(
 );
 
 /// The organization admin's entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 36] {
+pub(crate) fn entries() -> [&'static RouteEntry; 37] {
     [
+        &OVERVIEW,
         &PEOPLE,
         &PERSON_ADD,
         &PERSON,

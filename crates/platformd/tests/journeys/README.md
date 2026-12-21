@@ -196,10 +196,10 @@ A failing step is an issue for the owner of the PR in its row.
 
 | # | Step | PR that makes it pass |
 |---|---|---|
-| 1 | GET /api/v1/org/overview answers for an admin with the install's counts | A3 |
-| 2 | an admin lands on Admin > Overview from the menu | A2 |
-| 3 | the Admin entry is absent for a non-admin | A2 |
-| 4 | a non-admin who opens /org gets not found | A2 |
+| 1 | GET /api/v1/org/overview answers for an admin with the install's counts | done, A3: `the_overview_answers_an_administrator_and_is_absent_to_a_person` in `tests/serve.rs` |
+| 2 | an admin lands on Admin > Overview from the menu | done, A2: the console's `tests/frame.spec.ts` |
+| 3 | the Admin entry is absent for a non-admin | done, A2: the console's `tests/frame.spec.ts` |
+| 4 | a non-admin who opens /org gets not found | done, A2: the console's `tests/frame.spec.ts`; the API's 404 in `tests/serve.rs` |
 | 5 | an admin invites a person from the admin area; the invitation is listed | A1b |
 | 6 | an admin adds a team and puts the person in it | A1b |
 | 7 | the Workspaces page creates a workspace; the Settings page renames the org | A4 |
