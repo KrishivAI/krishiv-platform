@@ -3,6 +3,7 @@
 // Compute policies (`/w/{ws}/settings/compute-policies`): the list and what each allows; New, Edit and Delete with what
 // each sends; the preview; a 409, a 412 and a lost answer said in the page's words; the computes outside their policy.
 import { expect, test, type Page } from "@playwright/test";
+import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { ERROR } from "./auth-helpers";
 import { COMPUTE_POLICIES, NIGHTLY, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -25,6 +26,10 @@ const row = (page: Page, name: string) =>
 const press = (page: Page, action: string, name: string) =>
   page.getByRole("button", { name: `${action}: ${name}`, exact: true }).click();
 const newForm = (page: Page) => page.getByRole("form", { name: "New policy" });
+
+// The page's own tests run once its routes are served; until then its address is not found
+// (`compute-policies-unserved.spec.ts`).
+test.skip(!COMPUTE_POLICIES_SERVED, "the compute policy routes are not served yet");
 
 async function choose(page: Page, q: string, name: string) {
   await page.getByRole("button", { name: "New policy" }).click();
@@ -55,16 +60,6 @@ test("a report that cannot be read leaves the policies in place", async ({ page 
   await open(page, { [`GET ${POLICIES}/compliance`]: { status: 400, json: ERROR("INVALID_PARAMETER_VALUE") } });
   await expect(row(page, "analytics")).toBeVisible();
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
-});
-
-test("the workspace's settings offer no way to the page while the server has no policies", async ({ page }) => {
-  // `COMPUTE_POLICIES_SERVED` (src/lib/compute-policies/served.ts) is false until the routes are served.
-  await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page);
-  await page.goto("/w/acme/settings");
-  await stubs.settled();
-  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
-  await expect(page.getByRole("main").getByRole("link", { name: "Compute policies" })).toHaveCount(0);
 });
 
 test("a new policy sends every limit once, and the preview follows the form", async ({ page }) => {
