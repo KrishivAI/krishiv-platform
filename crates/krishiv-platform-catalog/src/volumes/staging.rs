@@ -23,10 +23,10 @@
 //! The decision is the database's (`clock_timestamp()`), never the store's clock. A key under `.staging/` that
 //! names no handle (no UUID in the lower-case hyphenated form handles are written in) is left and counted.
 //!
-//! No index serves `file_versions (handle_id)` or `volume_files (head_object)`: each committed or row-less
-//! candidate reads the workspace's rows of both. The candidates are the few objects step 4 missed; when
-//! housekeeping calls this per volume on large workspaces, an index on each comes first. The deletes use the backend's own key; the spec's `maintain`
-//! key on `.staging/` alone waits for the key cut of housekeeping (ST-T15g), as the copy worker's step 4 does.
+//! Each committed or row-less candidate asks two indexes: `file_versions_pending_handle_idx` and
+//! `volume_files_head_object_idx`. [`super::staging_sweep`] calls this for every volume. The deletes use the
+//! backend's own key; the spec's `maintain` key on `.staging/` alone waits for the key cut of housekeeping (ST-T15g),
+//! as the copy worker's step 4 does.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -40,6 +40,25 @@ pub const STAGING_KEPT: Duration = Duration::from_hours(24);
 
 /// The folder of the folder store's uploads in parts, under `.staging/`.
 const UPLOADS: &str = ".uploads/";
+
+/// Which of the handles `$1` (their staging keys `$3`, `$2` seconds kept) have no more use for their objects. The
+/// keys come as values: a key put together in the query (`||`) would keep the row-level policies from using
+/// `volume_files_head_object_idx`.
+#[doc(hidden)]
+pub const REMOVABLE: &str = "SELECT k.id FROM unnest($1::uuid[], $3::text[]) AS k(id, key) \
+     LEFT JOIN file_write_handles h ON h.id = k.id \
+     WHERE (h.id IS NULL \
+         AND NOT EXISTS (SELECT 1 FROM file_versions v WHERE v.handle_id = k.id AND v.state = 'pending') \
+         AND NOT EXISTS (SELECT 1 FROM volume_files f WHERE f.head_object = k.key)) \
+        OR ( \
+         CASE h.state WHEN 'open' THEN h.expires_at \
+                      WHEN 'void' THEN greatest(h.ended_at, h.expires_at) \
+                      ELSE h.ended_at END < clock_timestamp() - $2 * interval '1 second' \
+         AND NOT (h.state = 'open' AND h.upload_id IS NOT NULL) \
+         AND (h.state <> 'committed' OR ( \
+             NOT EXISTS (SELECT 1 FROM file_versions v WHERE v.handle_id = h.id AND v.state = 'pending') \
+             AND NOT EXISTS (SELECT 1 FROM volume_files f WHERE f.head_object = h.staging_key)))) \
+     ORDER BY k.id";
 
 /// Why a sweep stopped.
 #[derive(Debug, thiserror::Error)]
@@ -110,29 +129,15 @@ pub async fn sweep<B: StorageBackend>(
         return Ok(swept);
     }
     let ids: Vec<Uuid> = by_handle.keys().copied().collect();
+    let keys: Vec<String> = ids.iter().map(|id| format!("{folder}{id}")).collect();
     let kept_secs = i64::try_from(STAGING_KEPT.as_secs()).unwrap_or(i64::MAX);
     let mut tx = store.workspace(org_id, workspace_id).await?;
-    let removable: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT k.id FROM unnest($1::uuid[]) AS k(id) \
-         LEFT JOIN file_write_handles h ON h.id = k.id \
-         WHERE (h.id IS NULL \
-             AND NOT EXISTS (SELECT 1 FROM file_versions v WHERE v.handle_id = k.id AND v.state = 'pending') \
-             AND NOT EXISTS (SELECT 1 FROM volume_files f WHERE f.head_object = $3 || k.id::text)) \
-            OR ( \
-             CASE h.state WHEN 'open' THEN h.expires_at \
-                          WHEN 'void' THEN greatest(h.ended_at, h.expires_at) \
-                          ELSE h.ended_at END < clock_timestamp() - $2 * interval '1 second' \
-             AND NOT (h.state = 'open' AND h.upload_id IS NOT NULL) \
-             AND (h.state <> 'committed' OR ( \
-                 NOT EXISTS (SELECT 1 FROM file_versions v WHERE v.handle_id = h.id AND v.state = 'pending') \
-                 AND NOT EXISTS (SELECT 1 FROM volume_files f WHERE f.head_object = h.staging_key)))) \
-         ORDER BY k.id",
-    )
-    .bind(&ids)
-    .bind(kept_secs)
-    .bind(&folder)
-    .fetch_all(&mut *tx)
-    .await?;
+    let removable: Vec<Uuid> = sqlx::query_scalar(REMOVABLE)
+        .bind(&ids)
+        .bind(kept_secs)
+        .bind(&keys)
+        .fetch_all(&mut *tx)
+        .await?;
     tx.commit().await?;
     for handle in &removable {
         let Some(keys) = by_handle.remove(handle) else {

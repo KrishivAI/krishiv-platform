@@ -1427,6 +1427,29 @@ async fn a_fill_as_the_owner_needs_no_force_around_it() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_volume_copy_key_is_drawn_once_and_a_broken_one_is_refused() -> TestResult {
+    use krishiv_platform_store::install::{VOLUME_COPY_KEY, volume_copy_key};
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let key = volume_copy_key(&mut tx).await?;
+    tx.commit().await?;
+    assert_ne!(key, [0; 32]);
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(volume_copy_key(&mut tx).await?, key);
+    sqlx::query("UPDATE install_settings SET value = 'c2hvcnQ' WHERE key = $1")
+        .bind(VOLUME_COPY_KEY)
+        .execute(&mut *tx)
+        .await?;
+    let refused = volume_copy_key(&mut tx).await.err().ok_or("a short key")?;
+    let text = refused.to_string();
+    assert!(
+        text.contains(VOLUME_COPY_KEY) && !text.contains("c2hvcnQ"),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn init_keeps_the_install_identity_and_refuses_another_region() -> TestResult {
     use krishiv_platform_store::install::{DEFAULT_LABEL, init_identity};
     let db = TestDb::new().await?;

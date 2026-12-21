@@ -35,6 +35,7 @@ use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::commit::stats::{CommitStats, Moved};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::trace::{self, Act, Subject};
+use crate::quota::{ByteSource, add_bytes, of_schema};
 
 /// Step 7 begins within this of the metadata write's start.
 pub const BEGIN_WITHIN: Duration = Duration::from_secs(30);
@@ -292,7 +293,20 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
         *total = total.saturating_add(table.added_bytes);
     }
     for (schema, bytes) in added {
-        add_bytes(&mut tx, commit, schema, bytes).await?;
+        // The schemas are locked since `lock`: a volume upload that took the room this commit saw before the lock
+        // has committed by now, so the room is read again here, before any byte or delta row is written.
+        if let Some(room) = of_schema(&mut tx, schema).await?
+            && let Err(over) = room.admit(bytes)
+        {
+            let refusal = HookRefusal::QuotaExceeded {
+                scope: "schema",
+                limit: u64::try_from(over.limit).unwrap_or(0),
+                room: u64::try_from(over.room).unwrap_or(0),
+                adding: u64::try_from(over.adding).unwrap_or(0),
+            };
+            return Err(IcebergError::from(refusal).into());
+        }
+        add_bytes(&mut tx, schema, bytes, ByteSource::Commit).await?;
     }
     if commit.write_started.elapsed() >= COMMIT_WITHIN {
         // `COMMIT` was never sent, so the commit did not happen whether or not the rollback answers: a failed
@@ -567,34 +581,6 @@ async fn record_stats(
     .bind(stats.total_equality_deletes)
     .bind(stats.total_bytes)
     .bind(stats.inconsistent)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}
-
-/// The schema's cached byte total and its delta, in the same transaction.
-async fn add_bytes(
-    tx: &mut TenantTx,
-    commit: &Commit,
-    schema: Uuid,
-    bytes: i64,
-) -> Result<(), sqlx::Error> {
-    if bytes == 0 {
-        return Ok(());
-    }
-    sqlx::query("UPDATE schemas SET schema_bytes = schema_bytes + $2 WHERE id = $1")
-        .bind(schema)
-        .bind(bytes)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
-         VALUES ($1, $2, gen_random_uuid(), $3, $4, 'commit')",
-    )
-    .bind(commit.org_id)
-    .bind(commit.workspace_id)
-    .bind(schema)
-    .bind(bytes)
     .execute(&mut **tx)
     .await?;
     Ok(())
