@@ -45,6 +45,8 @@
   "menuCatalog": "[Çátálög ·]",
   "menuSql": "[ŠQL ·]",
   "menuFiles": "[Fîléš ·]",
+  "menuDashboards": "[Dášhböárdš ··]",
+  "menuAlerts": "[Ålértš ·]",
   "menuJobs": "[Jöbš ·]",
   "menuPipelines": "[Pîpélîñéš ··]",
   "menuComputes": "[Çömpütéš ··]",

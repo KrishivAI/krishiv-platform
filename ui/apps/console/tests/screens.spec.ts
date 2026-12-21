@@ -4,11 +4,15 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
+import { alertPages, LATE_PAGE } from "./alerts-stubs";
+import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
   DROPPED_PAGE,
+  EXTERNAL,
   lookedUp,
+  SCHEMA_PAGE,
   NOW,
   setupLink,
   stubApi,
@@ -71,6 +75,7 @@ const PAGES: Screen[] = [
   { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
   { name: "workspace-home", path: "/w/acme", ready: "Home" },
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
+  { name: "usage", path: "/w/acme/usage", ready: "Usage", at: NOW, part: ".k-stats" },
   {
     name: "compute-new",
     path: "/w/acme/computes/new",
@@ -123,7 +128,8 @@ const PAGES: Screen[] = [
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
     at: NOW,
-    overrides: lookedUp("sch_sales", "schema", "main.sales"),
+    part: "form h2",
+    overrides: SCHEMA_PAGE,
   },
   {
     name: "catalog-table",
@@ -142,10 +148,27 @@ const PAGES: Screen[] = [
   },
   {
     name: "catalog-deleted",
-    path: "/w/acme/catalog/~deleted",
+    path: "/w/acme/catalog/__deleted",
     ready: "Recently deleted",
     at: NOW,
     overrides: DROPPED_PAGE,
+  },
+  { name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW },
+  {
+    name: "catalog-connect",
+    path: "/w/acme/catalog/__connect?connection=con_crm",
+    ready: "Register a database",
+    at: NOW,
+    part: "[id$='-schemas']",
+    overrides: EXTERNAL,
+  },
+  {
+    name: "catalog-connection",
+    path: "/w/acme/catalog/__connections/con_crm",
+    ready: "crm_pg",
+    at: NOW,
+    part: "table",
+    overrides: EXTERNAL,
   },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
@@ -167,6 +190,20 @@ const PAGES: Screen[] = [
     reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
   },
   { name: "notebook", path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices" },
+  { name: "dashboards", path: "/w/acme/dashboards", ready: "Dashboards", at: NOW, overrides: salesPage() },
+  { name: "dashboard", path: SALES_PAGE, ready: "Sales", at: NOW, overrides: salesPage() },
+  {
+    name: "dashboard-history",
+    path: HISTORY_PAGE,
+    ready: "Sales",
+    at: NOW,
+    part: "#db-history .k-diff >> nth=0",
+    overrides: historyPage(),
+  },
+  { name: "dashboard-edit", path: `${SALES_PAGE}/edit`, ready: "Edit Sales", at: NOW, overrides: editPage() },
+  { name: "alerts", path: "/w/acme/alerts", ready: "Alerts", at: NOW, overrides: alertPages() },
+  { name: "alert", path: LATE_PAGE, ready: "Late orders", at: NOW, overrides: alertPages({ query_changed: true }, 3) },
+  { name: "alert-edit", path: `${LATE_PAGE}/edit`, ready: "Edit Late orders", at: NOW, overrides: alertPages() },
   { name: "projects", path: "/w/acme/projects", ready: "Projects", at: NOW },
   { name: "project-target", path: "/w/acme/projects/sales/targets/prod", ready: "sales, target prod", at: NOW },
   {

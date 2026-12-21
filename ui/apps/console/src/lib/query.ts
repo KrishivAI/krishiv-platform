@@ -48,6 +48,8 @@ export const keys = {
   /** Every grants answer of the workspace, for a change that touches one object or what it inherits. */
   grantAll: (ws: string) => ["w", ws, "grant"] as const,
   grants: (ws: string, object: string, grantee: string) => ["w", ws, "grant", object, grantee] as const,
+  /** Whether the caller holds MANAGE on an object (its own `access:explain`): under `grant`, so a change reads it again. */
+  manages: (ws: string, object: string) => ["w", ws, "grant", object, "~manage"] as const,
   // `workspace_setting` and `workspace`: the subject types of `workspace_setting.set` and
   // `workspace.renamed`, for the settings page.
   settings: (ws: string) => ["w", ws, "workspace_setting", "list"] as const,

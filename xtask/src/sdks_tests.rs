@@ -61,6 +61,16 @@ fn operations_are_listed_in_the_order_of_their_ids() -> Result<(), String> {
 }
 
 #[test]
+fn a_lists_length_does_not_change_its_type() -> Result<(), String> {
+    let list = json!({"type": "array", "items": {"type": "string"}});
+    let mut limited = list.clone();
+    limited["minItems"] = json!(1);
+    limited["maxItems"] = json!(5);
+    assert_eq!(module(json!({"A": limited}))?, module(json!({"A": list}))?);
+    Ok(())
+}
+
+#[test]
 fn an_unknown_keyword_or_type_is_an_error() {
     let keyword = module(json!({"A": {"type": "string", "const": "x"}}));
     assert_eq!(keyword, Err("A: unknown schema keyword `const`".to_owned()));
