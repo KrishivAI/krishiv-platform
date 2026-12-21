@@ -11,7 +11,8 @@ spec for `storage`.
 ## Layout
 - `src/lib.rs`: the crate doc and re-exports.
 - `src/event_sink.rs`: `EventSink` (a boxed future, so it can be held as `dyn`), `EventSinkError`. A batch adds to
-  what is held; repeats of an `event_id` are allowed.
+  what is held; repeats of an `event_id` are allowed. `StagingEventSink`: the open sink, one newline-JSON file a
+  batch under `EVENT_STAGING_PREFIX`, folder roots only.
 - `src/root_key.rs`: `RootKey` (`Send` futures, no `dyn`), `RootKeyRef` (`<provider>:<id>`), `Key32` (zeroized, no
   `Debug`/`Clone`), `Wrapped` (opaque bytes of any length), `RootKeyError` (`Unavailable`, `Refused`, `NotOpened`),
   `MAP_AAD_KEY` + `map_aad_value` (the one map entry a map-AAD key service gets).

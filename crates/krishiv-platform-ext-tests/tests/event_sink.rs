@@ -4,7 +4,11 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use krishiv_platform_ext::{EventSink, EventSinkError, EventWrite};
+use krishiv_platform_ext::storage::folder::FolderBackend;
+use krishiv_platform_ext::storage::{Prefix, StorageBackend};
+use krishiv_platform_ext::{
+    EVENT_STAGING_PREFIX, EventSink, EventSinkError, EventWrite, StagingEventSink,
+};
 use krishiv_platform_ext_tests::{Error, ensure, event_sink_suite};
 use krishiv_platform_types::events::ProductEvent;
 use serde_json::Value;
@@ -90,4 +94,29 @@ async fn a_sink_that_loses_events_or_refuses_an_empty_batch_fails() -> Result<()
         )?;
     }
     Ok(())
+}
+
+/// The open sink: newline JSON files under the staging folder, one per non-empty batch.
+#[tokio::test]
+async fn the_staging_sink_passes() -> Result<(), Error> {
+    let nanos = jiff::Timestamp::now().as_nanosecond().unsigned_abs();
+    let root = std::env::temp_dir().join(format!("krishiv-events-{}-{nanos}", std::process::id()));
+    let reader = FolderBackend::new(&root);
+    let staging = Prefix::folder(EVENT_STAGING_PREFIX)?;
+    let sink = StagingEventSink::new(FolderBackend::new(&root));
+    event_sink_suite(&sink, async || {
+        let mut held = Vec::new();
+        for file in reader.list(&staging).await? {
+            let body = reader.read(&Prefix::key(&file.key)?, 1 << 20).await?;
+            for line in String::from_utf8(body)?.lines() {
+                held.push(serde_json::from_str(line)?);
+            }
+        }
+        Ok(held)
+    })
+    .await?;
+    // Three batches held events; the empty one made no file.
+    let files = reader.list(&staging).await?;
+    std::fs::remove_dir_all(&root)?;
+    ensure(files.len() == 3, format!("want 3 files, got {files:?}"))
 }
