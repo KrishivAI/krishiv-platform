@@ -38,6 +38,7 @@ mod audit;
 mod create;
 mod decisions;
 mod edit;
+mod events;
 mod read;
 mod setup;
 mod sizes;
@@ -72,6 +73,7 @@ pub use create::{
     KRISHIV_COMPUTE_NAME_TAKEN,
 };
 pub use decisions::{AutoDecision, AutoDecisionList};
+pub use events::{ComputeEvent, ComputeEventList};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
@@ -376,11 +378,33 @@ pub static DECISIONS: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `GET /api/v1/w/{ws}/computes/{compute}/events`.
+pub static EVENTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}/events",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.cost(1, 2)
+.lists(&["seq"])
+.doc(Doc {
+    operation_id: "list_compute_events",
+    summary: "What happened to the compute (USE; hidden means absent), newest first.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of events.",
+        schema::<ComputeEventList>,
+    )],
+});
+
 /// The routes' entries, for the route table `platformd` assembles.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
         &LIST, &CREATE, &GET, &PATCH, &DELETE, &START, &STOP, &RESTART, &SIZES, &DECISIONS,
+        &EVENTS,
     ]
 }
 
@@ -403,7 +427,8 @@ where
         .mount(&STOP, act::stop)?
         .mount(&RESTART, act::restart)?
         .mount(&SIZES, sizes::list)?
-        .mount(&DECISIONS, decisions::list)
+        .mount(&DECISIONS, decisions::list)?
+        .mount(&EVENTS, events::list)
 }
 
 fn caller(caught: Option<axum::Extension<Caller>>) -> Result<Caller, HttpError> {

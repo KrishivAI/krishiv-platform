@@ -36,7 +36,7 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -579,6 +579,57 @@ async fn a_running_compute_answers_its_serving_member() -> TestResult {
     assert_eq!(c["endpoints"], Value::Null);
     assert_eq!(c["wake"], Value::Null);
     assert_eq!(c["statements"]["reason"], "job_compute");
+    Ok(())
+}
+
+/// The events page: newest first by `seq`, only this compute's, the platform's own work without an actor and a
+/// principal's with its name; `RUN` without `USE` is hidden, so absent.
+#[tokio::test]
+async fn events_are_paged_newest_first_and_a_hidden_compute_has_none() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let other = w.compute("bi", "shared", 'f').await?;
+    let uri = format!("{}/etl/events", w.base());
+    let (status, _, page) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page, json!({"items": [], "next_page_token": null}));
+    let person = Uuid::new_v4();
+    let insert = format!(
+        "INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, seq, reason, message, \
+             actor, at) \
+         SELECT $1, $2, gen_random_uuid(), $3, 'etl', n.seq, n.reason, n.message, n.actor, '2026-12-12T13:05:00Z' \
+         FROM (VALUES (1, 'MemberCreated', 'member created (start)', 'platform'), \
+             (2, 'MemberFailed', 'exited with status 1', 'platform'), \
+             (3, 'MemberCreated', 'member created (start)', '{person}')) n (seq, reason, message, actor)"
+    );
+    w.exec(&insert, id).await?;
+    w.exec(&insert, other).await?;
+    let (_, _, page) = w.read(&format!("{uri}?page_size=2")).await?;
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(2), "{page}");
+    assert_eq!(page["items"][0]["seq"], 3);
+    assert_eq!(page["items"][0]["actor"]["name"], "Asha");
+    assert_eq!(
+        page["items"][0]["actor"]["id"],
+        PersonId::from_uuid(person).to_string()
+    );
+    assert_eq!(
+        page["items"][1],
+        json!({"seq": 2, "reason": "MemberFailed", "message": "exited with status 1", "actor": null,
+            "at": "2026-12-12T13:05:00Z"})
+    );
+    let token = page["next_page_token"].as_str().ok_or("a next page")?;
+    let (_, _, last) = w
+        .read(&format!("{uri}?page_size=2&page_token={token}"))
+        .await?;
+    assert_eq!(last["items"].as_array().map(Vec::len), Some(1), "{last}");
+    assert_eq!(last["items"][0]["seq"], 1);
+    assert_eq!(last["next_page_token"], Value::Null);
+
+    w.access.set(id, vec![Privilege::Run]);
+    let (status, _, _) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = w.read(&format!("{}/none/events", w.base())).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     Ok(())
 }
 
