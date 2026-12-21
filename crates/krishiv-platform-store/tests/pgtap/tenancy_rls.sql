@@ -17,8 +17,11 @@
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
 -- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
--- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression), and
--- the position role reads
+-- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, on `usage_late_records` its
+-- `owner_insert` for the trigger on `query_history` and on `query_diagnoses_due` its `owner_insert` for both
+-- functions' queue, the same expression; on `grants` the application role's restrictive `unexpired` and the
+-- owner's `owner_select` and `owner_delete`, which reach lapsed rows only, for `grants_lapse()` and the two
+-- triggers, ID1-e), and the position role reads
 -- nothing, unless it is `positioned` (`position_apply`, the testkit's `POSITIONED`): then it also has the position
 -- role's `position_read` and `position_stamp`, the application role inserts content columns only and updates or
 -- deletes nothing, and the position role reads the positions of every organization (never the content) and stamps
@@ -52,13 +55,20 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- `tb_<w>`, `vw_<w>`, `fn_<w>` a table, a view and a function with their kind rows, and `tbs_<w>`,
         -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `vo_<w>`, `vos_<w>`
         -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`.
+        -- The secrets' store's rows: `se_<w>` a secret with its kind row and version 1, `ses_<w>` a secret object
+        -- with no kind row yet (the own insert's).
         -- The project deployments' rows: `pj_<w>` a project, `tn_<w>` its shared target name, `pt_<w>` the target
         -- and `pd_<w>` its deployment.
+        -- The jobs module: `job_<w>` a job, `jobv_<w>` its version, `run_<w>` a run.
+        -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
+        -- `brs_<w>` a branch with no table yet (the own insert's).
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
-                           ('pt', '10'), ('pd', '11')) AS k (p, n),
+                           ('pt', '10'), ('pd', '11'),
+                           ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
+                           ('br', '17'), ('brs', '18')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -107,6 +117,20 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000004a1'', ''iceberg'', ''s3://x/t'', true, '
          'gen_random_uuid())', 'reconciling = true', false, NULL, false, NULL),
+        ('secrets', 'org_id', 'workspace',
+         'INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000016a1'', ''generic'', 1, gen_random_uuid())',
+         'rotated_at = now()', false, NULL, false, NULL),
+        ('org_keys', 'org_id', 'organization',
+         'INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped, retiring_at) '
+         'VALUES ({org}, 2 + floor(random() * 1000000)::int, ''retiring'', ''file:rk_t'', decode(repeat(''00'', 28), ''hex''), now())',
+         'wraps = 1', false, 'version <> 1', false, NULL),
+        ('secret_versions', 'org_id', 'workspace',
+         'INSERT INTO secret_versions (org_id, workspace_id, secret_id, version, kind, org_key_version, dk_nonce, dk, '
+         'value_nonce, ct, created_by) VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000015a1'', '
+         '2 + floor(random() * 1000000)::bigint, ''generic'', 1, decode(repeat(''00'', 12), ''hex''), '
+         'decode(repeat(''00'', 48), ''hex''), decode(repeat(''00'', 12), ''hex''), decode(repeat(''00'', 17), ''hex''), '
+         'gen_random_uuid())', 'created_at = now()', false, NULL, false, NULL),
         ('views', 'org_id', 'workspace',
          'INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000006a1'', ''{"spark": "SELECT 1"}'', '
@@ -136,10 +160,26 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), 1, ''x'', gen_random_uuid())', 'support_id = ''renamed''',
          false, NULL, false, NULL),
+        ('table_commit_stats', 'org_id', 'workspace',
+         'INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), 1, 1, 2)', 'operation = ''renamed''',
+         false, NULL, false, NULL),
+        ('table_quality_state', 'org_id', 'workspace',
+         'INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), now())', 'muted_at = now()',
+         false, NULL, false, NULL),
         ('refused_commits', 'org_id', 'workspace',
          'INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''dismissed'')', 'reason = ''renamed''',
          false, NULL, false, NULL),
+        ('branches', 'org_id', 'workspace',
+         'INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''probe'', ''probe'', ''workspace'', gen_random_uuid(), '
+         'now() + interval ''1 day'')', 'name = ''renamed''', false, NULL, false, NULL),
+        ('branch_tables', 'org_id', 'workspace',
+         'INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000018a1'', ''00000000-0000-4000-8000-0000000003a1'', '
+         '''x'')', 'base_resolved = true', false, NULL, false, NULL),
         ('schema_byte_deltas', 'org_id', 'workspace',
          'INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000002a1'', 1, ''commit'')',
@@ -170,6 +210,16 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started) '
          'SELECT {org}, {ws}, gen_random_uuid(), id, ''192.0.2.1'', true FROM c',
          'at = now()', false, NULL, false, NULL),
+        -- Auto's decisions (RT2-a1) belong to a compute (cascading key), so the own-scope insert makes its compute too.
+        ('compute_auto_decisions', 'org_id', 'workspace',
+         'WITH c AS (INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, '
+         'profile, backend, spark_version, owner_principal, created_by) VALUES ({org}, {ws}, gen_random_uuid(), '
+         '''u'', ''u'', ''uuuuuuuuuuuuuuuuuuuuuuuuuu'', ''shared'', ''small'', ''sql'', ''local'', ''4.1'', '
+         'gen_random_uuid(), gen_random_uuid()) RETURNING id) '
+         'INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, '
+         'to_value, reason) SELECT {org}, {ws}, gen_random_uuid(), id, now(), ''idle_timeout'', 600, 450, '
+         '''idle_unused'' FROM c',
+         'reason = ''install_max''', false, NULL, false, NULL),
         -- The reconcile loop's claim row (CM-T4): one per compute, so the own-scope insert makes its compute too
         -- (the cross-organization role, which may not insert a compute, is refused by that half).
         ('compute_claims', 'org_id', 'workspace',
@@ -179,6 +229,51 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'gen_random_uuid(), gen_random_uuid()) RETURNING id) '
          'INSERT INTO compute_claims (org_id, workspace_id, compute_id) SELECT {org}, {ws}, id FROM c',
          'due_at = now()', false, NULL, false, NULL),
+        -- The jobs module: a child's own-scope insert makes its parent (job or run) too.
+        ('jobs', 'org_id', 'workspace',
+         'INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, creat'
+         'ed_by) VALUES ({org}, {ws}, gen_random_uuid(), ''tj1'', ''tj1'', gen_random_uuid(), gen_random_uuid('
+         '), gen_random_uuid()) RETURNING id',
+         'paused = true', false, NULL, false, NULL),
+        ('job_versions', 'org_id', 'workspace',
+         'WITH j AS (INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_princ'
+         'ipal, created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''tj2'', ''tj2'', gen_random_uuid(), gen_r'
+         'andom_uuid(), gen_random_uuid()) RETURNING id) INSERT INTO job_versions (org_id, workspace_id, id, j'
+         'ob_id, number, definition, definition_hash, source, created_by) SELECT {org}, {ws}, gen_random_uuid('
+         '), id, 1, ''{}'', decode(''00'', ''hex''), ''api'', gen_random_uuid() FROM j',
+         'source = ''renamed''', false, NULL, false, NULL),
+        ('job_triggers', 'org_id', 'workspace',
+         'WITH j AS (INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_princ'
+         'ipal, created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''tj3'', ''tj3'', gen_random_uuid(), gen_r'
+         'andom_uuid(), gen_random_uuid()) RETURNING id) INSERT INTO job_triggers (org_id, workspace_id, id, j'
+         'ob_id, kind, spec, created_by) SELECT {org}, {ws}, gen_random_uuid(), id, ''cron'', ''{}'', gen_rand'
+         'om_uuid() FROM j',
+         'enabled = false', false, NULL, false, NULL),
+        ('runs', 'org_id', 'workspace',
+         'INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, r'
+         'un_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_random_uuid()'
+         ', ''queued'', ''manual'', gen_random_uuid())',
+         'wait_holder = ''renamed''', false, NULL, false, NULL),
+        ('task_attempts', 'org_id', 'workspace',
+         'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
+         'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
+         'ndom_uuid(), ''queued'', ''manual'', gen_random_uuid()) RETURNING id) INSERT INTO task_attempts (org'
+         '_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind, job_version_id) SELECT '
+         '{org}, {ws}, id, ''a'', 0, 1, ''pending'', ''sql'', gen_random_uuid() FROM r',
+         'executor_ref = ''renamed''', false, NULL, false, NULL),
+        ('task_values', 'org_id', 'workspace',
+         'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
+         'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
+         'ndom_uuid(), ''queued'', ''manual'', gen_random_uuid()) RETURNING id) INSERT INTO task_values (org_i'
+         'd, workspace_id, run_id, task_key, name, value, attempt) SELECT {org}, {ws}, id, ''a'', ''n'', ''1'','
+         ' 1 FROM r',
+         'value = ''2''', false, NULL, false, NULL),
+        ('job_run_events', 'org_id', 'workspace',
+         'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
+         'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
+         'ndom_uuid(), ''queued'', ''manual'', gen_random_uuid()) RETURNING id) INSERT INTO job_run_events (or'
+         'g_id, workspace_id, run_id, seq, kind) SELECT {org}, {ws}, id, 1, ''run.state'' FROM r',
+         'kind = ''renamed''', false, NULL, false, NULL),
         -- The workspace's MCP compute (CM-T11 slice 1d): one row per workspace, which the fixture already holds,
         -- so the own-scope insert is an upsert of that row.
         ('workspace_agent_settings', 'org_id', 'workspace',
@@ -287,6 +382,25 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
+        ('flags', 'org_id', 'organization',
+         'INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, ''k.'' || replace(gen_random_uuid()::text, ''-'', ''''), gen_random_uuid())',
+         'state = ''archived''', false, NULL, false, NULL),
+        ('flag_rules', 'org_id', 'organization',
+         -- The parent goes in the session's own organization, so another's rule reaches `flag_rules`' own policy.
+         'WITH f AS (INSERT INTO flags (org_id, key, owner_id) VALUES (coalesce(nullif(current_setting(''krishiv.org_id'', true), '''')::uuid, {org}), ''k.'' || replace(gen_random_uuid()::text, ''-'', ''''), gen_random_uuid()) RETURNING key) INSERT INTO flag_rules (org_id, flag_key, value) SELECT {org}, key, ''true'' FROM f',
+         'version = 2', false, NULL, false, NULL),
+        ('oauth_clients', 'org_id', 'organization',
+         'INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb''])',
+         'name = ''renamed''', false, NULL, false, NULL),
+        ('oauth_consents', 'org_id', 'organization',
+         'WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb'']) RETURNING id) '
+         'INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, code_hash, expires_at) SELECT {org}, gen_random_uuid(), id, ''00000000-0000-4000-8000-0000000000a1'', ''00000000-0000-4000-8000-0000000000c1'', ''http://127.0.0.1/cb'', repeat(''x'', 43), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), now() + interval ''1 minute'' FROM c',
+         'redirect_uri = ''renamed''', false, NULL, false, NULL),
+        ('oauth_refresh_tokens', 'org_id', 'organization',
+         'WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb'']) RETURNING id), '
+         's AS (INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, code_hash, expires_at) SELECT {org}, gen_random_uuid(), id, ''00000000-0000-4000-8000-0000000000a1'', ''00000000-0000-4000-8000-0000000000c1'', ''http://127.0.0.1/cb'', repeat(''x'', 43), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), now() + interval ''1 minute'' FROM c RETURNING id) '
+         'INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), id FROM s',
+         'used_at = now()', false, NULL, false, NULL),
         ('saved_queries', 'org_id', 'workspace',
          'INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid())',
@@ -299,6 +413,25 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) '
          'VALUES ({org}, {ws}, ''dashboard'', gen_random_uuid(), 1, ''{}'', gen_random_uuid())',
          'note = ''renamed''', false, NULL, false, NULL),
+        ('alerts', 'org_id', 'workspace',
+         'INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        -- A child's own-scope insert makes its alert too.
+        ('alert_states', 'org_id', 'workspace',
+         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid()) RETURNING id) '
+         'INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a',
+         'state = ''ok''', false, NULL, false, NULL),
+        ('alert_evaluations', 'org_id', 'workspace',
+         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid()) RETURNING id) '
+         'INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) '
+         'SELECT {org}, {ws}, id, gen_random_uuid(), 1, ''ok'', now(), now() FROM a',
+         'observed = 2', false, NULL, false, NULL),
         ('sandboxes', 'org_id', 'workspace',
          'INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, '
          'memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) '
@@ -412,6 +545,25 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'address, hold, applied) VALUES ({org}, {ws}, ''job'', gen_random_uuid(), '
          '''00000000-0000-4000-8000-0000000010a1'', ''job/x'', ''declared'', ''{}'')',
          'applied = ''{}''', false, NULL, false, NULL),
+        ('notebook_sessions', 'org_id', 'workspace',
+         'INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', '
+         'gen_random_uuid(), gen_random_uuid())',
+         'last_used_at = now()', false, NULL, false, NULL),
+        ('notebook_kernels', 'org_id', 'workspace',
+         'INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000000c1'', ''python'', 1)',
+         'outputs_lost = true', false, NULL, false, NULL),
+        ('notebook_presence', 'org_id', 'workspace',
+         'INSERT INTO notebook_presence (org_id, workspace_id, file_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid())',
+         'generation = 1', false, NULL, false, NULL),
+        ('notebook_snapshots', 'org_id', 'workspace',
+         'INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''o'', gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000000c1'')',
+         'object = ''renamed''', false, NULL, false, NULL),
         ('outbox', 'org_id', 'organization',
          'INSERT INTO outbox (org_id, id, type, subject_type, subject_id, seq, actor, data, schema) '
          'VALUES ({org}, gen_random_uuid(), ''x.made'', ''x'', gen_random_uuid(), 1, ''{}'', ''{}'', 1)',
@@ -432,6 +584,71 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position) '
          'VALUES ({org}, ''cmp-1'', ''mem-1'', gen_random_uuid()::text, ''{"line": 1}'')',
          'updated_at = now()', false, NULL, false, NULL),
+        ('ingest_gaps', 'org_id', 'organization',
+         'INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation) '
+         'VALUES ({org}, ''cmp-1'', ''mem-1'', ''events'', (random() * 1000000000)::bigint + 10)',
+         'lost_to = now()', false, NULL, false, NULL),
+        ('usage_hour_state', 'org_id', 'workspace',
+         'INSERT INTO usage_hour_state (org_id, workspace_id, compute_id, member_id, hour_start, declared_keys) '
+         'VALUES ({org}, {ws}, ''cmp-1'', gen_random_uuid()::text, ''2026-12-13 10:00Z'', ''{}'')',
+         'corrected_us = 1', false, NULL, false, NULL),
+        ('usage_hours', 'org_id', 'workspace',
+         'INSERT INTO usage_hours (org_id, workspace_id, hour_start, compute_id, compute_name, member_id, '
+         'compute_size, billable, attribution, quantity_us) VALUES ({org}, {ws}, ''2026-12-13 10:00Z'', ''cmp-1'', '
+         '''c'', ''mem-1'', ''small'', true, ''idle'', 1)',
+         'compute_name = ''renamed''', false, NULL, false, NULL),
+        ('usage_day_sums', 'org_id', 'workspace',
+         'INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, '
+         'quantity_us, final_us) VALUES ({org}, {ws}, ''job'', gen_random_uuid()::text, ''2026-12-13'', ''small'', '
+         '4, 1, 1)',
+         'final_us = 2', false, NULL, false, NULL),
+        ('cost_tag_values', 'org_id', 'workspace',
+         'INSERT INTO cost_tag_values (org_id, workspace_id, month, key, value, source, counted) '
+         'VALUES ({org}, {ws}, ''2026-12-01'', ''project'', gen_random_uuid()::text, ''client'', true)',
+         'source = ''object''', false, NULL, false, NULL),
+        ('usage_late_records', 'org_id', 'workspace',
+         'INSERT INTO usage_late_records (org_id, workspace_id, compute_id, session_id, query_id, ended_at) '
+         'VALUES ({org}, {ws}, ''cmp-1'', ''s'', ''q'', ''2026-12-13 10:00Z'')',
+         'session_id = ''renamed''', false, NULL, false, NULL),
+        ('budgets', 'org_id', 'workspace',
+         'INSERT INTO budgets (org_id, workspace_id, id, name, dimension, value, unit, amount, thresholds, forecast, '
+         'anomaly, created_by) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid()::text, ''workspace'', '''', '
+         '''core_hours'', 100, ''{80}'', true, true, gen_random_uuid())',
+         'amount = 2', false, NULL, false, NULL),
+        ('budget_alerts', 'org_id', 'workspace',
+         'INSERT INTO budget_alerts (org_id, workspace_id, budget_id, month, kind, level) VALUES ({org}, {ws}, '
+         '(SELECT id FROM budgets WHERE org_id = {org} LIMIT 1), ''2026-12-01'', ''anomaly'', '
+         'gen_random_uuid()::text)',
+         'created_at = now()', false, NULL, false, NULL),
+        -- A query's stored diagnosis, its queue and the workspace's first pass (OP-1 piece 6): not positioned.
+        ('query_diagnoses', 'org_id', 'workspace',
+         'INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, '
+         'history_order, cause, rule, rules_version, facts) VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', '
+         'gen_random_uuid()::text, now(), 1, ''unknown'', ''none'', 1, ''{}'')',
+         'rule = ''renamed''', false, NULL, false, NULL),
+        ('query_diagnoses_due', 'org_id', 'workspace',
+         'INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at) '
+         'VALUES ({org}, {ws}, ''cmp-1'', ''ses-1'', gen_random_uuid()::text, now(), now())',
+         'tries = 1', false, NULL, false, NULL),
+        ('query_diagnoses_first_pass', 'org_id', 'workspace',
+         'INSERT INTO query_diagnoses_first_pass (org_id, workspace_id) VALUES ({org}, {ws}) '
+         'ON CONFLICT (org_id, workspace_id) DO UPDATE SET began_at = now()',
+         'began_at = now()', false, NULL, false, NULL),
+        -- An alert rule, its state and an event (OP-1 piece 5): not positioned.
+        ('alert_rules', 'org_id', 'workspace',
+         'INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) VALUES ({org}, {ws}, '
+         '''alr_'' || lpad(floor(random() * 1e15)::bigint::text, 26, ''0''), ''r'', ''query_long'', '
+         '''{"seconds": 600}'', ''p-1'')',
+         'version = 2', false, NULL, false, NULL),
+        ('alert_rule_state', 'org_id', 'workspace',
+         'INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) VALUES ({org}, {ws}, '
+         '''alr_00000000000000000000000001'') ON CONFLICT (org_id, workspace_id, rule_id) DO UPDATE SET armed_at = now()',
+         'last_evaluated_at = now()', false, NULL, false, NULL),
+        ('alert_events', 'org_id', 'workspace',
+         'INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, '
+         'subject_id, figures) VALUES ({org}, {ws}, ''alr_00000000000000000000000001'', ''r'', ''queue_wait'', '
+         'now(), ''workspace'', gen_random_uuid()::text, ''{}'')',
+         'notified_at = now()', false, NULL, false, NULL),
         ('audit_records', 'org_id', 'workspace',
          'INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) '
          'VALUES ({org}, {ws}, now(), gen_random_uuid(), ''platform'', ''job.create'', ''allowed'')',
@@ -513,7 +730,8 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w),
          (VALUES ('tb', 'table', 'relation'), ('tbs', 'table', 'relation'), ('vw', 'view', 'relation'),
                  ('vws', 'view', 'relation'), ('fn', 'function', 'function'), ('fns', 'function', 'function'),
-                 ('vo', 'volume', 'volume'), ('vos', 'volume', 'volume'))
+                 ('vo', 'volume', 'volume'), ('vos', 'volume', 'volume'), ('se', 'secret', 'secret'),
+                 ('ses', 'secret', 'secret'))
              AS k (p, kind, ns);
     INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 'iceberg', 's3://x/' || w, true,
@@ -521,6 +739,18 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('vw_' || w), '{"spark": "SELECT 1"}', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The secrets' store: each organization's key version 1, and a secret with version 1 per workspace.
+    INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped)
+    SELECT tap_tests.id(o), 1, 'active', 'file:rk_t', decode(repeat('00', 28), 'hex') FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('se_' || w), 'generic', 1, gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO secret_versions (org_id, workspace_id, secret_id, version, kind, org_key_version, dk_nonce, dk,
+                                 value_nonce, ct, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('se_' || w), 1, 'generic', 1,
+           decode(repeat('00', 12), 'hex'), decode(repeat('00', 48), 'hex'), decode(repeat('00', 12), 'hex'),
+           decode(repeat('00', 17), 'hex'), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('fn_' || w), 'sql', '{}', '1', gen_random_uuid()
@@ -546,8 +776,20 @@ BEGIN
     INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 1, 's3://x/m', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version)
+    SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
+    INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at)
+    SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 's3://x/r', 'dismissed'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- Branches (C2): `br_<w>` holds `tb_<w>`, `brs_<w>` holds nothing yet.
+    INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(p || '_' || w), p, p, 'workspace', gen_random_uuid(),
+           now() + interval '1 day'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w), (VALUES ('br'), ('brs')) AS k (p);
+    INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('br_' || w), tap_tests.id('tb_' || w), 's3://x/m'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('sc_' || w), 1, 'commit'
@@ -592,6 +834,43 @@ BEGIN
     -- A wake of each compute (RT-T2, guard 2).
     INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), '192.0.2.1', true
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- A decision of Auto's for each compute (RT2-a1).
+    INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, from_value, to_value,
+                                        reason)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), now(), 'idle_timeout', 600,
+           450, 'idle_unused'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The jobs module: per workspace a job with a version and a trigger, and a run with an attempt, a task
+    -- value and an event.
+    INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('job_' || w), w, w, gen_random_uuid(), gen_random_uuid(),
+           gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO job_versions (org_id, workspace_id, id, job_id, number, definition, definition_hash, source,
+                              created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('jobv_' || w), tap_tests.id('job_' || w), 1, '{}',
+           decode('00', 'hex'), 'api', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('job_' || w), 'cron', '{}',
+           gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind,
+                      run_as_principal)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), tap_tests.id('job_' || w), w,
+           tap_tests.id('jobv_' || w), 'queued', 'manual', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind,
+                               job_version_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 0, 1, 'pending', 'sql',
+           tap_tests.id('jobv_' || w)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 'n', '1', 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 1, 'run.state'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO idempotency_keys (org_id, principal_id, key, request_hash, state, reservation_id, lease_until)
     SELECT tap_tests.id(o), gen_random_uuid(), o, decode(repeat('00', 32), 'hex'), 'reserved', gen_random_uuid(),
@@ -643,6 +922,22 @@ BEGIN
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at)
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('d' || o, 'UTF8')), sha256(convert_to('u' || o, 'UTF8')),
            'krishiv', now() + interval '10 minutes'
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO flags (org_id, key, owner_id)
+    SELECT tap_tests.id(o), 'console.x', gen_random_uuid() FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO flag_rules (org_id, flag_key, value)
+    SELECT tap_tests.id(o), 'console.x', 'true' FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO oauth_clients (org_id, id, name, redirect_uris)
+    SELECT tap_tests.id(o), tap_tests.id('p' || o), 'client', ARRAY['http://127.0.0.1/cb']
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, code_hash,
+                                expires_at)
+    SELECT tap_tests.id(o), tap_tests.id('p' || o), tap_tests.id('p' || o), tap_tests.id('w' || o),
+           tap_tests.id('p' || o), 'http://127.0.0.1/cb', repeat('x', 43), sha256(convert_to('c' || o, 'UTF8')),
+           now() + interval '1 minute'
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id)
+    SELECT tap_tests.id(o), sha256(convert_to('r' || o, 'UTF8')), tap_tests.id('p' || o)
     FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by)
     SELECT tap_tests.id(o), gen_random_uuid(), 'team', 'x', 'MANAGE', '', tap_tests.id('p' || o), tap_tests.id('p' || o)
@@ -709,6 +1004,15 @@ BEGIN
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author)
     SELECT tap_tests.id(o), tap_tests.id(w), 'dashboard', gen_random_uuid(), 1, '{}', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- An alert with its state and one evaluation per workspace.
+    INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'x', '{}', gen_random_uuid(), gen_random_uuid(), '{}',
+           1, gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_states (org_id, workspace_id, alert_id)
+    SELECT org_id, workspace_id, id FROM alerts;
+    INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at)
+    SELECT org_id, workspace_id, id, gen_random_uuid(), 1, 'ok', now(), now() FROM alerts;
     -- The sandbox manager's tables: a sandbox and an open interval per workspace.
     INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis,
                            memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at)
@@ -784,6 +1088,19 @@ BEGIN
     INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, applied)
     SELECT tap_tests.id(o), tap_tests.id(w), 'job', gen_random_uuid(), tap_tests.id('pt_' || w), 'job/load', 'declared', '{}'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), gen_random_uuid(), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), tap_tests.id('p' || o),
+           'python', 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_presence (org_id, workspace_id, file_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'o', gen_random_uuid(), tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id(w), 'x.made', 'x', gen_random_uuid(), 1, '{}', '{}', 1
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
@@ -797,6 +1114,53 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position)
     SELECT tap_tests.id(o), 'cmp-1', 'mem-1', 'events', '{"line": 7}' FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation)
+    SELECT tap_tests.id(o), 'cmp-1', 'mem-1', 'events', 3 FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO usage_hour_state (org_id, workspace_id, compute_id, member_id, hour_start, declared_keys)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'mem-1', '2026-12-13 10:00Z', '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO usage_hours (org_id, workspace_id, hour_start, compute_id, compute_name, member_id, compute_size,
+                             billable, attribution, quantity_us)
+    SELECT tap_tests.id(o), tap_tests.id(w), '2026-12-13 10:00Z', 'cmp-1', 'c', 'mem-1', 'small', true, 'idle', 1
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, quantity_us,
+                                final_us)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'workspace', '', '2026-12-13', 'small', 4, 1, 1
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO cost_tag_values (org_id, workspace_id, month, key, value, source, counted)
+    SELECT tap_tests.id(o), tap_tests.id(w), '2026-12-01', 'project', 'apollo', 'client', true
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO usage_late_records (org_id, workspace_id, compute_id, session_id, query_id, ended_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 's', 'q', '2026-12-13 10:00Z'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO budgets (org_id, workspace_id, id, name, dimension, value, unit, amount, thresholds, forecast,
+                         anomaly, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'all', 'workspace', '', 'core_hours', 100, '{80}',
+           true, true, gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO budget_alerts (org_id, workspace_id, budget_id, month, kind, level)
+    SELECT org_id, workspace_id, id, '2026-12-01', 'threshold', '80' FROM budgets;
+    INSERT INTO query_diagnoses (org_id, workspace_id, compute_id, session_id, query_id, ended_at, history_order,
+                                 cause, rule, rules_version, facts)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), 1, 'unknown', 'none', 1, '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'cmp-1', 'ses-1', 'q-1', now(), now()
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO query_diagnoses_first_pass (org_id, workspace_id)
+    SELECT tap_tests.id(o), tap_tests.id(w) FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long',
+           '{"seconds": 600}', 'p-1'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_rule_state (org_id, workspace_id, rule_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, subject_id,
+                              figures)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long', now(), 'query',
+           'cmp-1/ses-1/q-1', '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome)
     SELECT tap_tests.id(o), tap_tests.id(w), now(), gen_random_uuid(), 'platform', 'job.create', 'allowed'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
@@ -887,6 +1251,9 @@ DECLARE
     owner_read constant boolean := tbl = ANY (ARRAY['legal_holds', 'org_audit_exports', 'org_retention_settings',
                                                     'organizations', 'retention_settings', 'system_exports']);
     no_write text := CASE WHEN positioned THEN 'error 42501' ELSE 'rows 0' END;
+    -- What its delete answers: a table the application role may not delete from (`org_keys`) refuses every delete.
+    no_delete text := CASE WHEN positioned OR NOT has_table_privilege('krishiv_platform_app', tbl, 'DELETE')
+                           THEN 'error 42501' ELSE 'rows 0' END;
     -- The table `query_history_rewrite()` writes (AU-T2; the testkit's `OWNER_POLICIES`): the owner's three.
     owner_write constant boolean := tbl = 'query_history';
     p text;
@@ -934,6 +1301,16 @@ BEGIN
         RETURN NEXT policy_roles_are('public', tbl, 'owner_read', ARRAY['krishiv_platform_owner'],
                                      tbl || ': owner_read is the migration owner''s only');
         RETURN NEXT policy_cmd_is('public', tbl, 'owner_read', 'SELECT', tbl || ': owner_read only reads');
+    ELSIF tbl = 'usage_late_records' THEN
+        -- The trigger on `query_history` inserts as the owner, whichever role writes the history (CO-1).
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'owner_insert'],
+                                 tbl || ': exactly the two policies and the owner''s insert');
+        RETURN NEXT policy_roles_are('public', tbl, 'owner_insert', ARRAY['krishiv_platform_owner'],
+                                     tbl || ': owner_insert is the migration owner''s only');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_insert', 'INSERT', tbl || ': owner_insert only inserts');
+        RETURN NEXT is((SELECT with_check FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_insert'),
+                       (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
+                       tbl || ': owner_insert reaches the holder''s rows only, tenancy''s expression');
     ELSIF tbl = 'query_live' THEN
         -- The table `query_history_end()` reads (AU-T2; the testkit's `OWNER_POLICIES`): the owner's select only.
         RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'owner_select'],
@@ -944,6 +1321,39 @@ BEGIN
         RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_select'),
                        (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
                        tbl || ': owner_select reaches the holder''s rows only, tenancy''s expression');
+    ELSIF tbl = 'query_diagnoses_due' THEN
+        -- The table `query_history_end()` and `query_history_rewrite()` queue into (OP-1 piece 6; the testkit's
+        -- `OWNER_POLICIES`): the owner's insert only.
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'owner_insert'],
+                                 tbl || ': exactly the two policies and the owner''s insert');
+        RETURN NEXT policy_roles_are('public', tbl, 'owner_insert', ARRAY['krishiv_platform_owner'],
+                                     tbl || ': owner_insert is the migration owner''s only');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_insert', 'INSERT', tbl || ': owner_insert only inserts');
+        RETURN NEXT is((SELECT with_check FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_insert'),
+                       (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
+                       tbl || ': owner_insert reaches the holder''s rows only, tenancy''s expression');
+    ELSIF tbl = 'grants' THEN
+        -- A grant with an end (ID1-e; the testkit's `RESTRICTIVE_POLICIES` and `OWNER_POLICIES`).
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'unexpired', 'owner_select',
+                                                      'owner_delete'],
+                                 tbl || ': exactly the two policies, the end''s and the owner''s two');
+        RETURN NEXT policy_roles_are('public', tbl, 'unexpired', ARRAY['krishiv_platform_app'],
+                                     tbl || ': unexpired binds the application role');
+        RETURN NEXT policy_cmd_is('public', tbl, 'unexpired', 'SELECT', tbl || ': unexpired covers reads');
+        RETURN NEXT is((SELECT permissive || ' ' || qual FROM pg_policies
+                        WHERE tablename = tbl AND policyname = 'unexpired'),
+                       'RESTRICTIVE ((expires_at IS NULL) OR (expires_at > statement_timestamp()))',
+                       tbl || ': unexpired only narrows, to the rows without an end or before it');
+        FOREACH p IN ARRAY ARRAY['owner_select', 'owner_delete'] LOOP
+            RETURN NEXT policy_roles_are('public', tbl, p, ARRAY['krishiv_platform_owner'],
+                                         tbl || ': ' || p || ' is the migration owner''s only');
+            RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = p),
+                           '((org_id = (NULLIF(current_setting(''krishiv.org_id''::text, true), ''''::text))::uuid) '
+                           'AND (expires_at <= statement_timestamp()))',
+                           tbl || ': ' || p || ' reaches lapsed rows of the holder''s organization only');
+        END LOOP;
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_select', 'SELECT', tbl || ': owner_select only reads');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_delete', 'DELETE', tbl || ': owner_delete only deletes');
     ELSE
         RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org'], tbl || ': exactly the two policies');
     END IF;
@@ -993,9 +1403,9 @@ BEGIN
                                    tap_tests.stmt('UPDATE {t} SET ' || set_clause || ' WHERE {c} = {b}', tbl, col)),
                    no_write, tbl || ': organization a updates none of b''s rows');
     RETURN NEXT is(tap_tests.probe(app, a, own_ws, tap_tests.stmt('DELETE FROM {t} WHERE {c} = {b}', tbl, col)),
-                   no_write, tbl || ': organization a deletes none of b''s rows');
+                   no_delete, tbl || ': organization a deletes none of b''s rows');
     RETURN NEXT is(tap_tests.probe(app, NULL, NULL, tap_tests.stmt('DELETE FROM {t}', tbl, col)),
-                   no_write, tbl || ': a cleared setting deletes nothing');
+                   no_delete, tbl || ': a cleared setting deletes nothing');
     IF positioned THEN
         RETURN NEXT is(tap_tests.probe(app, a, own_ws, tap_tests.stmt('DELETE FROM {t} WHERE ' || mine, tbl, col)),
                        'error 42501', tbl || ': the scope deletes none of its own rows');

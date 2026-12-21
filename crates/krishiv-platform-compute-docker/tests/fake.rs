@@ -23,8 +23,8 @@ use krishiv_platform_compute_docker::engine::{
     Publish,
 };
 use krishiv_platform_compute_docker::{
-    ADMIN_PORT, CONNECT_PORT, DockerBackend, DockerConfig, IDENTITY_DIR, Identity, PIDS_LIMIT,
-    ReadyProbe, container_name, labels,
+    ADMIN_PORT, CONNECT_PORT, DockerBackend, DockerConfig, GROUPS_DIR, IDENTITY_DIR, Identity,
+    PIDS_LIMIT, ReadyProbe, container_name, labels,
 };
 use uuid::Uuid;
 
@@ -736,6 +736,57 @@ async fn a_raced_name_that_is_free_again_is_retried() -> TestResult {
     let first = b.create(&s).await;
     assert!(matches!(&first, Err(e) if e.is_retryable()), "{first:?}");
     b.create(&s).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_gets_a_writable_group_file_its_spec_cannot_move() -> TestResult {
+    let scratch = Scratch::new()?;
+    let fake = Fake::new();
+    let b = backend(&scratch, InstallId(fresh()), &fake).await?;
+    let setting = "krishiv.workload.resourceGroups.file";
+    let mut s = spec(IMAGE);
+    s.resource_groups = Some("{\"rootGroups\":[]}".into());
+    s.engine_config.push((setting.into(), "/elsewhere".into()));
+    let groups = b.dir(s.member_id).join("groups");
+    let r = b.create(&s).await?;
+
+    let file = groups.join("resource-groups.json");
+    assert_eq!(fs::read_to_string(&file)?, "{\"rootGroups\":[]}");
+    assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o7777, 0o600);
+    assert_eq!(fs::metadata(&groups)?.permissions().mode() & 0o7777, 0o700);
+    assert_eq!(fs::read_dir(&groups)?.count(), 1, "no temporary file left");
+    let c = fake.spec_of(&container_of(&r)).ok_or("no container")?;
+    assert_eq!(c.binds.len(), 2);
+    assert!(
+        c.binds[0].read_only,
+        "the identity directory stays read-only"
+    );
+    assert_eq!(c.binds[1].source, groups.display().to_string());
+    assert_eq!(c.binds[1].target, GROUPS_DIR);
+    assert!(!c.binds[1].read_only);
+    let set: Vec<&String> = c.cmd.iter().filter(|a| a.starts_with(setting)).collect();
+    assert_eq!(
+        set,
+        [&format!("{setting}={GROUPS_DIR}/resource-groups.json")]
+    );
+
+    // What the member wrote there goes with it, also a directory it locked.
+    fs::create_dir(groups.join("locked"))?;
+    fs::write(groups.join("locked/f"), "x")?;
+    fs::set_permissions(groups.join("locked"), fs::Permissions::from_mode(0o0))?;
+    fs::set_permissions(&groups, fs::Permissions::from_mode(0o0))?;
+    b.delete(&r).await?;
+    assert!(!b.dir(s.member_id).exists());
+
+    // Without a document the member has no such mount, and the spec's own setting stays.
+    let mut s = spec(IMAGE);
+    s.engine_config.push((setting.into(), "/elsewhere".into()));
+    let r = b.create(&s).await?;
+    let c = fake.spec_of(&container_of(&r)).ok_or("no container")?;
+    assert_eq!(c.binds.len(), 1);
+    assert!(c.cmd.contains(&format!("{setting}=/elsewhere")));
+    assert!(!b.dir(s.member_id).join("groups").exists());
     Ok(())
 }
 

@@ -4,25 +4,35 @@
      and (cloud) price an hour; the choice is kept per workspace (prefs.ts) and the SQL editor starts it on the first
      query. `compute.state` on the workspace stream refreshes the list (its key is under the workspace's computes).
      Absent while the person may use no compute. -->
+<script module lang="ts">
+  // The current compute, for a page with no picker of its own (the catalog's Sample tab): read through this file,
+  // so `current.svelte.ts` and `picker.ts` stay in the chunk that every workspace page loads with the frame
+  // instead of making one of their own (U5's route budgets).
+  import { storedChoice } from "#lib/computes/current.svelte.ts";
+  import { pickCompute } from "#lib/computes/picker.ts";
+
+  export { pickCompute, storedChoice };
+</script>
+
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
-  import { chooseCompute, storedChoice } from "#lib/computes/current.svelte.ts";
-  import { pickCompute } from "#lib/computes/picker.ts";
-  import { computeSizesQuery, usableComputesQuery } from "#lib/computes/queries.ts";
-  import { price, stateView } from "#lib/computes/model.ts";
+  import { chooseCompute } from "#lib/computes/current.svelte.ts";
+  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { price, stateView } from "#lib/computes/state.ts";
   import Dropdown from "#lib/frame/Dropdown.svelte";
-  import * as m from "#lib/i18n/gen/compute.ts";
+  import * as m from "#lib/i18n/gen/compute-state.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
   // `compact`: the SQL editor's toolbar, where the state shows by its dot and the price sits beside the button.
   let { ws, compact = false }: { ws: string; compact?: boolean } = $props();
 
   const usable = createQuery(() => usableComputesQuery(ws));
+  const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
   const list = $derived(usable.data?.items ?? []);
   // One choice a workspace for the whole tab (current.svelte.ts), so the frame's and the toolbar's picker agree.
-  const current = $derived(pickCompute(list, storedChoice(ws)));
+  const current = $derived(pickCompute(list, storedChoice(ws), wsDefault.data));
 
   const dot = (tone: string) => (tone === "plain" ? "k-dot" : `k-dot k-dot--${tone}`);
   const meta = (c: { size: string; state: Parameters<typeof stateView>[0] }) =>

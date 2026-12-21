@@ -17,16 +17,11 @@ use krishiv_platform_store::onboarding::setup_done;
 use krishiv_platform_store::{Store, StoreConfig};
 
 use crate::init::{DEFAULT_CONSOLE_URL, InitError};
+use crate::mcp_mount;
 use crate::probe::{self, ProbeError};
 use crate::serve::{
     APP_URL_FILE, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, ServeError, XORG_URL_FILE, database_url,
 };
-
-/// The default workspace's MCP address on the one-machine forms, `None` (`"mcp":null`) while `serve` mounts no MCP
-/// router. This release has no MCP-audience token issuer (A5), so an address here would only lead an agent to
-/// `401`s it cannot get past; agent sign-in over MCP comes with that issuer (`http://localhost:8470/w/default/mcp`
-/// then).
-pub const MCP: Option<&str> = None;
 
 /// I5's `telemetry` (R3, E5: the onboarding path starts with telemetry `off`). This release has no telemetry
 /// sender at all, so `off` is the only mode it can be in; the `local` and `on` modes come with their sender.
@@ -173,7 +168,9 @@ impl StatusLine {
             ",\"setup\":{},\"console\":{},\"mcp\":{},\"telemetry\":{}}}",
             text(self.setup.as_str()),
             text(&self.console),
-            MCP.map_or_else(|| "null".to_owned(), text),
+            mcp_mount::address(&self.console)
+                .as_deref()
+                .map_or_else(|| "null".to_owned(), text),
             text(TELEMETRY)
         );
         line
@@ -269,20 +266,6 @@ pub async fn line(
 mod tests {
     use super::*;
 
-    /// `MCP` names an address exactly while `serve` mounts a workspace MCP route: the day the router is mounted
-    /// and the constant is forgotten (or the reverse), this fails.
-    #[test]
-    fn the_mcp_address_is_named_exactly_while_serve_mounts_the_mcp() {
-        let mounted = crate::serve::public_entries().iter().any(|e| {
-            e.path.starts_with("/w/") && (e.path.ends_with("/mcp") || e.path.contains("/mcp/"))
-        });
-        assert_eq!(
-            MCP.is_some(),
-            mounted,
-            "status::MCP and the mounted MCP routes disagree"
-        );
-    }
-
     fn args(list: &[&str]) -> Result<Args, String> {
         parse_args(&list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
     }
@@ -343,7 +326,7 @@ mod tests {
         };
         assert_eq!(
             line.to_json(),
-            r#"{"version":"0.1.0","form":"compose","ready":true,"setup":"pending","console":"http://localhost:8470","mcp":null,"telemetry":"off"}"#
+            r#"{"version":"0.1.0","form":"compose","ready":true,"setup":"pending","console":"http://localhost:8470","mcp":"http://localhost:8470/w/default/mcp","telemetry":"off"}"#
         );
         line.reasons = vec![NOT_READY, PUBLIC_PORT_NOT_LOOPBACK];
         line.setup = Setup::Unknown;
@@ -351,7 +334,7 @@ mod tests {
         line.console = "https://console.example.com".to_owned();
         assert_eq!(
             line.to_json(),
-            r#"{"version":"0.1.0","form":"binary","ready":false,"reasons":["not_ready","public_port_not_loopback"],"setup":"unknown","console":"https://console.example.com","mcp":null,"telemetry":"off"}"#
+            r#"{"version":"0.1.0","form":"binary","ready":false,"reasons":["not_ready","public_port_not_loopback"],"setup":"unknown","console":"https://console.example.com","mcp":"https://console.example.com/w/default/mcp","telemetry":"off"}"#
         );
         let parsed: serde_json::Value = serde_json::from_str(&line.to_json()).unwrap_or_default();
         assert_eq!(parsed["ready"], serde_json::json!(false));

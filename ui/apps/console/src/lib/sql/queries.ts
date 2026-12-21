@@ -12,11 +12,13 @@ import { isTerminal } from "./statement.ts";
 /** Read a running statement's state this often. */
 export const POLL_MS = 2_000;
 
-export async function runStatement(ws: string, text: string, compute: string): Promise<Statement> {
+/** Runs `text`. `key`, when given, is the Idempotency-Key: a retry of the same statement passes its first one. */
+export async function runStatement(ws: string, text: string, compute: string, key?: string): Promise<Statement> {
   return body(
     await api.POST("/api/v1/w/{ws}/statements", {
       params: { path: { ws } },
       body: { text, compute, wait_timeout: 0 },
+      ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
     }),
   );
 }
@@ -37,8 +39,7 @@ export const statementQuery = (ws: string, id: string | undefined) => ({
   staleTime: 0,
   // A statement's state never changes on a refocus once it is finished; until then the poll moves it.
   refetchOnWindowFocus: false,
-  refetchInterval: (q: { state: { data?: Statement } }) =>
-    isTerminal(q.state.data?.state) ? false : POLL_MS,
+  refetchInterval: (q: { state: { data?: Statement } }) => (isTerminal(q.state.data?.state) ? false : POLL_MS),
   // The engine's verdict is in the body; a call error (404, 401) will not change on a retry.
   retry: false,
 });

@@ -6,7 +6,7 @@
 import type { QueryClient } from "@tanstack/svelte-query";
 import { getContext, setContext } from "svelte";
 import { workspaceIds } from "./client";
-import { refreshedBy } from "#lib/query.ts";
+import { refreshedBy } from "#lib/frame-query.ts";
 
 /** How often a visible page reads again what it watches. */
 export const WATCH_POLL_MS = 30_000;

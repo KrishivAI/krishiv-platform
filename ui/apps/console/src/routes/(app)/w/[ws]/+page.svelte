@@ -5,9 +5,7 @@
 <script lang="ts">
   import { page } from "$app/state";
   import * as m from "#lib/i18n/gen/frame.ts";
-  import * as ob from "#lib/i18n/gen/onboarding.ts";
-  import { consolePath } from "#lib/nav.ts";
-  import SampleData from "#lib/SampleData.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
 
   const ws = $derived(page.params.ws ?? "");
 </script>
@@ -15,7 +13,9 @@
 <svelte:head><title>{m.menuHome()} · {page.params.ws} · {m.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head"><h1>{m.menuHome()}</h1></div>
-  <section class="k-card stack" aria-label={ob.sampleLoad()}>
-    <SampleData {ws} editor={consolePath(`/w/${encodeURIComponent(ws)}/sql`)} />
-  </section>
+  <Lazy load={() => import("#lib/HomeSample.svelte")}>
+    {#snippet children(HomeSample)}
+      <HomeSample {ws} />
+    {/snippet}
+  </Lazy>
 </div>

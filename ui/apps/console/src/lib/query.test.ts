@@ -2,7 +2,8 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api/client";
-import { keys, makeQueryClient, needsSecondFactor, refreshedBy } from "./query";
+import { makeQueryClient, needsSecondFactor, refreshedBy } from "./frame-query";
+import { keys } from "./query";
 
 const err = (status: number, code: string) => new ApiError(status, { code, message: "x", support_id: "s-1" });
 const errWithClass = (status: number, code: string, cls: string) =>
@@ -106,8 +107,7 @@ describe("refreshedBy", () => {
     };
     const after = (type: string) => {
       for (const key of Object.values(held)) client.setQueryData(key, {});
-      for (const f of refreshedBy(type, keys.workspace(ws)))
-        void client.invalidateQueries(f);
+      for (const f of refreshedBy(type, keys.workspace(ws))) void client.invalidateQueries(f);
       return Object.entries(held).flatMap(([name, key]) => (client.getQueryState(key)?.isInvalidated ? [name] : []));
     };
     expect(after("role_binding.set")).toEqual(["roles", "grants", "capabilities"]);

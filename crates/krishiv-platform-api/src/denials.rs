@@ -35,8 +35,10 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    ApiError, ComputeId, CredentialId, ErrorCode, HiddenObject, OidcProviderId, OperationId, OrgId,
-    PersonId, PlatformId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId, WorkspaceId,
+    AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
+    HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
+    PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId,
+    WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -46,23 +48,37 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 
 /// The path parameters that name an object a record may name, and the object's kind. A parameter that is a secret
 /// (a code) is not here: the record then names the caller or the place, and `platformd`'s `audit_registry` test lists
-/// those parameters.
+/// those parameters. A route of a workspace means a notebook session by `session`, and a route of the caller their own
+/// sign-in.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
+    ("agent", "agent"),
+    ("alert", "alert"),
+    ("branch", "branch"),
+    ("budget", "budget"),
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),
+    ("dashboard", "dashboard"),
+    ("flag", "flag"),
     ("id", "object"),
+    ("kernel", "kernel"),
     ("key", "workspace_setting"),
     ("op", "operation"),
     ("person", "person"),
     ("principal", "principal"),
     ("provider", "oidc_provider"),
+    ("saved_query", "saved_query"),
+    ("record", "audit_record"),
+    ("rule", "alert_rule"),
     ("sch", "schema"),
+    ("scope", "flag_scope"),
+    ("scope_id", "flag_scope"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
     ("team", "team"),
     ("token", "token"),
+    ("webhook", "webhook"),
     ("ws", "workspace"),
 ];
 
@@ -244,6 +260,10 @@ impl Denials {
                         .contains(&text.as_str())
                         .then(|| Named::new(kind, text.clone()))
                 }
+                "session" if entry.path.starts_with("/api/v1/w/") => text
+                    .parse::<NotebookSessionId>()
+                    .ok()
+                    .map(|id| Named::new(NotebookSessionId::KIND.name, id.to_string())),
                 _ => canonical(name, text).map(|id| Named::new(kind, id)),
             };
             if let Some(named) = named {
@@ -322,16 +342,37 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         text.parse::<T>().ok().map(|id| id.to_string())
     }
     match param {
+        "alert" => id::<AlertId>(text),
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "credential" => id::<CredentialId>(text),
+        "dashboard" => id::<DashboardId>(text),
+        // A key as the table takes it; a flag's scope is not named.
+        "flag" => ((3..=64).contains(&text.len())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.".contains(&b)))
+        .then(|| text.to_owned()),
+        "kernel" => id::<KernelId>(text),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
         "principal" => id::<PersonId>(text)
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
-        "service_principal" => id::<ServicePrincipalId>(text),
+        "saved_query" => id::<SavedQueryId>(text),
+        // An alert rule's id: `alr_` and 26 lower case Crockford base32 characters.
+        "rule" => text
+            .strip_prefix("alr_")
+            .filter(|rest| {
+                rest.len() == 26
+                    && rest
+                        .bytes()
+                        .all(|b| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&b))
+            })
+            .map(|_| text.to_owned()),
+        "record" => text.parse::<AuditRecordId>().ok().map(|id| id.to_string()),
+        "agent" | "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),
         "team" => id::<TeamId>(text),

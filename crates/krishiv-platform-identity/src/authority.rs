@@ -16,8 +16,8 @@
 //!
 //! | Group | Engine role | For |
 //! |---|---|---|
-//! | [`STATEMENTS_GROUP`] | [`STATEMENTS_ROLE`] | every statement today; the role cannot write |
-//! | [`WRITES_GROUP`] | [`ENGINE_ROLE`] | statements that may write; no caller sends it yet |
+//! | [`STATEMENTS_GROUP`] | [`STATEMENTS_ROLE`] | a statement that only reads; the role cannot write |
+//! | [`WRITES_GROUP`] | [`ENGINE_ROLE`] | a statement that may write |
 //!
 //! The program's own role is the higher one because the engine caps an end user's role at the caller's; the engine
 //! lets only `admin` write. `admin` also may run client code and write outside the workspace's catalogs, so
@@ -66,6 +66,7 @@ use x509_cert::time::{Time, Validity};
 use x509_cert::{Certificate, TbsCertificate};
 
 mod renew;
+pub(crate) use renew::DirLock;
 pub use renew::{ISSUER_RENEW_LEFT, LOCK_FILE, LOCK_WAIT, RENEW_ACTION};
 
 /// The file holding the authority, under the directory the caller names.
@@ -486,7 +487,7 @@ fn sha256(cert: &Certificate) -> Result<String, AuthorityError> {
 }
 
 /// Syncs `dir` and then its parent, so both the names in `dir` and `dir`'s own name are durable.
-fn sync_dir_and_parent(dir: &Path) -> Result<(), AuthorityError> {
+pub(crate) fn sync_dir_and_parent(dir: &Path) -> Result<(), AuthorityError> {
     let parent = dir
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

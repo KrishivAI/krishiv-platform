@@ -6,12 +6,25 @@
 set -euo pipefail
 allow="${KRISHIV_ALLOW_MAIN_PUSH:-0}"
 zero=0000000000000000000000000000000000000000
-# The commits each pushed ref adds, whichever branch is checked out: `remote..local` for a ref the remote has, and
-# for a new ref every commit no remote-tracking ref has yet.
+# What the remote of this push has: its remote-tracking refs. git gives the hook the remote's name, or the URL of a push to
+# a URL, which is looked up among the configured remotes. For a URL that none of them has, nothing is known to be there.
+known=
+for remote in $(git remote); do
+  if [ "$remote" = "${1:-}" ] || [ "$(git remote get-url --push "$remote")" = "${1:-}" ]; then
+    known="--remotes=$remote"
+    break
+  fi
+done
+# The commits each pushed ref adds, whichever branch is checked out: `remote..local` for a ref the remote has, and for a
+# new ref every commit the remote does not have. A commit that only another remote has (a private copy of this
+# repository, say) is new to this one, so it counts.
 ranges=()
-# The identity check's ranges (Fable 1190ab095, finding 1): only what no remote-tracking ref has yet, also for a ref
-# the remote has. After `git merge origin/main`, `remote..local` holds main's own commits, which CI's pr-policy never
-# reads (they are reachable from the base) and some of which carry copied sign-offs that are no pair.
+# The ranges of the private-terms search: for a ref the remote has, also without what its other refs have. After
+# `git merge origin/main`, `remote..local` holds main's own commits, which were searched on their own way there.
+term_ranges=()
+# The identity check's ranges (Fable 1190ab095, finding 1): as the search's, as CI's pr-policy never reads main's own
+# commits (they are reachable from the base) and some of them carry copied sign-offs that are no pair. For a remote that
+# is not known, what any remote has is left out: the check is of form, and CI repeats it.
 id_ranges=()
 while read -r _local_ref local_sha remote_ref remote_sha; do
   if [ "$allow" != 1 ] && [ "$remote_ref" = refs/heads/main ]; then
@@ -22,25 +35,38 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
     echo "pre-push: force push to $remote_ref refused" >&2; exit 1
   fi
   [ "$local_sha" = "$zero" ] && continue # a deleted ref adds nothing
-  if [ "$remote_sha" = "$zero" ]; then
-    ranges+=("$local_sha --not --remotes")
-    id_ranges+=("$local_sha --not --remotes")
-  else
-    ranges+=("$remote_sha..$local_sha")
-    id_ranges+=("$remote_sha..$local_sha --not --remotes")
-  fi
+  if [ "$remote_sha" = "$zero" ]; then adds=$local_sha; else adds="$remote_sha..$local_sha"; fi
+  if [ "$remote_sha" = "$zero" ]; then ranges+=("$adds --not $known"); else ranges+=("$adds"); fi
+  term_ranges+=("$adds --not $known")
+  id_ranges+=("$adds --not ${known:---remotes}")
 done
-# The private-terms search: the internal repository's list, never a copy in this tree.
-terms_file="${KRISHIV_PRIVATE_TERMS_FILE:-$(git rev-parse --show-toplevel)/..//}"
+# The private-terms search: the list is a file outside this tree, never a copy in it. Its path comes from
+# KRISHIV_PRIVATE_TERMS_FILE or from this clone's `git config krishiv.privateTermsFile`, which every worktree shares. A
+# clone with neither, or with /dev/null, searches the generic patterns and says so; a path that is no file or a list
+# without a term stops the push, as a search that quietly did not run looks like a clean one.
+terms_file="${KRISHIV_PRIVATE_TERMS_FILE:-$(git config --type=path --get krishiv.privateTermsFile || true)}"
+if [ -n "$terms_file" ] && { [ -d "$terms_file" ] || [ ! -r "$terms_file" ]; }; then
+  echo "pre-push: the private-terms list $terms_file cannot be read; correct KRISHIV_PRIVATE_TERMS_FILE or" \
+    "'git config krishiv.privateTermsFile'" >&2
+  exit 1
+fi
 have_gitleaks=1
 if ! command -v gitleaks >/dev/null; then
   have_gitleaks=0
   echo "pre-push: gitleaks not installed; secrets scan skipped (install gitleaks to run it)" >&2
 fi
 for range in "${ranges[@]}"; do
-  [ "$have_gitleaks" = 1 ] && gitleaks git --no-banner --log-opts="$range"
+  if [ "$have_gitleaks" = 1 ]; then gitleaks git --no-banner --log-opts="$range"; fi
+done
+for range in "${term_ranges[@]}"; do
+  rc=0
   # shellcheck disable=SC2086 # the range is several revision words on purpose
-  KRISHIV_PRIVATE_TERMS_FILE="$terms_file" .github/scripts/private-terms.sh $range || [ $? = 3 ]
+  KRISHIV_PRIVATE_TERMS_FILE="$terms_file" .github/scripts/private-terms.sh $range || rc=$?
+  if [ "$rc" = 3 ] && { [ -z "$terms_file" ] || [ "$terms_file" = /dev/null ]; }; then rc=0; fi
+  if [ "$rc" = 3 ]; then
+    echo "pre-push: the private-terms list $terms_file is no file with a term in it, so nothing was searched" >&2
+  fi
+  [ "$rc" = 0 ] || exit 1
 done
 # The pushed commits no remote has yet, so a commit made with --no-verify (no commit-msg hook) or from another clone
 # stops here, not after the push.

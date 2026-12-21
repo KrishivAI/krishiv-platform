@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Catalog text for the menu's and "+ New"'s ids; an id this console does not know is shown as it is.
+// Catalog text for the menu's and "+ New"'s ids; an id this console does not know is shown as it is. The Admin area's
+// menu has its own (`admin.ts`).
 import * as m from "#lib/i18n/gen/frame.ts";
 
 export function menuLabel(id: string): string {
@@ -13,6 +14,10 @@ export function menuLabel(id: string): string {
       return m.menuSql();
     case "files":
       return m.menuFiles();
+    case "dashboards":
+      return m.menuDashboards();
+    case "alerts":
+      return m.menuAlerts();
     case "jobs":
       return m.menuJobs();
     case "pipelines":
@@ -29,14 +34,6 @@ export function menuLabel(id: string): string {
       return m.menuUsage();
     case "settings":
       return m.menuSettings();
-    case "people":
-      return m.menuPeople();
-    case "teams":
-      return m.menuTeams();
-    case "service-principals":
-      return m.menuServicePrincipals();
-    case "sign-in":
-      return m.menuSignIn();
     case "profile":
       return m.myProfile();
     case "tokens":

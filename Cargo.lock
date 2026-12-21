@@ -2371,6 +2371,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "utoipa",
  "uuid",
 ]
 
@@ -2480,6 +2481,7 @@ version = "0.1.0"
 dependencies = [
  "bollard",
  "jiff 0.2.46",
+ "krishiv-platform-backend-common",
  "krishiv-platform-compute-backend",
  "krishiv-platform-compute-conformance",
  "serde",
@@ -2504,6 +2506,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tower",
+ "tracing",
  "uuid",
 ]
 
@@ -2547,18 +2550,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-cost"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "jiff 0.2.46",
+ "krishiv-platform-api",
+ "krishiv-platform-store",
+ "krishiv-platform-testkit",
+ "krishiv-platform-types",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-dashboards"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "http",
+ "jiff 0.2.46",
+ "krishiv-platform-api",
  "krishiv-platform-http",
+ "krishiv-platform-store",
  "krishiv-platform-testkit",
+ "krishiv-platform-types",
  "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
+ "utoipa",
  "uuid",
+]
+
+[[package]]
+name = "krishiv-platform-egress"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.3",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "krishiv-platform-outbound",
+ "krishiv-platform-telemetry",
+ "krishiv-platform-types",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2591,6 +2642,8 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -2599,7 +2652,9 @@ version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-ext",
+ "thiserror 2.0.21",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -2632,6 +2687,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac",
  "jiff 0.2.46",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-outbound",
  "krishiv-platform-store",
@@ -2654,6 +2710,29 @@ dependencies = [
  "webauthn-rs",
  "x509-cert",
  "zeroize",
+]
+
+[[package]]
+name = "krishiv-platform-jobs"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "jiff 0.2.46",
+ "krishiv-platform-api",
+ "krishiv-platform-store",
+ "krishiv-platform-telemetry",
+ "krishiv-platform-testkit",
+ "krishiv-platform-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "utoipa",
+ "uuid",
 ]
 
 [[package]]
@@ -2710,6 +2789,25 @@ name = "krishiv-platform-mcp-vocabulary"
 version = "0.1.0"
 
 [[package]]
+name = "krishiv-platform-notebooks"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "jiff 0.2.46",
+ "krishiv-platform-api",
+ "krishiv-platform-store",
+ "krishiv-platform-testkit",
+ "krishiv-platform-types",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-outbound"
 version = "0.1.0"
 dependencies = [
@@ -2760,6 +2858,7 @@ dependencies = [
  "krishiv-platform-store",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
+ "proptest",
  "serde",
  "serde_json",
  "sqlx",
@@ -2803,6 +2902,7 @@ dependencies = [
  "bollard",
  "jiff 0.2.46",
  "krishiv-platform-backend-common",
+ "krishiv-platform-egress",
  "krishiv-platform-sandbox-backend",
  "krishiv-platform-sandbox-conformance",
  "krishiv-platform-sandboxes",
@@ -2811,6 +2911,7 @@ dependencies = [
  "krishiv-sandboxd",
  "p256",
  "rustls",
+ "serde",
  "serde_json",
  "sha2",
  "tar",
@@ -2819,6 +2920,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-stream",
+ "tracing",
  "uuid",
  "x509-cert",
  "zeroize",
@@ -2872,6 +2974,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-secrets"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.3",
+ "krishiv-platform-store",
+ "sqlx",
+ "thiserror 2.0.21",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "krishiv-platform-store"
 version = "0.1.0"
 dependencies = [
@@ -2880,6 +2995,8 @@ dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
+ "serde",
+ "serde_json",
  "sha1",
  "sha2",
  "sqlx",
@@ -3685,11 +3802,14 @@ dependencies = [
  "krishiv-platform-catalog",
  "krishiv-platform-compute-kubernetes",
  "krishiv-platform-computes",
+ "krishiv-platform-cost",
+ "krishiv-platform-dashboards",
  "krishiv-platform-engine-client",
  "krishiv-platform-ext",
  "krishiv-platform-http",
  "krishiv-platform-identity",
  "krishiv-platform-mcp",
+ "krishiv-platform-notebooks",
  "krishiv-platform-outbound",
  "krishiv-platform-records",
  "krishiv-platform-store",
@@ -3699,12 +3819,16 @@ dependencies = [
  "krishiv-platform-types",
  "rustix",
  "rustls",
+ "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "tonic",
  "tower",
+ "utoipa",
  "uuid",
 ]
 

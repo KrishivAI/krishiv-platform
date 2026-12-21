@@ -39,16 +39,76 @@ An agent is never granted either verb.
 
 When you grant something that gives nothing, the answer warns you. `parent_not_visible` means that the grantee
 lacks `USE` on a parent. `already_inherited` means that the grantee already has the verb from higher up.
+
+A grant can have an end. Set `expires_at` to a time in the future when you make it, or choose the end in the
+console. At that time new requests are refused. What was already going on ends a little later, or not at all, as after
+a grant is removed:
+
+| What was already going on | When it ends |
+|---|---|
+| A compute that checked `RUN` for you just before | Up to 30 seconds later |
+| Sandboxes and kernels, when the grant gave the right to run them | About a minute later |
+| A storage key that was already handed out | Up to 15 minutes later |
+| A statement that is already running | It finishes |
+| A streaming query that is already running | It goes on. Stop it yourself |
+
+What someone made while the grant held stays theirs.
+
+To change the end, grant the same verb again with another `expires_at`; `null` removes the end, and leaving
+`expires_at` out keeps it. If the grant was removed in the meantime, the same call makes it again; the console looks
+first and tells you. What an object inherits from its parent ends when the parent's grant ends. A grant of `MANAGE`
+cannot have an end.
+
 In SQL on a compute, `GRANT` and `REVOKE` are refused in 0.1 ([what a statement may do](#what-a-statement-may-do)).
+
+### A grant with an end
+
+`POST …/grants` takes an optional `expires_at`, an RFC 3339 time with an offset that is in the future. It applies to
+every verb in the request.
+
+| `expires_at` in the request | New grant | Grant that exists |
+|---|---|---|
+| absent | no end | keeps its end, or its lack of one |
+| `null` | no end | loses its end |
+| a time | ends then | ends then, earlier or later than before |
+
+There is no longest time. Some things have no end: a `MANAGE` grant (`KRISHIV_GRANT_EXPIRY_ON_MANAGE`), a grant at
+the organization level, a role, and a removal. A grant without an end and one with an end can give the same right, for
+example through a team and directly; the right then stays.
+
+From the time you set, new requests are refused and the grant is no longer listed. The rest follows later:
+
+| What | When it stops |
+|---|---|
+| Decisions on API routes, statements and the Iceberg catalog | at `expires_at` |
+| An open compute session that needs `RUN` | within 30 seconds |
+| Whatever reacts to a removed grant, and the `grant.expire` audit record | about a minute later |
+| A storage key that was already handed out | at its own end, at most 15 minutes later |
+| A statement that is running | when it finishes |
+| A notebook or Python session that is running | when its sandbox is stopped |
+| A streaming query that is running | not by itself: stop it yourself |
+
+What the grantee made in the meantime stays theirs. An edit that sends the `ETag` it read before the end can get one
+`412` after it: read the grants again.
 
 ## Roles
 
-A role is a named set of grants.
+A role is a named set of grants. A role has no end: it holds until someone changes or removes it.
 
 | Role | Where | What it is |
 |---|---|---|
-| `viewer`, `operator`, `admin` | One workspace | Set at `/api/v1/w/{ws}/role-bindings/{principal}`. The admin of a workspace does not need to be an organization admin. |
+| `viewer`, `operator`, `admin` | One workspace | Set at `/api/v1/w/{ws}/role-bindings/{principal}`. The admin of a workspace does not need to be an organization admin. An agent's role is not set there: it is a `viewer` of each workspace it is admitted to, until it is removed. |
 | `org_admin` | The organization | Set at `/api/v1/org/role-bindings/{principal}`. Manages people, teams and workspaces. It gives no right to data. |
+
+## Members of a workspace
+
+People, teams and service principals join a workspace as members. Its admins list them at
+`GET /api/v1/w/{ws}/members` (filter with `q`, the start of a name or address, and `kind`), add one with `POST` and
+its id, and remove one with `DELETE /api/v1/w/{ws}/members/{principal}`.
+
+Removing a member also removes the grants, the roles and the preferences they hold in that workspace, at once. Adding
+them again does not bring those back. What they hold in other workspaces, or through a team that is still a member,
+stays.
 
 ## What you can see
 
@@ -56,23 +116,61 @@ If you cannot see an object, it does not exist for you. You see an object when y
 `USE` on every object above it. Otherwise the API answers `404`, as it does for an object that does not
 exist. A grant on a child does not make its parent visible.
 
+## What you can do in a workspace
+
+`GET /api/v1/w/{ws}/me/capabilities` answers what you may do in a workspace. The console builds its menu from it.
+
+```json
+{
+  "verbs": { "compute": ["CREATE"] },
+  "pages": ["home", "catalog", "sql", "computes", "queries", "usage"],
+  "closed": [
+    { "page": "access", "reason": "role" },
+    { "page": "jobs", "reason": "phase" }
+  ]
+}
+```
+
+- `verbs` names the kinds of object that can be created directly in the workspace, each with `CREATE` when you may create
+  one and an empty list when you may not. A kind that this release cannot create is not listed.
+- `pages` names the console pages that are open to you.
+- `closed` names every other page with a reason: `role` (your roles, or the scope of your token, do not cover it) or
+  `phase` (this release does not have it yet). Later releases may add reasons.
+
+Each call makes the decision again, with the same rule as the routes themselves. A page is open, and a kind has
+`CREATE`, only when the route behind it would admit you. An open page can still show less to you than to an admin: for example, `queries` shows
+your own queries and those on computes that you manage.
+
+An organization admin who is not a member of the workspace gets the pages that manage it (`access`, `settings`). Anyone
+else who is not a member gets `404`. A token that is limited to other workspaces gets `403`.
+
 ## What a statement may do
 
-In 0.1 a statement on a compute (from the console or `/statements`) only reads, and it reads tables by name.
+A statement on a compute (from the console or `/statements`) reads and writes tables by name, never a file path. Who may
+write:
 
-- Reading a file path (`` SELECT * FROM parquet.`/…` ``), writing, creating or dropping objects, `GRANT`, `REVOKE`, `SET` and temporary
-  views are refused with the class `KRISHIV_STATEMENT_READ_ONLY`. Each statement runs in a session of its own, so a
-  setting or a temporary view would not last to the next statement.
-- Leave out the request's `catalog` and `schema`: engine 0.3.2 refuses a statement that has one, also with
+| Caller | Its statements |
+|---|---|
+| Workspace `operator` or `admin`, person or service principal | read, and write what the caller's grants allow |
+| Everybody else: `viewer`, a member without a role, an organization admin without one, an agent | read only |
+
+- **A session that only reads** refuses writing, creating and dropping objects, `GRANT` and `REVOKE` with the class
+  `KRISHIV_STATEMENT_READ_ONLY`. An operator gets one too on a compute whose engine takes no writes: one before 0.4.0, or
+  one started before the platform was upgraded. Restart such a compute.
+- **Either session** refuses a file path (`` SELECT * FROM parquet.`/…` ``), `SET` and temporary views. Where writing is
+  allowed the class is `KRISHIV_STATEMENT_NOT_ALLOWED`, and client code (a Python function) is refused with it. Each
+  statement runs in a session of its own, so a setting or a temporary view would not last to the next statement.
+- Leave out the request's `catalog` and `schema`: engine 0.3.2 refuses a statement that has one with
   `KRISHIV_STATEMENT_READ_ONLY`. Name each table in full (`catalog.schema.table`).
 - The compute's `system.queries` and `system.sessions` show you your own statements only.
-- The compute's engine must support read-only sessions. On one that does not, every statement is refused with
-  `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent. Whoever runs the installation upgrades the engine.
+- The compute's engine must confirm the limits of each statement's session. On one that does not, the statement is
+  refused with `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent. Whoever runs the installation
+  upgrades the engine.
 
 ## "Why can't I?"
 
 `POST /api/v1/w/{ws}/access:explain` with `verb`, `object` and, optionally, `principal` answers `allowed` and the
-chain of grants: for each link, the object, the verb, who holds it and what it came through. When access is
+chain of grants: for each link, the object, the verb, who holds it, what it came through and, when it has one, its end. When access is
 denied, the answer names the missing link, for example the `USE` on a parent.
 
 Asking about yourself needs only `USE` on the workspace and is not recorded. Asking about someone else needs

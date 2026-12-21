@@ -40,7 +40,7 @@
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { price } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
-  import { computeSizesQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -66,12 +66,7 @@
   } from "#lib/sql/model.ts";
   import { drafts } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
-  import {
-    cancelStatement,
-    resultQuery,
-    runStatement,
-    statementQuery,
-  } from "#lib/sql/queries.ts";
+  import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { Autosave, encodePath, pathProblem, tabName, type SaveState } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
@@ -91,10 +86,11 @@
   $effect(() => live?.watch(["compute.state"]));
 
   const usable = createQuery(() => usableComputesQuery(ws));
+  const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const workspaceId = createQuery(() => workspaceIdQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
-  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws)));
-  const noCompute = $derived(usable.isSuccess && compute === null);
+  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
+  const noCompute = $derived(usable.isSuccess && !wsDefault.isPending && compute === null);
   const cost = $derived(price(sizes.data?.items.find((z) => z.name === compute?.size)));
 
   let editor = $state<SqlEditor>();

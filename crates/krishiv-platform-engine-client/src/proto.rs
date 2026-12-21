@@ -728,7 +728,7 @@ message! {
 }
 
 // The admin service (`krishiv.admin.v1`, the engine's `proto/krishiv/admin/v1/admin.proto`): only the readiness
-// probe's and the idle stop's calls.
+// probe's, the idle stop's and the limits' calls.
 
 message! {
     /// `krishiv.admin.v1.GetVersionRequest`.
@@ -784,6 +784,99 @@ message! {
     ListQueriesResponse {
         /// The queries that run or wait.
         queries: Vec<AdminQuery> = 1 repeated message,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListSessionsRequest` (its filters are not used).
+    ListSessionsRequest {
+        /// The most sessions in the answer.
+        page_size: i32 = 1 scalar int32,
+        /// The `next_page_token` of the page before; empty for the first.
+        page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.GetResourceGroupConfigRequest`.
+    GetResourceGroupConfigRequest {}
+}
+
+message! {
+    /// `krishiv.admin.v1.GetResourceGroupConfigResponse` (its load time is skipped).
+    GetResourceGroupConfigResponse {
+        /// The document in force, as the engine's canonical JSON; empty without a group file.
+        document: String = 1 scalar string,
+        /// SHA-256 (hex) of `document`.
+        etag: String = 2 scalar string,
+        /// The etag of the file as it is on disk; empty when it cannot be read.
+        file_etag: String = 4 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.Session`.
+    AdminSession {
+        /// Its id.
+        session_id: String = 1 scalar string,
+        /// Whose it is: the act-as user of a statement the platform carried, else the `sub` of the token.
+        principal: String = 2 scalar string,
+        /// Who opened it for the principal; empty when nobody did.
+        delegated_by: String = 3 scalar string,
+        /// What the client called itself.
+        client_type: String = 4 scalar string,
+        /// The protocol it was opened with.
+        transport: String = 5 scalar string,
+        /// `open`, `closed`, `expired` or `killed`.
+        state: String = 6 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ReplaceResourceGroupConfigRequest`.
+    ReplaceResourceGroupConfigRequest {
+        /// The new document.
+        document: String = 1 scalar string,
+        /// The etag the caller read.
+        etag: String = 2 scalar string,
+        /// The idempotency key.
+        request_id: String = 3 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListSessionsResponse`.
+    ListSessionsResponse {
+        /// The sessions of this page.
+        sessions: Vec<AdminSession> = 1 repeated message,
+        /// The next page's token; empty on the last page.
+        next_page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.KillSessionRequest`.
+    KillSessionRequest {
+        /// The session.
+        session_id: String = 1 scalar string,
+        /// Names the call in the engine's own records.
+        request_id: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.KillSessionResponse`.
+    KillSessionResponse {
+        /// How many of its queries were cancelled.
+        queries_cancelled: i64 = 1 scalar int64,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ReplaceResourceGroupConfigResponse` (its load time is skipped).
+    ReplaceResourceGroupConfigResponse {
+        /// The etag of the document now in force.
+        etag: String = 1 scalar string,
     }
 }
 

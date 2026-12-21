@@ -9,27 +9,32 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::{
     BackendCaps, BackendError, BackendRef, ClientEndpoints, ComputeBackend, EngineArtifact,
     InstallId, MemberId, MemberSize, MemberSpec, MemberToken, Observed, ObservedState,
     TrustMaterial, WriterLost,
 };
-use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
+use krishiv_platform_computes::claims::{self, ComputeKey, ComputeRow, MemberRow, StartCause};
 use krishiv_platform_computes::local::users::UserRange;
 use krishiv_platform_computes::pass::{Activity, Executor, Outcome, Specs};
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::refusal::RefusalCauses;
-use krishiv_platform_computes::start::{self, Outside};
+use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
+use krishiv_platform_computes::start_queue::EndedAs;
+use krishiv_platform_computes::statements::{self, NotRun, Waiting};
 use krishiv_platform_store::StoreError;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{ComputeId, PlatformId};
+use krishiv_platform_types::{ComputeId, OperationId, PlatformId};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, Notify};
+use tracing_subscriber::layer::SubscriberExt as _;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -70,6 +75,7 @@ struct State {
 struct Fake {
     state: Mutex<State>,
     gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
+    metrics: Metrics,
 }
 
 fn member_of(r: &BackendRef) -> Result<Uuid, BackendError> {
@@ -248,7 +254,8 @@ impl ComputeBackend for Fake {
 /// The specs of every test; `idle` is the activity the member reports (busy unless a test says otherwise), with
 /// `session` (microseconds, 0 for none) as its newest session; `fail` makes the poll an error and `stall` makes it
 /// never answer. `token` is the token it mints, after `mint_gate` if there is one (which it takes, once it said it
-/// entered); `mint_fail` makes the mint an error. `cert` numbers the member certificate the issuer holds now (in
+/// entered); `mint_fail` makes the mint an error. `poll_gate`, if there is one, is taken the same way by the next
+/// activity poll. `cert` numbers the member certificate the issuer holds now (in
 /// the spec and in [`Specs::member_trust`]); `trust_fail` makes both trust calls an error, and `trust_asks` counts
 /// [`Specs::member_trust`] calls; `spec_unavailable` makes [`Specs::member_spec`] a retryable error.
 struct FixedSpecs {
@@ -259,6 +266,7 @@ struct FixedSpecs {
     token: &'static str,
     mint_fail: AtomicBool,
     mint_gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
+    poll_gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     cert: AtomicI64,
     trust_fail: AtomicBool,
     trust_asks: AtomicI64,
@@ -275,6 +283,7 @@ impl FixedSpecs {
             token: "fresh",
             mint_fail: AtomicBool::new(false),
             mint_gate: Mutex::const_new(None),
+            poll_gate: Mutex::const_new(None),
             cert: AtomicI64::new(1),
             trust_fail: AtomicBool::new(false),
             trust_asks: AtomicI64::new(0),
@@ -322,6 +331,7 @@ impl Specs for FixedSpecs {
             engine: EngineArtifact::Binary("/bin/true".into()),
             spark_version: compute.spark_version.clone(),
             engine_config: Vec::new(),
+            resource_groups: None,
             environment_ref: None,
             run_as: None,
             trust: self.material(""),
@@ -341,6 +351,11 @@ impl Specs for FixedSpecs {
         _compute: &ComputeRow,
         _member: &MemberRow,
     ) -> Result<Activity, BackendError> {
+        let gate = self.poll_gate.lock().await.take();
+        if let Some((entered, open)) = gate {
+            entered.notify_one();
+            open.notified().await;
+        }
         if self.stall.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
@@ -483,6 +498,7 @@ fn executor_with<'a>(
         policy,
         local_users: None,
         on_failure: |_| {},
+        metrics: &fake.metrics,
     }
 }
 
@@ -612,6 +628,24 @@ async fn pass<C: Fn() -> Timestamp + Send + Sync>(
     clock.advance(secs);
     assert_eq!(exec.run().await?, Outcome::Done(key));
     Ok(())
+}
+
+/// Runs passes until the one over `key`, for a test of more than one compute.
+async fn pass_over<C: Fn() -> Timestamp + Send + Sync>(
+    exec: &Executor<'_, Fake, FixedSpecs, C>,
+    clock: &Clock,
+    key: ComputeKey,
+    secs: i64,
+) -> TestResult {
+    clock.advance(secs);
+    for _ in 0..10 {
+        match exec.run().await? {
+            Outcome::Done(k) if k == key => return Ok(()),
+            Outcome::Done(_) => {}
+            other => return Err(format!("no pass over the compute: {other:?}").into()),
+        }
+    }
+    Err("no pass over the compute".into())
 }
 
 fn one(rows: &[Member]) -> Result<&Member, Box<dyn Error>> {
@@ -1858,6 +1892,62 @@ async fn the_idle_stop_needs_the_deciding_poll_to_answer_idle() -> TestResult {
     Ok(())
 }
 
+/// Auto raises the idle timeout while a pass polls, after the pass's snapshot: the stop the snapshot's timeout
+/// planned is not written, and the compute stops at the raised one (review of #158, P3).
+#[tokio::test]
+async fn an_idle_stop_uses_the_timeout_auto_raised_after_the_snapshot() -> TestResult {
+    let db = TestDb::new().await?;
+    let (fake, clock, specs) = (Fake::default(), Clock::default(), FixedSpecs::busy());
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    let (key, _) = running_idle(&db, &exec, (&fake, &clock, &specs), "p23").await?;
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    sqlx::query(
+        "UPDATE computes SET mode = 'auto', auto_bounds = '{\"idle_timeout_max_s\": 3600}' WHERE id = $1",
+    )
+    .bind(key.compute_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    pass(&exec, &clock, key, 11).await?;
+    pass(&exec, &clock, key, 590).await?;
+    assert_eq!(intent(&db, key).await?.0, "running");
+
+    // At 600 s the snapshot plans the stop; Auto writes 1200 s while the pass polls.
+    let (entered, open) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    *specs.poll_gate.lock().await = Some((entered.clone(), open.clone()));
+    clock.advance(10);
+    let raise = async {
+        entered.notified().await;
+        let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+        sqlx::query("UPDATE computes SET auto_values = '{\"idle_timeout\": 1200}' WHERE id = $1")
+            .bind(key.compute_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        open.notify_one();
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (ran, raised) = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(exec.run(), raise)
+    })
+    .await?;
+    raised?;
+    assert_eq!(ran?, Outcome::Done(key));
+    assert_eq!(intent(&db, key).await?.0, "running");
+    assert!(!events(&db, key).await?.iter().any(|(r, _)| r == "IdleStop"));
+
+    // Under 1200 s it runs on; at 1200 s it stops, and the event says the timeout it stopped at.
+    pass(&exec, &clock, key, 590).await?;
+    assert_eq!(intent(&db, key).await?.0, "running");
+    pass(&exec, &clock, key, 10).await?;
+    assert_eq!(intent(&db, key).await?.1.as_deref(), Some("IdleStop"));
+    assert!(events(&db, key).await?.contains(&(
+        "IdleStop".to_owned(),
+        "stopped after 1200 s with no query".to_owned()
+    )));
+    Ok(())
+}
+
 /// : the first pass after the start renews the token, then one at half its life; a failed mint or write leaves the
 /// mint time and is tried again on the next pass, and the pass goes on.
 #[tokio::test]
@@ -2054,8 +2144,10 @@ async fn a_resize_drains_the_old_member_then_starts_one_of_the_new_size() -> Tes
         ask_resize(&db.store, &key, "large", &clear).await?,
         Asked::Changed
     );
-    // The old member drains; nothing is started beside it.
+    // It takes the start slot, then the old member drains; nothing is started beside it.
     pass(&exec, &clock, key, 2).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    pass(&exec, &clock, key, 0).await?;
     let rows = members(&db, key).await?;
     assert_eq!(
         (one(&rows)?.1.as_str(), one(&rows)?.2.as_deref()),
@@ -2064,7 +2156,14 @@ async fn a_resize_drains_the_old_member_then_starts_one_of_the_new_size() -> Tes
     assert_eq!(fake.state.lock().await.signals, vec![old]);
     // A statement while it drains changes the cause of nothing.
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Statement, &clear).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Statement,
+            &clear,
+            &Admission::default()
+        )
+        .await?,
         Asked::CauseLeft
     );
     // Its end is seen on the timer; the pass after that starts the new member.
@@ -2885,6 +2984,56 @@ async fn operation_end(
     Ok(row)
 }
 
+/// Gives the operation the progress of a start that waits.
+async fn say_queued(db: &TestDb, key: ComputeKey, id: Uuid) -> TestResult {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let scope = Scope::Workspace(key.workspace_id);
+    let queued = serde_json::json!({"state": "queued", "class": "interactive"});
+    let id = OperationId::from_uuid(id);
+    assert!(operation::report(&mut tx, scope, id, Some(&queued)).await?);
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn says_queued(db: &TestDb, key: ComputeKey, id: Uuid) -> Result<bool, Box<dyn Error>> {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let scope = Scope::Workspace(key.workspace_id);
+    let op = operation::get(&mut tx, scope, OperationId::from_uuid(id)).await?;
+    Ok(op.progress.is_some_and(|p| p["state"] == "queued"))
+}
+
+#[tokio::test]
+async fn a_start_operation_says_queued_until_its_compute_gets_the_slot() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    let op = start_with_operation(&db, second).await?;
+    say_queued(&db, second, op).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert!(says_queued(&db, second, op).await?, "no slot yet");
+
+    pass(&exec, &clock, first, 2).await?;
+    fake.set(one(&members(&db, first).await?)?.0, ObservedState::Running)
+        .await;
+    pass(&exec, &clock, first, 2).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    assert!(!says_queued(&db, second, op).await?, "it has the slot");
+    assert_eq!(operation_end(&db, second, op).await?.0, "pending");
+
+    // A pass that died before that write: the next one makes it.
+    say_queued(&db, second, op).await?;
+    pass_over(&exec, &clock, second, 2).await?;
+    assert!(!says_queued(&db, second, op).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_start_operation_succeeds_once_its_member_runs() -> TestResult {
     let db = TestDb::new().await?;
@@ -2959,8 +3108,8 @@ async fn a_restart_drains_the_member_starts_a_new_one_and_ends_its_operation() -
     tx.commit().await?;
     let op = hold_operation(&db, key, "compute.restart").await?;
 
-    // The drain, then its end on the timer, then the new member with the restart's cause.
-    for _ in 0..6 {
+    // Its start slot, the drain, then its end on the timer, then the new member with the restart's cause.
+    for _ in 0..7 {
         pass(&exec, &clock, key, 11).await?;
         if let Some(new) = members(&db, key).await?.iter().find(|m| m.0 != old) {
             fake.set(new.0, ObservedState::Running).await;
@@ -3034,4 +3183,1087 @@ async fn a_restart_whose_member_waits_out_third_ends_failed_though_the_pass_stop
     tx.commit().await?;
     assert_eq!(row, ("stopped".into(), Some("CrashLoop".into())));
     Ok(())
+}
+
+/// One start at a time for the install.
+async fn one_slot(db: &TestDb) -> TestResult {
+    let mut admin = db.connect_admin().await?;
+    // Pinned: the starts of the test do not move the limit.
+    sqlx::query("UPDATE compute_admission SET slots = 1, slots_initial = 1, slots_max = 1")
+        .execute(&mut admin)
+        .await?;
+    Ok(())
+}
+
+/// Starts `name` with a target of 30 s: its member runs `secs` after the backend accepted it, or with `None` ends by the
+/// start timeout. The limit after it.
+async fn limit_after(
+    db: &TestDb,
+    name: &str,
+    secs: Option<i64>,
+) -> Result<(i32, i32), Box<dyn Error>> {
+    let key = compute(db, name, true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(db, &fake, &clock, Policy::default());
+    pass_over(&exec, &clock, key, 1).await?;
+    pass_over(&exec, &clock, key, 2).await?;
+    let id = one(&members(db, key).await?)?.0;
+    if secs.is_some() {
+        fake.set(id, ObservedState::Running).await;
+    }
+    pass_over(&exec, &clock, key, secs.unwrap_or(121)).await?;
+    let state = if secs.is_some() { "running" } else { "failed" };
+    assert_eq!(one(&members(db, key).await?)?.1, state);
+    let mut admin = db.connect_admin().await?;
+    Ok(sqlx::query_as("SELECT slots, fast FROM compute_admission")
+        .fetch_one(&mut admin)
+        .await?)
+}
+
+/// Sets the limit and puts a compute beside the test's that holds a slot all the time.
+async fn slots_with_one_taken(db: &TestDb, slots: i32) -> TestResult {
+    let beside = compute(db, "beside", false).await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("UPDATE compute_admission SET slots = $1, slots_initial = $1")
+        .bind(slots)
+        .execute(&mut admin)
+        .await?;
+    sqlx::query(
+        "INSERT INTO compute_start_queue (org_id, workspace_id, compute_id, class, state, deadline, org_served, \
+                                          workspace_served, queued_at, admitted_at) \
+         VALUES ($1, $2, $3, 2, 'admitted', now(), 0, 0, now(), now())",
+    )
+    .bind(beside.org_id)
+    .bind(beside.workspace_id)
+    .bind(beside.compute_id)
+    .execute(&mut admin)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_reaches_running_moves_the_limit_by_how_long_the_backend_took() -> TestResult {
+    let db = TestDb::new().await?;
+    slots_with_one_taken(&db, 3).await?;
+    // Two of three slots are in use at each: the third fast start adds one.
+    assert_eq!(limit_after(&db, "f1", Some(5)).await?, (3, 1));
+    assert_eq!(limit_after(&db, "f2", Some(5)).await?, (3, 2));
+    assert_eq!(limit_after(&db, "f3", Some(5)).await?, (4, 0));
+    // Slow ones: the first says nothing, another compute's halves the limit.
+    assert_eq!(limit_after(&db, "s1", Some(45)).await?, (4, 0));
+    assert_eq!(limit_after(&db, "s2", Some(45)).await?, (2, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn starts_that_run_into_the_start_timeout_are_slow_ones() -> TestResult {
+    let db = TestDb::new().await?;
+    slots_with_one_taken(&db, 4).await?;
+    assert_eq!(limit_after(&db, "t1", None).await?, (4, 0));
+    assert_eq!(limit_after(&db, "t2", None).await?, (2, 0));
+    Ok(())
+}
+
+/// The state and the turn of the compute's queue entry, and the turn its claim row keeps.
+async fn entry(
+    db: &TestDb,
+    key: ComputeKey,
+) -> Result<(Option<(String, i64)>, Option<i64>), Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    let queued =
+        sqlx::query_as("SELECT state, turn FROM compute_start_queue WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1")
+            .bind(key.compute_id)
+            .bind(key.org_id)
+            .bind(key.workspace_id)
+            .fetch_optional(&mut admin)
+            .await?;
+    let turn = sqlx::query_scalar("SELECT start_turn FROM compute_claims WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1")
+        .bind(key.compute_id)
+        .bind(key.org_id)
+        .bind(key.workspace_id)
+        .fetch_one(&mut admin)
+        .await?;
+    Ok((queued, turn))
+}
+
+#[tokio::test]
+async fn a_start_waits_for_a_slot_and_the_pass_that_frees_it_makes_it_due() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+
+    pass(&exec, &clock, first, 1).await?;
+    let admitted = (Some(("admitted".to_owned(), 1)), Some(1));
+    assert_eq!(entry(&db, first).await?, admitted);
+
+    // The only slot is taken: no member, and no pass of it before its turn or the timer.
+    let second = compute(&db, "q2", true).await?;
+    pass(&exec, &clock, second, 0).await?;
+    assert_eq!(members(&db, second).await?, vec![]);
+    let queued = (Some(("queued".to_owned(), 1)), Some(1));
+    assert_eq!(entry(&db, second).await?, queued);
+
+    pass(&exec, &clock, first, 2).await?;
+    let id = one(&members(&db, first).await?)?.0;
+    assert_eq!(entry(&db, first).await?, admitted);
+    fake.set(id, ObservedState::Running).await;
+    pass(&exec, &clock, first, 2).await?;
+    assert_eq!(one(&members(&db, first).await?)?.1, "running");
+    assert_eq!(entry(&db, first).await?, (None, None));
+
+    // The first got its slot at once, in one of its three passes; the second has none yet.
+    let wait = "krishiv_platform_admission_wait_seconds";
+    let counted = |n: u32| format!("{wait}_count{{class=\"restore\"}} {n}\n");
+    let text = fake.metrics.render();
+    assert!(text.contains(&counted(1)), "{text}");
+    assert!(
+        text.contains(&format!("{wait}_sum{{class=\"restore\"}} 0\n")),
+        "{text}"
+    );
+
+    // Due at once: the clock has not moved.
+    pass(&exec, &clock, second, 0).await?;
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    assert_eq!(entry(&db, second).await?, admitted);
+    let text = fake.metrics.render();
+    assert!(text.contains(&counted(2)), "{text}");
+    assert!(
+        !text.contains(&format!("{wait}_sum{{class=\"restore\"}} 0\n")),
+        "it waited: {text}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_fails_gives_its_slot_back() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let key = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+
+    pass(&exec, &clock, key, 1).await?;
+    fake.state.lock().await.create_error = Some(refused());
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "failed");
+    assert_eq!(entry(&db, key).await?, (None, None));
+
+    let other = compute(&db, "q2", true).await?;
+    pass(&exec, &clock, other, 0).await?;
+    assert_eq!(one(&members(&db, other).await?)?.1, "pending");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_queued_start_that_is_stopped_leaves_the_queue_and_holds_back_no_one() -> TestResult {
+    let db = TestDb::new().await?;
+    let outside = Outside {
+        plan: false,
+        spending_cap: false,
+        quota: false,
+        org_certificate_issued: true,
+        in_operations_workspace: false,
+    };
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let stopped = compute(&db, "q2", true).await?;
+    pass(&exec, &clock, stopped, 0).await?;
+    let third = compute(&db, "q3", true).await?;
+    pass(&exec, &clock, third, 0).await?;
+    assert_eq!(entry(&db, third).await?.0, Some(("queued".to_owned(), 1)));
+
+    start::ask_stop(&db.store, &stopped, &outside).await?;
+    pass(&exec, &clock, stopped, 0).await?;
+    assert_eq!(entry(&db, stopped).await?, (None, None));
+
+    // A stop of the member that holds the slot frees it, and the stopped compute is not in the third one's way.
+    start::ask_stop(&db.store, &first, &outside).await?;
+    pass(&exec, &clock, first, 0).await?;
+    assert_eq!(one(&members(&db, first).await?)?.1, "stopped");
+    // Due since the slot was freed, so before the first one's next pass.
+    pass(&exec, &clock, third, 0).await?;
+    assert_eq!(one(&members(&db, third).await?)?.1, "pending");
+    Ok(())
+}
+
+const CLEAR: Outside = Outside {
+    plan: false,
+    spending_cap: false,
+    quota: false,
+    org_certificate_issued: true,
+    in_operations_workspace: false,
+};
+
+/// `desired_state`, `stop_reason`, the asked cause.
+async fn asked_intent(
+    db: &TestDb,
+    key: ComputeKey,
+) -> Result<(String, Option<String>, Option<String>), Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    Ok(sqlx::query_as(
+        "SELECT c.desired_state, c.stop_reason, k.start_cause \
+         FROM computes c JOIN compute_claims k ON k.org_id = c.org_id AND k.workspace_id = c.workspace_id AND k.compute_id = c.id WHERE c.org_id = $2 AND c.workspace_id = $3 AND c.id = $1",
+    )
+    .bind(key.compute_id)
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .fetch_one(&mut admin)
+    .await?)
+}
+
+/// A `:start` of the stopped `key` with its operation, as the route writes them.
+async fn start_with_operation(db: &TestDb, key: ComputeKey) -> Result<Uuid, Box<dyn Error>> {
+    start::ask_start(
+        &db.store,
+        &key,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
+    let op = hold_operation(db, key, "compute.start").await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE compute_claims SET operation_deadline = now() + interval '65 minutes' WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
+    )
+    .bind(key.compute_id)
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .execute(&mut admin)
+    .await?;
+    on_the_tests_clock(db, key).await?;
+    Ok(op)
+}
+
+/// Moves the entry's times to the tests' [`Clock`], which is ahead of the database's that queued it.
+async fn on_the_tests_clock(db: &TestDb, key: ComputeKey) -> TestResult {
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE compute_start_queue SET deadline = deadline + interval '1 hour', \
+             parked_until = parked_until + interval '1 hour' WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
+    )
+    .bind(key.compute_id)
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .execute(&mut admin)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stopped_compute_runs_only_once_its_start_is_admitted() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    assert_eq!(
+        start::ask_start(
+            &db.store,
+            &second,
+            AskedStart::Wake,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
+        Asked::Queued { displaced: false }
+    );
+    on_the_tests_clock(&db, second).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    let waits = ("stopped".to_owned(), None, Some("wake".to_owned()));
+    assert_eq!(asked_intent(&db, second).await?, waits);
+    assert_eq!(entry(&db, second).await?.0, Some(("queued".to_owned(), 1)));
+    assert_eq!(
+        statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
+        Waiting::Queued
+    );
+    // Another request joins the entry.
+    assert_eq!(
+        start::ask_start(
+            &db.store,
+            &second,
+            AskedStart::Statement,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
+        Asked::Queued { displaced: false }
+    );
+    assert_eq!(entry(&db, second).await?.0, Some(("queued".to_owned(), 1)));
+
+    start::ask_stop(&db.store, &first, &CLEAR).await?;
+    pass_over(&exec, &clock, first, 0).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(
+        asked_intent(&db, second).await?,
+        ("running".to_owned(), None, None)
+    );
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    assert_eq!(
+        entry(&db, second).await?.0,
+        Some(("admitted".to_owned(), 1))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_past_its_deadline_ends_with_the_queue_timeout_and_the_compute_stays_stopped()
+-> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    let op = start_with_operation(&db, second).await?;
+    say_queued(&db, second, op).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(operation_end(&db, second, op).await?.0, "pending");
+
+    pass_over(&exec, &clock, second, 301).await?;
+    assert!(!says_queued(&db, second, op).await?, "it waits no more");
+    let (state, class, _) = operation_end(&db, second, op).await?;
+    assert_eq!(
+        (state.as_str(), class.as_deref()),
+        ("failed", Some("KRISHIV_COMPUTE_START_QUEUE_TIMEOUT"))
+    );
+    pass_over(&exec, &clock, second, 1).await?;
+    assert_eq!(
+        asked_intent(&db, second).await?,
+        ("stopped".to_owned(), None, None)
+    );
+    assert_eq!(entry(&db, second).await?, (None, None));
+    assert_eq!(members(&db, second).await?, vec![]);
+    assert_eq!(
+        statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
+        Waiting::Off(NotRun::QueueTimeout)
+    );
+
+    // The next start says nothing of the last one: a stop of it is a plain end.
+    start::ask_start(
+        &db.store,
+        &second,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
+    assert_eq!(
+        statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
+        Waiting::Queued
+    );
+    start::ask_stop(&db.store, &second, &CLEAR).await?;
+    assert_eq!(
+        statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
+        Waiting::Off(NotRun::NoMember)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_operation_ends_at_its_own_deadline_and_a_parked_wake_keeps_the_place() -> TestResult
+{
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    let op = start_with_operation(&db, second).await?;
+    // The operation's and the entry's deadlines from the pass's clock, however long the setup took.
+    let now_us = clock.now().as_microsecond();
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE compute_claims SET operation_deadline = to_timestamp(($4::bigint + 300000000) / 1000000.0) \
+         WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
+    )
+    .bind(second.compute_id)
+    .bind(second.org_id)
+    .bind(second.workspace_id)
+    .bind(now_us)
+    .execute(&mut admin)
+    .await?;
+    sqlx::query(
+        "UPDATE compute_start_queue SET deadline = to_timestamp(($4::bigint + 300000000) / 1000000.0), \
+                parked_until = to_timestamp(($4::bigint + 3600000000) / 1000000.0) \
+         WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
+    )
+    .bind(second.compute_id)
+    .bind(second.org_id)
+    .bind(second.workspace_id)
+    .bind(now_us)
+    .execute(&mut admin)
+    .await?;
+    pass_over(&exec, &clock, second, 301).await?;
+    assert_eq!(
+        operation_end(&db, second, op).await?.1.as_deref(),
+        Some("KRISHIV_COMPUTE_START_QUEUE_TIMEOUT")
+    );
+    assert_eq!(
+        entry(&db, second).await?,
+        (Some(("queued".to_owned(), 1)), Some(1))
+    );
+    assert_eq!(asked_intent(&db, second).await?.2.as_deref(), Some("start"));
+
+    // No client comes back: at the end of the grace its pass takes the place out, and nothing starts.
+    pass_over(&exec, &clock, second, 3_600).await?;
+    assert_eq!(entry(&db, second).await?, (None, None));
+    assert_eq!(
+        asked_intent(&db, second).await?,
+        ("stopped".to_owned(), None, None)
+    );
+    assert_eq!(members(&db, second).await?, vec![]);
+    Ok(())
+}
+
+/// A person presses Start again before the pass of the compute has seen that the first start waited too long.
+#[tokio::test]
+async fn a_start_right_after_the_queue_timeout_is_queued_and_started() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+    pass(&exec, &clock, first, 2).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    let late = start_with_operation(&db, second).await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE compute_start_queue SET deadline = now() - interval '1 second' WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
+    )
+    .bind(second.compute_id)
+    .bind(second.org_id)
+    .bind(second.workspace_id)
+    .execute(&mut admin)
+    .await?;
+    let again = start_with_operation(&db, second).await?;
+    assert_eq!(
+        entry(&db, second).await?,
+        (Some(("queued".to_owned(), 2)), Some(2))
+    );
+
+    fake.set(one(&members(&db, first).await?)?.0, ObservedState::Running)
+        .await;
+    pass_over(&exec, &clock, first, 2).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    let (state, class, _) = operation_end(&db, second, late).await?;
+    assert_eq!(
+        (state.as_str(), class.as_deref()),
+        ("failed", Some("KRISHIV_COMPUTE_START_QUEUE_TIMEOUT"))
+    );
+    let (_, class, held) = operation_end(&db, second, again).await?;
+    assert_eq!(
+        (class, held),
+        (None, Some(again)),
+        "not ended for the old one"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_displaced_start_ends_as_over_share_also_when_a_new_one_came_before_its_pass()
+-> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let mut admin = db.connect_admin().await?;
+    for (name, again) in [("q2", false), ("q3", true)] {
+        let key = compute(&db, name, false).await?;
+        let op = start_with_operation(&db, key).await?;
+        sqlx::query("UPDATE compute_start_queue SET state = 'displaced' WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1")
+            .bind(key.compute_id)
+            .bind(key.org_id)
+            .bind(key.workspace_id)
+            .execute(&mut admin)
+            .await?;
+        if again {
+            start::ask_start(
+                &db.store,
+                &key,
+                AskedStart::Wake,
+                &CLEAR,
+                &Admission::default(),
+            )
+            .await?;
+            assert_eq!(
+                entry(&db, key).await?,
+                (Some(("queued".to_owned(), 2)), Some(2))
+            );
+        } else {
+            pass_over(&exec, &clock, key, 0).await?;
+            assert_eq!(entry(&db, key).await?, (None, None));
+            assert_eq!(
+                asked_intent(&db, key).await?,
+                ("stopped".to_owned(), None, None)
+            );
+            assert_eq!(
+                statements::waiting_for_start(&db.store, &key, &CLEAR).await?,
+                Waiting::Off(NotRun::QueueFull)
+            );
+        }
+        let (state, class, _) = operation_end(&db, key, op).await?;
+        assert_eq!(
+            (state.as_str(), class.as_deref()),
+            ("failed", Some("KRISHIV_COMPUTE_START_QUEUE_FULL")),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_of_a_waiting_start_voids_it() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    start::ask_start(
+        &db.store,
+        &second,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
+    start::ask_stop(&db.store, &second, &CLEAR).await?;
+    let spec = ("stopped".to_owned(), Some("Spec".to_owned()), None);
+    assert_eq!(asked_intent(&db, second).await?, spec);
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(entry(&db, second).await?, (None, None));
+    assert_eq!(asked_intent(&db, second).await?, spec);
+    Ok(())
+}
+
+async fn member_causes(db: &TestDb, key: ComputeKey) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    Ok(sqlx::query_scalar(
+        "SELECT start_cause FROM compute_members WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1 ORDER BY created_at, id",
+    )
+    .bind(key.compute_id)
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .fetch_all(&mut admin)
+    .await?)
+}
+
+/// The slots in use, over every compute.
+async fn slots_in_use(db: &TestDb) -> Result<i64, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM compute_start_queue WHERE state = 'admitted'")
+            .fetch_one(&mut admin)
+            .await?,
+    )
+}
+
+#[tokio::test]
+async fn a_crash_restart_queued_past_the_recent_window_stays_a_crash_restart() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let key = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let first = one(&members(&db, key).await?)?.0;
+    fake.set(first, ObservedState::Running).await;
+    pass(&exec, &clock, key, 2).await?;
+
+    // Another compute takes the slot and keeps it.
+    let holder = compute(&db, "q2", true).await?;
+    pass(&exec, &clock, holder, 0).await?;
+    fake.set(first, ObservedState::Exited { code: Some(137) })
+        .await;
+    for secs in [11, 2, 11] {
+        pass_over(&exec, &clock, key, secs).await?;
+    }
+    assert_eq!(entry(&db, key).await?.0, Some(("queued".to_owned(), 1)));
+    assert_eq!(member_causes(&db, key).await?, ["start"]);
+
+    start::ask_stop(&db.store, &holder, &CLEAR).await?;
+    pass_over(&exec, &clock, holder, 0).await?;
+    // Its turn comes only after the crash has left the window the causes are read from.
+    pass_over(&exec, &clock, key, 11 * 60).await?;
+    assert_eq!(member_causes(&db, key).await?, ["start", "crash_restart"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_replacement_waits_for_its_slot_while_the_old_member_serves() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    let mut old = Vec::new();
+    let keys = [
+        compute(&db, "q1", true).await?,
+        compute(&db, "q2", true).await?,
+    ];
+    for key in keys {
+        pass_over(&exec, &clock, key, 1).await?;
+        pass_over(&exec, &clock, key, 1).await?;
+        let id = one(&members(&db, key).await?)?.0;
+        fake.set(id, ObservedState::Running).await;
+        pass_over(&exec, &clock, key, 1).await?;
+        assert_eq!(one(&members(&db, key).await?)?.1, "running");
+        old.push(id);
+    }
+    assert_eq!(slots_in_use(&db).await?, 0);
+
+    // Another compute has the one slot: neither a restart nor a resize stops its member.
+    let holder = compute(&db, "q3", true).await?;
+    pass_over(&exec, &clock, holder, 0).await?;
+    let mut tx = db
+        .store
+        .workspace(keys[0].org_id, keys[0].workspace_id)
+        .await?;
+    start::ask_restart_in(&mut tx, &keys[0], &CLEAR).await?;
+    tx.commit().await?;
+    start::ask_resize(&db.store, &keys[1], "large", &CLEAR).await?;
+    for key in keys {
+        for secs in [11, 11] {
+            pass_over(&exec, &clock, key, secs).await?;
+        }
+        assert_eq!(entry(&db, key).await?.0, Some(("queued".to_owned(), 1)));
+        assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    }
+    assert!(fake.state.lock().await.signals.is_empty());
+
+    // A stop gives the place in the queue back.
+    start::ask_stop(&db.store, &keys[1], &CLEAR).await?;
+    pass_over(&exec, &clock, keys[1], 0).await?;
+    assert_eq!(entry(&db, keys[1]).await?.0, None);
+
+    // The slot is free: the restart takes it, keeps it during the drain, and its new member starts with it.
+    start::ask_stop(&db.store, &holder, &CLEAR).await?;
+    pass_over(&exec, &clock, holder, 0).await?;
+    pass_over(&exec, &clock, keys[0], 0).await?;
+    assert_eq!(slots_in_use(&db).await?, 1);
+    assert_eq!(one(&members(&db, keys[0]).await?)?.1, "running");
+    pass_over(&exec, &clock, keys[0], 0).await?;
+    assert_eq!(one(&members(&db, keys[0]).await?)?.1, "draining");
+    assert_eq!(slots_in_use(&db).await?, 1);
+    for secs in [11, 2] {
+        pass_over(&exec, &clock, keys[0], secs).await?;
+        assert_eq!(slots_in_use(&db).await?, 1);
+    }
+    let rows = members(&db, keys[0]).await?;
+    let causes: Vec<(&str, &str)> = rows.iter().map(|m| (m.1.as_str(), m.3.as_str())).collect();
+    assert_eq!(causes, [("stopped", "start"), ("pending", "restart")]);
+    pass_over(&exec, &clock, keys[0], 1).await?;
+    fake.set(rows[1].0, ObservedState::Running).await;
+    pass_over(&exec, &clock, keys[0], 1).await?;
+    assert_eq!(members(&db, keys[0]).await?[1].1, "running");
+    assert_eq!(entry(&db, keys[0]).await?, (None, None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_queued_start_that_is_deleted_leaves_the_queue() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+    let second = compute(&db, "q2", false).await?;
+    start::ask_start(
+        &db.store,
+        &second,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' WHERE org_id = $2 AND workspace_id = $3 AND id = $1")
+        .bind(second.compute_id)
+        .bind(second.org_id)
+        .bind(second.workspace_id)
+        .execute(&mut admin)
+        .await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(entry(&db, second).await?, (None, None));
+    assert_eq!(members(&db, second).await?, vec![]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_times_out_gives_its_slot_back() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let key = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(slots_in_use(&db).await?, 1);
+    pass(&exec, &clock, key, 121).await?;
+    assert_eq!(
+        one(&members(&db, key).await?)?.2.as_deref(),
+        Some("start_timeout")
+    );
+    assert_eq!(entry(&db, key).await?, (None, None));
+    Ok(())
+}
+
+/// The replica died after the commit that admitted its compute: the claim lapses, and another replica ends the start.
+#[tokio::test]
+async fn a_pass_that_dies_after_the_admission_leaks_no_slot() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let key = compute(&db, "q1", true).await?;
+    let clock = Clock::default();
+    let claim = claims::claim(&db.store, Uuid::new_v4(), clock.now(), claims::LEASE)
+        .await?
+        .ok_or("the compute is due")?;
+    let mut f = claims::fence(&db.store, &claim, clock.now(), claims::LEASE)
+        .await?
+        .ok_or("the claim is held")?;
+    assert!(f.take_slot(StartCause::Start, clock.now()).await?);
+    f.commit().await?;
+    assert_eq!(slots_in_use(&db).await?, 1);
+
+    let fake = Fake::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    assert_eq!(exec.run().await?, Outcome::Idle, "the dead replica's lease");
+    pass(&exec, &clock, key, claims::LEASE.as_secs() + 1).await?;
+    assert_eq!(
+        slots_in_use(&db).await?,
+        1,
+        "the same slot, not a second one"
+    );
+    pass(&exec, &clock, key, 2).await?;
+    fake.set(one(&members(&db, key).await?)?.0, ObservedState::Running)
+        .await;
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(slots_in_use(&db).await?, 0);
+    Ok(())
+}
+
+/// The process died after the commit that freed the slot and before it made the next compute due: the timer finds it.
+#[tokio::test]
+async fn a_freed_slot_that_no_one_was_told_of_is_taken_within_the_timer() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+    pass(&exec, &clock, first, 2).await?;
+    let second = compute(&db, "q2", true).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "REVOKE EXECUTE ON FUNCTION compute_start_next(timestamptz) FROM krishiv_platform_xorg",
+    )
+    .execute(&mut admin)
+    .await?;
+    fake.set(one(&members(&db, first).await?)?.0, ObservedState::Running)
+        .await;
+    clock.advance(2);
+    assert!(exec.run().await.is_err(), "it ended before the next step");
+    assert_eq!(slots_in_use(&db).await?, 0, "the slot is free");
+    sqlx::query(
+        "GRANT EXECUTE ON FUNCTION compute_start_next(timestamptz) TO krishiv_platform_xorg",
+    )
+    .execute(&mut admin)
+    .await?;
+
+    let after = executor(&db, &fake, &clock, Policy::default());
+    assert_eq!(after.run().await?, Outcome::Idle, "no one was told");
+    pass_over(&after, &clock, second, claims::TIMER.as_secs()).await?;
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    Ok(())
+}
+
+/// The queue is in the database: a program that starts anew goes on with it where the last one was.
+#[tokio::test]
+async fn queued_starts_go_on_in_their_order_after_a_restart() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let mut queued = Vec::new();
+    for n in 0..12 {
+        let key = compute(&db, &format!("o{n}"), false).await?;
+        start::ask_start(
+            &db.store,
+            &key,
+            AskedStart::Start,
+            &CLEAR,
+            &Admission::default(),
+        )
+        .await?;
+        queued.push(key.compute_id);
+    }
+    let mut admin = db.connect_admin().await?;
+    // Past the tests' clock, however long the queue takes.
+    sqlx::query("UPDATE compute_start_queue SET deadline = deadline + interval '1 day'")
+        .execute(&mut admin)
+        .await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let mut exec = executor(&db, &fake, &clock, Policy::default());
+    let mut order: Vec<Uuid> = Vec::new();
+    for _ in 0..1_000 {
+        let idle = exec.run().await? == Outcome::Idle;
+        assert!(slots_in_use(&db).await? <= 1);
+        let started: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT compute_id, id, state FROM compute_members ORDER BY created_at, id",
+        )
+        .fetch_all(&mut admin)
+        .await?;
+        for (compute, member, state) in started {
+            if !order.contains(&compute) {
+                order.push(compute);
+                if order.len().is_multiple_of(4) {
+                    exec = executor(&db, &fake, &clock, Policy::default());
+                }
+            }
+            if state == "starting" {
+                fake.set(member, ObservedState::Running).await;
+            }
+        }
+        if order.len() == queued.len() {
+            break;
+        }
+        if idle {
+            clock.advance(1);
+        }
+    }
+    assert_eq!(order, queued);
+    Ok(())
+}
+
+#[tokio::test]
+async fn three_replicas_never_start_more_computes_at_once_than_the_slots() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    // Pinned: the starts of the test do not raise the limit.
+    sqlx::query("UPDATE compute_admission SET slots_max = 4")
+        .execute(&mut admin)
+        .await?;
+    let mut keys = Vec::new();
+    for n in 0..40 {
+        keys.push(compute(&db, &format!("r{n}"), true).await?);
+    }
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let (a, b, c) = (
+        executor(&db, &fake, &clock, Policy::default()),
+        executor(&db, &fake, &clock, Policy::default()),
+        executor(&db, &fake, &clock, Policy::default()),
+    );
+    for _ in 0..400 {
+        for _ in 0..4 {
+            let (x, y, z) = tokio::join!(a.run(), b.run(), c.run());
+            x?;
+            y?;
+            z?;
+            let starting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM compute_members WHERE state IN ('pending', 'queued', 'starting')",
+            )
+            .fetch_one(&mut admin)
+            .await?;
+            assert!(starting <= 4, "{starting} computes start at once");
+            assert!(slots_in_use(&db).await? <= 4);
+        }
+        let started: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM compute_members WHERE state = 'starting'")
+                .fetch_all(&mut admin)
+                .await?;
+        for id in started {
+            fake.set(id, ObservedState::Running).await;
+        }
+        let running: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM compute_members WHERE state = 'running'")
+                .fetch_one(&mut admin)
+                .await?;
+        if running == 40 {
+            assert_eq!(slots_in_use(&db).await?, 0);
+            return Ok(());
+        }
+        clock.advance(1);
+    }
+    Err("the 40 computes did not all start".into())
+}
+
+/// A request attaches to the entry after a pass found it dead: the write that would remove it decides again.
+#[tokio::test]
+async fn a_request_that_attaches_after_a_turn_was_found_dead_keeps_the_entry() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "q1", false).await?;
+    start::ask_start(
+        &db.store,
+        &key,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
+    let late = Timestamp::now().checked_add(SignedDuration::from_secs(400))?;
+    let lease = SignedDuration::from_secs(60);
+    let claim = claims::claim(&db.store, Uuid::now_v7(), late, lease)
+        .await?
+        .ok_or("nothing due")?;
+    assert_eq!(claim.key, key);
+
+    let mut admin = db.connect_admin().await?;
+    for (wait, ended) in [("1 hour", false), ("1 minute", true)] {
+        sqlx::query(
+            "UPDATE compute_start_queue SET state = 'queued', admitted_at = NULL, deadline = now() + $2::interval \
+             WHERE org_id = $3 AND workspace_id = $4 AND compute_id = $1",
+        )
+        .bind(key.compute_id)
+        .bind(wait)
+        .bind(key.org_id)
+        .bind(key.workspace_id)
+        .execute(&mut admin)
+        .await?;
+        let mut f = claims::fence(&db.store, &claim, late, lease)
+            .await?
+            .ok_or("the claim is lost")?;
+        assert_eq!(f.end_turn(EndedAs::Timeout, 1, late).await?, ended);
+        // Kept, it got the free slot here, so its wait is counted here.
+        let class = f.waited(late).await?.map(|(class, _)| class);
+        assert_eq!(class, (!ended).then_some("interactive"));
+        f.commit().await?;
+        let (queued, turn) = entry(&db, key).await?;
+        assert_eq!((queued.is_none(), turn.is_none()), (ended, ended));
+        assert_eq!(asked_intent(&db, key).await?.2.is_none(), ended);
+    }
+    Ok(())
+}
+
+/// Starts that displace others, wakes, stops and the passes of two replicas on the same computes at once: no
+/// transaction is aborted, so the lock order holds on every path.
+#[tokio::test]
+async fn starts_wakes_stops_and_passes_at_once_abort_no_transaction() -> TestResult {
+    // A displacement's wake runs after the commit and only logs its failure: the log is the test's evidence.
+    let wake_failures = Arc::new(AtomicUsize::new(0));
+    let _logs = tracing::subscriber::set_default(
+        tracing_subscriber::registry().with(StartWarnings(wake_failures.clone())),
+    );
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let mut keys = Vec::new();
+    for n in 0..8 {
+        keys.push(compute(&db, &format!("x{n}"), false).await?);
+    }
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let (a, b) = (
+        executor(&db, &fake, &clock, Policy::default()),
+        executor(&db, &fake, &clock, Policy::default()),
+    );
+    let settings = Admission {
+        queue_max: 3,
+        ..Admission::default()
+    };
+    let asks = async |asked: AskedStart, step: usize| -> Result<usize, Box<dyn Error>> {
+        let mut displaced = 0;
+        for round in 0..250 {
+            let key = &keys[(round * step) % keys.len()];
+            match start::ask_start(&db.store, key, asked, &CLEAR, &settings).await {
+                Ok(Asked::Queued { displaced: true }) => displaced += 1,
+                Ok(_) | Err(start::AskError::Refused(_) | start::AskError::Full(_)) => {}
+                Err(e) => return Err(format!("{asked:?}, round {round}: {e:?}").into()),
+            }
+        }
+        Ok(displaced)
+    };
+    let stops = async {
+        for round in 0..250 {
+            start::ask_stop(&db.store, &keys[(round * 7 + 4) % keys.len()], &CLEAR)
+                .await
+                .map_err(|e| format!("stop, round {round}: {e:?}"))?;
+        }
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let passes = async {
+        let mut admin = db.connect_admin().await?;
+        for _ in 0..250 {
+            clock.advance(1);
+            let (x, y) = tokio::join!(a.run(), b.run());
+            x?;
+            y?;
+            let starting: Vec<Uuid> =
+                sqlx::query_scalar("SELECT id FROM compute_members WHERE state = 'starting'")
+                    .fetch_all(&mut admin)
+                    .await?;
+            for id in starting {
+                fake.set(id, ObservedState::Running).await;
+            }
+            assert!(slots_in_use(&db).await? <= 1);
+        }
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (started, woken, stopped, passed) = tokio::join!(
+        asks(AskedStart::Start, 3),
+        asks(AskedStart::Wake, 5),
+        stops,
+        passes
+    );
+    stopped?;
+    passed?;
+    assert!(started? + woken? > 0, "no start displaced another");
+    assert_eq!(
+        wake_failures.load(Ordering::SeqCst),
+        0,
+        "a displaced start's wake failed after its commit"
+    );
+    Ok(())
+}
+
+/// Counts the warnings of the start module: its only one is a displaced start's failed wake.
+struct StartWarnings(Arc<AtomicUsize>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for StartWarnings {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let meta = event.metadata();
+        if *meta.level() == tracing::Level::WARN
+            && meta.target() == "krishiv_platform_computes::start"
+        {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }

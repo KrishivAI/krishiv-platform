@@ -6,6 +6,8 @@
 //! ```text
 //! krishiv-sandboxd run <file>                     the agent; <file> is an AgentConfig, read once and deleted
 //! krishiv-sandboxd enter <policy> -- <program>…   confine this process, then become the program (the agent's own use)
+//! krishiv-sandboxd kernel                         prints the kernel's release (a launcher's check of the runtime)
+//! krishiv-sandboxd dial <address> <port>…         prints which ports answer (a launcher's check of the firewall)
 //! krishiv-sandbox-files [identity <dir>]          one file operation over standard input and output (the agent's own use)
 //! ```
 //!
@@ -28,6 +30,7 @@ mod channel;
 mod control;
 mod data;
 mod deadline;
+mod dial;
 mod enter;
 mod files;
 mod helper;
@@ -66,6 +69,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
             (Some(file), None) => run(Path::new(&file)),
             _ => usage(),
         },
+        Some("dial") => dial::run(args),
         Some("kernel") if args.next().is_none() => kernel(),
         _ => usage(),
     }
@@ -102,7 +106,8 @@ pub(crate) fn note(text: std::fmt::Arguments<'_>) {
 
 fn usage() -> u8 {
     note(format_args!(
-        "usage: krishiv-sandboxd run <configuration file> | krishiv-sandboxd kernel"
+        "usage: krishiv-sandboxd run <configuration file> | krishiv-sandboxd kernel | \
+         krishiv-sandboxd dial <address> <port>…"
     ));
     USAGE
 }

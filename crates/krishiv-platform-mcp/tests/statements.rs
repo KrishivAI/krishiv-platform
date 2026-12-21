@@ -19,6 +19,7 @@ use krishiv_platform_mcp::internal::{
     StatementBackends, StatementCaps, StatementComputes, StatementOutcome, StatementRecord,
     StatementRows, no_compute, run_statement,
 };
+use krishiv_platform_mcp::reads::{McpReads, READS, Read, ReadAnswer, ReadRequest, run_read};
 use krishiv_platform_mcp::{StatementRequest, StatementText};
 use krishiv_platform_types::{ApiError, ErrorCode, PrincipalKind, PrincipalRef};
 use serde_json::{Value, json};
@@ -73,6 +74,9 @@ struct Fake {
     may_run: bool,
     run_error: Option<ApiError>,
     rows: usize,
+    bytes_cut: bool,
+    /// The time was up before the engine answered: no column, no row.
+    nothing_in_time: bool,
     calls: Mutex<Vec<String>>,
     caps: Mutex<Option<StatementCaps>>,
     records: Mutex<Vec<StatementRecord>>,
@@ -125,7 +129,7 @@ impl StatementComputes for Fake {
 
     fn may_run<'a>(
         &'a self,
-        _principal: &'a PrincipalRef,
+        _request: &'a StatementRequest,
         compute: &'a ComputeRef,
     ) -> BackendFuture<'a, ()> {
         self.note(&format!("may_run {}", compute.id));
@@ -135,7 +139,7 @@ impl StatementComputes for Fake {
             } else {
                 Err(ApiError::permission_denied(
                     "No RUN on the compute.",
-                    json!([]),
+                    json!([{"check": "grant"}]),
                 ))
             }
         })
@@ -157,10 +161,15 @@ impl StatementComputes for Fake {
             }
             Ok(StatementRows {
                 query_id: "q_7".to_owned(),
-                columns: vec!["n".to_owned()],
+                columns: if self.nothing_in_time {
+                    Vec::new()
+                } else {
+                    vec!["n".to_owned()]
+                },
                 rows: (0..self.rows).map(|i| vec![Some(i.to_string())]).collect(),
                 more: false,
-                timed_out: false,
+                bytes_cut: self.bytes_cut,
+                timed_out: self.nothing_in_time,
             })
         })
     }
@@ -206,7 +215,15 @@ fn body(sql: &str) -> Value {
 }
 
 async fn call(router: Router, body: &Value) -> Result<(StatusCode, Value), Box<dyn Error>> {
-    let request = Request::post("/internal/v1/mcp/statements")
+    call_at(router, "/internal/v1/mcp/statements", body).await
+}
+
+async fn call_at(
+    router: Router,
+    path: &str,
+    body: &Value,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    let request = Request::post(path)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))?;
     let response = router.oneshot(request).await?;
@@ -224,6 +241,45 @@ fn class(answer: &Value) -> Option<&str> {
 
 fn outcomes(fake: &Fake) -> Vec<StatementOutcome> {
     fake.records().iter().map(|r| r.outcome).collect()
+}
+
+/// The backend stopped at the byte limit: the answer says so, for a cut table must not read as a whole one.
+#[tokio::test]
+async fn rows_cut_at_the_byte_limit_are_named() -> TestResult {
+    let fake = Arc::new(Fake {
+        bytes_cut: true,
+        ..Fake::ok()
+    });
+    let (status, answer) = call(router(&fake, mcp())?, &body("SELECT n FROM t")).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let text: StatementText = serde_json::from_value(answer)?;
+    assert!(
+        text.text
+            .contains("Cut at 2 rows: the table reached max_bytes"),
+        "{}",
+        text.text
+    );
+    Ok(())
+}
+
+/// Nothing came back in time: the caller is told so, and the record does not count as a query that ran.
+#[tokio::test]
+async fn a_statement_whose_time_ends_before_its_first_rows_is_recorded_as_cancelled() -> TestResult
+{
+    let fake = Arc::new(Fake {
+        rows: 0,
+        nothing_in_time: true,
+        ..Fake::ok()
+    });
+    let (status, answer) = call(router(&fake, mcp())?, &body("SELECT n FROM t")).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let text: StatementText = serde_json::from_value(answer)?;
+    assert!(text.text.contains("Stopped after"), "{}", text.text);
+    assert_eq!(outcomes(&fake), [StatementOutcome::Cancelled]);
+    let records = fake.records();
+    assert_eq!(records[0].query_id.as_deref(), Some("q_7"));
+    assert_eq!(records[0].reason_class, None);
+    Ok(())
 }
 
 #[tokio::test]
@@ -320,6 +376,7 @@ async fn no_compute_and_no_run_are_refusals_on_the_record() -> TestResult {
     assert_eq!(fake.calls(), ["live jti-1", "resolve"]);
     assert_eq!(outcomes(&fake), [StatementOutcome::Refused]);
     assert_eq!(fake.records()[0].compute_id, None);
+    assert_eq!(fake.records()[0].chain, None);
 
     let fake = Arc::new(Fake {
         may_run: false,
@@ -330,6 +387,8 @@ async fn no_compute_and_no_run_are_refusals_on_the_record() -> TestResult {
     assert_eq!(fake.calls(), ["live jti-1", "resolve", "may_run cmp_1"]);
     assert_eq!(outcomes(&fake), [StatementOutcome::Refused]);
     assert_eq!(fake.records()[0].compute_id.as_deref(), Some("cmp_1"));
+    // The decision's chain is in the record of a missing grant, and in no other.
+    assert_eq!(fake.records()[0].chain, Some(json!([{"check": "grant"}])));
     Ok(())
 }
 
@@ -426,10 +485,10 @@ async fn a_dropped_call_is_recorded_cancelled() -> TestResult {
 
         fn may_run<'a>(
             &'a self,
-            principal: &'a PrincipalRef,
+            request: &'a StatementRequest,
             compute: &'a ComputeRef,
         ) -> BackendFuture<'a, ()> {
-            self.0.may_run(principal, compute)
+            self.0.may_run(request, compute)
         }
 
         fn run<'a>(
@@ -553,5 +612,118 @@ async fn a_call_dropped_during_the_record_write_still_writes_it() -> TestResult 
             assert!(lines.is_empty(), "{lines:?}");
         }
     }
+    Ok(())
+}
+
+impl McpReads for Fake {
+    fn read<'a>(&'a self, request: &'a ReadRequest) -> BackendFuture<'a, ReadAnswer> {
+        self.note(&format!("read {} {:?}", request.principal.id, request.read));
+        Box::pin(async move {
+            let mut answer = ReadAnswer::default();
+            answer.result.insert("id".to_owned(), json!("cmp_1"));
+            Ok(answer)
+        })
+    }
+}
+
+/// The read route, with its backend or as a process without one mounts it.
+fn reads_router(
+    fake: &Arc<Fake>,
+    caller: AsProgram,
+    backend: bool,
+) -> Result<Router, Box<dyn Error>> {
+    let table = RouteTable::new(vec![&VERSION, &READS]).map_err(|p| format!("{p:?}"))?;
+    let mut backends = StatementBackends::new(
+        Arc::clone(fake) as Arc<dyn McpTokenRows>,
+        Arc::clone(fake) as Arc<dyn StatementComputes>,
+        Arc::clone(fake) as Arc<dyn StatementAudit>,
+    );
+    if backend {
+        backends = backends.with_reads(Arc::clone(fake) as Arc<dyn McpReads>);
+    }
+    Ok(
+        ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(caller))?
+            .mount(&READS, run_read)?
+            .finish(backends, FrameConfig::default())?,
+    )
+}
+
+const READS_PATH: &str = "/internal/v1/mcp/reads";
+
+fn read_body() -> Value {
+    json!({
+        "org_id": "org_1",
+        "workspace_id": "ws_1",
+        "principal": {"kind": "person", "id": "usr_1"},
+        "client_id": "cli_1",
+        "jti": "jti-1",
+        "read": {"tool": "get_compute", "compute": "c1"},
+    })
+}
+
+#[tokio::test]
+async fn a_read_is_answered_after_the_token_is_found_live() -> TestResult {
+    let fake = Arc::new(Fake::ok());
+    let (status, answer) =
+        call_at(reads_router(&fake, mcp(), true)?, READS_PATH, &read_body()).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, json!({"result": {"id": "cmp_1"}}));
+    let read = Read::GetCompute {
+        compute: "c1".to_owned(),
+    };
+    assert_eq!(
+        fake.calls(),
+        ["live jti-1".to_owned(), format!("read usr_1 {read:?}")]
+    );
+    // A read runs no statement, so it owes no statement record.
+    assert!(fake.records().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_with_a_dead_token_reaches_no_data() -> TestResult {
+    let fake = Arc::new(Fake {
+        live: false,
+        ..Fake::ok()
+    });
+    let (status, answer) =
+        call_at(reads_router(&fake, mcp(), true)?, READS_PATH, &read_body()).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(class(&answer), Some(TOKEN_NOT_LIVE), "{answer}");
+    assert_eq!(fake.calls(), ["live jti-1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_without_a_backend_or_from_another_program_is_absent() -> TestResult {
+    let fake = Arc::new(Fake::ok());
+    let (status, answer) =
+        call_at(reads_router(&fake, mcp(), false)?, READS_PATH, &read_body()).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_ne!(class(&answer), Some(TOKEN_NOT_LIVE), "{answer}");
+    let other = AsProgram(Program::Dataplane, "router");
+    let (status, _) = call_at(reads_router(&fake, other, true)?, READS_PATH, &read_body()).await?;
+    assert_ne!(status, StatusCode::OK);
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_read_is_refused_before_the_token_check() -> TestResult {
+    let fake = Arc::new(Fake::ok());
+    let mut empty = read_body();
+    empty["jti"] = json!("");
+    let mut extra = read_body();
+    extra["sql"] = json!("SELECT 1");
+    let mut argument = read_body();
+    argument["read"]["workspace"] = json!("ws_2");
+    let mut tool = read_body();
+    tool["read"] = json!({"tool": "drop_compute", "compute": "c1"});
+    for bad in [empty, extra, argument, tool] {
+        let (status, answer) = call_at(reads_router(&fake, mcp(), true)?, READS_PATH, &bad).await?;
+        assert!(status.is_client_error(), "{bad}: {status} {answer}");
+        assert_ne!(status, StatusCode::NOT_FOUND, "{bad}");
+    }
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     Ok(())
 }

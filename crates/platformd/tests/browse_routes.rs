@@ -12,13 +12,13 @@ use axum::{Extension, Router};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_api::idempotency::Idempotency;
-use krishiv_platform_api::{ApiRouter, Caller, CallerToken, FrameConfig, Listener, RouteTable};
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_catalog::api::browse::{entries, mount_browse};
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
@@ -61,18 +61,18 @@ impl TableFiles for OneFile {
 }
 
 impl Commits for OneFile {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         unreachable!("a browse route commits nothing")
     }
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         unreachable!("a browse route commits nothing")
     }
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         Arc::new(OneFile)
     }
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
@@ -328,6 +328,17 @@ impl World {
         let (status, _, body) = self.get(who, what).await?;
         assert_eq!(status, 200, "{what}: {body}");
         Ok(body)
+    }
+
+    async fn mute(&self, who: Uuid, id: Uuid, on: bool) -> Result<Answer, Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let uri = format!("/api/v1/w/{ws}/tables/{id}/stats/mute");
+        let request = if on {
+            Request::put(uri)
+        } else {
+            Request::delete(uri)
+        };
+        self.send(who, request.body(Body::empty())?).await
     }
 
     async fn patch(
@@ -718,6 +729,84 @@ async fn the_commits_come_newest_first_to_who_may_read_the_table() -> TestResult
 }
 
 #[tokio::test]
+async fn the_stats_trend_comes_newest_first_to_who_may_read_the_table_and_shows_the_mute()
+-> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let view = w.object(w.schema, "view", "relation", "v").await?;
+    w.run(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                         operation, total_records) \
+         SELECT $1, $2, $3, n, n * 10, 2, 'append', n * 100 FROM generate_series(1, 3) n",
+        table,
+    )
+    .await?;
+    let path = format!("tables/{table}/stats");
+    let page = w.ok(w.boss, &format!("{path}?page_size=2")).await?;
+    let ids = |page: &Value| -> Vec<Value> {
+        page["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| c["id"].clone())
+            .collect()
+    };
+    assert_eq!(ids(&page), [json!(3), json!(2)]);
+    assert_eq!(page["items"][0]["total_records"], json!(300));
+    assert_eq!(page["muted_at"], Value::Null);
+    let token = page["next_page_token"].as_str().ok_or("no token")?;
+    let page = w
+        .ok(w.boss, &format!("{path}?page_size=2&page_token={token}"))
+        .await?;
+    assert_eq!(ids(&page), [json!(1)]);
+    assert!(page["next_page_token"].is_null());
+    assert_eq!(w.get(w.boss, &format!("tables/{view}/stats")).await?.0, 404);
+
+    w.enter().await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 404);
+    w.grant(w.reader, "WRITE", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 403);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 200);
+
+    let (status, _, muted) = w.mute(w.boss, table, true).await?;
+    assert_eq!(status, 200);
+    let at = muted["muted_at"].clone();
+    assert!(at.is_string());
+    assert_eq!(w.ok(w.boss, &path).await?["muted_at"], at);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_mute_takes_manage_keeps_its_first_time_and_leaves_a_record() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    w.enter().await?;
+    assert_eq!(w.mute(w.reader, table, true).await?.0, 404);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.mute(w.reader, table, true).await?.0, 403);
+    assert_eq!(w.mute(w.reader, table, false).await?.0, 403);
+
+    let (first_status, _, first) = w.mute(w.boss, table, true).await?;
+    let (again_status, _, again) = w.mute(w.boss, table, true).await?;
+    assert_eq!((first_status, again_status), (200, 200));
+    assert!(first["muted_at"].is_string(), "{first}");
+    assert_eq!(first["muted_at"], again["muted_at"]);
+    let (status, _, gone) = w.mute(w.boss, table, false).await?;
+    assert_eq!(status, 200);
+    assert_eq!(gone["muted_at"], Value::Null);
+    assert_eq!(w.mute(w.boss, table, false).await?.0, 200);
+    let traces = w.traces().await?;
+    assert!(
+        traces.iter().any(|t| t == "table.stats.mute denied")
+            && traces.iter().any(|t| t == "table.stats.unmute denied")
+            && traces.iter().any(|t| t == "table.stats.mute allowed"),
+        "{traces:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_comment_changes_by_version_and_leaves_a_record_and_an_event() -> TestResult {
     let w = world().await?;
     let table = w.table("2.json").await?;
@@ -763,6 +852,8 @@ async fn a_comment_changes_by_version_and_leaves_a_record_and_an_event() -> Test
             "object.update allowed",
             "object.update allowed",
             "object.update denied",
+            // The stale `If-Match`: allowed, then refused.
+            "object.update failed",
             "object.altered 2",
             "object.altered 3",
         ]
@@ -903,6 +994,28 @@ async fn a_functions_signature_takes_run_and_its_body_manage() -> TestResult {
         .ok(w.boss, &format!("schemas/{}/objects", w.schema))
         .await?;
     assert!(listed["items"][0]["details"].get("signature").is_none());
+
+    // `RUN` on the schema flows to its functions, and still shows no body.
+    let other = w.object(w.schema, "function", "function", "g").await?;
+    w.run(
+        r#"INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by)
+           VALUES ($1, $2, $3, 'sql', '{"returns": "date"}', 'SELECT 2', $3)"#,
+        other,
+    )
+    .await?;
+    let other = format!("objects/{other}");
+    assert_eq!(w.get(w.reader, &other).await?.0, 404);
+    w.grant(w.reader, "RUN", "schema", w.schema).await?;
+    let seen = w.ok(w.reader, &other).await?;
+    assert_eq!(seen["details"]["signature"], json!({"returns": "date"}));
+    assert!(seen["details"].get("body").is_none(), "{seen}");
+
+    // `MANAGE` by a grant shows the body of that function only: the reader owns neither.
+    w.grant(w.reader, "MANAGE", "function", function).await?;
+    let managed = w.ok(w.reader, &path).await?;
+    assert_eq!(managed["details"]["body"], "SELECT 1");
+    let seen = w.ok(w.reader, &other).await?;
+    assert!(seen["details"].get("body").is_none(), "{seen}");
     Ok(())
 }
 

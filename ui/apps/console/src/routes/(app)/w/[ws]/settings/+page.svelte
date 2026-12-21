@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Workspace settings, `/w/{ws}/settings` (wireframe settings.html): the name,
-     the default compute, the personal schema quota and the download limit, with one Save that
+     the default compute and the personal schema quota, with one Save that
      sends what changed, each setting its own `PUT` with `If-Match`. A `412` reads the settings again, names the other
      person's value beside the field and keeps what was typed. A rename goes last: the address follows it. Workspace
      admins only: anyone else has no menu entry and reads "not found" (X8). What a plan sets (retention) has no route
@@ -14,7 +14,7 @@
   import { tick } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { computesQuery } from "#lib/computes/queries.ts";
+  import { computesQuery, defaultComputeQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/settings.ts";
   import * as st from "#lib/i18n/gen/states.ts";
@@ -112,6 +112,8 @@
       }),
     );
     client.setQueryData(settingsQuery(ws).queryKey, (old: typeof settings.data) => (old ? { ...old, [f]: set } : old));
+    // The compute pickers start from the default compute: they read it again (frame-query.ts).
+    if (f === "compute") await client.invalidateQueries({ queryKey: defaultComputeQuery(ws).queryKey });
   }
 
   /** What a refusal leaves at the field; true when there is nothing left to say or save. */
@@ -290,10 +292,6 @@
             <div class="k-panel-body stack">
               {@render input("quota", m.quota(), m.quotaHelp(), "decimal")}
             </div>
-          </section>
-          <section class="k-panel" aria-labelledby="{id}-d">
-            <div class="k-panel-head"><h2 id="{id}-d">{m.downloads()}</h2></div>
-            <div class="k-panel-body stack">{@render input("rows", m.rows(), m.rowsHelp(), "numeric")}</div>
           </section>
         </fieldset>
         {#if done}<div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={saved}>

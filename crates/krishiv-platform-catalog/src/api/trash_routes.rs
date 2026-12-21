@@ -11,6 +11,10 @@
 //! **What was decided is what is changed.** The row is read for the decision before the trash locks it, so the change
 //! is kept only when the row's version says nobody wrote it in between; else the answer is that `503` too.
 //!
+//! **A failure is recorded.** Once the caller sees the row, the change runs in an [`Attempt`]: a refusal leaves its
+//! `denied` record, a `404` none, and any other failure (a name taken, a parent in the trash, that `503`) takes the
+//! change back and leaves one `failed` record.
+//!
 //! The handler's body runs as a task of its own, so a client that goes away does not cut it short.
 
 use std::future::Future;
@@ -22,7 +26,7 @@ use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
-use krishiv_platform_api::audited::{Changed, Recorder};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation_routes::{no_fields, signed_in, workspace_of};
 use krishiv_platform_api::{
@@ -249,38 +253,89 @@ impl TrashRoutes {
             .filter(|row| row.shown_to(&request.caller, rights.as_ref()))
             .ok_or_else(ApiError::not_found)?;
         let kind = row.kind().ok_or_else(ApiError::not_found)?;
+        // Seen: from here a failure takes the change back and leaves a `failed` record; a refusal leaves its own.
+        let (id, name) = (request.id.to_string(), dotted(&row.names));
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: kind.word(),
+                id: Some(&id),
+                name: Some(&name),
+            },
+            changes: &[],
+            details: &[],
+            compute_id: None,
+        };
+        let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+        let made = self
+            .changed(
+                attempt.tx(),
+                request,
+                reservation,
+                rights.as_ref(),
+                &row,
+                kind,
+                now,
+            )
+            .await;
+        let (recorder, entry) = (&request.recorder, request.entry);
+        match made {
+            Ok(answer) => {
+                attempt
+                    .end(recorder, entry, &on, Ok(()))
+                    .await
+                    .map_err(|e| e.0)?;
+                Ok(answer.into_response())
+            }
+            Err(Stop::Answer(e)) => Err(attempt
+                .failed(recorder, entry, &on, HttpError(e))
+                .await
+                .0
+                .into()),
+            // Dropped, the attempt rolls back; the refusal is recorded on its own.
+            Err(denied @ Stop::Denied { .. }) => Err(denied),
+        }
+    }
+
+    /// The change of `row`, in `tx`: the request's answer, stored under its reservation, and its record and event.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the request's parts, each read once"
+    )]
+    async fn changed(
+        &self,
+        tx: &mut TenantTx,
+        request: &Request,
+        reservation: Option<&Reservation>,
+        rights: &dyn TrashRights,
+        row: &Dropped,
+        kind: SecurableKind,
+        now: Timestamp,
+    ) -> Result<StoredAnswer, Stop> {
         let (status, body) = match &request.change {
             Change::Undrop(name) => {
                 let answer = self
-                    .undrop(
-                        &mut tx,
-                        request,
-                        rights.as_ref(),
-                        &row,
-                        kind,
-                        name.as_ref(),
-                        now,
-                    )
+                    .undrop(tx, request, rights, row, kind, name.as_ref(), now)
                     .await?;
                 (StatusCode::OK, serde_json::to_value(answer))
             }
             Change::Purge => {
-                let answer = purge(&mut tx, request, rights.as_ref(), kind, now).await?;
+                let answer = purge(tx, request, rights, kind, now).await?;
                 (StatusCode::ACCEPTED, serde_json::to_value(answer))
             }
         };
         let body =
             body.map_err(|_| internal(Cause::new("an answer of the trash does not serialise")))?;
         // Under the row's lock since the change: one above the version decided on, or somebody wrote it in between.
-        let version = version(&mut tx, request.level, request.id).await?;
+        let version = version(tx, request.level, request.id).await?;
         if version != row.version + 1 {
             return Err(busy().into());
         }
-        record(&mut tx, request, kind, &row, &body).await?;
-        event(&mut tx, request, &row, version, &body).await?;
+        record(tx, request, kind, row, &body).await?;
+        event(tx, request, row, version, &body).await?;
         let answer = StoredAnswer::new(status, body);
-        idempotency::commit(tx, reservation, &answer).await?;
-        Ok(answer.into_response())
+        idempotency::store_answer(tx, reservation, &answer).await?;
+        Ok(answer)
     }
 
     #[expect(
@@ -360,7 +415,7 @@ impl TrashRoutes {
             privilege,
             party,
             kind: kind.word(),
-            id: request.id,
+            id: &request.id.to_string(),
             recorder: &request.recorder,
         }
         .record(&self.store, self.clock.now())
@@ -679,7 +734,7 @@ pub(super) fn id_of(id: &str) -> Result<Uuid, ApiError> {
 }
 
 /// Runs a handler's body as a task of its own (module doc).
-async fn apart<F>(body: F) -> Result<Response, HttpError>
+pub(super) async fn apart<F>(body: F) -> Result<Response, HttpError>
 where
     F: Future<Output = Result<Response, ApiError>> + Send + 'static,
 {
@@ -687,9 +742,9 @@ where
         .await
         .map_err(|e| {
             HttpError(internal(if e.is_panic() {
-                Cause::new("a trash handler panicked")
+                Cause::new("a catalog handler panicked")
             } else {
-                Cause::new("a trash handler was cancelled")
+                Cause::new("a catalog handler was cancelled")
             }))
         })?
         .map_err(HttpError)

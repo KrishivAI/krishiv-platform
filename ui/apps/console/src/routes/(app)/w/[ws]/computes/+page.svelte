@@ -10,7 +10,7 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError } from "#lib/api/client.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import {

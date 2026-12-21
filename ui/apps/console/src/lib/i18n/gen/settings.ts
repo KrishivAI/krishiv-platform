@@ -22,11 +22,7 @@ export const computeGone = (values: { compute: string | number }): string => msg
 export const cost = (): string => msg("settings", "cost", "Cost guards");
 export const quota = (): string => msg("settings", "quota", "Personal schema quota (GB)");
 export const quotaHelp = (): string => msg("settings", "quotaHelp", "For each person's own schema. Empty: no limit.");
-export const downloads = (): string => msg("settings", "downloads", "Downloads");
-export const rows = (): string => msg("settings", "rows", "Most rows in one download");
-export const rowsHelp = (): string => msg("settings", "rowsHelp", "A whole number, at least 1.");
 export const sizeInvalid = (): string => msg("settings", "sizeInvalid", "Enter a number of GB, such as 10 or 0.5.");
-export const rowsInvalid = (): string => msg("settings", "rowsInvalid", "Enter a whole number, at least 1.");
 export const unsaved = (values: { count: number }): string => msg("settings", "unsaved", "Unsaved changes: {count}", values);
 export const discard = (): string => msg("settings", "discard", "Discard");
 export const save = (): string => msg("settings", "save", "Save changes");

@@ -290,7 +290,7 @@ async fn the_platform_key_set_admits_the_signers_member_token_once_published() -
         "not published yet: {body}"
     );
 
-    // Published as the compute loop does (`compute_loop::publish`), then loaded on request.
+    // Published as a start does, then loaded on request.
     let not_before = signer
         .not_before()
         .duration_since(UNIX_EPOCH)

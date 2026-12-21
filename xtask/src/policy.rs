@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! PR policy checks: the PR size cap, the path filter, the changelog fragment, our own workflow rules and the CLA
+//! PR policy checks: the PR size report, the path filter, the changelog fragment, our own workflow rules and the CLA
 //! verdict. Pure (strings in, verdicts out) so each rule is tested without a checkout; `main.rs` does the I/O.
-//! The size cap and the path filter follow krishiv-engine's `xtask/src/ci.rs`.
+//! The size report and the path filter follow krishiv-engine's `xtask/src/ci.rs`. The size is reported, never a limit:
+//! every review requirement stays, a large PR is only reviewed in more than one sitting.
 
 use std::collections::BTreeSet;
-
-/// A PR may change at most this many counted lines (additions + deletions), as the engine.
-pub(crate) const MAX_CHANGED_LINES: u64 = 10_000;
 
 /// Test code counts at half weight, as the engine.
 const TEST_LINE_DIVISOR: u64 = 2;
 
-/// Machine-written files that never count towards the cap. Widening this list is itself a reviewed change.
+/// Machine-written files that never count in the size report. Widening this list is itself a reviewed change.
 const EXCLUDED_NAMES: &[&str] = &[
     "Cargo.lock",
     "pnpm-lock.yaml",
@@ -28,7 +26,7 @@ const EXCLUDED_PREFIXES: &[&str] = &[
 ];
 const EXCLUDED_SUFFIXES: &[&str] = &[".lock", ".snap", ".gen.ts"];
 
-/// Whether `path` is excluded from the size cap.
+/// Whether `path` is excluded from the size report.
 fn excluded(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     EXCLUDED_NAMES.contains(&name)
@@ -57,13 +55,6 @@ pub(crate) struct SizeReport {
     pub(crate) excluded_lines: u64,
     /// Binary files changed (`-` in numstat); each must be reviewed by name.
     pub(crate) binaries: Vec<String>,
-}
-
-impl SizeReport {
-    /// Whether the PR is within the cap.
-    pub(crate) fn within_cap(&self) -> bool {
-        self.counted <= MAX_CHANGED_LINES
-    }
 }
 
 /// Counts `git diff --numstat` output. A rename (`a => b`, or `{a => b}/c`) counts under its new path.
@@ -465,7 +456,7 @@ pub(crate) fn workflow_lint(file: &str, text: &str) -> Vec<String> {
             .or_else(|| trimmed.strip_prefix("- uses:"))
         {
             let uses = uses.trim().trim_matches(['"', '\'']);
-            if !uses.starts_with("./") && !pinned(uses) {
+            if !uses.starts_with("./") && !own_action(uses) && !pinned(uses) {
                 errors.push(format!(
                     "{at}: `{uses}` is not pinned to a full commit (or a docker digest)"
                 ));
@@ -766,6 +757,17 @@ fn trigger_named(line: &str, t: &str) -> bool {
             && line
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .any(|w| w == t))
+}
+
+/// `$/.github/actions/<name>`: an action of this repository at the workflow's own commit, as zizmor asks for it. Only
+/// composite actions: the checks of a called workflow (`reusable_permissions`) follow `./` paths and would miss a `$/`.
+fn own_action(uses: &str) -> bool {
+    uses.strip_prefix("$/.github/actions/").is_some_and(|name| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
 }
 
 /// `owner/repo@<40 hex>` or `docker://image@sha256:<64 hex>`.

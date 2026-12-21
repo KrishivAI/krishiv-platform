@@ -47,10 +47,7 @@ const WAITING: Record<string, readonly string[]> = {
   ],
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
-  // The people of a workspace.
-  "ID1-b": ["GET /w/{}/members", "POST /w/{}/members", "DELETE /w/{}/members/{}"],
   "ID1-l": ["GET /w/{}/principals"],
-  "ID1-i": ["GET /w/{}/me/capabilities"],
   // Closed in the menu (`WORKSPACE_PAGES`).
   "JB1-5": [
     "GET /w/{}/jobs",
@@ -75,18 +72,42 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/projects/{}/targets/{}/deployments/{}",
     "GET /w/{}/projects/{}/targets/{}/deployments/{}/bundle",
   ],
-  "NB2-3": [
-    "DELETE /w/{}/notebook-presence/{}",
-    "POST /w/{}/notebook-sessions",
-    "GET /w/{}/notebook-sessions/{}",
-    "PATCH /w/{}/notebook-sessions/{}",
-    "POST /w/{}/notebook-sessions/{}/kernels/{}:stop",
-    "POST /w/{}/notebook-tickets",
-  ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // Versions of a file, a part of the closed notebook page.
   "DI1-b2": ["GET /w/{}/volumes/{}/files/{}/versions", "POST /w/{}/volumes/{}/files/{}:restore"],
+  // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
+  "DB-1": [
+    "GET /w/{}/alerts",
+    "POST /w/{}/alerts",
+    "GET /w/{}/alerts/{}",
+    "PATCH /w/{}/alerts/{}",
+    "DELETE /w/{}/alerts/{}",
+    "GET /w/{}/alerts/{}/evaluations",
+    "POST /w/{}/alerts/{}:evaluate",
+    "POST /w/{}/dashboards/{}:run",
+  ],
+  // Connections to outside databases and their foreign catalogs.
+  "PG-1 piece 12": [
+    "GET /w/{}/connections",
+    "POST /w/{}/connections",
+    "GET /w/{}/connections/{}",
+    "GET /w/{}/connections/{}/capabilities",
+    "GET /w/{}/connections/{}/sessions",
+    "POST /w/{}/connections/{}:test",
+    "GET /w/{}/catalogs/{}/schemas/{}/tables",
+    "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
+    "POST /w/{}/catalogs/{}:refresh",
+  ],
+  // The files of a volume: list, read and upload.
+  "volume files": [
+    "GET /w/{}/volumes/{}/files",
+    "GET /w/{}/volumes/{}/files/{}",
+    "POST /w/{}/volumes/{}/files:upload",
+    "GET /w/{}/volumes/{}/uploads/{}",
+    "POST /w/{}/volumes/{}/files:complete",
+    "POST /w/{}/volumes/{}/files:abort",
+  ],
 };
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */

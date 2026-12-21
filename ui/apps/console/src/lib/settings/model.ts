@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Workspace settings: the three keys the page edits, each as the text of its field, and the fields' checks. Sizes are
-// typed in GB of 10^9 bytes, as tenancy counts them.
+// Workspace settings: the two keys the page edits, each as the text of its field, and the fields' checks. Sizes are
+// typed in GB of 10^9 bytes, as tenancy counts them. `statement.read_threshold_bytes` and `results.download_max_rows`
+// are not on the page: nothing reads them in 0.2 (no `:estimate`, no result download), so setting them would change
+// nothing.
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/settings.ts";
@@ -13,7 +15,6 @@ export type Setting = components["schemas"]["Setting"];
 export const SETTING_KEYS = {
   compute: "compute.default",
   quota: "schema.personal_quota_bytes",
-  rows: "results.download_max_rows",
 } as const;
 export type SettingField = keyof typeof SETTING_KEYS;
 export type Field = SettingField | "name";
@@ -21,11 +22,11 @@ export const SETTING_FIELDS = Object.keys(SETTING_KEYS) as SettingField[];
 
 const GB = 1e9;
 
-/** A setting's value as its field shows it: an id, a number of GB, a count; empty for `null`. */
+/** A setting's value as its field shows it: an id or a number of GB; empty for `null`. */
 export function textOf(field: SettingField, value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value !== "number") return "";
-  return field === "quota" ? plain(value / GB) : String(value);
+  return plain(value / GB);
 }
 
 /** A number without an exponent: 1e-9 is `0.000000001`, which the field takes back. */
@@ -39,11 +40,7 @@ export type Parsed = { ok: true; value: string | number | null } | { ok: false; 
 export function parse(field: SettingField, text: string): Parsed {
   const t = text.trim();
   if (field === "compute") return { ok: true, value: t === "" ? null : t };
-  if (field === "rows") {
-    const n = /^(\d+|\d{1,3}(,\d{3})+)$/.test(t) ? Number(t.replaceAll(",", "")) : 0;
-    return n >= 1 && Number.isSafeInteger(n) ? { ok: true, value: n } : { ok: false, problem: m.rowsInvalid() };
-  }
-  if (field === "quota" && t === "") return { ok: true, value: null };
+  if (t === "") return { ok: true, value: null };
   const bytes = /^\d+(\.\d{1,9})?$/.test(t) ? Math.round(Number(t) * GB) : NaN;
   return Number.isSafeInteger(bytes) ? { ok: true, value: bytes } : { ok: false, problem: m.sizeInvalid() };
 }
