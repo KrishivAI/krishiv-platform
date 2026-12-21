@@ -61,6 +61,13 @@ impl StoreProposals {
             return Err(only_agents());
         }
         let filed = file_proposal(&request.arguments)?;
+        // A diff is free text, which belongs in the organization's storage, and nothing writes it there yet.
+        if matches!(filed, FileProposal::Diff { .. }) {
+            return Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "A `diff` proposal is not taken yet; file an `api` proposal.",
+            ));
+        }
         let agent = Agent {
             kind: request.principal.kind,
             org_id: org,

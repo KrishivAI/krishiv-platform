@@ -29,7 +29,7 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     DashboardId, FileWriteHandleId, OidcProviderId, OperationId, PersonId, PlatformId as _,
-    SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId, WorkspaceId,
+    ProposalId, SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -148,6 +148,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_organization", [200, 200, 200, 200]),
     ("get_organization_quotas", [200, 200, 200, 200]),
     ("get_person", [403, 403, 403, 200]),
+    ("get_proposal", [404, 404, 404, 200]),
     ("get_query", [404, 404, 404, 200]),
     ("get_saved_query", [404, 404, 404, 404]),
     ("get_saved_query_version", [404, 404, 404, 404]),
@@ -191,6 +192,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_org_role_bindings", [403, 403, 403, 200]),
     ("list_people", [403, 403, 403, 200]),
     ("list_person_owned", [403, 403, 403, 200]),
+    ("list_proposals", [200, 200, 404, 200]),
     ("list_queries", [200, 200, 404, 200]),
     ("list_role_bindings", [403, 403, 404, 200]),
     ("list_saved_queries", [200, 200, 404, 200]),
@@ -272,6 +274,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("update_team", [403, 403, 403, 412]),
     ("update_context_item", [403, 403, 404, 404]),
     ("update_webhook", [403, 403, 404, 404]),
+    ("withdraw_proposal", [404, 404, 404, 200]),
     ("update_workspace", [403, 403, 404, 412]),
 ];
 
@@ -687,6 +690,17 @@ impl World {
             self.name(id, OperationId::from_uuid(operation));
         }
 
+        // The admin's own proposal: nobody else sees it, as it is not one that needs `manage` on the workspace.
+        let proposal = self
+            .plant(
+                "INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, \
+                 target, object_type, object_id, verb, payload, payload_sha256, payload_bytes, expires_at) \
+                 VALUES ($1, $2, gen_random_uuid(), 'api', $3, 'Asha Rao', 'mcp', 'Start etl', 'start_compute', \
+                 'workspace', 'w', 'use', '{}', decode(repeat('00', 32), 'hex'), 2, now() + interval '1 day') \
+                 RETURNING id",
+            )
+            .await?;
+        self.name("proposal", ProposalId::from_uuid(proposal));
         let person = PersonId::from_uuid(self.member("target", None).await?);
         self.name("person", person);
         self.name("principal", person);

@@ -33,8 +33,8 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    AuditRecords, PersonId, PlatformId as _, ServicePrincipalId, SessionId, TeamId, TokenId,
-    WebhookId, WorkspaceId, audit_action,
+    AuditRecords, PersonId, PlatformId as _, ProposalId, ServicePrincipalId, SessionId, TeamId,
+    TokenId, WebhookId, WorkspaceId, audit_action,
 };
 use platformd::managed::StorageRoot;
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
@@ -1391,6 +1391,26 @@ async fn every_operation_leaves_records() -> TestResult {
         assert_eq!(found["principal"]["name"], "Ravi");
         run.made(get, to(&text(found, "id")?)).await?;
     }
+    // A proposal of the caller's own, put in by SQL: only an agent files one, and its route is under `/api/mcp`.
+    let proposal = Uuid::now_v7();
+    let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
+    sqlx::query(
+        "INSERT INTO proposals \
+             (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target, object_type, \
+              object_id, verb, payload, payload_sha256, payload_bytes, expires_at) \
+         VALUES ($1, $2, $3, 'api', $4, 'Asha Rao', 'mcp', 'Start etl', 'start_compute', 'workspace', 'w', 'use', \
+                 '{}', decode(repeat('00', 32), 'hex'), 2, now() + interval '1 day')",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(proposal)
+    .bind(run.w.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let withdraw = ProposalId::from_uuid(proposal).to_string();
+    run.made("withdraw_proposal", to(&withdraw)).await?;
+    run.fails("withdraw_proposal", to(&withdraw)).await?;
     // A webhook, put in as the create would: the server here has no secrets store to make its secret.
     let webhook = Uuid::now_v7();
     let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;

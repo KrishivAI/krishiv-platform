@@ -69,7 +69,7 @@ fn text<T: serde::Serialize>(value: T) -> String {
 }
 
 fn proposal(row: &sqlx::postgres::PgRow) -> Result<ProposalRow, sqlx::Error> {
-    let bytes: i32 = row.try_get("payload_bytes")?;
+    let bytes: i64 = row.try_get("payload_bytes")?;
     Ok(ProposalRow {
         id: row.try_get("id")?,
         kind: parse(row.try_get("kind")?)?,
@@ -104,7 +104,7 @@ pub struct Proposer<'a> {
     pub name: &'a str,
 }
 
-/// What [`file`] did.
+/// What [`file()`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Filed {
     /// A new proposal.
@@ -182,7 +182,7 @@ pub async fn file(
     .bind(inline)
     .bind(object)
     .bind(prepared.payload_sha256.as_slice())
-    .bind(i32::try_from(prepared.payload_bytes).unwrap_or(i32::MAX))
+    .bind(i64::try_from(prepared.payload_bytes).unwrap_or(i64::MAX))
     .bind(open_ttl_seconds as f64)
     .fetch_one(&mut *conn)
     .await?;
