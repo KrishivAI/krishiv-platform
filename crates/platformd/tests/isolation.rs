@@ -111,6 +111,18 @@ enum Class {
 /// Every public `GET` of [`platformd::entries`], classified. Adding a `GET` to the table means adding it here.
 const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/version", Class::PreAuth),
+    (
+        "/api/v1/w/{ws}/proposals",
+        Class::NotInSuite(
+            "proposals, the inbox of agents' changes: this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/proposals/{proposal}",
+        Class::NotInSuite(
+            "proposals, the inbox of agents' changes: this suite does not mount it yet",
+        ),
+    ),
     // The install's registry of audit actions: one fixed list, the same for every organization.
     ("/api/v1/audit/actions", Class::PreAuth),
     (

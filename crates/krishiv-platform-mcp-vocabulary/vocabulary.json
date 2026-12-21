@@ -371,6 +371,96 @@
       }
     },
     {
+      "name": "propose_change",
+      "group": "platform",
+      "class": "write",
+      "returns_data": "no",
+      "server": "platform",
+      "since": "0.2",
+      "stability": "preview",
+      "description": "Ask a person to make a change. This files a proposal and changes nothing: somebody who holds the right accepts or rejects it. The answer has the proposal's id and a link to it.",
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
+      "input": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`api` for one API operation, `diff` for a change to one file.",
+            "x-since": "0.2",
+            "enum": [
+              "api",
+              "diff"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line for the person who decides.",
+            "x-since": "0.2",
+            "x-content": true
+          },
+          "operation": {
+            "type": "string",
+            "description": "For `api`: the operation's id.",
+            "x-since": "0.2"
+          },
+          "arguments": {
+            "type": "object",
+            "description": "For `api`: its path parameters and its body.",
+            "x-since": "0.2",
+            "x-content": true
+          },
+          "file": {
+            "type": "string",
+            "description": "For `diff`: the file's id.",
+            "x-since": "0.2"
+          },
+          "base_version": {
+            "type": "string",
+            "description": "For `diff`: the version you read.",
+            "x-since": "0.2"
+          },
+          "diff": {
+            "type": "string",
+            "description": "For `diff`: a unified diff.",
+            "x-since": "0.2",
+            "x-content": true
+          }
+        },
+        "required": [
+          "kind",
+          "summary"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "proposal": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal",
+          "state",
+          "url",
+          "expires_at"
+        ]
+      }
+    },
+    {
       "name": "query_history",
       "group": "data",
       "class": "read",
@@ -389,7 +479,13 @@
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["queued", "running", "finished", "failed", "cancelled"],
+            "enum": [
+              "queued",
+              "running",
+              "finished",
+              "failed",
+              "cancelled"
+            ],
             "description": "Only queries with this status.",
             "x-since": "0.2"
           },
@@ -408,29 +504,98 @@
       },
       "result": {
         "type": "object",
-        "required": ["queries", "next_page_token"],
+        "required": [
+          "queries",
+          "next_page_token"
+        ],
         "properties": {
           "queries": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["id", "status", "compute", "principal", "statement", "submitted_at", "ended_at", "duration_ms", "rows_read", "bytes_scanned", "error_class"],
+              "required": [
+                "id",
+                "status",
+                "compute",
+                "principal",
+                "statement",
+                "submitted_at",
+                "ended_at",
+                "duration_ms",
+                "rows_read",
+                "bytes_scanned",
+                "error_class"
+              ],
               "properties": {
-                "id": { "type": "string" },
-                "status": { "type": "string" },
-                "compute": { "type": ["string", "null"] },
-                "principal": { "type": ["string", "null"] },
-                "statement": { "type": ["string", "null"] },
-                "submitted_at": { "type": ["string", "null"] },
-                "ended_at": { "type": ["string", "null"] },
-                "duration_ms": { "type": ["integer", "null"] },
-                "rows_read": { "type": ["integer", "null"] },
-                "bytes_scanned": { "type": ["integer", "null"] },
-                "error_class": { "type": ["string", "null"] }
+                "id": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "compute": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "principal": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "statement": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "submitted_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ended_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "duration_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "rows_read": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "bytes_scanned": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "error_class": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
               }
             }
           },
-          "next_page_token": { "type": ["string", "null"] }
+          "next_page_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       }
     },
@@ -484,7 +649,9 @@
             "x-since": "0.1"
           }
         },
-        "required": ["sql"],
+        "required": [
+          "sql"
+        ],
         "additionalProperties": false
       },
       "result": {
@@ -598,23 +765,54 @@
       "result": {
         "type": "object",
         "properties": {
-          "name": { "type": "string", "x-since": "0.1" },
-          "version": { "type": "string", "x-since": "0.1" },
-          "protocolVersion": { "type": "string", "x-since": "0.1" },
-          "supportedVersions": { "type": "array", "items": { "type": "string" }, "x-since": "0.1" },
-          "readOnly": { "type": "boolean", "x-since": "0.1" },
-          "vocabularyVersion": { "type": "string", "x-since": "0.1" },
-          "dataToolsVersion": { "type": "string", "x-since": "0.1" },
+          "name": {
+            "type": "string",
+            "x-since": "0.1"
+          },
+          "version": {
+            "type": "string",
+            "x-since": "0.1"
+          },
+          "protocolVersion": {
+            "type": "string",
+            "x-since": "0.1"
+          },
+          "supportedVersions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "x-since": "0.1"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "x-since": "0.1"
+          },
+          "vocabularyVersion": {
+            "type": "string",
+            "x-since": "0.1"
+          },
+          "dataToolsVersion": {
+            "type": "string",
+            "x-since": "0.1"
+          },
           "majors": {
             "type": "array",
             "x-since": "0.1",
             "items": {
               "type": "object",
               "properties": {
-                "major": { "type": "integer" },
-                "address": { "type": "string" }
+                "major": {
+                  "type": "integer"
+                },
+                "address": {
+                  "type": "string"
+                }
               },
-              "required": ["major", "address"]
+              "required": [
+                "major",
+                "address"
+              ]
             }
           },
           "previewTools": {
@@ -622,8 +820,14 @@
             "x-since": "0.1",
             "items": {
               "type": "object",
-              "properties": { "name": { "type": "string" } },
-              "required": ["name"]
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ]
             }
           },
           "deprecatedTools": {
@@ -632,10 +836,16 @@
             "items": {
               "type": "object",
               "properties": {
-                "name": { "type": "string" },
-                "sunset": { "type": "string" }
+                "name": {
+                  "type": "string"
+                },
+                "sunset": {
+                  "type": "string"
+                }
               },
-              "required": ["name"]
+              "required": [
+                "name"
+              ]
             }
           }
         },

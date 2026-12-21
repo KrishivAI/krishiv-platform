@@ -2,3 +2,5 @@
 - Internal: the `proposals` store (file with the ten-minute repeat answer, list, get, withdraw) and the registry of operations that take proposals (context item update and delete) in `krishiv-platform-catalog`.
 - Internal: `propose` files a proposal for an agent's principal and refuses every other kind (AM-T7a part 2, the service; the routes and the tool come next).
 - Added: the inbox of proposals: `GET /w/{ws}/proposals`, `GET /w/{ws}/proposals/{proposal}` and `POST /w/{ws}/proposals/{proposal}:withdraw`. A person sees what they filed and, as a workspace admin, what is waiting on `manage` of the workspace.
+
+An agent files a proposal through the MCP tool `propose_change`: the token names the agent, the platform checks the principal is an agent and files the proposal in the inbox. A person is refused. Filing writes an `mcp_proposal.file` audit record whose details carry the outcome `proposed`; it moves to the shared activity writer when that lands.

@@ -381,6 +381,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("kernel.stop", &["stop_kernel"]),
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
+    action("mcp_proposal.file", &["mcp_propose_change"]),
     action("mcp_statement.run", &["mcp_run_statement"]),
     action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
@@ -431,6 +432,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("proposal.withdraw", &["withdraw_proposal"]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),

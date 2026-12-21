@@ -18,6 +18,7 @@ axum = { workspace = true }
 http = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
+krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
 krishiv-platform-compute-kubernetes = { workspace = true }

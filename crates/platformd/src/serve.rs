@@ -132,6 +132,7 @@ use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
+use krishiv_platform_mcp::proposals::{PROPOSALS, run_propose};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
@@ -183,6 +184,7 @@ use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
+use crate::mcp_proposals::StoreProposals;
 use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
@@ -1325,13 +1327,17 @@ async fn programs_router(
         install_id,
         [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
     );
-    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS]).map_err(ServeError::Table)?;
+    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS, &PROPOSALS])
+        .map_err(ServeError::Table)?;
     Ok(
         ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(peers))?
             .mount(&STATEMENTS, run_statement)?
             .mount(&READS, run_read)?
+            .mount(&PROPOSALS, run_propose)?
             .finish(
-                mcp_statements::backends(store, engine).with_reads(reads),
+                mcp_statements::backends(store, engine)
+                    .with_reads(reads)
+                    .with_proposals(Arc::new(StoreProposals::new(store.clone()))),
                 FrameConfig {
                     metrics,
                     ..FrameConfig::default()
