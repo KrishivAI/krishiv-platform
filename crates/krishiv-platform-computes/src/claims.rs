@@ -1604,7 +1604,6 @@ impl Fenced {
     /// # Errors
     /// The database.
     pub async fn switch(&mut self, s: &Switch<'_>) -> Result<bool, StoreError> {
-        self.moved = true;
         let k = self.claim.key;
         let at = s.at.as_microsecond();
         let took = sqlx::query(
@@ -1623,6 +1622,7 @@ impl Fenced {
         if took.rows_affected() != 1 {
             return Ok(false);
         }
+        self.moved = true;
         let drained = sqlx::query(
             "UPDATE compute_members SET accepts_new = false, state = 'draining', state_reason = 'replaced', \
                  generation = generation + 1, updated_at = to_timestamp($5::bigint / 1000000.0) \

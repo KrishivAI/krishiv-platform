@@ -15,6 +15,7 @@ use krishiv_platform_computes::compute_state::{DesiredState, StopReason};
 use krishiv_platform_computes::member::MemberState;
 use krishiv_platform_computes::reconcile::{self, Action, Policy};
 use krishiv_platform_computes::refusal::StartRefusal;
+use krishiv_platform_store::StoreError;
 use krishiv_platform_testkit::TestDb;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -771,5 +772,78 @@ async fn a_switch_swaps_who_takes_sessions_and_cuts_the_bill_in_one_commit() -> 
         .await?
         .ok_or("fence")?;
     assert!(!f.switch(&switch).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_switch_whose_old_member_no_longer_serves_is_refused_and_leaves_the_new_one_as_it_was()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "kb1g-refuse").await?;
+    let now = later(1)?;
+    let c = claimed(&db, Uuid::new_v4(), now).await?.ok_or("claim")?;
+    let (old_id, new_id) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    // Neither member takes sessions: the old one has already stopped serving.
+    for id in [old_id, new_id] {
+        f.insert_member(
+            &NewMember {
+                id,
+                size: "small".to_owned(),
+                start_cause: StartCause::Start,
+                accepts_new: false,
+                created_at: now,
+            },
+            None,
+        )
+        .await?;
+    }
+    f.commit().await?;
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let snap = f.snapshot(now).await?.ok_or("snapshot")?;
+    let mut rows = Vec::new();
+    for mut m in snap.members {
+        m.state = MemberState::Running;
+        m.address = Some("127.0.0.1:15003".to_owned());
+        m.started_at = Some(now);
+        m.ready_at = Some(now);
+        assert!(f.update_member(&m, now).await?);
+        rows.push(m);
+    }
+    f.commit().await?;
+    let old = rows.iter().find(|m| m.id == old_id).ok_or("old")?;
+    let new = rows.iter().find(|m| m.id == new_id).ok_or("new")?;
+
+    let at = later(30)?;
+    let mut f = claims::fence(&db.store, &c, at, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let refused = f
+        .switch(&Switch {
+            new,
+            old,
+            compute_name: "etl",
+            at,
+        })
+        .await;
+    assert!(
+        matches!(refused, Err(StoreError::Refused(_))),
+        "{refused:?}"
+    );
+    // The caller drops the fence: the first update rolls back with the transaction.
+    drop(f);
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let new_takes: bool = sqlx::query_scalar(
+        "SELECT accepts_new FROM compute_members WHERE compute_id = $1 AND id = $2",
+    )
+    .bind(key.compute_id)
+    .bind(new_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    assert!(!new_takes, "the new member was left as it was");
     Ok(())
 }
