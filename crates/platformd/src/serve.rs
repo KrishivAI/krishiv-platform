@@ -1830,7 +1830,7 @@ fn browser_origin(endpoint: &str) -> Option<&str> {
         log(
             "console",
             &format!(
-                "{}: the browser cannot upload to `{endpoint}`: a host there is letters, digits, `-` and `.` only",
+                "{}: the browser cannot upload to `{endpoint}`: the policy header cannot name it",
                 crate::object_store::URL
             ),
         );
