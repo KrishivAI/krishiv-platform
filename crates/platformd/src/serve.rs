@@ -764,7 +764,7 @@ pub(crate) async fn step<T>(
 
 /// A process past its checks, with both addresses bound.
 pub struct Started {
-    store: Store,
+    pub(crate) store: Store,
     ops: TcpListener,
     public: TcpListener,
     programs: Option<(UnixListener, Router, PathBuf)>,
@@ -774,7 +774,7 @@ pub struct Started {
     /// process serves.
     keys: PlatformKeys,
     ops_router: Router,
-    public_router: Router,
+    pub(crate) public_router: Router,
     ready: Arc<Ready>,
     extra_work: Vec<Arc<dyn Work>>,
     /// The worker that copies and clears the volumes' files; `None` without a store for them.
