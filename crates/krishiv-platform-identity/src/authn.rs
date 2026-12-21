@@ -68,6 +68,9 @@ pub struct Signed {
     pub scope: Option<TokenScope>,
     /// The workspaces a token is limited to; empty for a session and for a token of every workspace.
     pub workspaces: Vec<Uuid>,
+    /// A token's end ([`token::Live::expires_at`]); `None` for a session and a token without end. A signed token made
+    /// for this caller ends no later (token exchange note [R 6]).
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 impl Signed {
@@ -179,6 +182,7 @@ async fn find(store: &Store, headers: &HeaderMap) -> Result<Option<Signed>, Fail
             token_kind: Some(t.kind),
             scope: Some(t.scope),
             workspaces: t.workspaces,
+            expires_at: t.expires_at,
         }));
     }
     let Some(text) = cookie(headers, session::COOKIE) else {
@@ -200,6 +204,7 @@ async fn find(store: &Store, headers: &HeaderMap) -> Result<Option<Signed>, Fail
         token_kind: None,
         scope: None,
         workspaces: Vec::new(),
+        expires_at: None,
     }))
 }
 

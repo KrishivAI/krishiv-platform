@@ -212,7 +212,7 @@ fn the_compute_token_carries_its_claims_and_no_other() -> TestResult {
     let key = VerifyingKey::from_sec1_bytes(&signer.public_key())?;
     let mut ids = Vec::new();
     for _ in 0..2 {
-        let minted = signer.compute_token(subject, now)?;
+        let minted = signer.compute_token(subject, now, None)?;
         let parts: Vec<&str> = minted.token.expose().split('.').collect();
         let [header, claims, signature] = parts.as_slice() else {
             return Err(format!("not a compact JWS: {} parts", parts.len()).into());

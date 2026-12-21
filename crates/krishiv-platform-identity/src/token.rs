@@ -427,6 +427,9 @@ pub struct Live {
     pub scope: TokenScope,
     /// The workspaces it is limited to; empty for every workspace of the principal.
     pub workspaces: Vec<Uuid>,
+    /// When it ends, to the second below; `None` for a service token without end. A signed token made with it
+    /// ends no later (token exchange note [R 6]).
+    pub expires_at: Option<jiff::Timestamp>,
 }
 
 /// The live token a request's text names, in a transaction already under the organization of [`parse`]`(text)`;
@@ -444,9 +447,11 @@ pub async fn find(
     let Some((kind, org_id)) = parse(text) else {
         return Ok(None);
     };
-    let row: Option<(Uuid, Uuid, String, Option<Vec<Uuid>>)> = sqlx::query_as(
+    let row: Option<(Uuid, Uuid, String, Option<Vec<Uuid>>, Option<i64>)> = sqlx::query_as(
         "WITH live AS ( \
-             SELECT t.id, t.principal_id, t.scope, t.workspace_ids, t.last_used_at FROM api_tokens t \
+             SELECT t.id, t.principal_id, t.scope, t.workspace_ids, t.last_used_at, \
+                    floor(extract(epoch FROM t.expires_at))::int8 AS ends \
+             FROM api_tokens t \
              JOIN principals p ON p.org_id = t.org_id AND p.id = t.principal_id \
              WHERE t.org_id = $1 AND t.hash = $2 AND t.kind = $3 AND p.state = 'active' \
                AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp()) \
@@ -459,7 +464,7 @@ pub async fn find(
                AND (live.last_used_at IS NULL \
                     OR live.last_used_at < clock_timestamp() - make_interval(secs => $6)) \
          ) \
-         SELECT id, principal_id, scope, workspace_ids FROM live",
+         SELECT id, principal_id, scope, workspace_ids, ends FROM live",
     )
     .bind(org_id)
     .bind(hash(text).as_slice())
@@ -470,7 +475,11 @@ pub async fn find(
     .bind(CLI_IDLE_DAYS)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(row.and_then(|(id, principal_id, scope, workspaces)| {
+    Ok(row.and_then(|(id, principal_id, scope, workspaces, ends)| {
+        let expires_at = match ends {
+            Some(second) => Some(jiff::Timestamp::from_second(second).ok()?),
+            None => None,
+        };
         Some(Live {
             org_id,
             id: TokenId::from_uuid(id),
@@ -478,6 +487,7 @@ pub async fn find(
             principal_id,
             scope: parse_scope(&scope)?,
             workspaces: workspaces.unwrap_or_default(),
+            expires_at,
         })
     }))
 }
