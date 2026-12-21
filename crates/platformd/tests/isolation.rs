@@ -20,6 +20,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_access::cache::Cache;
+use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
@@ -27,19 +28,20 @@ use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
-    ApiRouter, Caller, CallerToken, FrameConfig, Listener, Method, RouteEntry, RouteTable,
-    frame_entries,
+    ApiRouter, FrameConfig, Listener, Method, RouteEntry, RouteTable, frame_entries,
 };
+use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes;
 use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
@@ -51,8 +53,8 @@ use krishiv_platform_store::install::init_identity;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
-    McpClientId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId,
-    TeamId, TokenId, WorkspaceId,
+    BranchId, McpClientId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
+    ServicePrincipalId, TeamId, TokenId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -65,6 +67,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 enum Class {
     /// Under `/api/v1/w/{ws}/`: the other organization's workspace is absent.
     Workspace,
+    /// Under `/api/v1/w/{ws}/`, an answer of figures that names no id (the workspace's health): as
+    /// [`Class::Workspace`], except that the caller's own answer is not required to show an id of its own.
+    WorkspaceFigures,
     /// Under `/api/v1/org/`: the caller's organization; the answer holds nothing of the other one.
     Org,
     /// `/api/v1/me` and under it: the caller's own; the answer holds nothing of the other organization.
@@ -124,6 +129,12 @@ const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/computes/{compute}/decisions",
+        Class::NotServed(
+            "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/compute-sizes",
         Class::NotServed(
             "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
@@ -141,9 +152,67 @@ const CLASSES: &[(&str, Class)] = &[
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
         ),
     ),
+    (
+        "/api/v1/w/{ws}/alert-rules",
+        Class::NotServed(
+            "alert rules (platformd's `mount_alert_rules`): this suite does not mount them yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/alert-rules/{rule}",
+        Class::NotServed(
+            "alert rules (platformd's `mount_alert_rules`): this suite does not mount them yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/audit",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/audit/{record}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/org/audit",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/org/audit/{record}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/notebook-sessions/{session}",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/notebook-presence/{file}",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/kernels",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),
+    ("/api/v1/w/{ws}/health", Class::WorkspaceFigures),
+    ("/api/v1/w/{ws}/me/capabilities", Class::Workspace),
+    (
+        "/api/v1/org/flags",
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
+    ),
+    (
+        "/api/v1/org/flags/{flag}",
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
+    ),
     (
         "/api/v1/w/{ws}/webhooks",
         Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
@@ -155,6 +224,10 @@ const CLASSES: &[(&str, Class)] = &[
     (
         "/api/v1/w/{ws}/webhooks/{webhook}/deliveries",
         Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/flags",
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
     ),
     ("/api/v1/auth/setup/{code}", Class::PreAuth),
     ("/api/v1/auth/oidc/{provider}/callback", Class::PreAuth),
@@ -221,6 +294,12 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/org/settings/{key}",
         Class::NotServed("organization settings, TN1-1 part c"),
     ),
+    (
+        "/api/v1/org/system/health",
+        // An organization admin's page of the install's own state (no object of any organization), mounted by
+        // `serve` only; its refusals are in `tests/system_health.rs`.
+        Class::NotInSuite("system health, OP1-c2: the install's state, no organization's object"),
+    ),
     ("/api/v1/org/role-bindings", Class::Org),
     ("/api/v1/org/grants", Class::Org),
     (
@@ -249,6 +328,8 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/lookup", Class::Securable),
     ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
     ("/api/v1/w/{ws}/context", Class::Workspace),
+    ("/api/v1/w/{ws}/branches", Class::Workspace),
+    ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
 ];
 
 /// The entries this suite's router serves: the modules' own mount lists, kept in step with [`app`] by hand. A
@@ -289,6 +370,8 @@ struct Side {
     catalog: Uuid,
     schema: Uuid,
     table: Uuid,
+    /// A branch of that table.
+    branch: Uuid,
     token: String,
     token_id: String,
     /// The user code of a pending device sign-in request of the organization.
@@ -321,6 +404,7 @@ impl Side {
             self.catalog,
             self.schema,
             self.table,
+            self.branch,
         ] {
             out.push(id.hyphenated().to_string());
             out.push(id.simple().to_string());
@@ -457,7 +541,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, ws, admin],
     )
     .await?;
-    let [catalog, schema, table] = std::array::from_fn(|_| Uuid::new_v4());
+    let [catalog, schema, table, branch] = std::array::from_fn(|_| Uuid::new_v4());
     for (sql, ids) in [
         (
             "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
@@ -484,6 +568,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             "INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) \
              VALUES ($1, $2, $4, 1, 'm', $3)",
             vec![table],
+        ),
+        (
+            "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
+             VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
+            vec![branch, table],
         ),
     ] {
         let mut binds = vec![org, ws, admin];
@@ -566,6 +655,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         catalog,
         schema,
         table,
+        branch,
         token: made.text.expose().to_owned(),
         token_id: made.id.to_string(),
         user_code: device.user_code.expose().to_owned(),
@@ -579,18 +669,18 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
 struct NoFiles;
 
 impl Commits for NoFiles {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         unreachable!("nothing is committed")
     }
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         unreachable!("nothing is committed")
     }
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         unreachable!("no table has a file")
     }
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
@@ -609,6 +699,8 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
             authenticate,
         ));
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
+    // The health page with no part: `unavailable`, `200` for the caller's own workspace.
+    let router = mount_health(router, &Health::new(db.store.clone()))?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
         .mount_audit_actions()?;
@@ -620,6 +712,9 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
+    // No pages: who sees the workspace is asked before any page is.
+    let capabilities = Capabilities::new(Arc::new(RoleCheck::new(db.store.clone())), &[], &[]);
+    let router = mount_capabilities(router, &capabilities)?;
     let usage = Usage::new(
         db.store.clone(),
         Arc::new(SystemClock),
@@ -630,6 +725,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         trash_routes::mount_trash(router, &platformd::trash::trash_routes(db.store.clone()))?;
     let browse = platformd::trash::browse_routes(db.store.clone(), Arc::new(NoFiles));
     let router = mount_browse(router, &browse)?;
+    let router = mount_branches(router, &platformd::trash::branch_routes(db.store.clone()))?;
     let router = mount_context(router, &platformd::context_items(db.store.clone()))?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
@@ -758,6 +854,10 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
         _ => vec![String::new()],
     }
 }
+
+/// The [`Class::Workspace`] routes whose answer names no object at all, so it cannot show one of the caller's own: the
+/// capabilities are kinds, pages and verbs.
+const NAMES_NO_OBJECT: &[&str] = &["/api/v1/w/{ws}/me/capabilities"];
 
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
 fn assert_own_only(answer: &Value, me: &Side, other: &Side, what: &str) {
@@ -888,16 +988,17 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
     let w = world().await?;
     let absent = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
     let mut tested = 0;
+    let mut figures = 0;
     for entry in public_gets() {
-        if CLASSES
+        let class = CLASSES
             .iter()
             .find(|(p, _)| *p == entry.path)
-            .map(|(_, c)| *c)
-            != Some(Class::Workspace)
-        {
-            continue;
+            .map(|(_, c)| *c);
+        match class {
+            Some(Class::Workspace) => tested += 1,
+            Some(Class::WorkspaceFigures) => figures += 1,
+            _ => continue,
         }
-        tested += 1;
         for (me, other) in w.pairs() {
             for i in 0..workspace_queries(entry.path, "").len() {
                 let uri = |ws: &str| {
@@ -914,7 +1015,12 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                     "GET {} own: {own}",
                     uri(&me.ws_id())
                 );
-                assert_own_only(&own, me, other, &format!("GET {} own", uri(&me.ws_id())));
+                let what = format!("GET {} own", uri(&me.ws_id()));
+                if class == Some(Class::WorkspaceFigures) || NAMES_NO_OBJECT.contains(&entry.path) {
+                    assert!(leaks(&own, other).is_empty(), "{what}: {own}");
+                } else {
+                    assert_own_only(&own, me, other, &what);
+                }
                 let (status, theirs) = w.send(me, "GET", &uri(&other.ws_id()), None).await?;
                 assert_eq!(
                     status,
@@ -943,7 +1049,8 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 8, "the workspace GETs served");
+    assert_eq!(tested, 10, "the workspace GETs served");
+    assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
@@ -975,20 +1082,21 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
                 .any(|(q, c)| p == q && *c == Class::Securable)
         })
         .collect();
-    assert_eq!(paths.len(), 7, "the securables' GETs served");
-    let uri = |path: &str, ws: &str, [catalog, schema, table]: [Uuid; 3]| {
+    assert_eq!(paths.len(), 8, "the securables' GETs served");
+    let uri = |path: &str, ws: &str, [catalog, schema, table, branch]: [Uuid; 4]| {
         let uri = path
             .replace("{ws}", ws)
             .replace("{cat}", &catalog.to_string())
             .replace("{sch}", &schema.to_string())
-            .replace("{id}", &table.to_string());
+            .replace("{id}", &table.to_string())
+            .replace("{branch}", &BranchId::from_uuid(branch).to_string());
         if path.ends_with("/lookup") {
             format!("{uri}?name=main.sales.orders")
         } else {
             uri
         }
     };
-    let ids = |s: &Side| [s.catalog, s.schema, s.table];
+    let ids = |s: &Side| [s.catalog, s.schema, s.table, s.branch];
     for (me, other) in w.pairs() {
         for path in &paths {
             let own = uri(path, &me.ws_id(), ids(me));
@@ -996,7 +1104,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             assert_eq!(status, StatusCode::OK, "GET {own}: {answer}");
             assert_own_only(&answer, me, other, &format!("GET {own}"));
 
-            let none = [(); 3].map(|()| Uuid::new_v4());
+            let none = [(); 4].map(|()| Uuid::new_v4());
             let absent = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
             let (status, gone) = w.send(me, "GET", &uri(path, &absent, none), None).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "GET {path} absent: {gone}");
@@ -1018,6 +1126,10 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             let body = json!({"comment": "not yours"});
             let (status, answer) = w.send(me, "PATCH", &uri, Some(body)).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "PATCH {uri}: {answer}");
+            let branch = BranchId::from_uuid(other.branch);
+            let uri = format!("/api/v1/w/{ws}/branches/{branch}");
+            let (status, answer) = w.send(me, "DELETE", &uri, None).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "DELETE {uri}: {answer}");
         }
     }
     for s in [&w.a, &w.b] {

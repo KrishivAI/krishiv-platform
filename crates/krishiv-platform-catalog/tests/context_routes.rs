@@ -11,9 +11,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
-use krishiv_platform_api::{
-    ApiRouter, Caller, CallerToken, FrameConfig, Listener, RouteEntry, RouteTable,
-};
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_catalog::context::reads::Asked;
 use krishiv_platform_catalog::context::routes::{entries, mount_context};
@@ -22,7 +20,7 @@ use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::gate::{Gate, Object, Verb, View, ViewFuture};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_catalog::iceberg::store::TableRow;
@@ -134,20 +132,20 @@ impl TableFiles for OneSchema {
 }
 
 impl Commits for OneSchema {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         Arc::new(OneSchema)
     }
 
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async { Err(sqlx::Error::Protocol(NO_COMMIT.to_owned())) })
     }
 
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         Arc::new(OneSchema)
     }
 

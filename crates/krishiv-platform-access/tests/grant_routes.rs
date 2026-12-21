@@ -14,19 +14,21 @@ use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::DecisionCheck;
-use krishiv_platform_access::decision::{Kind, Node};
+use krishiv_platform_access::decision::{Kind, Node, Verb};
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::{
-    AGENT_GRANT_NOT_ALLOWED, GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture,
-    mount_grants, workspace_named,
+    AGENT_GRANT_NOT_ALLOWED, GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, created_in,
+    grantable, mount_grants, workspace_named,
 };
 use krishiv_platform_access::grants;
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{LAST_ADMIN, RoleRoutes, mount_roles};
 use krishiv_platform_access::roles;
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::workspace_admin::WorkspaceAdmin as _;
 use krishiv_platform_api::{ApiRouter, Caller, CallerToken, FrameConfig, Listener, RouteTable};
 use krishiv_platform_store::Store;
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -550,6 +552,32 @@ async fn an_agent_is_never_granted_manage_and_the_refusal_is_recorded() -> TestR
     Ok(())
 }
 
+#[test]
+fn a_kind_is_created_in_one_container_and_a_branch_in_the_workspace() {
+    for created in Kind::ALL {
+        let within: Vec<Kind> = Kind::ALL
+            .into_iter()
+            .filter(|kind| created_in(created, *kind))
+            .collect();
+        let expected: &[Kind] = match created {
+            Kind::Workspace | Kind::ForeignCatalog | Kind::ExternalLocation => &[],
+            Kind::Schema => &[Kind::Catalog],
+            Kind::Table
+            | Kind::View
+            | Kind::MetricView
+            | Kind::MaterializedView
+            | Kind::StreamingTable
+            | Kind::Volume
+            | Kind::Function
+            | Kind::Secret => &[Kind::Schema],
+            _ => &[Kind::Workspace],
+        };
+        assert_eq!(within, expected, "{created:?}");
+        // What is created somewhere, its container takes a `CREATE` of.
+        assert!(within.iter().all(|k| grantable(*k, Verb::Create(created))));
+    }
+}
+
 #[tokio::test]
 async fn a_grant_change_to_no_principal_leaves_one_failed_record_and_no_row() -> TestResult {
     let w = world().await?;
@@ -699,6 +727,11 @@ async fn bad_bodies_are_400_and_unknown_objects_404() -> TestResult {
             json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["USE"], "kind": "job"}),
             "kind",
         ),
+        // A table is created in a schema: on the workspace the row would give nothing.
+        (
+            json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["CREATE"], "kind": "table"}),
+            "kind",
+        ),
         (
             json!({"object": w.ws_object(), "grantee": "nobody", "verbs": ["USE"]}),
             "grantee",
@@ -729,6 +762,11 @@ async fn bad_bodies_are_400_and_unknown_objects_404() -> TestResult {
         .post(w.admin, json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["CREATE"], "kind": "job"}))
         .await?;
     assert_eq!(status, StatusCode::OK);
+    // A removal still takes that kind: a row from before the rule is not kept for ever.
+    let gone = w
+        .delete(w.admin, json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["CREATE"], "kind": "table"}))
+        .await?;
+    assert_eq!(gone.0, StatusCode::NO_CONTENT, "{}", gone.1);
     let other = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
     for object in [
         format!("workspace/{other}"),
@@ -1427,6 +1465,40 @@ async fn a_workspace_admin_sets_roles_with_a_record_an_event_and_a_list() -> Tes
             ),
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_locked_decision_of_another_module_follows_the_role_in_the_same_transaction()
+-> TestResult {
+    let w = world().await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    for (who, expected) in [
+        (w.admin, true),
+        (w.viewer, false),
+        (w.sp, false),
+        (w.agent, false),
+        (w.stranger, false),
+    ] {
+        let caller = Caller {
+            org_id: w.org,
+            principal_id: who,
+        };
+        let allowed = LockedManage.may_manage(&mut tx, caller, w.ws).await?;
+        assert_eq!(allowed, expected, "{who}");
+    }
+    // The decision reads the caller's rows as the transaction sees them, not a cached answer.
+    sqlx::query("DELETE FROM role_bindings WHERE org_id = $1 AND principal_id = $2")
+        .bind(w.org)
+        .bind(w.admin)
+        .execute(&mut *tx)
+        .await?;
+    let caller = Caller {
+        org_id: w.org,
+        principal_id: w.admin,
+    };
+    assert!(!LockedManage.may_manage(&mut tx, caller, w.ws).await?);
+    tx.rollback().await?;
     Ok(())
 }
 
@@ -2396,6 +2468,165 @@ async fn a_role_change_waits_for_a_held_revoke_and_decides_on_what_it_committed(
         .await?
     };
     assert_eq!((ws_admins, org_admins), (0, 0), "no role was written");
+    Ok(())
+}
+
+/// An RFC 3339 time `hours` from now.
+fn in_hours(hours: i64) -> Result<String, jiff::Error> {
+    Ok(jiff::Timestamp::now()
+        .checked_add(jiff::SignedDuration::from_hours(hours))?
+        .to_string())
+}
+
+impl World {
+    /// Ends every grant with an end, as if it had been given two hours ago; no sweep runs in these tests.
+    async fn end_now(&self) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        sqlx::query(
+            "UPDATE grants SET granted_at = now() - interval '2 hours', expires_at = now() - interval '1 second' \
+             WHERE expires_at IS NOT NULL",
+        )
+        .execute(&mut admin)
+        .await?;
+        Ok(())
+    }
+
+    /// The end the grant list shows for the service principal's direct `USE` on the workspace.
+    async fn shown_end(&self) -> Result<Option<String>, Box<dyn Error>> {
+        let (status, answer) = self.get(self.admin, &self.ws_object(), None).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let row = answer["items"]
+            .as_array()
+            .and_then(|a| a.iter().find(|i| i["grantee"]["id"] == sp(self.sp)))
+            .ok_or("the grant is not listed")?;
+        Ok(row
+            .get("expires_at")
+            .map(|v| v.as_str().unwrap_or("not a text").to_owned()))
+    }
+}
+
+fn same_time(a: Option<String>, b: &str) -> Result<bool, Box<dyn Error>> {
+    let a: jiff::Timestamp = a.ok_or("no end")?.parse()?;
+    // The database keeps microseconds.
+    Ok(a.as_microsecond() == b.parse::<jiff::Timestamp>()?.as_microsecond())
+}
+
+#[tokio::test]
+async fn an_end_is_set_kept_when_absent_and_removed_by_null() -> TestResult {
+    let w = world().await?;
+    let end = in_hours(5)?;
+    let body = json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["USE"]});
+    let mut with_end = body.clone();
+    with_end["expires_at"] = json!(end);
+    let mut without = body.clone();
+    without["expires_at"] = Value::Null;
+
+    let (status, answer) = w.post(w.admin, with_end).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(same_time(w.shown_end().await?, &end)?);
+    let (status, answer) = w.post(w.admin, body).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(same_time(w.shown_end().await?, &end)?);
+    let (status, answer) = w.post(w.admin, without).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(w.shown_end().await?, None);
+    let actions: Vec<String> = w.records().await?.into_iter().map(|r| r.0).collect();
+    // The call without an end changed nothing, so it left no record.
+    assert_eq!(actions, ["grant.create", "grant.update"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_end_the_grant_cannot_take_is_400_and_writes_nothing() -> TestResult {
+    let w = world().await?;
+    w.make_org_admin(w.admin).await?;
+    let body = |verb: &str, end: Value| json!({"object": w.ws_object(), "grantee": sp(w.sp), "verbs": [verb], "expires_at": end});
+    for end in [
+        json!(in_hours(-1)?),
+        json!("tomorrow"),
+        json!("2030-01-01"),
+        json!("2030-01-01T10:00:00"),
+    ] {
+        let (status, answer) = w.post(w.admin, body("USE", end.clone())).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{end} -> {answer}");
+        assert_eq!(
+            answer["error"]["details"][0]["field"], "expires_at",
+            "{end} -> {answer}"
+        );
+    }
+    let (status, answer) = w.post(w.admin, body("MANAGE", json!(in_hours(1)?))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(class(&answer), "KRISHIV_GRANT_EXPIRY_ON_MANAGE", "{answer}");
+    // A removal has no end to set, not even `null`.
+    for end in [json!(in_hours(1)?), Value::Null] {
+        let (status, answer) = w.delete(w.admin, body("USE", end)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(answer["error"]["details"][0]["field"], "expires_at");
+    }
+    let org = json!({"object": w.team_object(), "grantee": person(w.viewer), "verbs": ["MANAGE"], "expires_at": in_hours(1)?});
+    let (status, answer) = w.org_grant(w.admin, "POST", org).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"][0]["field"], "expires_at");
+    assert_eq!(w.rows("workspace", &w.ws.to_string()).await?, vec![]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_the_shared_lists_and_the_explanation_show_an_end_and_drop_the_row_at_it()
+-> TestResult {
+    let w = world().await?;
+    let end = in_hours(5)?;
+    for (object, verb) in [(w.ws_object(), "USE"), (w.compute_object(), "RUN")] {
+        let (status, answer) = w
+            .post(
+                w.admin,
+                json!({"object": object, "grantee": sp(w.sp), "verbs": [verb], "expires_at": end}),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let ask = json!({"verb": "RUN", "object": w.compute_object()});
+    let (status, answer) = w.explain(w.sp, ask.clone()).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["allowed"], true, "{answer}");
+    // The membership has no end; the grant on the compute has.
+    let ends: Vec<(&Value, bool)> = answer["chain"]
+        .as_array()
+        .ok_or("no chain")?
+        .iter()
+        .map(|link| (&link["held_by"], link["expires_at"].is_string()))
+        .collect();
+    assert_eq!(
+        ends,
+        [(&json!("member"), false), (&json!("direct"), true)],
+        "{answer}"
+    );
+    let (_, with_me) = w.shared(w.sp, "direction=with_me").await?;
+    let (_, by_me) = w.shared(w.admin, "direction=by_me").await?;
+    for page in [&with_me, &by_me] {
+        assert_eq!(shared_items(page).len(), 2, "{page}");
+        assert!(
+            same_time(
+                page["items"][0]["expires_at"].as_str().map(str::to_owned),
+                &end
+            )?,
+            "{page}"
+        );
+    }
+
+    w.end_now().await?;
+    let (status, answer) = w.explain(w.sp, ask).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    let (_, with_me) = w.shared(w.sp, "direction=with_me").await?;
+    let (_, by_me) = w.shared(w.admin, "direction=by_me").await?;
+    for page in [&with_me, &by_me] {
+        assert_eq!(shared_items(page), vec![], "{page}");
+    }
+    let (_, answer) = w.get(w.admin, &w.compute_object(), None).await?;
+    assert!(
+        !items(&answer).iter().any(|(who, _, _)| *who == sp(w.sp)),
+        "{answer}"
+    );
     Ok(())
 }
 

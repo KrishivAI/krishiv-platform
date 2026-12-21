@@ -157,7 +157,7 @@ fn org_object_of(object: &str) -> Result<OrgObject, ApiError> {
     })
 }
 
-/// The body's verbs, each once: ones an object of `kind` takes, at least one, no `kind`.
+/// The body's verbs, each once: ones an object of `kind` takes, at least one, no `kind` and no `expires_at`.
 fn verbs_of(body: &GrantChange, kind: OrgKind) -> Result<BTreeSet<OrgVerb>, ApiError> {
     let bad = |field: &str, what: &str| {
         ApiError::invalid_fields(
@@ -167,6 +167,12 @@ fn verbs_of(body: &GrantChange, kind: OrgKind) -> Result<BTreeSet<OrgVerb>, ApiE
     };
     if body.kind.is_some() {
         return Err(bad("kind", "only with CREATE"));
+    }
+    if body.expires_at.is_some() {
+        return Err(ApiError::invalid_fields(
+            "A grant on the organization has no end.",
+            vec![problem("expires_at", "only on an object of a workspace")],
+        ));
     }
     if body.verbs.is_empty() {
         return Err(bad("verbs", "at least one verb"));
@@ -327,6 +333,7 @@ async fn object_grants(
                     verb,
                     kind: String::new(),
                     source: GrantSource::Direct,
+                    expires_at: None,
                 })
             })
             .collect::<Result<Vec<_>, StoreError>>()?;

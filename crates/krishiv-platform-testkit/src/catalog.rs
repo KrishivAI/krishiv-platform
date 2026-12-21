@@ -145,6 +145,18 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
             (XORG, "SELECT (expires_at)"),
         ],
     },
+    // The secrets' store's start check of install-level roots (the secrets' store note, section 3): `platformd`
+    // reads it at start; the root's first configuration writes a row, the old root's removal deletes it.
+    InstallWide {
+        table: "root_key_checks",
+        row_security: false,
+        grants: &[
+            (APP, "SELECT"),
+            (XORG, "SELECT"),
+            (XORG, "INSERT"),
+            (XORG, "DELETE"),
+        ],
+    },
     InstallWide {
         table: "signing_keys",
         row_security: false,
@@ -284,10 +296,18 @@ pub const OWNER_READ_POLICY: (&str, &str, &str, &str) = ("owner_read", "r", OWNE
 
 /// The migration owner's policies on a tenant table besides the helper's two, exactly, for a definer function that
 /// writes it (forced row security binds the owner, which has no `BYPASSRLS`). Each reaches the holder's rows only,
-/// with tenancy's own expression ([`WS_COND`]), so an unset setting reaches none. `query_history`:
-/// `query_history_rewrite()`, the ingest loop's fill and replace; `query_history_platform_end()` reads through the
-/// select.
+/// with tenancy's own expression ([`WS_COND`]) or, on `grants`, the lapsed ones of the holder's organization
+/// ([`LAPSED_COND`]), so an unset setting reaches none. `query_history`: `query_history_rewrite()`, the ingest loop's
+/// fill and replace; `query_history_platform_end()` reads through the select.
 pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
+    // `grants_lapse()`, `principals_lapsed_grants()` and `grants_lapsed_key()` remove lapsed grants.
+    (
+        "grants",
+        &[
+            ("owner_delete", "d", OWNER, LAPSED_COND, ""),
+            ("owner_select", "r", OWNER, LAPSED_COND, ""),
+        ],
+    ),
     (
         "query_history",
         &[
@@ -298,7 +318,25 @@ pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
     ),
     // `query_history_end()` reads the live row's content as the owner.
     ("query_live", &[("owner_select", "r", OWNER, WS_COND, "")]),
+    // `query_history_end()` and `query_history_rewrite()` queue a diagnosis as the owner (OP-1 piece 6).
+    (
+        "query_diagnoses_due",
+        &[("owner_insert", "a", OWNER, "", WS_COND)],
+    ),
 ];
+
+/// The restrictive policies on a tenant table, exactly: each narrows `tenancy` for the application role. `grants`: a
+/// grant past its end is not read.
+pub const RESTRICTIVE_POLICIES: &[(&str, &[ListedPolicy])] = &[(
+    "grants",
+    &[(
+        "unexpired",
+        "r",
+        APP,
+        "((expires_at IS NULL) OR (expires_at > statement_timestamp()))",
+        "",
+    )],
+)];
 
 /// The tenant tables whose rows the relay stamps with a position: each has the position role's grants and two
 /// policies, exactly as `position_apply` writes them.
@@ -317,6 +355,29 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("audit_records", "at"),
     ("org_audit_records", "at"),
 ];
+
+/// A tenant table on which the application role has less than the helper's `SELECT, INSERT, UPDATE, DELETE`: the
+/// table privileges it lost, and the columns it may still update.
+#[derive(Debug, Clone, Copy)]
+pub struct AppNarrowed {
+    /// The tenant table.
+    pub table: &'static str,
+    /// The table privileges revoked from the application role.
+    pub revoked: &'static [&'static str],
+    /// The columns it keeps `UPDATE` on.
+    pub updates: &'static [&'static str],
+    /// Why.
+    pub why: &'static str,
+}
+
+/// The application role's narrowed tenant tables, exactly.
+pub const APP_NARROWED: &[AppNarrowed] = &[AppNarrowed {
+    table: "org_keys",
+    revoked: &["UPDATE", "DELETE"],
+    updates: &["seals", "wraps"],
+    why: "a key's bytes, state and root change only in the rotation housekeeping, and a key goes only with its \
+          organization (the secrets' store note, sections 5, 7.2)",
+}];
 
 /// [`XORG_GRANTS`] and the lists kept in files of their own.
 fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
@@ -480,6 +541,20 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
 /// secret or its hash: no secret column, SH1-1; a table whose loop needs only some columns); every other table's
 /// is `{table}`.
 pub const XORG_SELECT: &[(&str, &[&str])] = &[
+    // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
+    // retire step (the secrets' store note, sections 3, 5, 7.2).
+    (
+        "secret_versions",
+        &[
+            "org_id",
+            "workspace_id",
+            "secret_id",
+            "version",
+            "org_key_version",
+            "dk_nonce",
+            "dk",
+        ],
+    ),
     // With its row key's identifiers: the ingest loop's replace deletes a row by its key (audit section 4).
     (
         "query_history",
@@ -514,6 +589,24 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "member_id",
         ],
     ),
+    // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
+    ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
+    // The diagnosis task's search for workspaces with due rows; `tries` puts a workspace whose rows keep failing
+    // behind the others.
+    (
+        "query_diagnoses_due",
+        &["org_id", "workspace_id", "due_at", "tries"],
+    ),
+    // The diagnosis task's search for workspaces whose first pass is not done.
+    (
+        "query_diagnoses_first_pass",
+        &["org_id", "workspace_id", "done_at"],
+    ),
+    // The alert evaluator's search for workspaces with enabled rules (OP-1 piece 5); the purge's `WHERE` on the
+    // other two.
+    ("alert_rules", &["org_id", "workspace_id", "enabled"]),
+    ("alert_rule_state", &["org_id", "workspace_id"]),
+    ("alert_events", &["org_id", "workspace_id"]),
     (
         "audit_records",
         &["org_id", "workspace_id", "at", "position"],
@@ -523,6 +616,14 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ("oidc_providers", &["org_id", "id"]),
     ("sessions", &["org_id", "id", "principal_id", "expires_at"]),
     ("sign_in_steps", &["org_id", "principal_id", "expires_at"]),
+    (
+        "notebook_sessions",
+        &["org_id", "workspace_id", "id", "last_used_at", "ended_at"],
+    ),
+    (
+        "notebook_kernels",
+        &["org_id", "workspace_id", "session_id", "state", "since"],
+    ),
     (
         "passkey_ceremonies",
         &["org_id", "principal_id", "expires_at"],
@@ -603,6 +704,10 @@ pub const ORG_COND: &str =
 pub const WS_COND: &str = "((<org> = (NULLIF(current_setting('krishiv.org_id'::text, true), ''::text))::uuid) \
      AND (workspace_id = (NULLIF(current_setting('krishiv.workspace_id'::text, true), ''::text))::uuid))";
 
+/// The grants of the holder's organization that are past their end, as Postgres prints it.
+pub const LAPSED_COND: &str = "((<org> = (NULLIF(current_setting('krishiv.org_id'::text, true), ''::text))::uuid) \
+     AND (expires_at <= statement_timestamp()))";
+
 /// The helper's one signature, as Postgres prints it.
 const HELPER: &str = "tenancy_apply(regclass,text,name,text[],text[])";
 
@@ -640,8 +745,12 @@ pub const CROSS_ORG_KEYS: &[CrossOrgKey] = &[CrossOrgKey {
     target_columns: &["region", "label"],
 }];
 
+/// The `SECURITY DEFINER` trigger functions. A trigger needs no `EXECUTE`, so no role holds it.
+pub const DEFINER_TRIGGERS: &[&str] = &["grants_lapsed_key()", "principals_lapsed_grants()"];
+
 /// The `SECURITY DEFINER` functions, by signature as Postgres prints it, and the one role that may execute each.
 pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
+    ("grants_lapse(text,text)", APP),
     ("setup_link_redeem(bytea)", APP),
     ("setup_link_peek(bytea)", APP),
     (
@@ -889,21 +998,25 @@ async fn tables(
                 ));
             }
         }
-        if let Some((_, listed)) = OWNER_POLICIES.iter().find(|(t, _)| *t == name) {
-            for (n, cmd, role, qual, chk) in *listed {
-                let owner = (
+        for (list, of, permissive) in [
+            ("OWNER_POLICIES", OWNER_POLICIES, true),
+            ("RESTRICTIVE_POLICIES", RESTRICTIVE_POLICIES, false),
+        ] {
+            let listed = of.iter().find(|(t, _)| *t == name).map(|(_, l)| *l);
+            for (n, cmd, role, qual, chk) in listed.unwrap_or_default() {
+                let policy = (
                     (*n).to_owned(),
                     (*cmd).to_owned(),
-                    true,
+                    permissive,
                     (*role).to_owned(),
                     (*qual).to_owned(),
                     (*chk).to_owned(),
                 );
-                if let Some(i) = have.iter().position(|p| *p == owner) {
+                if let Some(i) = have.iter().position(|p| *p == policy) {
                     have.remove(i);
                 } else {
                     found.push(format!(
-                        "{name}: on OWNER_POLICIES and without the owner's {n} policy {owner:?}"
+                        "{name}: on {list} and without the {n} policy {policy:?}"
                     ));
                 }
             }
@@ -1363,6 +1476,14 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
                     ));
                 }
             }
+            None if DEFINER_TRIGGERS.contains(&name.as_str()) => {
+                seen.extend(DEFINER_TRIGGERS.iter().filter(|t| **t == name));
+                if !definer || !holders.is_empty() {
+                    found.push(format!(
+                        "{name}: definer {definer}, EXECUTE {holders:?}; a trigger's is held by nobody"
+                    ));
+                }
+            }
             None if definer => found.push(format!("{name}: SECURITY DEFINER and not on the list")),
             None if !holders.is_empty() => {
                 found.push(format!("{name}: EXECUTE held by {holders:?}"));
@@ -1370,7 +1491,8 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
             None => {}
         }
     }
-    for (listed, _) in DEFINER_FUNCTIONS {
+    let functions = DEFINER_FUNCTIONS.iter().map(|(listed, _)| listed);
+    for listed in functions.chain(DEFINER_TRIGGERS) {
         if !seen.contains(listed) {
             found.push(format!("{listed}: a listed definer function is missing"));
         }
@@ -1450,6 +1572,17 @@ async fn policies_and_roles(
 /// of the cross-organization role's table `SELECT`, and its entries of [`XORG_GRANTS`] and [`XORG_COLUMN_GRANTS`].
 fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet<(String, String)> {
     let mut out = helper.clone();
+    for narrowed in APP_NARROWED.iter().filter(|n| n.table == table) {
+        for privilege in narrowed.revoked {
+            out.remove(&(APP.to_owned(), (*privilege).to_owned()));
+        }
+        out.extend(
+            narrowed
+                .updates
+                .iter()
+                .map(|c| (APP.to_owned(), format!("UPDATE ({c})"))),
+        );
+    }
     if let Some((_, columns)) = XORG_SELECT.iter().find(|(t, _)| *t == table) {
         out.remove(&(XORG.to_owned(), "SELECT".to_owned()));
         out.extend(

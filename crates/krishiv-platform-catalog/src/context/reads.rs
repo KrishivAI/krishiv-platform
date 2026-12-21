@@ -17,6 +17,7 @@ use super::store::{Filter, ItemRow};
 use super::{ContextItems, Shown, Tables, catalog_failed, collect, db_failed, field, store_failed};
 use crate::iceberg::address::CatalogRef;
 use crate::iceberg::commit::route::stored;
+use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::gate::{Object, Verb, View};
 use crate::iceberg::store::{
     PlacedTable, TableRow, find_schema, find_table, object_comment, resolve_catalog,
@@ -150,7 +151,8 @@ impl ContextItems {
         let Some(location) = &table.metadata_location else {
             return Ok(Columns::default());
         };
-        let files = self.catalog.commits.files(caller, table);
+        let by = Committer::caller(caller, None);
+        let files = self.catalog.commits.files(caller.org_id, &by, table);
         let metadata = stored(&*files, location).await.map_err(catalog_failed)?;
         Ok(columns_of(metadata.as_map()))
     }

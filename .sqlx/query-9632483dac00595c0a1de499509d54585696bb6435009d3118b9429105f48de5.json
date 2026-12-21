@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM flag_rules WHERE org_id = $1 AND flag_key = $2 AND workspace_id IS NOT DISTINCT FROM $3 AND id = $4 AND version = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9632483dac00595c0a1de499509d54585696bb6435009d3118b9429105f48de5"
+}

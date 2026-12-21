@@ -524,6 +524,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-tenancy/src/runner.rs",
             "crates/krishiv-platform-identity/src/team.rs",
             "crates/krishiv-platform-identity/src/service_principal.rs",
+            "crates/krishiv-platform-identity/src/workspace_member.rs",
         ],
     ),
     // Raised by a changed grant and by a changed workspace role binding; `read::lock_permissions` takes the row
@@ -537,6 +538,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/role_routes.rs",
             "crates/krishiv-platform-access/src/read.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
+            "crates/krishiv-platform-identity/src/workspace_member.rs",
         ],
     ),
     // `org_grant_write`, the `/org/grants` routes' one writer.
@@ -627,6 +629,79 @@ fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> 
     assert!(
         unlisted.is_empty(),
         "a writer of an access table outside ACCESS_WRITERS (one writer): {unlisted:?}"
+    );
+    Ok(())
+}
+
+/// Where a row of `query_history` is inserted (OP-1 piece 6): each place also queues the diagnosis of a failed or
+/// cancelled end, so a new place would leave its failures undiagnosed. The ingest's two definer functions (their
+/// first versions, and the diagnoses migration that makes both again with the queue) and the platform's end of a
+/// statement (`record_ends`).
+const HISTORY_INSERTS: &[&str] = &[
+    "crates/krishiv-platform-computes/src/statement_history.rs",
+    "crates/krishiv-platform-store/migrations/20261208174000_records_ingest.sql",
+    "crates/krishiv-platform-store/migrations/20261208174100_records_ingest_end.sql",
+    "crates/krishiv-platform-store/migrations/20261220100000_records_diagnoses.sql",
+];
+
+/// Whether `text` inserts into `table`: lower case with whitespace and quotes folded, as [`written_tables`].
+fn inserts_into(text: &str, table: &str) -> bool {
+    let folded = text
+        .to_lowercase()
+        .replace(['"', '\\'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("public.", "");
+    let needle = format!("insert into {table}");
+    folded.match_indices(&needle).any(|(at, _)| {
+        folded[at + needle.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+    })
+}
+
+#[test]
+fn inserts_into_sees_the_table_only() {
+    assert!(inserts_into(
+        "\"INSERT INTO\n query_history (org_id)",
+        "query_history"
+    ));
+    assert!(inserts_into(
+        "INSERT INTO public.query_history(",
+        "query_history"
+    ));
+    assert!(!inserts_into(
+        "INSERT INTO query_history_x (",
+        "query_history"
+    ));
+    assert!(!inserts_into("DELETE FROM query_history", "query_history"));
+}
+
+#[test]
+fn query_history_is_inserted_only_where_the_diagnosis_is_queued() -> Result<(), Box<dyn Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut found: Vec<String> = library_files()?
+        .into_iter()
+        .filter(|(_, library)| inserts_into(library, "query_history"))
+        .map(|(relative, _)| relative)
+        .collect();
+    let migrations = root.join("crates/krishiv-platform-store/migrations");
+    for entry in fs::read_dir(&migrations)? {
+        let path = entry?.path();
+        if inserts_into(&fs::read_to_string(&path)?, "query_history") {
+            found.push(
+                path.strip_prefix(&root)?
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    found.sort();
+    assert_eq!(
+        found, HISTORY_INSERTS,
+        "an insert into query_history outside HISTORY_INSERTS: it must queue the diagnosis of a failed end"
     );
     Ok(())
 }

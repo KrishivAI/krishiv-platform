@@ -14,6 +14,33 @@ class AddedPerson(TypedDict):
     person: Required["Person"]
 
 
+class AlertRule(TypedDict):
+    """An alert rule as the API answers it."""
+
+    created_by: Required[str]
+    destinations: Required[list[dict[str, Any]]]
+    enabled: Required[bool]
+    for_seconds: Required[int]
+    id: Required[str]
+    kind: Required[str]
+    last_fired_at: NotRequired[Union[str, None]]
+    name: Required[str]
+    params: Required[dict[str, Any]]
+    params_hidden: NotRequired[list[str]]
+    state: Required[str]
+    version: Required[int]
+
+
+class AlertRuleChange(TypedDict):
+    """The body of a change; a field left out is kept. The kind cannot change."""
+
+    destinations: NotRequired[Union[list[dict[str, Any]], None]]
+    enabled: NotRequired[Union[bool, None]]
+    for_seconds: NotRequired[Union[int, None]]
+    name: NotRequired[Union[str, None]]
+    params: NotRequired[Union[dict[str, Any], None]]
+
+
 class AuditActionInfo(TypedDict):
     """An audit action."""
 
@@ -31,11 +58,64 @@ class AuditActions(TypedDict):
     actions: Required[list["AuditActionInfo"]]
 
 
+AuditChange = TypedDict(
+    "AuditChange",
+    {
+        "field": "Required[str]",
+        "from": "NotRequired[Union[str, None]]",
+        "to": "NotRequired[Union[str, None]]",
+    },
+)
+
+
+class AuditEntry(TypedDict):
+    """One audit record."""
+
+    action: Required[str]
+    actor: NotRequired[Union["AuditParty", None]]
+    at: Required[str]
+    chain: NotRequired[Any]
+    changes: Required[list["AuditChange"]]
+    client: NotRequired[Union[str, None]]
+    client_ip: NotRequired[Union[str, None]]
+    compute_id: NotRequired[Union[str, None]]
+    details: Required[Any]
+    id: Required[str]
+    object: NotRequired[Union["AuditObject", None]]
+    on_behalf_of: NotRequired[Union[str, None]]
+    outcome: Required[str]
+    principal: NotRequired[Union["AuditParty", None]]
+    privilege: NotRequired[Union[str, None]]
+    query_id: NotRequired[Union[str, None]]
+    reason_class: NotRequired[Union[str, None]]
+    repeat_count: NotRequired[Union[int, None]]
+    source: Required[str]
+    support_id: NotRequired[Union[str, None]]
+    token_id: NotRequired[Union[str, None]]
+    user_agent: NotRequired[Union[str, None]]
+
+
 class AuditFieldInfo(TypedDict):
     """A field of an audit action's `changes`."""
 
     name: Required[str]
     secret: Required[bool]
+
+
+class AuditObject(TypedDict):
+    """What was acted on."""
+
+    id: NotRequired[Union[str, None]]
+    kind: Required[str]
+    name: NotRequired[Union[str, None]]
+
+
+class AuditParty(TypedDict):
+    """Who acted, or for whom."""
+
+    id: Required[str]
+    kind: NotRequired[Union[str, None]]
+    name: NotRequired[Union[str, None]]
 
 
 class AutoBounds(TypedDict):
@@ -45,6 +125,58 @@ class AutoBounds(TypedDict):
     concurrency_min: NotRequired[Union[int, None]]
     idle_timeout_max_s: NotRequired[Union[int, None]]
     idle_timeout_min_s: NotRequired[Union[int, None]]
+
+
+AutoDecision = TypedDict(
+    "AutoDecision",
+    {
+        "at": "Required[str]",
+        "from": "Required[int]",
+        "knob": "Required[str]",
+        "reason": "Required[str]",
+        "signals": "Required[dict[str, Any]]",
+        "to": "Required[int]",
+    },
+)
+
+
+class AutoDecisionList(TypedDict):
+    """A page of decisions."""
+
+    items: Required[list["AutoDecision"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
+class BranchCreate(TypedDict):
+    """`POST /branches` body."""
+
+    expires_at: NotRequired[Union[str, None]]
+    name: Required[str]
+    scope: Required[Literal["workspace", "table"]]
+    table: NotRequired[Union[str, None]]
+
+
+class BranchItem(TypedDict):
+    """`GET /branches` item: a copy-on-write view of the workspace's managed Iceberg tables, or of one table."""
+
+    created_at: Required[str]
+    created_by: Required[str]
+    expires_at: Required[str]
+    id: Required[str]
+    name: Required[str]
+    scope: Required["BranchScopeWord"]
+    state: Required["BranchStateWord"]
+    table_id: NotRequired[Union[str, None]]
+    table_name: NotRequired[Union[str, None]]
+    warehouse: Required[str]
+
+
+class CapabilityReport(TypedDict):
+    """What the caller may do in a workspace."""
+
+    closed: Required[list["ClosedPage"]]
+    pages: Required[list[str]]
+    verbs: Required[dict[str, list[str]]]
 
 
 class CatalogColumn(TypedDict):
@@ -79,6 +211,7 @@ class CatalogItem(TypedDict):
 class ChainLink(TypedDict):
     """One link of a decision's chain: the grant, where it sits and how the principal holds it."""
 
+    expires_at: NotRequired[str]
     held_by: Required[str]
     object: Required[str]
     role: NotRequired[str]
@@ -130,6 +263,13 @@ class ClientRequest(TypedDict):
     state: NotRequired[Union[str, None]]
 
 
+class ClosedPage(TypedDict):
+    """A console page that is closed to the caller."""
+
+    page: Required[str]
+    reason: Required["ClosedReason"]
+
+
 class ColumnsOf(TypedDict):
     """Columns of one table."""
 
@@ -141,7 +281,8 @@ class CommitItem(TypedDict):
     """`GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first."""
 
     committed_at: Required[str]
-    committed_by: Required[str]
+    committed_by: NotRequired[Union[str, None]]
+    committed_by_work: NotRequired[Union[str, None]]
     id: Required[int]
     operation: NotRequired[Union[str, None]]
     restore_statement: NotRequired[Union[str, None]]
@@ -281,6 +422,13 @@ class ContextItem(TypedDict):
     source: Required[str]
     tables: Required[list["TableId"]]
     version: Required[int]
+
+
+class CreateNotebookSession(TypedDict):
+    """Asks for the caller's session of a notebook."""
+
+    compute: NotRequired[Union[str, None]]
+    file_id: Required[str]
 
 
 class CreatedToken(TypedDict):
@@ -466,6 +614,13 @@ class Explanation(TypedDict):
     state: NotRequired[str]
 
 
+class FailureCount(TypedDict):
+    """An error class and how many failed queries had it."""
+
+    count: Required[int]
+    error_class: Required[str]
+
+
 class FieldProblem(TypedDict):
     """One problem with one request field, for `invalid_request`."""
 
@@ -498,6 +653,44 @@ class FirstSteps(TypedDict):
     total: Required[int]
 
 
+class FlagList(TypedDict):
+    """The organization's flags, by key."""
+
+    items: Required[list["FlagView"]]
+
+
+class FlagRule(TypedDict):
+    """A value given to the organization or to a workspace."""
+
+    expires_at: NotRequired[Union[str, None]]
+    scope: Required[str]
+    scope_id: Required[str]
+    value: Required["FlagValue"]
+
+
+class FlagUpdate(TypedDict):
+    """The body of a change; a field left out is kept, and `null` takes the organization's own back."""
+
+    default: NotRequired[Union["FlagValue", None]]
+    description: NotRequired[Union[str, None]]
+    state: NotRequired[Union[str, None]]
+
+
+class FlagView(TypedDict):
+    """A flag, with what the organization changed about it."""
+
+    client_visible: Required[bool]
+    declared: Required[bool]
+    declared_default: NotRequired[Union["FlagValue", None]]
+    default: NotRequired[Union["FlagValue", None]]
+    description: NotRequired[Union[str, None]]
+    key: Required[str]
+    rules: Required[list["FlagRule"]]
+    state: Required[str]
+    variants: NotRequired[Union[list[str], None]]
+    version: Required[int]
+
+
 class FloorReplace(TypedDict):
     """`floor_replace`: the below-floor replace's bound."""
 
@@ -508,6 +701,7 @@ class FloorReplace(TypedDict):
 class Grant(TypedDict):
     """One row of an object's grants."""
 
+    expires_at: NotRequired[str]
     grantee: Required["PrincipalRef"]
     kind: Required[str]
     source: Required["GrantSource"]
@@ -516,8 +710,10 @@ class Grant(TypedDict):
 
 class GrantChange(TypedDict):
     """The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-    not are no change; a call that changes nothing writes nothing."""
+    not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+    writes nothing."""
 
+    expires_at: NotRequired[Union[str, None]]
     grantee: Required[str]
     kind: NotRequired[str]
     object: Required[str]
@@ -543,6 +739,14 @@ class Group(Figures):
     person: NotRequired[Union[str, None]]
     person_kind: NotRequired[Union[str, None]]
     person_name: NotRequired[Union[str, None]]
+
+
+class HealthBody(TypedDict):
+    """The answer of `GET /api/v1/w/{ws}/health`."""
+
+    checked_at: Required[str]
+    parts: Required[list["PartReport"]]
+    state: Required["HealthState"]
 
 
 class HomeBody(TypedDict):
@@ -591,6 +795,27 @@ class IssuedToken(TypedDict):
     token_type: Required[str]
 
 
+class Kernel(TypedDict):
+    """A kernel of a session."""
+
+    id: Required[str]
+    kernel_no: Required[int]
+    language: Required[str]
+    outputs_lost: NotRequired[Union[bool, None]]
+    reason: NotRequired[Union["KernelStopped", None]]
+    since: Required[str]
+    stage: NotRequired[Union["KernelStage", None]]
+    state: Required["KernelState"]
+    stop_reason: NotRequired[Union["KernelStopReason", None]]
+    stops_at: NotRequired[Union[str, None]]
+
+
+class KernelList(TypedDict):
+    """The kernels that run in the workspace."""
+
+    kernels: Required[list["ListedKernel"]]
+
+
 class LastFailure(TypedDict):
     """`last_failure`: the newest member's end, as the compute's event says it."""
 
@@ -606,6 +831,16 @@ class LimitEnforcement(TypedDict):
     max_queued: NotRequired[Union["Enforcement", None]]
     memory_per_query_bytes: NotRequired[Union["Enforcement", None]]
     time_limit_seconds: NotRequired[Union["Enforcement", None]]
+
+
+class ListedKernel(Kernel):
+    """A kernel of the workspace's list."""
+
+    compute: NotRequired[Union[str, None]]
+    file_id: NotRequired[Union[str, None]]
+    path: NotRequired[Union[str, None]]
+    person: Required["NotebookPerson"]
+    session_id: Required[str]
 
 
 class LookupAnswer(TypedDict):
@@ -690,6 +925,24 @@ class Named(TypedDict):
     name: Required[str]
 
 
+class NewAlertRule(TypedDict):
+    """The body of a create."""
+
+    destinations: NotRequired[list[dict[str, Any]]]
+    enabled: NotRequired[bool]
+    for_seconds: NotRequired[int]
+    kind: Required[str]
+    name: Required[str]
+    params: NotRequired[dict[str, Any]]
+
+
+class NewFlagRule(TypedDict):
+    """The body of a rule."""
+
+    expires_at: NotRequired[Union[str, None]]
+    value: Required["FlagValue"]
+
+
 class NewMember(TypedDict):
     """The body that adds a member."""
 
@@ -738,6 +991,57 @@ class NewWebhook(TypedDict):
     url: Required[str]
 
 
+class NotebookHandover(TypedDict):
+    """Editing is being handed over to the caller."""
+
+    holder: Required["NotebookPerson"]
+    retry_after_ms: Required[int]
+    state: Required["HandoverState"]
+
+
+class NotebookPerson(TypedDict):
+    """A person, as others see them."""
+
+    id: Required[str]
+    name: Required[str]
+
+
+class NotebookPresence(TypedDict):
+    """Who is editing a notebook."""
+
+    file_id: Required[str]
+    holder: NotRequired[Union["NotebookPerson", None]]
+    since: NotRequired[Union[str, None]]
+
+
+class NotebookSession(TypedDict):
+    """A person's session for one notebook."""
+
+    compute: NotRequired[Union[str, None]]
+    created_at: Required[str]
+    file_id: Required[str]
+    id: Required[str]
+    kernels: Required[list["Kernel"]]
+
+
+class NotebookTicket(TypedDict):
+    """A ticket for the notebook paths of the data plane."""
+
+    expires_at: Required[str]
+    generation: NotRequired[Union[int, None]]
+    right: Required["TicketRight"]
+    ticket: Required[str]
+
+
+class NotebookTicketRequest(TypedDict):
+    """Asks for a ticket."""
+
+    file_id: Required[str]
+    kernel_id: NotRequired[Union[str, None]]
+    right: Required[Literal["read", "edit", "run"]]
+    take_over: NotRequired[Union[bool, None]]
+
+
 class ObjectGrants(TypedDict):
     """The grants of one object (`GET …/grants?object=<kind>/<id>`)."""
 
@@ -750,7 +1054,8 @@ class ObjectItem(TypedDict):
     """`GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
     `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
     `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
-    `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string."""
+    `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id
+    in `details` is a string."""
 
     columns: NotRequired[list["CatalogColumn"]]
     comment: NotRequired[Union[str, None]]
@@ -856,6 +1161,19 @@ class OwnedObject(TypedDict):
     kind: Required[str]
     name: Required[str]
     workspace: Required["WorkspaceId"]
+
+
+class PartReport(TypedDict):
+    """One part of the page."""
+
+    counts: NotRequired[dict[str, int]]
+    fix: NotRequired[Union[str, None]]
+    part: Required[str]
+    queue_wait_p95_ms: NotRequired[Union[int, None]]
+    reason: NotRequired[Union["PartReason", None]]
+    state: Required["HealthState"]
+    top_failures: NotRequired[list["FailureCount"]]
+    window: NotRequired[Union[str, None]]
 
 
 class PasskeyChallenge(TypedDict):
@@ -1016,7 +1334,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "sandbox", "project deployment", "project plan"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch"], str]]
 
 
 class ResultColumn(TypedDict):
@@ -1152,6 +1470,7 @@ class SetupLink(TypedDict):
 class Shared(TypedDict):
     """One row of the shared lists."""
 
+    expires_at: NotRequired[str]
     granted_at: Required[str]
     granted_by: Required["PrincipalRef"]
     grantee: Required["PrincipalRef"]
@@ -1223,6 +1542,21 @@ class StatementsCapability(TypedDict):
 
     available: Required[bool]
     reason: NotRequired[Union["StatementsUnavailable", None]]
+
+
+class SwitchNotebookCompute(TypedDict):
+    """Moves a session to another compute."""
+
+    compute: Required[str]
+
+
+class SystemHealthBody(TypedDict):
+    """The answer of `GET /api/v1/org/system/health`."""
+
+    checked_at: Required[str]
+    parts: Required[list["PartReport"]]
+    state: Required["HealthState"]
+    version: Required["VersionFacts"]
 
 
 class Team(TypedDict):
@@ -1303,6 +1637,15 @@ UsageBody = TypedDict(
 )
 
 
+class VersionFacts(TypedDict):
+    """The install's version: facts, no state (the open edition has no update check)."""
+
+    oldest_release: NotRequired[Union[str, None]]
+    platform: Required[str]
+    release: Required[str]
+    schema_release: NotRequired[Union[str, None]]
+
+
 class VersionInfo(TypedDict):
     """The body of `GET /api/v1/version`."""
 
@@ -1344,6 +1687,12 @@ class Workspace(TypedDict):
     version: Required[int]
 
 
+class WorkspaceFlags(TypedDict):
+    """The flags' values in a workspace."""
+
+    flags: Required[dict[str, "FlagValue"]]
+
+
 class WorkspaceNamed(TypedDict):
     """The body that makes or renames a workspace: the same wire shape as the other name bodies (one `name`), with the
     workspace name's rules in its schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case)."""
@@ -1368,6 +1717,12 @@ class WriteContextItem(TypedDict):
     source: Required[str]
     tables: NotRequired[list["TableId"]]
 
+BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
+
+BranchStateWord: TypeAlias = Union[Literal["live", "discarding"], str]
+
+ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
+
 ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
 
 ContextDocument: TypeAlias = dict[str, Any]
@@ -1386,6 +1741,8 @@ ErrorCode: TypeAlias = Union[Literal["invalid_request", "unauthenticated", "perm
 
 ErrorDetails: TypeAlias = Union[list["FieldProblem"], dict[str, Any]]
 
+FlagValue: TypeAlias = Union[bool, str]
+
 GrantId: TypeAlias = str
 
 GrantSource: TypeAlias = Union[Union[Literal["direct"], str], dict[str, Any]]
@@ -1394,7 +1751,19 @@ GrantType: TypeAlias = Literal["device_code", "authorization_code"]
 
 GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inherited"], str]
 
+HandoverState: TypeAlias = Union[Literal["handing_over"], str]
+
+HealthState: TypeAlias = Union[Literal["ok", "attention", "failing", "unavailable"], str]
+
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
+
+KernelStage: TypeAlias = Union[Literal["queued", "sandbox", "environment", "kernel", "session"], str]
+
+KernelState: TypeAlias = Union[Literal["starting", "ready", "restarting", "stopped"], str]
+
+KernelStopReason: TypeAlias = Union[Literal["idle", "lifetime"], str]
+
+KernelStopped: TypeAlias = Union[Literal["user", "idle", "lifetime", "admin", "crash"], str]
 
 McpClientId: TypeAlias = str
 
@@ -1407,6 +1776,8 @@ OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "fa
 OrgId: TypeAlias = str
 
 PageToken: TypeAlias = str
+
+PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low"], str]
 
 PersonId: TypeAlias = str
 
@@ -1448,6 +1819,8 @@ TeamId: TypeAlias = str
 
 Theme: TypeAlias = Union[Literal["system", "light", "dark"], str]
 
+TicketRight: TypeAlias = Union[Literal["read", "edit", "run"], str]
+
 TlsRoot: TypeAlias = Union[Literal["public", "platform", "admin"], str]
 
 TokenId: TypeAlias = str
@@ -1470,10 +1843,23 @@ WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
 __all__ = [
     "OPERATIONS",
     "AddedPerson",
+    "AlertRule",
+    "AlertRuleChange",
     "AuditActionInfo",
     "AuditActions",
+    "AuditChange",
+    "AuditEntry",
     "AuditFieldInfo",
+    "AuditObject",
+    "AuditParty",
     "AutoBounds",
+    "AutoDecision",
+    "AutoDecisionList",
+    "BranchCreate",
+    "BranchItem",
+    "BranchScopeWord",
+    "BranchStateWord",
+    "CapabilityReport",
     "CatalogColumn",
     "CatalogCreate",
     "CatalogItem",
@@ -1483,6 +1869,8 @@ __all__ = [
     "ClientDecision",
     "ClientRegistration",
     "ClientRequest",
+    "ClosedPage",
+    "ClosedReason",
     "ColumnsOf",
     "CommitItem",
     "Compute",
@@ -1497,6 +1885,7 @@ __all__ = [
     "ContextDocument",
     "ContextItem",
     "ContextItemId",
+    "CreateNotebookSession",
     "CreatedToken",
     "CreatedWebhook",
     "Credential",
@@ -1521,10 +1910,16 @@ __all__ = [
     "ErrorEnvelope",
     "ExplainRequest",
     "Explanation",
+    "FailureCount",
     "FieldProblem",
     "Figures",
     "FirstStep",
     "FirstSteps",
+    "FlagList",
+    "FlagRule",
+    "FlagUpdate",
+    "FlagValue",
+    "FlagView",
     "FloorReplace",
     "Grant",
     "GrantChange",
@@ -1534,14 +1929,24 @@ __all__ = [
     "GrantWarning",
     "GrantWarningCode",
     "Group",
+    "HandoverState",
+    "HealthBody",
+    "HealthState",
     "HomeBody",
     "HomeCompute",
     "Invitation",
     "InvitationPurpose",
     "InvitedWorkspace",
     "IssuedToken",
+    "Kernel",
+    "KernelList",
+    "KernelStage",
+    "KernelState",
+    "KernelStopReason",
+    "KernelStopped",
     "LastFailure",
     "LimitEnforcement",
+    "ListedKernel",
     "LookupAnswer",
     "LookupItem",
     "McpClientId",
@@ -1552,12 +1957,20 @@ __all__ = [
     "MePatch",
     "Member",
     "Named",
+    "NewAlertRule",
+    "NewFlagRule",
     "NewMember",
     "NewOidcProvider",
     "NewPasskey",
     "NewPerson",
     "NewToken",
     "NewWebhook",
+    "NotebookHandover",
+    "NotebookPerson",
+    "NotebookPresence",
+    "NotebookSession",
+    "NotebookTicket",
+    "NotebookTicketRequest",
     "ObjectGrants",
     "ObjectItem",
     "ObjectPatch",
@@ -1575,6 +1988,8 @@ __all__ = [
     "Organization",
     "OwnedObject",
     "PageToken",
+    "PartReason",
+    "PartReport",
     "PasskeyChallenge",
     "PasskeyResponse",
     "PasswordSignIn",
@@ -1630,11 +2045,14 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "SupportId",
+    "SwitchNotebookCompute",
+    "SystemHealthBody",
     "TableId",
     "Team",
     "TeamId",
     "TeamRef",
     "Theme",
+    "TicketRight",
     "TlsRoot",
     "Token",
     "TokenId",
@@ -1646,12 +2064,14 @@ __all__ = [
     "UsageBasis",
     "UsageBody",
     "UsageScope",
+    "VersionFacts",
     "VersionInfo",
     "Webhook",
     "WebhookChange",
     "WebhookDelivery",
     "WireState",
     "Workspace",
+    "WorkspaceFlags",
     "WorkspaceId",
     "WorkspaceNamed",
     "WorkspaceRole",
@@ -1662,6 +2082,7 @@ __all__ = [
 
 OPERATIONS: dict[str, tuple[str, str]] = {
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
+    "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
     "add_passkey_begin": ("POST", "/api/v1/me/credentials/passkey:begin"),
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
@@ -1672,10 +2093,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
+    "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
+    "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
+    "create_notebook_ticket": ("POST", "/api/v1/w/{ws}/notebook-tickets"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
     "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
@@ -1686,11 +2111,15 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
+    "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_context_item": ("DELETE", "/api/v1/w/{ws}/context/{item}"),
+    "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
+    "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
+    "delete_notebook_session": ("DELETE", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "delete_oidc_provider": ("DELETE", "/api/v1/org/oidc-providers/{provider}"),
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
@@ -1698,20 +2127,29 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
+    "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
+    "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
+    "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_me": ("GET", "/api/v1/me"),
+    "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
+    "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
+    "get_notebook_session": ("GET", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
+    "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
@@ -1722,22 +2160,31 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_sign_in_methods": ("GET", "/api/v1/auth/methods"),
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
+    "get_system_health": ("GET", "/api/v1/org/system/health"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
+    "get_workspace_flags": ("GET", "/api/v1/w/{ws}/flags"),
+    "get_workspace_health": ("GET", "/api/v1/w/{ws}/health"),
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
     "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
+    "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
+    "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
+    "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
+    "list_flags": ("GET", "/api/v1/org/flags"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
+    "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
+    "list_members": ("GET", "/api/v1/w/{ws}/members"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
@@ -1770,7 +2217,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
+    "release_notebook_presence": ("DELETE", "/api/v1/w/{ws}/notebook-presence/{file}"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
+    "remove_member": ("DELETE", "/api/v1/w/{ws}/members/{principal}"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
@@ -1780,6 +2229,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
+    "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
+    "search_org_audit": ("GET", "/api/v1/org/audit"),
+    "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
@@ -1793,12 +2245,16 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
+    "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
+    "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
+    "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_context_item": ("PUT", "/api/v1/w/{ws}/context/{item}"),
+    "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),
     "update_me": ("PATCH", "/api/v1/me"),
     "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
     "update_organization": ("PATCH", "/api/v1/org"),
