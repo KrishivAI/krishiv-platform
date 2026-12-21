@@ -119,6 +119,15 @@ impl StatementRoute for FakeRoute {
                 "id": "cmp_1", "name": "c1", "state": "running", "size": "S",
                 "limits": {"max_rows": 1000}
             }),
+            Read::GetTableContext { table } => json!({
+                "table": table, "description": null,
+                "columns": [{"name": "id", "type": "long", "description": null}],
+                "relationships": [], "terms": [], "truncated": false
+            }),
+            Read::ListVerifiedQueries { .. } => json!({
+                "verified_queries": [], "next_page_token": null
+            }),
+            Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
         };
         Ok(ReadAnswer {
             result: result.as_object().cloned().unwrap_or_default(),
@@ -475,13 +484,16 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
         names,
         [
             "get_compute",
+            "get_table_context",
             "list_computes",
+            "list_verified_queries",
             "query_history",
             "run_query",
+            "search_terms",
             "server_status"
         ]
     );
-    let run_query = &tools[3];
+    let run_query = &tools[5];
     let description = run_query["description"].as_str().unwrap_or_default();
     assert!(description.contains(FRAMING));
     assert!(description.contains("no statement is refused as heavy"));
@@ -577,7 +589,17 @@ async fn server_status_answers_rule_5() {
         .flatten()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert_eq!(preview, ["get_compute", "list_computes", "query_history"]);
+    assert_eq!(
+        preview,
+        [
+            "get_compute",
+            "get_table_context",
+            "list_computes",
+            "list_verified_queries",
+            "query_history",
+            "search_terms"
+        ]
+    );
     assert_eq!(status["deprecatedTools"], json!([]));
     assert_eq!(
         status["supportedVersions"],
@@ -733,6 +755,32 @@ async fn each_read_tool_reaches_the_route_as_the_token_s_person() {
                 compute: "c1".into(),
             },
         ),
+        (
+            "get_table_context",
+            json!({"table": "sales.eu.orders"}),
+            Read::GetTableContext {
+                table: "sales.eu.orders".into(),
+            },
+        ),
+        (
+            "list_verified_queries",
+            json!({"query": "revenue", "table": "sales.eu.orders", "limit": 3}),
+            Read::ListVerifiedQueries {
+                query: Some("revenue".into()),
+                table: Some("sales.eu.orders".into()),
+                limit: Some(3),
+                page_token: None,
+            },
+        ),
+        (
+            "search_terms",
+            json!({"query": "churn", "page_token": "p3"}),
+            Read::SearchTerms {
+                query: "churn".into(),
+                limit: None,
+                page_token: Some("p3".into()),
+            },
+        ),
     ] {
         let answer = send(
             &h.app,
@@ -776,6 +824,9 @@ async fn a_wrong_argument_or_an_absent_compute_is_the_tool_s_error() {
         ("query_history", json!({"limit": "many"}), "limit"),
         ("list_computes", json!({"owner": "bob"}), "owner"),
         ("get_compute", json!({}), "compute"),
+        ("get_table_context", json!({}), "table"),
+        ("list_verified_queries", json!({"kind": "term"}), "kind"),
+        ("search_terms", json!({"limit": 5}), "query"),
     ] {
         let answer = send(
             &h.app,

@@ -61,6 +61,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("dashboard", "dashboard"),
     ("flag", "flag"),
     ("id", "object"),
+    ("item", "context_item"),
     ("kernel", "kernel"),
     ("key", "workspace_setting"),
     ("op", "operation"),
