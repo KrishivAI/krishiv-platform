@@ -206,7 +206,8 @@ const WATCHED: [(&str, &str); 7] = [
     ("AssertSqlSafe", "AssertSqlSafe"),
 ];
 
-/// Library code of one file: the text before its `#[cfg(test)] mod tests`, which by convention is the file's tail.
+/// Library code of one file: the text before its `#[cfg(test)] mod tests` (inline, or `mod tests;` with its body in
+/// `<name>/tests.rs`), which by convention is the file's tail.
 /// A `#[cfg(test)]` on anything else would hide what follows it, so the file is refused instead.
 fn library_code(relative: &str, text: &str) -> Result<String, String> {
     let Some(at) = text.find("#[cfg(test)]") else {
@@ -218,6 +219,15 @@ fn library_code(relative: &str, text: &str) -> Result<String, String> {
         )
     };
     let after = text[at + "#[cfg(test)]".len()..].trim_start();
+    // An out-of-line `mod tests;` as the file's last item: its file is under `<name>/tests.rs` and scanned on its own.
+    if after
+        .strip_prefix("mod tests")
+        .map(str::trim_start)
+        .and_then(|b| b.strip_prefix(';'))
+        .is_some_and(|rest| rest.trim().is_empty())
+    {
+        return Ok(text[..at].to_owned());
+    }
     let Some(body) = after
         .strip_prefix("mod tests")
         .map(str::trim_start)
@@ -299,6 +309,10 @@ fn library_code_ends_at_the_tail_test_module() {
     assert_eq!(library_code("f.rs", tail).as_deref(), Ok("fn a() {}\n"));
     assert_eq!(
         library_code("f.rs", "fn a() {}\n").as_deref(),
+        Ok("fn a() {}\n")
+    );
+    assert_eq!(
+        library_code("f.rs", "fn a() {}\n#[cfg(test)]\nmod tests;\n").as_deref(),
         Ok("fn a() {}\n")
     );
     for hidden in [
@@ -464,7 +478,17 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-computes/src/statements.rs",
         ],
     ),
-    // A mode named without its type would pass the line above.
+    (
+        // It may read any path its member may, so nobody but the load itself may ask for one.
+        "SessionMode::Load",
+        &[
+            "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // The mode of a load's row, which never takes a statement's session, nor a statement's row a load's.
+            "crates/krishiv-platform-computes/src/statements.rs",
+            "crates/krishiv-platform-engine-client/src/client.rs",
+        ],
+    ),
+    // A mode named without its type would pass the lines above.
     ("SessionMode::{", &[]),
     ("SessionMode::*", &[]),
     (
