@@ -987,8 +987,8 @@ async fn a_refused_create_fails_the_start_and_the_crash_policy_ends_in_a_crash_l
     pass(&exec, &clock, key, 2).await?;
     assert_eq!(
         router_version(&db).await?,
-        before + 2,
-        "the crash-loop stop moves both router rows, one version each"
+        before + 3,
+        "the crash-loop stop moves all three router rows, one version each"
     );
     let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
     let row: (String, Option<String>, Option<String>) = sqlx::query_as(

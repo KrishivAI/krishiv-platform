@@ -101,19 +101,20 @@ async fn counter(db: &TestDb) -> Result<i64, Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn a_compute_has_two_names_and_only_a_change_takes_versions() -> TestResult {
+async fn a_compute_has_three_names_and_only_a_change_takes_versions() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "shared").await?;
-    assert_eq!(after(&db, key, None).await?, 2);
+    assert_eq!(after(&db, key, None).await?, 3);
     let first = changes(&db, 0).await?;
-    assert_eq!(first.iter().map(|c| c.0).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(first.iter().map(|c| c.0).collect::<Vec<_>>(), [1, 2, 3]);
     let zone = format!("w{}.local", key.workspace_id.simple());
     assert_eq!(
-        (first[0].1.clone(), first[1].1.clone()),
-        (
+        first.iter().map(|c| c.1.clone()).collect::<Vec<_>>(),
+        [
             format!("abcdefghijklmnopqrstuvwxyz.{zone}"),
-            format!("abcdefghijklmnopqrstuvwxyz-f.{zone}")
-        )
+            format!("abcdefghijklmnopqrstuvwxyz-f.{zone}"),
+            format!("abcdefghijklmnopqrstuvwxyz-http.{zone}"),
+        ]
     );
     assert_eq!(
         first[0].2,
@@ -129,7 +130,7 @@ async fn a_compute_has_two_names_and_only_a_change_takes_versions() -> TestResul
     // Nothing the router reads changed: no version.
     let resize = "UPDATE computes SET size = 'large' WHERE id = $1";
     assert_eq!(after(&db, key, Some(resize)).await?, 0);
-    assert_eq!(counter(&db).await?, 2);
+    assert_eq!(counter(&db).await?, 3);
 
     // A rolled-back change gives its versions back: the next ones follow with no gap.
     let run = "UPDATE computes SET desired_state = 'running' WHERE id = $1";
@@ -138,11 +139,11 @@ async fn a_compute_has_two_names_and_only_a_change_takes_versions() -> TestResul
         .bind(key.compute_id)
         .execute(&mut *tx)
         .await?;
-    assert_eq!(publish(&mut tx, &key).await?, 2);
+    assert_eq!(publish(&mut tx, &key).await?, 3);
     tx.rollback().await?;
-    assert_eq!(after(&db, key, Some(run)).await?, 2);
-    let next = changes(&db, 2).await?;
-    assert_eq!(next.iter().map(|c| c.0).collect::<Vec<_>>(), [3, 4]);
+    assert_eq!(after(&db, key, Some(run)).await?, 3);
+    let next = changes(&db, 3).await?;
+    assert_eq!(next.iter().map(|c| c.0).collect::<Vec<_>>(), [4, 5, 6]);
     assert!(
         next.iter()
             .all(|c| c.2.as_ref().is_some_and(|r| r["state"] == "starting"))
@@ -158,11 +159,11 @@ async fn a_deleted_compute_is_deleted_while_members_drain_then_its_names_are_rem
     let insert = "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, start_cause, \
                   accepts_new, state, address) SELECT org_id, workspace_id, gen_random_uuid(), id, 'small', \
                   'start', true, 'running', '10.0.0.7:15002' FROM computes WHERE id = $1";
-    assert_eq!(after(&db, key, Some(insert)).await?, 2);
+    assert_eq!(after(&db, key, Some(insert)).await?, 3);
     let delete = "UPDATE computes SET deleted_at = now(), desired_state = 'stopped', \
                   start_refusal = 'deleted' WHERE id = $1";
-    assert_eq!(after(&db, key, Some(delete)).await?, 2);
-    let deleted = changes(&db, 2).await?;
+    assert_eq!(after(&db, key, Some(delete)).await?, 3);
+    let deleted = changes(&db, 3).await?;
     assert!(deleted.iter().all(|c| c.2.as_ref().is_some_and(|r| {
         r["state"] == "deleted"
             && r["targets"][0]["address"] == "10.0.0.7"
@@ -170,14 +171,14 @@ async fn a_deleted_compute_is_deleted_while_members_drain_then_its_names_are_rem
     })));
     let end =
         "UPDATE compute_members SET state = 'stopped', accepts_new = false WHERE compute_id = $1";
-    assert_eq!(after(&db, key, Some(end)).await?, 2);
-    let removed = changes(&db, 4).await?;
+    assert_eq!(after(&db, key, Some(end)).await?, 3);
+    let removed = changes(&db, 6).await?;
     assert_eq!(
         removed
             .iter()
             .map(|c| (c.0, c.2.is_none()))
             .collect::<Vec<_>>(),
-        [(5, true), (6, true)]
+        [(7, true), (8, true), (9, true)]
     );
     assert_eq!(after(&db, key, None).await?, 0, "removed once");
     Ok(())
