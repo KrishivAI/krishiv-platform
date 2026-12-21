@@ -1545,5 +1545,15 @@ async fn open_rows_end_at_the_time_limit_from_submission_and_are_cancelled() -> 
         read(&db, &o, young.id).await?.state,
         StatementState::Running
     );
+
+    // A process with no engine client still ends the row at its limit; it has nothing to cancel.
+    let no_engine = StatementHousekeeping::new(Arc::new(NoReattach));
+    let young_limit = limit.checked_add(hour)?;
+    housekeeping(&db, &no_engine, young_limit).await?;
+    let ended = read(&db, &o, young.id).await?;
+    assert_eq!(
+        (ended.state, ended.error_class.as_deref()),
+        (StatementState::Failed, Some(TIME_LIMIT))
+    );
     Ok(())
 }
