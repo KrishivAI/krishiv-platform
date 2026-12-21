@@ -36,8 +36,8 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
-    HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId,
+    HiddenObject, JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
+    PlatformId, RunId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId,
     WorkspaceId,
 };
 use uuid::Uuid;
@@ -62,6 +62,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("flag", "flag"),
     ("id", "object"),
     ("item", "context_item"),
+    ("job", "job"),
     ("kernel", "kernel"),
     ("key", "workspace_setting"),
     ("op", "operation"),
@@ -74,6 +75,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("sch", "schema"),
     ("scope", "flag_scope"),
     ("scope_id", "flag_scope"),
+    ("run", "run"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
@@ -254,6 +256,7 @@ impl Denials {
             };
             let named = match name.as_str() {
                 "compute" => compute(tx, None, Some(text)).await?,
+                "job" => job(tx, text).await?,
                 "key" => {
                     let of_org = !entry.path.starts_with("/api/v1/w/");
                     let kind = if of_org { "org_setting" } else { *kind };
@@ -354,6 +357,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.".contains(&b)))
         .then(|| text.to_owned()),
+        "job" => id::<JobId>(text),
         "kernel" => id::<KernelId>(text),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
@@ -361,6 +365,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
+        "run" => id::<RunId>(text),
         "saved_query" => id::<SavedQueryId>(text),
         // An alert rule's id: `alr_` and 26 lower case Crockford base32 characters.
         "rule" => text
@@ -406,6 +411,29 @@ async fn compute(
     Ok(row.map(|(id, name)| Named {
         kind: ComputeId::KIND.name,
         id: ComputeId::from_uuid(id).to_string(),
+        name: Some(name),
+    }))
+}
+
+/// The job of the transaction's workspace that `text`, its id or its name, asks for.
+async fn job(tx: &mut TenantTx, text: &str) -> Result<Option<Named>, ApiError> {
+    if text.contains('\0') {
+        return Ok(None);
+    }
+    let id = text.parse::<JobId>().ok().map(|id| id.as_uuid());
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, name FROM jobs \
+         WHERE workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+           AND (id = $1 OR name_key = $2)",
+    )
+    .bind(id)
+    .bind(id.is_none().then(|| name_key(text)))
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| store_error(StoreError::from(e)))?;
+    Ok(row.map(|(id, name)| Named {
+        kind: "job",
+        id: JobId::from_uuid(id).to_string(),
         name: Some(name),
     }))
 }

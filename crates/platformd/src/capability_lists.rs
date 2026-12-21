@@ -21,8 +21,8 @@ pub(crate) const PAGES: &[Page] = &[
     // The page at `/files`, and the server creating volumes: until then no install has a volume to show. The test below
     // sees only the page and the file routes, so the change that opens this entry checks the volumes itself.
     ("files", None),
-    // `serve` mounts the job routes and runs the scheduler; the page is written.
-    ("jobs", None),
+    // `serve` mounts the job routes; the page is written.
+    ("jobs", Some(&krishiv_platform_jobs::jobs::LIST_JOBS)),
     // Neither routes nor a page yet.
     ("pipelines", None),
     (
@@ -60,7 +60,6 @@ mod tests {
     /// What the routes of a page closed by phase begin with, below `/api/v1/w/{ws}`.
     const CLOSED_ROUTES: &[(&str, &str)] = &[
         ("files", "/volumes/{vol}/files"),
-        ("jobs", "/jobs"),
         ("pipelines", "/pipelines"),
         ("monitoring", "/health"),
     ];

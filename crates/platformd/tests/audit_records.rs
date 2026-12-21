@@ -387,7 +387,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 125;
+const OPERATIONS: usize = 133;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -571,7 +571,7 @@ const WITHOUT_ALLOWED: [&str; 11] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 31] = [
+const WITHOUT_FAILED: [&str; 32] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -606,6 +606,8 @@ const WITHOUT_FAILED: [&str; 31] = [
     "get_org_audit_record",
     // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
     // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
+    // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
+    "pause_job",
     "purge_object",
     // As `deactivate_service_principal`.
     "reactivate_service_principal",
@@ -615,10 +617,8 @@ const WITHOUT_FAILED: [&str; 31] = [
     "remove_member",
     // `404` for a principal that is no member; else only an error of ours.
     "remove_team_member",
-    // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
-    "pause_job",
-    "resume_job",
     // Fails only of an error of ours.
+    "resume_job",
     "revoke_my_sessions",
     // `404` for a person who is not there; else only an error of ours.
     "revoke_person_sessions",
@@ -1461,6 +1461,8 @@ async fn every_operation_run() -> TestResult {
     run.fails("delete_flag", stale("old.flag", Value::Null))
         .await?;
     run.made("delete_flag", to("old.flag")).await?;
+
+    jobs(&mut run).await?;
 
     // Last: a deleted workspace takes no other call, and a revoked session makes none.
     run.fails("delete_workspace", stale(&home, Value::Null))

@@ -12,6 +12,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::openapi::{Surface, document_text};
 use krishiv_platform_api::page::encode;
@@ -21,6 +22,7 @@ use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
+use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{PersonId, PlatformId, RunId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -130,7 +132,8 @@ fn app_with(
     let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))
-        .authenticate(Extension(*caller));
+        .authenticate(Extension(*caller))
+        .denials(Denials::new(f.db.store.clone(), Arc::new(SystemClock)));
     let router = match keys {
         Some(keys) => router.idempotency(keys),
         None => router,
@@ -1763,5 +1766,88 @@ async fn every_change_leaves_one_record_and_a_call_that_changes_nothing_leaves_n
     let support = |i: usize| found.get(i).map(|r| r["support"].clone());
     assert_eq!(support(7), support(8));
     assert_ne!(support(6), support(7));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_take_over_of_a_job_is_in_its_record() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let writer = app(&f, &f.other, &["read", "write"])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    let me = PersonId::from_uuid(f.owner.principal_id).to_string();
+    let them = PersonId::from_uuid(f.other.principal_id).to_string();
+    let change = json!({"run_as": them});
+    let taken = send(
+        &writer,
+        "PATCH",
+        &format!("{jobs}/nightly"),
+        Some(change),
+        None,
+    )
+    .await?;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    let found = records(&f).await?;
+    let last = found.last().ok_or("no record")?;
+    assert_eq!(last["action"], "job.update");
+    assert_eq!(last["principal"], them.as_str());
+    assert_eq!(
+        last["changes"],
+        json!([{"field": "run_as", "before": me, "after": them}])
+    );
+    Ok(())
+}
+
+/// A refusal of this module's handlers is recorded by the access check: which job or run, why, and nothing of the body.
+#[tokio::test]
+async fn a_refused_change_leaves_a_denied_record_that_names_its_object()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let reader = app(&f, &f.other, &["read"])?;
+    let writer = app(&f, &f.other, &["read", "write", "run"])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let job = created(&owner, &jobs, sql_job("nightly")).await?;
+    let id = job["id"].as_str().ok_or("no id")?.to_owned();
+    let run = new_run(&owner, &jobs).await?;
+    let before = records(&f).await?.len();
+
+    let mut definition = sql_job("x")["definition"].clone();
+    definition["tasks"][0]["statements"] = json!(["SELECT 'not for the record'"]);
+    let cancel = format!("/api/v1/w/{}/runs/{run}:cancel", f.ws);
+    for (app, method, uri, body) in [
+        (
+            &writer,
+            "PATCH",
+            format!("{jobs}/{id}"),
+            Some(json!({"definition": definition.clone()})),
+        ),
+        (
+            &writer,
+            "PATCH",
+            format!("{jobs}/Nightly"),
+            Some(json!({"definition": definition})),
+        ),
+        (&reader, "POST", cancel, None),
+    ] {
+        let r = send(app, method, &uri, body, None).await?;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}: {}", r.body);
+    }
+
+    let denied = records(&f).await?.split_off(before);
+    let told: Vec<Value> = denied
+        .iter()
+        .map(|r| json!([r["action"], r["outcome"], r["object"]]))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            json!(["job.update", "denied", ["job", id, "nightly"]]),
+            json!(["job.update", "denied", ["job", id, "nightly"]]),
+            json!(["run.cancel", "denied", ["run", run, null]]),
+        ]
+    );
+    assert!(!json!(denied).to_string().contains("not for the record"));
     Ok(())
 }
