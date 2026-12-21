@@ -34,7 +34,6 @@ use crate::iceberg::commit::hooks::{HookRefusal, RemovedSnapshots};
 use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::commit::stats::{CommitStats, Moved};
 use crate::iceberg::error::IcebergError;
-use crate::iceberg::store::Writer;
 use crate::iceberg::trace::{self, Act, Subject};
 use crate::quota::{ByteSource, add_bytes, of_schema};
 
