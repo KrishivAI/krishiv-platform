@@ -41,6 +41,7 @@ use krishiv_platform_api::internal::{InternalCaller, TokenKind};
 use krishiv_platform_api::{Caller, CapScope, TokenCap};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, routes};
+use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_store::Store;
 use uuid::Uuid;
 
@@ -48,9 +49,6 @@ use crate::statement_exchange::open_statement;
 
 /// The header that names the acting principal (the engine client's `ACT_AS_USER`).
 pub(crate) const ACT_AS_USER: &str = "x-krishiv-act-as-user";
-
-/// `compute_members.act_as_path` of a member whose catalog calls carry a statement token.
-const STATEMENT_PATH: &str = "statement";
 
 /// The refusal of any caller but a member's token.
 const MEMBER_TOKEN_ONLY: &str = "the catalog takes a member's compute or statement token here";
@@ -103,7 +101,7 @@ async fn acting(
     .bind(token.workspace_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let statement_path = path.as_deref() == Some(STATEMENT_PATH);
+    let statement_path = path.as_deref() == Some(ActAsPath::Statement.as_str());
     // The principal, and whether one of its open statements here may write (no row: none is open).
     let (principal, writes): (Uuid, Option<bool>) = match (token.kind, statement_path) {
         (TokenKind::Statement, true) => {

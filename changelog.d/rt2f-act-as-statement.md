@@ -13,3 +13,7 @@
   (`compute_members.act_as_path`, `member_token` for every existing row). On a `statement` member the Iceberg routes
   take only a statement token for an open statement of that member and owner, and refuse the member's own token and
   `x-krishiv-act-as-user`; on both paths a statement older than 23 hours no longer opens the catalog (C-6).
+- Internal: one check in the compute manager decides whether a member may run customer code (Python UDFs,
+  artifacts): only on the `statement` path, with the engine's Python sandbox on and walled off from the
+  compute-internal listener, and as its own OS user. No released engine has that sandbox, so no compute runs
+  customer code yet (C-6).
