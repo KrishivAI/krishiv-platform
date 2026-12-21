@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! **Job computes** (C3, the computes specification, section 6.4): a compute of kind `job` made for one run,
+//! owned by the run's run-as identity and removed after it. `platformd` gives these three to the jobs module
+//! behind its placement trait, so neither crate depends on the other.
+//!
+//! - [`ComputeApi::make_job_compute`] makes **one per run** (the column `job_run_id`, unique among live rows) and
+//!   asks its start; asked again for the same run it answers the compute it made.
+//! - [`ComputeApi::job_computes`] lists those not removed, of every organization.
+//! - [`ComputeApi::remove_job_compute`] removes one, as `DELETE` does.
+//!
+//! The create and the removal leave the records `compute.create` and `compute.delete` with `actor = system`.
+
+use krishiv_platform_store::records::audit::{self, AuditRecord, Object, Outcome, RecordTable};
+use krishiv_platform_types::{ApiError, ComputeId, PlatformId as _};
+use sqlx::Row as _;
+use uuid::Uuid;
+
+use super::ComputeApi;
+use super::create::{engine_setting, idle_timeout};
+use super::edit::remove_in;
+use crate::claims::ComputeKey;
+use crate::settings::Profile;
+use crate::start::{self, AskedStart, Outside};
+
+const KIND: &str = "job";
+
+/// A run that needs a compute of its own.
+#[derive(Debug, Clone)]
+pub struct NewJobCompute<'a> {
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace.
+    pub workspace_id: Uuid,
+    /// The run.
+    pub run_id: Uuid,
+    /// The principal the run acts as: it owns the compute, so it alone may use it.
+    pub run_as: Uuid,
+    /// The size's name in the install's list.
+    pub size: &'a str,
+    /// The causes of the organization that can refuse a start.
+    pub outside: Outside,
+}
+
+/// A live job compute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobCompute {
+    /// Where it is.
+    pub key: ComputeKey,
+    /// The run it was made for.
+    pub run_id: Uuid,
+}
+
+impl ComputeApi {
+    /// The compute of `run`: the one already made, or a new one that is asked to start. In one transaction, so
+    /// a refused start leaves no compute.
+    ///
+    /// # Errors
+    /// A size or a backend the install does not offer, a start the gate refuses, or the database.
+    pub async fn make_job_compute(&self, run: &NewJobCompute<'_>) -> Result<Uuid, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(run.org_id, run.workspace_id)
+            .await
+            .map_err(failed)?;
+        let rules = &self.rules;
+        let Some(backend) = rules.backends.iter().find(|b| *b != "registered") else {
+            return Err(failed(crate::ParseError {
+                what: "backend list",
+                word: "registered".to_owned(),
+            }));
+        };
+        let size = rules.sizes.for_new(run.size).map_err(|_| {
+            failed(crate::ParseError {
+                what: "job compute size",
+                word: run.size.to_owned(),
+            })
+        })?;
+        let profile = Profile::Batch;
+        let idle = idle_timeout(rules, profile, None).map_err(|e| e.0)?;
+        let engine = engine_setting(rules, "stable").map_err(|e| e.0)?;
+        let id = Uuid::now_v7();
+        let name = format!("job-{}", run.run_id.simple());
+        let label = (rules.label)();
+        // Two copies asking for one run: the second waits on the index and writes nothing.
+        let made = sqlx::query(
+            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+                                   backend, engine_setting, spark_version, idle_timeout, owner_principal, \
+                                   created_by, job_run_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15) \
+             ON CONFLICT (org_id, workspace_id, job_run_id) WHERE deleted_at IS NULL AND job_run_id IS NOT NULL \
+             DO NOTHING",
+        )
+        .bind(run.org_id)
+        .bind(run.workspace_id)
+        .bind(id)
+        .bind(&name)
+        .bind(self.access.name_key(&name))
+        .bind(label)
+        .bind(KIND)
+        .bind(&size.name)
+        .bind(profile.as_str())
+        .bind(backend)
+        .bind(engine)
+        .bind(&rules.spark_version)
+        .bind(idle)
+        .bind(run.run_as)
+        .bind(run.run_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?
+        .rows_affected();
+        if made == 0 {
+            let there: Uuid = sqlx::query_scalar(
+                "SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2 AND job_run_id = $3 \
+                 AND deleted_at IS NULL",
+            )
+            .bind(run.org_id)
+            .bind(run.workspace_id)
+            .bind(run.run_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(failed)?;
+            return Ok(there);
+        }
+        let key = ComputeKey {
+            org_id: run.org_id,
+            workspace_id: run.workspace_id,
+            compute_id: id,
+        };
+        sqlx::query(
+            "INSERT INTO compute_claims (org_id, workspace_id, compute_id) VALUES ($1, $2, $3)",
+        )
+        .bind(key.org_id)
+        .bind(key.workspace_id)
+        .bind(key.compute_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
+        start::start_in(
+            &mut tx,
+            &key,
+            AskedStart::Start,
+            &run.outside,
+            &rules.admission,
+        )
+        .await
+        .map_err(|e| failed(super::during("the job compute's start: ", &e)))?;
+        record(&mut tx, "compute.create", id, &name).await?;
+        tx.commit().await.map_err(failed)?;
+        Ok(id)
+    }
+
+    /// The job computes that are not removed, of every organization.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn job_computes(&self) -> Result<Vec<JobCompute>, ApiError> {
+        let mut tx = self.store.cross_organization().await.map_err(failed)?;
+        let rows = sqlx::query(
+            "SELECT org_id, workspace_id, id, job_run_id FROM computes \
+             WHERE job_run_id IS NOT NULL AND deleted_at IS NULL ORDER BY id",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(failed)?;
+        tx.rollback().await.map_err(failed)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(JobCompute {
+                    key: ComputeKey {
+                        org_id: row.try_get("org_id")?,
+                        workspace_id: row.try_get("workspace_id")?,
+                        compute_id: row.try_get("id")?,
+                    },
+                    run_id: row.try_get("job_run_id")?,
+                })
+            })
+            .collect::<Result<_, sqlx::Error>>()
+            .map_err(failed)
+    }
+
+    /// Removes the job compute of a run; nothing when there is none left.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn remove_job_compute(
+        &self,
+        org_id: Uuid,
+        workspace_id: Uuid,
+        run_id: Uuid,
+    ) -> Result<(), ApiError> {
+        let mut tx = self
+            .store
+            .workspace(org_id, workspace_id)
+            .await
+            .map_err(failed)?;
+        // The claim row first, as every start and stop path locks (`crate::start`).
+        let found = sqlx::query(
+            "SELECT c.id, c.name FROM compute_claims k \
+             JOIN computes c ON c.org_id = k.org_id AND c.workspace_id = k.workspace_id AND c.id = k.compute_id \
+             WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.job_run_id = $3 AND c.deleted_at IS NULL \
+             FOR UPDATE OF k",
+        )
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(run_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let Some(row) = found else {
+            return Ok(());
+        };
+        let id: Uuid = row.try_get("id").map_err(failed)?;
+        let name: String = row.try_get("name").map_err(failed)?;
+        let key = ComputeKey {
+            org_id,
+            workspace_id,
+            compute_id: id,
+        };
+        remove_in(&mut tx, &key).await.map_err(|e| e.0)?;
+        record(&mut tx, "compute.delete", id, &name).await?;
+        tx.commit().await.map_err(failed)
+    }
+}
+
+/// The record of a change the platform makes by itself.
+async fn record(
+    tx: &mut krishiv_platform_store::TenantTx,
+    action: &'static str,
+    compute_id: Uuid,
+    name: &str,
+) -> Result<(), ApiError> {
+    let compute = ComputeId::from_uuid(compute_id).to_string();
+    let details = [("actor", "system"), ("reason", "job")];
+    let mut record = AuditRecord::new(
+        Uuid::now_v7(),
+        RecordTable::Workspace,
+        action,
+        Outcome::Allowed,
+    );
+    record.object = Some(Object {
+        kind: "compute",
+        id: Some(&compute),
+        name: Some(name),
+    });
+    record.compute_id = Some(&compute);
+    record.details = &details;
+    audit::write_record(tx, &record)
+        .await
+        .map_err(failed)
+        .map(drop)
+}
+
+fn failed(e: impl super::Failure) -> ApiError {
+    super::internal(e).0
+}

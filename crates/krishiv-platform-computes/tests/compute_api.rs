@@ -25,7 +25,8 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
 use krishiv_platform_computes::compute_api::{
-    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege, SetupCompute,
+    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, NewJobCompute, Privilege,
+    SetupCompute,
 };
 use krishiv_platform_computes::operations::{self, EndAnswer};
 use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
@@ -36,7 +37,7 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -3346,4 +3347,78 @@ mod auto_loop {
         );
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn a_job_compute_is_made_once_per_run_and_removed() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let run_id = Uuid::now_v7();
+    let size = rules()?
+        .sizes
+        .all()
+        .first()
+        .map(|s| s.name.clone())
+        .ok_or("no size")?;
+    let asked = NewJobCompute {
+        org_id: w.org,
+        workspace_id: w.ws,
+        run_id,
+        run_as: w.principal,
+        size: &size,
+        outside: Outside {
+            plan: false,
+            spending_cap: false,
+            quota: false,
+            org_certificate_issued: true,
+            in_operations_workspace: false,
+        },
+    };
+    let made = api
+        .make_job_compute(&asked)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let again = api
+        .make_job_compute(&asked)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(made, again, "one compute per run");
+
+    let held = api.job_computes().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        held.iter()
+            .map(|c| (c.run_id, c.key.compute_id))
+            .collect::<Vec<_>>(),
+        vec![(run_id, made)]
+    );
+    let uri = format!("{}/job-{}", w.base(), run_id.simple());
+    let (status, _, body) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (&body["kind"], &body["state"], &body["profile"]),
+        (&json!("job"), &json!("starting"), &json!("batch")),
+        "{body}"
+    );
+
+    for _ in 0..2 {
+        api.remove_job_compute(w.org, w.ws, run_id)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+    }
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
+    let (status, _, _) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A repaired run gets a new compute.
+    let next = api
+        .make_job_compute(&asked)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_ne!(next, made);
+    Ok(())
 }

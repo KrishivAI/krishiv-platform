@@ -59,6 +59,24 @@ pub enum Placement {
 /// The future a [`ComputePlacement`] answers with.
 pub type PlaceFuture<'a> = Pin<Box<dyn Future<Output = Result<Placement, ApiError>> + Send + 'a>>;
 
+/// A compute made for one run, still there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldCompute {
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace.
+    pub workspace_id: Uuid,
+    /// The run it was made for.
+    pub run_id: Uuid,
+}
+
+/// The future [`ComputePlacement::held`] answers with.
+pub type HeldFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Vec<HeldCompute>, ApiError>> + Send + 'a>>;
+
+/// The future [`ComputePlacement::release`] answers with.
+pub type ReleaseFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>>;
+
 /// Chooses the compute of a run.
 pub trait ComputePlacement: Send + Sync + 'static {
     /// The compute for `run`. It may be asked again for the same run (another copy claimed it, or the claim did not
@@ -68,6 +86,19 @@ pub trait ComputePlacement: Send + Sync + 'static {
     /// # Errors
     /// The question could not be answered; the run is tried again on the next pass.
     fn place<'a>(&'a self, run: &'a PlacementRequest) -> PlaceFuture<'a>;
+
+    /// The computes made for a run that are not removed yet, of every organization. The Sweeper asks, and
+    /// releases those whose run has ended or is gone.
+    ///
+    /// # Errors
+    /// They could not be read; the next pass asks again.
+    fn held(&self) -> HeldFuture<'_>;
+
+    /// Removes the compute made for a run; nothing when it is gone already (two copies may sweep at once).
+    ///
+    /// # Errors
+    /// It is still there; the next pass tries again.
+    fn release<'a>(&'a self, held: &'a HeldCompute) -> ReleaseFuture<'a>;
 }
 
 impl fmt::Debug for dyn ComputePlacement {

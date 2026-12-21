@@ -38,6 +38,7 @@ mod audit;
 mod create;
 mod decisions;
 mod edit;
+mod job;
 mod read;
 mod setup;
 mod sizes;
@@ -72,6 +73,7 @@ pub use create::{
     KRISHIV_COMPUTE_NAME_TAKEN,
 };
 pub use decisions::{AutoDecision, AutoDecisionList};
+pub use job::{JobCompute, NewJobCompute};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
