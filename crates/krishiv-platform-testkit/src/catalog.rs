@@ -184,6 +184,12 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
     },
     // The starts of every tenant's computes share one queue and one admission row (T8 RT-2, K2.2): no role reads or
     // writes either, only the `compute_start_*` definer functions.
+    // The vCPUs of each size of the install, read by the start of a compute (PL7).
+    InstallWide {
+        table: "compute_size_vcpus",
+        row_security: false,
+        grants: &[(APP, "SELECT")],
+    },
     InstallWide {
         table: "compute_admission",
         row_security: false,
@@ -283,6 +289,8 @@ pub const ORDINARY_WORKSPACE_ID: &[&str] = &["outbox", "oauth_consents"];
 /// helper's two, exactly [`OWNER_READ_POLICY`]. No other table has a policy for the owner but
 /// `install_audit_records`'s insert and those of [`OWNER_POLICIES`].
 pub const OWNER_READ: &[&str] = &[
+    // `org_running_vcpus()` sums the organization's running computes across its workspaces.
+    "computes",
     "legal_holds",
     "org_audit_exports",
     "org_retention_settings",
@@ -673,6 +681,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ("org_audit_records", &["org_id", "at", "position"]),
     ("credentials", &["org_id", "id", "principal_id", "kind"]),
     ("oidc_providers", &["org_id", "id"]),
+    ("org_quotas", &["org_id", "id"]),
     ("sessions", &["org_id", "id", "principal_id", "expires_at"]),
     ("sign_in_steps", &["org_id", "principal_id", "expires_at"]),
     (
@@ -816,6 +825,7 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
     ("grants_lapse(text,text)", APP),
     ("setup_link_redeem(bytea)", APP),
     ("setup_link_peek(bytea)", APP),
+    ("org_running_vcpus(uuid)", APP),
     (
         "signing_key_put(text,text,bytea,text,timestamp with time zone,timestamp with time zone)",
         XORG,

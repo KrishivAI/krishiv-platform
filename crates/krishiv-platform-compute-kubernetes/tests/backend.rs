@@ -272,6 +272,7 @@ fn spec(n: u128) -> MemberSpec {
         org_id: Uuid::from_u128(1),
         workspace_id: Uuid::from_u128(2),
         compute_id: Uuid::from_u128(3),
+        owner_id: Uuid::from_u128(9),
         size: MemberSize {
             name: "small".to_owned(),
             cpu_millis: 2000,
@@ -498,4 +499,24 @@ async fn a_spec_this_backend_cannot_run_is_invalid() {
         );
     }
     assert_eq!(b.validate(&base).await, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_object_is_labelled_with_org_workspace_and_owner() -> Result<(), BackendError> {
+    let fake = Fake::default();
+    backend(&fake).create(&spec(10)).await?;
+    let labels = fake
+        .state()
+        .objects
+        .values()
+        .next()
+        .and_then(|o| o.metadata.labels.clone())
+        .unwrap_or_default();
+    for (key, id) in [("org", 1), ("workspace", 2), ("owner", 9)] {
+        assert_eq!(
+            labels.get(&format!("krishiv.ai/{key}")),
+            Some(&Uuid::from_u128(id).to_string())
+        );
+    }
+    Ok(())
 }
