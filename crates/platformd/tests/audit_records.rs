@@ -116,7 +116,8 @@ impl World {
             .ok_or("setup makes the default workspace")?;
         made.tx.commit().await?;
         let any: SocketAddr = "127.0.0.1:0".parse()?;
-        let started = start(&ServeConfig {
+        // Its own task: `start` is polled beside this test's future, not under it, so their stack frames do not add up.
+        let config = ServeConfig {
             app: db.options(Role::App),
             cross_org: db.options(Role::CrossOrg),
             position: db.options(Role::Position),
@@ -136,8 +137,8 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
-        })
-        .await?;
+        };
+        let started = tokio::spawn(async move { start(&config).await }).await??;
         let public = started.public_addr()?;
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(started.run(async move {
@@ -204,27 +205,54 @@ impl World {
         Ok((ravi, his?))
     }
 
-    /// The text of a new token of `scope` for a principal of its own: a principal's denials share one cap of 100
-    /// (section 5.4), so a run of more calls than that spreads them over several.
-    async fn reader_of_his_own(&mut self, scope: TokenScope) -> Result<String, Box<dyn Error>> {
-        let other = Uuid::now_v7();
-        let name = format!("reader {other}");
+    /// The text of a read-only token of Mira, a second admin of the organization and of the workspace. A refused change
+    /// is refused by the token's scope, whoever holds it; a second holder keeps each one's refusals of a minute under
+    /// the cap of denied records a principal writes.
+    async fn second_reader(&mut self) -> Result<String, Box<dyn Error>> {
+        let mira = Uuid::now_v7();
         let mut tx = self.db.store.organization(self.org).await?;
         sqlx::query(
             "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
-             VALUES ($1, $2, 'person', $3, $3, $4, $4, 'active')",
+             VALUES ($1, $2, 'person', 'Mira', 'mira', 'mira@example.com', 'mira@example.com', 'active')",
         )
         .bind(self.org)
-        .bind(other)
-        .bind(&name)
-        .bind(format!("{other}@example.com"))
+        .bind(mira)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)",
+        )
+        .bind(self.org)
+        .bind(mira)
+        .bind(self.person)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        let asha = std::mem::replace(&mut self.person, other);
-        let made = self.token(scope).await;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'admin', $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let asha = std::mem::replace(&mut self.person, mira);
+        let hers = self.token(TokenScope::Read).await;
         self.person = asha;
-        made
+        hers
     }
 
     /// The text of a new full session.
@@ -359,28 +387,24 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 106;
+const OPERATIONS: usize = 110;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
     let mut w = World::new().await?;
     // A token that may only read is refused every change; an audited read is refused to who has no role.
-    let mut reader = w.token(TokenScope::Read).await?;
+    let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
     let all = operations();
     assert_eq!(all.len(), OPERATIONS);
-    for (index, (operation, entry)) in all.into_iter().enumerate() {
-        // A principal's denials stop being recorded past its cap of 100: a new reader every 40 calls.
-        if index > 0 && index % 40 == 0 {
-            reader = w.reader_of_his_own(TokenScope::Read).await?;
-        }
+    for (n, (operation, entry)) in all.into_iter().enumerate() {
         let path = w.path(entry, "any");
         // A workspace's trail is hidden from him with its workspace; the organization's is only refused.
         let (who, refused) = match entry.audit {
             Audit::AuditedRead(_) if entry.path.contains("{ws}") => (&his, 404),
             Audit::AuditedRead(_) => (&his, 403),
-            _ => (&reader, 403),
+            _ => (&readers[n % readers.len()], 403),
         };
         let (status, body) = w
             .send(
@@ -920,6 +944,23 @@ async fn every_operation_run() -> TestResult {
         stale("run_code", json!({"value": false})),
     )
     .await?;
+
+    // What time costs: the declared tag keys and a budget.
+    let keys = |key: &str| json!({"keys": [{"key": key}]});
+    run.made("declare_cost_tags", with("", keys("team")))
+        .await?;
+    run.fails("declare_cost_tags", stale("", keys("project")))
+        .await?;
+    let budget = || json!({"name": "all", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100});
+    let made = run.made("create_budget", with("", budget())).await?;
+    let id = text(&made, "id")?;
+    run.fails("create_budget", with("", budget())).await?;
+    run.made("update_budget", with(&id, json!({"amount": 200})))
+        .await?;
+    run.fails("update_budget", stale(&id, json!({"amount": 300})))
+        .await?;
+    run.fails("delete_budget", stale(&id, Value::Null)).await?;
+    run.made("delete_budget", to(&id)).await?;
 
     // The people, the teams and the service principals.
     let ben = json!({"name": "Ben", "email": "ben@example.com"});
