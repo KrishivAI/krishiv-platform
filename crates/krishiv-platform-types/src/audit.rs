@@ -371,6 +371,16 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("dashboard.restore", &["restore_dashboard"]),
     action("dashboard.run", &["run_dashboard"]),
     action("dashboard.update", &["update_dashboard"]),
+    action("file.commit", &["complete_file_upload"]),
+    action("file.delete", &["delete_file"]),
+    AuditAction {
+        audited_read: true,
+        ..action("file.download", &["read_file"])
+    },
+    action("file.move", &["move_file"]),
+    action("file.restore", &["restore_file"]),
+    action("file.upload", &["start_file_upload"]),
+    action("file.upload_abort", &["abort_file_upload"]),
     changing("flag.delete", &["delete_flag"], FLAG),
     changing("flag.update", &["update_flag"], FLAG),
     changing("flag_rule.delete", &["delete_flag_rule"], FLAG),
