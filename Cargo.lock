@@ -2637,6 +2637,7 @@ version = "0.1.0"
 dependencies = [
  "hmac",
  "jiff 0.2.46",
+ "krishiv-platform-types",
  "rustix",
  "serde_json",
  "sha2",
@@ -2652,6 +2653,8 @@ version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-ext",
+ "krishiv-platform-types",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
