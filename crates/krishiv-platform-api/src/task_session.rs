@@ -71,7 +71,8 @@ pub enum OpenAnswer {
     Failed {
         /// The engine's error class.
         class: String,
-        /// The engine's message, with secrets masked. It is stored on the attempt.
+        /// The engine's message, cut to a length and without the statement's text. It can still quote a value of the
+        /// data. It is stored on the attempt.
         message: String,
     },
     /// The compute is gone.
@@ -90,7 +91,8 @@ pub enum EngineAnswer {
     Failed {
         /// The engine's error class.
         class: String,
-        /// The engine's message, with secrets masked. It is stored on the attempt.
+        /// The engine's message, cut to a length and without the statement's text. It can still quote a value of the
+        /// data. It is stored on the attempt.
         message: String,
     },
     /// The session is not open in the engine and is never opened again: it was closed, the engine restarted, or the
@@ -98,7 +100,7 @@ pub enum EngineAnswer {
     SessionNotOpen,
     /// The statement was sent, and whether it took effect is not known.
     OutcomeUnknown {
-        /// The engine's error class and message when it gave one, with secrets masked.
+        /// The engine's error class and message when it gave one; the message as in [`EngineAnswer::Failed`].
         reason: Option<String>,
     },
     /// The engine did not answer. The call may be made again, only to follow the statement.

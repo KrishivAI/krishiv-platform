@@ -43,6 +43,9 @@ use crate::statements::serving_member;
 /// The class of a query whose compute ended while it ran.
 pub const TASK_COMPUTE_GONE: &str = "KRISHIV_JOB_COMPUTE_GONE";
 
+/// Before the engine's message when a query's result could not be read. The query itself may have succeeded.
+const RESULT_UNREAD: &str = "The query was started, but its result could not be read.";
+
 /// One call that runs no statement.
 const CALL: Duration = Duration::from_secs(10);
 /// The wait before a member that did not answer is asked again.
@@ -149,6 +152,18 @@ fn text(message: &str) -> String {
         .map(|c| if c == '\0' { '\u{FFFD}' } else { c })
         .take(MESSAGE_MAX)
         .collect()
+}
+
+/// Whether `e` says that a query's run is out of reach, and nothing about how the query itself ended.
+fn result_unread(e: &EngineError) -> bool {
+    session_unknown(e)
+        || [
+            "INVALID_HANDLE.OPERATION_ABANDONED",
+            "INVALID_HANDLE.OPERATION_ALREADY_EXISTS",
+            "INVALID_CURSOR",
+        ]
+        .iter()
+        .any(|class| e.is(class))
 }
 
 fn key(session: &TaskSession) -> ComputeKey {
@@ -390,10 +405,18 @@ impl ConnectSessions {
                 Ended::Complete { .. } => return EngineAnswer::Done,
                 // It never reached the engine. Sending it again is safe: it writes nothing.
                 Ended::Engine(_, e) if e.is("INVALID_HANDLE.OPERATION_NOT_FOUND") => {
+                    sleep(AGAIN).await;
                     next = Next::Query;
                 }
                 Ended::Engine(client, e) => {
-                    break Self::failure(&client, call.ids(&operation), e).await;
+                    let unread = result_unread(&e);
+                    let (class, message) = Self::failure(&client, call.ids(&operation), e).await;
+                    let message = if unread {
+                        text(&format!("{RESULT_UNREAD} {message}"))
+                    } else {
+                        message
+                    };
+                    break (class, message);
                 }
                 Ended::NotSent(refused) => return Self::not_sent(refused),
                 Ended::NotConfirmed => break not_confirmed(),

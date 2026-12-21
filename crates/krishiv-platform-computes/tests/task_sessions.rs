@@ -199,6 +199,45 @@ async fn a_follower_runs_a_query_that_was_only_analyzed() -> TestResult {
     Ok(())
 }
 
+/// Two copies find the query unrun at the same time: both send it under one operation id, and it runs once.
+#[tokio::test]
+async fn two_copies_that_send_the_query_at_once_share_one_run() -> TestResult {
+    let lab = Lab::open().await?;
+    lab.run("q1", "SELECT 1", false).await;
+    lab.fake.lock().ops.retain(|id, _| id == "q1");
+    let (a, b) = tokio::join!(
+        lab.run("q1", "SELECT 1", true),
+        lab.run("q1", "SELECT 1", true)
+    );
+    assert_eq!((a, b), (EngineAnswer::Done, EngineAnswer::Done));
+    assert_eq!(
+        lab.fake.lock().ops.len(),
+        2,
+        "the statement and one run of the query"
+    );
+    Ok(())
+}
+
+/// The engine dropped the query's run: the failure is definite, and its message does not say that the query failed.
+#[tokio::test]
+async fn a_query_whose_result_is_out_of_reach_says_so() -> TestResult {
+    let lab = Lab::open().await?;
+    lab.run("q1", "SELECT 2", false).await;
+    {
+        let mut st = lab.fake.lock();
+        st.ops.retain(|id, _| id == "q1");
+        let class = "INVALID_HANDLE.OPERATION_ABANDONED".to_owned();
+        st.refuse_text.extend([("SELECT 2".to_owned(), class)]);
+    }
+    let answer = lab.run("q1", "SELECT 2", true).await;
+    assert!(
+        matches!(&answer, EngineAnswer::Failed { class, message }
+            if class == "INVALID_HANDLE.OPERATION_ABANDONED" && message.contains("its result could not be read")),
+        "{answer:?}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_lost_answer_is_followed_and_the_statement_never_sent_again() -> TestResult {
     let lab = Lab::open().await?;
