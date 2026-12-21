@@ -45,6 +45,9 @@ pub trait Work: Send + Sync {
     fn name(&self) -> &'static str;
     /// How long after a finished run it is due again.
     fn period(&self) -> SignedDuration;
+    /// Called once for each claim, before its first step. Work that keeps a place between its steps starts over here: a
+    /// run can end without a last call of [`run`](Self::run), when its claim is lost or a commit fails.
+    fn begin(&self) {}
     /// One step, as of `now` (the loop's clock).
     fn run<'a>(
         &'a self,
@@ -394,6 +397,7 @@ impl Housekeeping {
 
     /// Runs a claimed piece step by step; `false` when the claim was lost before a step committed.
     async fn run_claimed(&self, claim: &Claim, work: &dyn Work) -> Result<bool, StoreError> {
+        work.begin();
         loop {
             let mut tx = self.store.cross_organization().await?;
             let now = self.clock.now();

@@ -8,8 +8,9 @@
 //! sink keeps its own rotation), raises [`BUFFER_FULL_METRIC`] and puts [`REASON_BUFFER_FULL`] on the member.
 //! Nothing is dropped: a refused line stays with the caller and the reader does not move past it.
 //!
-//! On disk an entry is `<generation> <line> <text>\n` (the text is one JSON line, so it holds no `\n`); entries
-//! rise by (generation, line). `<file>.head` holds the id `<generation> <line>` of the last accepted entry,
+//! On disk an entry is `<generation> <line> <text>\n` (the text is one JSON line, so it holds no `\n`), or
+//! `<generation>+<lost> <line> <text>\n` when segments were lost before it ([`Line::lost_before`]): the number is
+//! in the line's own entry, so a crash keeps both or neither. Entries rise by (generation, line). `<file>.head` holds the id `<generation> <line>` of the last accepted entry,
 //! replaced whole, so it stays right whatever the file's layout (a compaction moves entries, never ids): at
 //! [`Buffer::open`] the entries up to it are skipped. A crash between an accepted post and the head's store
 //! sends that batch again, which ingest drops by the records' ids. A crash in the middle of an append leaves a
@@ -312,7 +313,17 @@ fn parse_position(s: &str) -> Option<Position> {
 }
 
 fn encode(line: &Line) -> String {
-    format!("{} {} {}\n", line.generation, line.line, line.text)
+    let Line {
+        generation,
+        line,
+        text,
+        lost_before,
+    } = line;
+    if *lost_before == 0 {
+        format!("{generation} {line} {text}\n")
+    } else {
+        format!("{generation}+{lost_before} {line} {text}\n")
+    }
 }
 
 fn decode(entry: &str) -> io::Result<Line> {
@@ -320,14 +331,12 @@ fn decode(entry: &str) -> io::Result<Line> {
         .strip_suffix('\n')
         .ok_or_else(|| invalid("a buffer entry has no end of line"))?;
     let mut parts = entry.splitn(3, ' ');
-    let mut number = || {
-        parts
-            .next()
-            .and_then(|s| s.parse::<u64>().ok())
-            .ok_or_else(|| invalid("a buffer entry does not start with its generation and line"))
-    };
-    let generation = number()?;
-    let line = number()?;
+    let bad = || invalid("a buffer entry does not start with its generation and line");
+    let first = parts.next().ok_or_else(bad)?;
+    let (generation, lost) = first.split_once('+').unwrap_or((first, "0"));
+    let generation = generation.parse().map_err(|_| bad())?;
+    let lost_before = lost.parse().map_err(|_| bad())?;
+    let line = parts.next().and_then(|s| s.parse().ok()).ok_or_else(bad)?;
     let text = parts
         .next()
         .ok_or_else(|| invalid("a buffer entry has no text"))?
@@ -336,6 +345,7 @@ fn decode(entry: &str) -> io::Result<Line> {
         generation,
         line,
         text,
+        lost_before,
     })
 }
 
