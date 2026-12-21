@@ -21,7 +21,6 @@
   import { locale, setTimeZone, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { MIN_PASSWORD, tooShort } from "#lib/auth/password.ts";
   import { consolePath } from "#lib/nav.ts";
-  import { forgetSetupRedirects } from "#lib/prefs.ts";
   import {
     type Credential,
     credentialsQuery,
@@ -368,8 +367,6 @@
     },
     onMutate: () => report(""),
     onSuccess: () => {
-      // As after a sign-out (Frame): the next person in this tab gets their own first-run redirect (AO1-7).
-      forgetSetupRedirects();
       client.clear();
       location.assign(consolePath("/login"));
     },

@@ -34,7 +34,7 @@
 //! the live row's key.
 
 use krishiv_platform_store::StoreError;
-use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId};
+use krishiv_platform_store::records::job_query::principal;
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -65,16 +65,6 @@ fn history_state(state: &str) -> Option<&'static str> {
         "succeeded" => Some("finished"),
         "failed" => Some("failed"),
         "cancelled" => Some("cancelled"),
-        _ => None,
-    }
-}
-
-/// The principal's id as the records hold it (`usr_`, `sp_`) and its kind; `None` for a kind the records do not take
-/// (a team never owns a statement) or a principal that is gone.
-fn principal(kind: Option<&str>, id: Uuid) -> Option<(String, &'static str)> {
-    match kind? {
-        "person" => Some((PersonId::from_uuid(id).to_string(), "person")),
-        "service" => Some((ServicePrincipalId::from_uuid(id).to_string(), "service")),
         _ => None,
     }
 }
@@ -250,21 +240,6 @@ mod tests {
         assert_eq!(history_state("cancelled"), Some("cancelled"));
         assert_eq!(history_state("not_started"), None);
         assert_eq!(history_state("running"), None);
-    }
-
-    #[test]
-    fn a_person_and_a_service_principal_keep_their_id_forms() {
-        let id = Uuid::now_v7();
-        let person = principal(Some("person"), id);
-        assert_eq!(
-            person,
-            Some((PersonId::from_uuid(id).to_string(), "person"))
-        );
-        assert!(person.is_some_and(|(p, _)| p.starts_with("usr_")));
-        let sp = principal(Some("service"), id);
-        assert!(sp.is_some_and(|(p, k)| p.starts_with("sp_") && k == "service"));
-        assert_eq!(principal(Some("team"), id), None);
-        assert_eq!(principal(None, id), None);
     }
 
     #[test]

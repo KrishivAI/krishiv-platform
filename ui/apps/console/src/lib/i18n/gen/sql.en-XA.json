@@ -56,11 +56,6 @@
     "one": "[{count} çrédît ····]",
     "other": "[{count} çrédîtš ····]"
   },
-  "estimateTitle": "[Thîš štátéméñt réádš áböüt {bytes} ············]",
-  "estimateBody": "[Ît šçáñš {files} fîléš, möré tháñ thîš wörkšpáçé'š {threshold} lîmît för rüññîñg wîthöüt áškîñg. Rüñ ît áñýwáý? ···········································]",
-  "estimateRun": "[Rüñ áñýwáý ··]",
-  "estimateCancel": "[Döñ't rüñ ··]",
-  "estimating": "[Çhéçkîñg höw müçh thîš réádš… ··········]",
   "savedOk": "[Šávéd ·]",
   "savedTitle": "[Šávéd tö Mý fîléš ·····]",
   "notSavedYet": "[Ñöt šávéd ýét ····]",

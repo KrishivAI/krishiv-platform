@@ -437,6 +437,10 @@ impl Attempt<'_> {
             Ok(Ended::TakenOver) => return Left::TakenOver,
             Err(_) => return Left::NotRenewed,
         }
+        if let Some(statement) = statement {
+            // What fails here is the Sweeper's: it ends the row from the statement's record.
+            let _ = timeout(self.task.timing.close, executor.refused(claim, statement)).await;
+        }
         if let Some(session) = &self.session {
             // What fails or takes too long here is the Sweeper's to repeat: the session's close is still owed.
             let _ = timeout(self.task.timing.close, self.close(session)).await;
