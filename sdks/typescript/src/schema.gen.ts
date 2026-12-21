@@ -2594,7 +2594,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Runs the tasks of a finished run that did not succeed again, with every task after them (RUN on its job); the other tasks keep their results. The run is `queued` again, in its next repair pass. Refused while the run is not over, and when no task could run. Answers `202` with the run. */
+        /** Runs the tasks of a finished run that did not succeed again, with every task after them (RUN on its job); the other tasks keep their results. The run is `queued` again, in its next repair pass. Refused while the run is not over, when no task could run, and while an earlier statement of a task to repair may still run (`KRISHIV_JOB_SESSION_OPEN`), unless `accept_unfinished` is set. Answers `202` with the run. */
         post: operations["repair_run"];
         delete?: never;
         options?: never;
@@ -6112,6 +6112,11 @@ export interface components {
         };
         /** @description `POST /runs/{run}:repair`. */
         RepairRun: {
+            /**
+             * @description Repairs a task although the engine has not confirmed that its earlier statements ended: one of them may still
+             *     finish, next to the repaired task.
+             */
+            accept_unfinished?: boolean;
             /**
              * @description The keys of the tasks to repair; left out, every task that did not succeed. A named task that succeeded runs only
              *     when it comes after a repaired one. Tasks that never started always run.
