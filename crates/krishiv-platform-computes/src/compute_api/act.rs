@@ -538,6 +538,7 @@ fn refused(e: AskError) -> ApiError {
         )
         .with_class(KRISHIV_COMPUTE_STATE_CONFLICT, None),
         AskError::Full(full) => full.error(),
+        AskError::Quota(over) => over.error(),
         AskError::Store(e) => server(e),
     }
 }

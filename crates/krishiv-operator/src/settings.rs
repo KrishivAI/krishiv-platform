@@ -45,10 +45,11 @@ pub use krishiv_platform_compute_kubernetes::settings::ENGINE_CONF_KEY;
 pub const MAX_ARG_BYTES: usize = 4096;
 
 /// The settings the operator passes itself; the ConfigMap may not name them.
-pub const OPERATOR_KEYS: [&str; 3] = [
+pub const OPERATOR_KEYS: [&str; 4] = [
     "krishiv.server.tls.certFile",
     "krishiv.server.tls.keyFile",
     "krishiv.spill.dir",
+    k8s_settings::GROUPS_FILE_SETTING,
 ];
 
 /// The trust settings `platformd` writes for every member (`Authority::member_trust`), with the value each must
@@ -146,6 +147,7 @@ pub fn conf_args(
         }
     };
     let invalid = |message: String| refuse(reason::ENGINE_CONFIG_INVALID, message);
+    let has_groups = data.contains_key(k8s_settings::GROUPS_KEY);
     let data = parse_conf(data).map_err(invalid)?;
     let data = &data;
     let client_ca = format!("{}/{}", paths::IDENTITY, paths::CLIENT_CA_FILE);
@@ -205,15 +207,29 @@ pub fn conf_args(
             )));
         }
     }
+    if has_groups {
+        args.push("--conf".to_owned());
+        args.push(format!(
+            "{}={}/{}",
+            k8s_settings::GROUPS_FILE_SETTING,
+            paths::GROUPS,
+            k8s_settings::GROUPS_KEY
+        ));
+    }
     Ok(args)
 }
 
-/// The settings in the ConfigMap's `data`: its one key [`ENGINE_CONF_KEY`], read as `KEY=VALUE` lines.
+/// The settings in the ConfigMap's `data`: the key [`ENGINE_CONF_KEY`], read as `KEY=VALUE` lines, and the
+/// resource groups document [`k8s_settings::GROUPS_KEY`], which is not read here.
 fn parse_conf(data: &BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
-    if let Some(other) = data.keys().find(|k| *k != ENGINE_CONF_KEY) {
+    if let Some(other) = data
+        .keys()
+        .find(|k| *k != ENGINE_CONF_KEY && *k != k8s_settings::GROUPS_KEY)
+    {
         return Err(format!(
-            "the settings ConfigMap holds key {:?}; it may hold only {ENGINE_CONF_KEY}",
-            truncate(other)
+            "the settings ConfigMap holds key {:?}; it may hold only {ENGINE_CONF_KEY} and {}",
+            truncate(other),
+            k8s_settings::GROUPS_KEY
         ));
     }
     let text = data
@@ -504,6 +520,47 @@ mod tests {
             let (reason, message) = reason_of(conf_args(IMAGE, &settings, &c))?;
             assert_eq!(reason, reason::ENGINE_CONFIG_INVALID, "{name}: {message}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_resource_groups_document_adds_one_conf_for_its_file_and_no_other_key_is_taken()
+    -> Result<(), String> {
+        let c = config()?;
+        let base: String = good().iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        let with = |extra: &[(&str, &str)]| {
+            let mut data = BTreeMap::from([(ENGINE_CONF_KEY.to_owned(), base.clone())]);
+            data.extend(
+                extra
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+            );
+            Settings::Found(data)
+        };
+        let none = conf_args(IMAGE, &with(&[]), &c).map_err(|r| format!("{r:?}"))?;
+        assert!(!none.iter().any(|a| a.contains("resourceGroups")));
+        let some = conf_args(IMAGE, &with(&[("resource-groups.json", "{}")]), &c)
+            .map_err(|r| format!("{r:?}"))?;
+        assert_eq!(some.len(), none.len() + 2);
+        assert_eq!(
+            &some[some.len() - 2..],
+            [
+                "--conf",
+                "krishiv.workload.resourceGroups.file=/var/run/krishiv/groups/resource-groups.json"
+            ]
+        );
+        // The ConfigMap may not set the file itself, and no third key is taken.
+        let own = format!("{base}krishiv.workload.resourceGroups.file=/x\n");
+        let data = Settings::Found(BTreeMap::from([(ENGINE_CONF_KEY.to_owned(), own)]));
+        assert_eq!(
+            reason_of(conf_args(IMAGE, &data, &c))?.0,
+            reason::ENGINE_CONFIG_INVALID
+        );
+        let third = with(&[("resource-groups.json", "{}"), ("other", "x")]);
+        assert_eq!(
+            reason_of(conf_args(IMAGE, &third, &c))?.0,
+            reason::ENGINE_CONFIG_INVALID
+        );
         Ok(())
     }
 

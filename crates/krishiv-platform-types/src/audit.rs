@@ -165,6 +165,9 @@ const NAME: &[AuditField] = &[AuditField {
     secret: false,
 }];
 
+/// The change of a quota.
+const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
+
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
     plain("idle_timeout"),
@@ -393,6 +396,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("organization.recover", &[]),
     action("organization.setup", &["setup"]),
     changing("organization.update", &["update_organization"], NAME),
+    changing(
+        "organization_quota.set",
+        &["set_organization_quotas"],
+        QUOTA,
+    ),
     action("person.accept", &["accept_invitation"]),
     action("person.add", &["add_person"]),
     action("person.deactivate", &["deactivate_person"]),
