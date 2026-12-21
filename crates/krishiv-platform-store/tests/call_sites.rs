@@ -643,16 +643,18 @@ fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> 
 }
 
 /// The functions of the platform's signer that make a token.
-const MINTS: [&str; 4] = [
+const MINTS: [&str; 5] = [
     "compute_internal_token",
     "compute_token",
     "git_sandbox_token",
+    "notebook_ticket",
     "sandbox_token",
 ];
 
 /// The library code that asks the signer for a token, as `(file, mint, uses)`. A token cannot be recalled,
 /// so each entry must decide that its subject may have one before it mints: the compute loop for its own member, the
-/// route after `RUN` on the compute. Nothing asks for a sandbox's tokens yet; whoever does decides, at each renewal
+/// route after `RUN` on the compute, the notebook ticket route (through `TicketMint`) after reading the file, with
+/// write access for an edit ticket and the caller's own kernel for a run ticket. Nothing asks for a sandbox's tokens yet; whoever does decides, at each renewal
 /// too, that the sandbox's principal may still run there.
 const MINT_CALLERS: &[(&str, &str, usize)] = &[
     (
@@ -663,6 +665,11 @@ const MINT_CALLERS: &[(&str, &str, usize)] = &[
     (
         "crates/platformd/src/compute_loop.rs",
         "compute_internal_token",
+        1,
+    ),
+    (
+        "crates/platformd/src/notebooks_mount.rs",
+        "notebook_ticket",
         1,
     ),
 ];

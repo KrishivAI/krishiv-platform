@@ -18,7 +18,7 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 | Service token | A service principal's program | Set when it is made; without end only if an admin allows it | It is deleted, or the service principal is deactivated |
 | CLI token | The CLI, or a BI tool or driver after a device sign-in | 30 days idle, 90 days at most *(design)* | `krishiv logout`, sign out everywhere, deleting it, or deactivation |
 | Compute token | A driver connected to a compute | 15 minutes *(design)*, not renewed | It expires |
-| Statement token | A console page that runs statements on one compute | 5 minutes *(design)*, not renewed | It expires |
+| Statement token *(design)* | A console page that runs statements on one compute | 5 minutes, not renewed | It expires |
 | Sandbox token *(design)* | A notebook's kernel, or a job's run, as its person or service principal | 15 minutes; the platform gives the sandbox a new one while the work may go on | It expires |
 
 A personal, service or CLI token is shown once when it is made. Krishiv keeps only its hash. Its lifetime is at
@@ -97,9 +97,8 @@ through another compute where you have `RUN`. These checks hold already: the wor
 grant, and every path that goes through the platform (the console's SQL editor, the statement API and jobs),
 where the platform checks `RUN` itself.
 
-A statement token names its compute, but the engine does not check that name yet. Until it does, a statement token
-also opens a session on another compute of the same workspace, as the same person and with the same data grants, for
-the 5 minutes it lives.
+*(design)* Statement tokens are not issued yet: the console runs statements through the statement API. A statement
+token will name its compute, and the engine will check that name when a session opens.
 
 *(design)* Once the engine makes the check, a compute asks the platform whether you have `RUN` on it every time
 a session opens. An allowed answer is kept for 30 seconds for each person and compute, and a refusal is not
