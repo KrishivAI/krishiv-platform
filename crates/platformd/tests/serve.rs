@@ -797,9 +797,9 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
 }
 
 /// J-ADMIN steps 1 and 4: behind serve's own gate the setup admin reads the Overview with this server's version and
-/// its health, and to a person who is no administrator the page is not there.
+/// its health; a person who is no administrator is refused, as on the organization's other pages.
 #[tokio::test]
-async fn the_overview_answers_an_administrator_and_is_absent_to_a_person() -> TestResult {
+async fn the_overview_answers_an_administrator_and_refuses_a_person() -> TestResult {
     let db = TestDb::new().await?;
     let acme = acme(&db).await?;
     let admin = bearer(&db, acme.org, acme.admin).await?;
@@ -817,7 +817,7 @@ async fn the_overview_answers_an_administrator_and_is_absent_to_a_person() -> Te
     assert_eq!(answer["administrators"]["total"], 1);
     assert!(answer["system"]["state"].is_string(), "{body}");
     let (status, _, body) = call(running.public, "GET", path, &ravi, "").await?;
-    assert_eq!(status, 404, "{body}");
+    assert_eq!(status, 403, "{body}");
     running.stop().await
 }
 

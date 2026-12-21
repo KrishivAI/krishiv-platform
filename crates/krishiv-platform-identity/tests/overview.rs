@@ -247,6 +247,12 @@ async fn a_new_organization_has_one_administrator_to_attend_to() -> TestResult {
     Ok(())
 }
 
+/// The names of a list on the wire, in its order.
+fn names(items: &Value) -> Result<Vec<&str>, Box<dyn Error>> {
+    let items = items.as_array().ok_or("the items are a list")?;
+    Ok(items.iter().filter_map(|i| i["name"].as_str()).collect())
+}
+
 #[tokio::test]
 async fn the_numbers_count_this_organization_and_what_its_pages_list() -> TestResult {
     let w = World::new().await?;
@@ -308,23 +314,17 @@ async fn the_numbers_count_this_organization_and_what_its_pages_list() -> TestRe
         body["sign_in"]["oidc_providers"],
         json!([{"name": "IdP", "enabled": false}])
     );
-    assert_eq!(body["workspaces"]["total"], 1);
-    assert_eq!(body["workspaces"]["items"][0]["name"], "sales");
-    assert_eq!(
-        body["workspaces"]["items"].as_array().map(Vec::len),
-        Some(1)
-    );
+    // Setup makes the first workspace; a deleted one and another organization's are left out.
+    assert_eq!(body["workspaces"]["total"], 2);
+    assert_eq!(names(&body["workspaces"]["items"])?, ["default", "sales"]);
     assert_eq!(
         body["administrators"]["total"], 2,
         "not the deactivated one"
     );
-    let names: Vec<&str> = body["administrators"]["items"]
-        .as_array()
-        .ok_or("administrators are a list")?
-        .iter()
-        .filter_map(|a| a["name"].as_str())
-        .collect();
-    assert_eq!(names, ["Asha Rao", "Ravi"]);
+    assert_eq!(
+        names(&body["administrators"]["items"])?,
+        ["Asha Rao", "Ravi"]
+    );
     assert_eq!(
         body["attention"],
         json!([

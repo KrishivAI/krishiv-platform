@@ -82,7 +82,7 @@ const PAGES: {
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
-  { path: "/org", ready: "Overview", controls: 0 },
+  { path: "/org", ready: "Overview", controls: 29 },
   { path: "/org/people", ready: "People", controls: 29 },
   { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 23 },
   { path: "/org/teams", ready: "Teams", controls: 21 },
@@ -101,9 +101,10 @@ const PAGES: {
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 17 },
   { path: "/org/settings", ready: "Settings", controls: 15 },
   { path: "/org/audit", ready: "Audit", controls: 27 },
-  // The Admin area for anyone but an organization administrator: no frame, one link home.
+  // The Admin area for anyone but an organization administrator: no frame, one link home. The query only keeps its
+  // test titles apart from the Overview's.
   {
-    path: "/org",
+    path: "/org?as=member",
     ready: "Not found",
     controls: 1,
     overrides: { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } },

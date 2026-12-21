@@ -519,6 +519,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/org/overview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The organization on one screen: counts, who administers it, and what needs attention. */
+    get: operations["get_org_overview"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org": {
     parameters: {
       query?: never;
@@ -535,23 +552,6 @@ export interface paths {
     head?: never;
     /** Renames the organization. */
     patch: operations["update_organization"];
-    trace?: never;
-  };
-  "/api/v1/org/overview": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The caller's organization. */
-    get: operations["get_org_overview"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
     trace?: never;
   };
   "/api/v1/org/grants": {
@@ -3110,6 +3110,153 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description Something that needs an admin's attention. */
+    Attention: {
+      /**
+       * Format: int64
+       * @description How many it concerns; absent when it is not a count.
+       */
+      count?: number;
+      /** @description What it is. */
+      kind: components["schemas"]["AttentionKind"];
+    };
+    /** @description What needs attention (a closed list; adding one is an API change). */
+    AttentionKind:
+      ("system" | "single_administrator" | "needs_reset" | "invitations_expired" | "invitations_expiring") | string;
+    /** @description The edition of an install. */
+    Edition: ("open" | "enterprise" | "cloud") | string;
+    /** @description A part's or the page's state, from the best to the worst; `unavailable` is not on that scale. */
+    HealthState: ("ok" | "attention" | "failing" | "unavailable") | string;
+    /**
+     * @description `GET /api/v1/org/overview`: the organization on one screen. A section whose module this install does not have is
+     *     absent, never empty.
+     */
+    Overview: {
+      /** @description Who holds the organization admin role, by name. */
+      administrators: components["schemas"]["OverviewAdministrators"];
+      /** @description What needs an admin's attention, the most urgent first; at most five. */
+      attention: components["schemas"]["Attention"][];
+      /** @description The organization and the install. */
+      organization: components["schemas"]["OverviewOrganization"];
+      /** @description The people, teams, service principals and tokens, counted. */
+      people: components["schemas"]["OverviewPeople"];
+      /** @description How people sign in. */
+      sign_in: components["schemas"]["OverviewSignIn"];
+      /** @description The install's health; absent where the install does not report it. */
+      system?: components["schemas"]["OverviewSystem"];
+      /** @description The workspaces, by name. */
+      workspaces: components["schemas"]["OverviewWorkspaces"];
+    };
+    /** @description The overview's administrators. */
+    OverviewAdministrators: {
+      /** @description The first twenty. */
+      items: components["schemas"]["PrincipalRef"][];
+      /**
+       * Format: int64
+       * @description How many active principals hold the organization admin role.
+       */
+      total: number;
+    };
+    /** @description The overview's organization. */
+    OverviewOrganization: {
+      /**
+       * Format: date-time
+       * @description When the organization was made (RFC 3339).
+       */
+      created_at: string;
+      /** @description The install's edition. */
+      edition: components["schemas"]["Edition"];
+      /** @description The organization's name. */
+      name: string;
+      /** @description The platform's version. */
+      version: string;
+    };
+    /** @description The overview's counts of people and of what acts for them. */
+    OverviewPeople: {
+      /**
+       * Format: int64
+       * @description People who sign in.
+       */
+      active: number;
+      /**
+       * Format: int64
+       * @description API tokens that have not expired, people's and service principals'.
+       */
+      active_tokens: number;
+      /**
+       * Format: int64
+       * @description People who sign in no more.
+       */
+      deactivated: number;
+      /**
+       * Format: int64
+       * @description Those of `invited` whose invitation has ended: they need a new one.
+       */
+      invitations_expired: number;
+      /**
+       * Format: int64
+       * @description Those of `invited` whose invitation ends within two days.
+       */
+      invitations_expiring: number;
+      /**
+       * Format: int64
+       * @description People added who have not accepted their invitation.
+       */
+      invited: number;
+      /**
+       * Format: int64
+       * @description Active people with no credential the sign-in method accepts (the people list's `needs_reset`).
+       */
+      needs_reset: number;
+      /**
+       * Format: int64
+       * @description Active service principals.
+       */
+      service_principals: number;
+      /**
+       * Format: int64
+       * @description Teams.
+       */
+      teams: number;
+    };
+    /** @description An OIDC provider as the overview names it. */
+    OverviewProvider: {
+      /** @description Whether people may sign in with it. */
+      enabled: boolean;
+      /** @description Its name. */
+      name: string;
+    };
+    /** @description The overview's sign-in section. */
+    OverviewSignIn: {
+      /** @description The method in force: `password_and_second_step`, `passkey_only` or `oidc_only`. */
+      methods: string;
+      /** @description The OIDC providers, by name. */
+      oidc_providers: components["schemas"]["OverviewProvider"][];
+    };
+    /** @description The overview's system section; `GET /api/v1/org/system/health` has the parts. */
+    OverviewSystem: {
+      /** @description The install's state. */
+      state: components["schemas"]["HealthState"];
+    };
+    /** @description A workspace as the overview names it. */
+    OverviewWorkspace: {
+      /** @description Its id. */
+      id: components["schemas"]["WorkspaceId"];
+      /** @description Its name. */
+      name: string;
+      /** @description Its state; one that is deleted is not listed. */
+      state: components["schemas"]["WorkspaceState"];
+    };
+    /** @description The overview's workspaces. */
+    OverviewWorkspaces: {
+      /** @description The first twenty. */
+      items: components["schemas"]["OverviewWorkspace"][];
+      /**
+       * Format: int64
+       * @description How many there are.
+       */
+      total: number;
+    };
     /** @description One change between two versions. */
     Change: {
       /** @description The newer version's value, any JSON value; absent where there is none, and for a text with `lines`. */
@@ -7025,79 +7172,6 @@ export interface components {
       line: number;
       column?: number;
     };
-    Attention: {
-      kind: components["schemas"]["AttentionKind"];
-      /** Format: int64 */
-      count?: number;
-    };
-    /** @enum {string} */
-    AttentionKind: "system" | "single_administrator" | "needs_reset" | "invitations_expired" | "invitations_expiring";
-    /** @enum {string} */
-    Edition: "open" | "enterprise" | "cloud";
-    /** @description A part's or the page's state, from the best to the worst; `unavailable` is not on that scale. */
-    HealthState: ("ok" | "attention" | "failing" | "unavailable") | string;
-    Overview: {
-      organization: components["schemas"]["OverviewOrganization"];
-      people: components["schemas"]["OverviewPeople"];
-      sign_in: components["schemas"]["OverviewSignIn"];
-      workspaces: components["schemas"]["OverviewWorkspaces"];
-      administrators: components["schemas"]["OverviewAdministrators"];
-      system?: components["schemas"]["OverviewSystem"];
-      attention: components["schemas"]["Attention"][];
-    };
-    OverviewAdministrators: {
-      /** Format: int64 */
-      total: number;
-      items: components["schemas"]["PrincipalRef"][];
-    };
-    OverviewOrganization: {
-      name: string;
-      edition: components["schemas"]["Edition"];
-      version: string;
-      /** Format: date-time */
-      created_at: string;
-    };
-    OverviewPeople: {
-      /** Format: int64 */
-      active: number;
-      /** Format: int64 */
-      invited: number;
-      /** Format: int64 */
-      invitations_expiring: number;
-      /** Format: int64 */
-      invitations_expired: number;
-      /** Format: int64 */
-      deactivated: number;
-      /** Format: int64 */
-      needs_reset: number;
-      /** Format: int64 */
-      teams: number;
-      /** Format: int64 */
-      service_principals: number;
-      /** Format: int64 */
-      active_tokens: number;
-    };
-    OverviewProvider: {
-      name: string;
-      enabled: boolean;
-    };
-    OverviewSignIn: {
-      methods: string;
-      oidc_providers: components["schemas"]["OverviewProvider"][];
-    };
-    OverviewSystem: {
-      state: components["schemas"]["HealthState"];
-    };
-    OverviewWorkspace: {
-      id: string;
-      name: string;
-      state: components["schemas"]["WorkspaceState"];
-    };
-    OverviewWorkspaces: {
-      /** Format: int64 */
-      total: number;
-      items: components["schemas"]["OverviewWorkspace"][];
-    };
   };
   responses: never;
   parameters: never;
@@ -8258,6 +8332,39 @@ export interface operations {
       };
     };
   };
+  get_org_overview: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The overview. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Overview"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   get_organization: {
     parameters: {
       query?: never;
@@ -8322,39 +8429,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Organization"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  get_org_overview: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description The organization. */
-      200: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Overview"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

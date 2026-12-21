@@ -74,10 +74,12 @@
           {:else}
             <ul class="ov-list">
               {#each lines as line (line.kind)}
-                <li>
+                <li class="ov-note">
                   <Icon name="warn" />
-                  <span>{line.text}</span>
-                  {#if line.kind !== "system"}<a href={resolve("/(app)/org/people")}>{m.openPeople()}</a>{/if}
+                  <div>
+                    <span>{line.text}</span>
+                    {#if line.kind !== "system"}<a href={resolve("/(app)/org/people")}>{m.openPeople()}</a>{/if}
+                  </div>
                 </li>
               {/each}
             </ul>
@@ -85,7 +87,7 @@
         </div>
       </section>
 
-      <section class="stack" aria-labelledby="{id}-people">
+      <section class="ov-people" aria-labelledby="{id}-people">
         <h2 id="{id}-people">{m.people()}</h2>
         <dl class="k-stats">
           <div>

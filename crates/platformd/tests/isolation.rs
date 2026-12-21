@@ -55,7 +55,9 @@ use krishiv_platform_identity::device;
 use krishiv_platform_identity::org::Edition;
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
-use krishiv_platform_identity::{TokenKind, TokenScope, mcp_sign_in, oidc_provider_routes, overview, own};
+use krishiv_platform_identity::{
+    TokenKind, TokenScope, mcp_sign_in, oidc_provider_routes, overview, own,
+};
 use krishiv_platform_records::hours::{Due, Outcome, UsageSplit};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::init_identity;
