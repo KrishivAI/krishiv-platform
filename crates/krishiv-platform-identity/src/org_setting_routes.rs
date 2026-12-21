@@ -4,7 +4,7 @@
 //! [`org::SETTING_PUT`]), one route a key, over the table `org_settings` (the organization's own transaction).
 //!
 //! **The keys** are a closed list ([`KEYS`]); any other is `404`. A value is stored as its JSON text, which
-//! [`crate::common::org_setting_text`] reads back for every reader; a `PUT` of another shape or outside the range
+//! `common::org_setting_text` reads back for every reader; a `PUT` of another shape or outside the range
 //! is `400` with the field `value`.
 //!
 //! | Key | Value | Default | Read by |
