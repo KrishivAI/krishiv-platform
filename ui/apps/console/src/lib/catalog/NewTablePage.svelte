@@ -36,7 +36,7 @@
   import { cellText } from "#lib/catalog/sample.ts";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
-  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as m from "#lib/i18n/gen/newtable.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { isTerminal } from "#lib/sql/statement.ts";
@@ -176,7 +176,8 @@
 
   // The compute, as the Sample tab picks it (the frame's choice).
   const usable = createQuery(() => usableComputesQuery(ws));
-  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws)));
+  const wsDefault = createQuery(() => defaultComputeQuery(ws));
+  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const stopped = $derived(compute !== null && compute.state !== "running");
 
   // Step 2: the preview.

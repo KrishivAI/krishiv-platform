@@ -109,6 +109,13 @@ test("a workspace branch: the explorer's link, scope and the default life", asyn
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
+test("a server without the branch routes has no Branches link in the explorer", async ({ page }) => {
+  await open(page, "/w/acme/catalog", { [`GET ${B}`]: refusal(404, "KRISHIV_NOT_FOUND") });
+  await expect(page.getByRole("link", { name: "Recently deleted" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Branches" })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("a name or a life the server would refuse is not sent", async ({ page }) => {
   const stubs = await open(page, "/w/acme/catalog/__branches", { [`GET ${B}`]: { json: { items: [] } } });
   await page.getByLabel("Branch name").fill("main");
