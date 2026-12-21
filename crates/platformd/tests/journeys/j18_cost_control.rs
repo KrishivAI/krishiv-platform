@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! J18 Cost control: attribution by query_tag and team, budgets and alerts checked at the end of a statement. Checkpoint: Sat 01-23.
+//! J18 Cost control: attribution by query_tag and team, budgets and alerts checked at the end of a statement, and the
+//! compute's statement time limit and queue. Checkpoint: Sat 01-23.
 
 use super::common::{Step, pending};
 
@@ -83,4 +84,22 @@ fn s09_the_webhook_is_signed() -> Step {
 #[ignore = "CO-1"]
 fn s10_no_access_is_not_found() -> Step {
     pending("CO-1", "a person outside the team cannot read its budget")
+}
+
+#[test]
+#[ignore = "RT2-d: needs a running engine 0.3+ member in the journey stack"]
+fn s11_a_statement_past_the_time_limit_ends() -> Step {
+    pending(
+        "RT2-d",
+        "a statement that runs past the compute's time_limit_seconds ends with KRISHIV_QUERY_TIMEOUT, and the compute reports the limit locked",
+    )
+}
+
+#[test]
+#[ignore = "RT2-d: needs a running engine member in the journey stack"]
+fn s12_statements_over_concurrency_queue_then_are_refused() -> Step {
+    pending(
+        "RT2-d",
+        "statements past the compute's concurrency wait in its queue and start in turn; one past max_queued is refused with KRISHIV_RESOURCE_GROUP_QUEUE_FULL",
+    )
 }

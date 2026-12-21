@@ -176,6 +176,8 @@ A failing step is an issue for the owner of the PR in its row.
 | 8 | the console shows cost per team and the budgets page | PG-2 |
 | 9 | the budget alert's webhook payload is signed | CO-1 |
 | 10 | a person outside the team cannot read its budget | CO-1 |
+| 11 | a statement that runs past the compute's time_limit_seconds ends with KRISHIV_QUERY_TIMEOUT, and the compute reports the limit locked | RT2-d (needs an engine 0.3+ member in the journey stack) |
+| 12 | statements past the compute's concurrency wait in its queue and start in turn; one past max_queued is refused with KRISHIV_RESOURCE_GROUP_QUEUE_FULL | RT2-d (needs an engine member in the journey stack) |
 
 ## J21 Operate (Sat 01-23)
 
