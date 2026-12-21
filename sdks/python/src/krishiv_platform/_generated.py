@@ -423,6 +423,20 @@ class CommitItem(TypedDict):
     snapshot_id: NotRequired[Union[str, None]]
 
 
+class CompleteRequest(TypedDict):
+    """`POST /volumes/{vol}/files:complete`. `Idempotency-Key` optional."""
+
+    handle: Required["FileWriteHandleId"]
+    parts: Required[list["CompletedPart"]]
+
+
+class CompletedPart(TypedDict):
+    """One stored part, as the store answered its `PUT`."""
+
+    etag: Required[str]
+    number: Required[int]
+
+
 class Compute(TypedDict):
     """A compute (`GET /computes/{compute}`, each item of `GET /computes`)."""
 
@@ -678,6 +692,24 @@ class Deactivate(TypedDict):
     reassign_to: NotRequired[str]
 
 
+class DeleteAnswer(TypedDict):
+    """The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which
+    an undelete (`:restore` with `file_id`) names."""
+
+    file_id: Required["FileId"]
+    version: Required[str]
+
+
+class DeletedFile(TypedDict):
+    """A deleted file of the path: what an undelete (`:restore` with `file_id`) names."""
+
+    deleted_at: Required[str]
+    file_id: Required["FileId"]
+    more_versions: Required[bool]
+    version: Required[str]
+    versions: Required[list["FileVersionEntry"]]
+
+
 class Deprecated(TypedDict):
     """A deprecated operation."""
 
@@ -850,6 +882,55 @@ class Figures(TypedDict):
     wall_ns: Required[int]
 
 
+class FileEntry(TypedDict):
+    """A file as a list or a completed upload shows it."""
+
+    file_id: Required["FileId"]
+    modified_at: Required[str]
+    modified_by: NotRequired["PrincipalRef"]
+    path: Required[str]
+    size: Required[int]
+    version: Required[str]
+
+
+class FileList(TypedDict):
+    """`GET /volumes/{vol}/files?prefix=&delimiter=&page_token=&page_size=`: cursor-paged by path (TA4.3); `.staging/`
+    and `.versions/` never shown. Without `delimiter` every file under the prefix, flat. With `delimiter=/` (the only
+    one) one level: the files directly under the prefix and its `folders`, which page together in one byte order, so
+    `page_size` counts both."""
+
+    files: Required[list["FileEntry"]]
+    folders: NotRequired[list[str]]
+    next_page_token: NotRequired["PageToken"]
+
+
+class FileRead(TypedDict):
+    """The answer to `GET /volumes/{vol}/files/{path}` (`{path}` is one percent-encoded segment): the file, and
+    where its bytes are. No content passes through this API."""
+
+    file: Required["FileEntry"]
+    url: Required[str]
+
+
+class FileVersionEntry(TypedDict):
+    """A version of a file whose bytes are still held."""
+
+    committed_at: Required[str]
+    kind: Required["VersionKind"]
+    size: NotRequired[int]
+    version: Required[str]
+    written_by: NotRequired["PrincipalRef"]
+
+
+class FileVersionList(TypedDict):
+    """The answer to `GET /volumes/{vol}/files/{path}/versions`: the versions of the file at the path or, with
+    `deleted=true`, the files deleted there. `page_size` counts the one it lists."""
+
+    deleted: NotRequired[list["DeletedFile"]]
+    next_page_token: NotRequired["PageToken"]
+    versions: Required[list["FileVersionEntry"]]
+
+
 class FirstStep(TypedDict):
     """One first step."""
 
@@ -964,6 +1045,12 @@ class Group(Figures):
     tag: NotRequired[Union[str, None]]
     team: NotRequired[Union[str, None]]
     team_name: NotRequired[Union[str, None]]
+
+
+class HandleRequest(TypedDict):
+    """`POST /volumes/{vol}/files:abort`. `Idempotency-Key` optional."""
+
+    handle: Required["FileWriteHandleId"]
 
 
 class HealthBody(TypedDict):
@@ -1119,6 +1206,21 @@ class Member(TypedDict):
     id: Required[str]
     name: Required[str]
     principal: Required["PrincipalRef"]
+
+
+class MoveAnswer(TypedDict):
+    """The answer to `:move`."""
+
+    file: NotRequired["FileEntry"]
+    moved: Required[int]
+
+
+class MoveRequest(TypedDict):
+    """`POST /volumes/{vol}/files/{path}:move`: moves a file inside its volume or, when both paths end in `/`, every file
+    of a folder."""
+
+    if_version: NotRequired[str]
+    to: Required[str]
 
 
 class Named(TypedDict):
@@ -1627,7 +1729,16 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "file", "notebook session", "kernel", "project plan", "branch"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch"], str]]
+
+
+class RestoreRequest(TypedDict):
+    """`POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
+    `file_id`, brings back a file deleted at the path."""
+
+    file_id: NotRequired["FileId"]
+    if_version: Required[str]
+    version: Required[str]
 
 
 class RestoreVersion(TypedDict):
@@ -1972,6 +2083,53 @@ class UpdateSavedQuery(TypedDict):
     note: NotRequired[Union[str, None]]
 
 
+class UploadAnswer(TypedDict):
+    """The answer to `files:upload`: `201`."""
+
+    expires_at: Required[str]
+    file_id: Required["FileId"]
+    handle: Required["FileWriteHandleId"]
+    parts: Required[list["UploadPartUrl"]]
+
+
+class UploadPart(TypedDict):
+    """One declared part of an upload."""
+
+    number: Required[int]
+    sha256: Required[str]
+    size: Required[int]
+
+
+class UploadPartUrl(TypedDict):
+    """A part's URL: `PUT` the part's bytes there with exactly `headers`."""
+
+    headers: Required[list[list[str]]]
+    number: Required[int]
+    url: Required[str]
+
+
+class UploadRequest(TypedDict):
+    """`POST /volumes/{vol}/files:upload`. `Idempotency-Key` is optional and the start does not replay under it: a retry starts a second upload (the first is aborted by housekeeping after 24 hours), and the same key with another request is not refused."""
+
+    if_version: NotRequired[str]
+    parts: Required[list["UploadPart"]]
+    path: Required[str]
+    size: Required[int]
+
+
+class UploadState(TypedDict):
+    """The answer to `GET /volumes/{vol}/uploads/{handle}`: an open upload as a client that lost its state goes on with
+    it. It sends the `missing` parts, then calls `:complete` with their `ETag`s and the ones in `stored`."""
+
+    expires_at: Required[str]
+    file_id: Required["FileId"]
+    handle: Required["FileWriteHandleId"]
+    missing: Required[list["UploadPartUrl"]]
+    parts: Required[list["UploadPart"]]
+    path: Required[str]
+    stored: Required[list["CompletedPart"]]
+
+
 UsageBody = TypedDict(
     "UsageBody",
     {
@@ -2172,6 +2330,10 @@ ErrorCode: TypeAlias = Union[Literal["invalid_request", "unauthenticated", "perm
 
 ErrorDetails: TypeAlias = Union[list["FieldProblem"], dict[str, Any]]
 
+FileId: TypeAlias = str
+
+FileWriteHandleId: TypeAlias = str
+
 FlagValue: TypeAlias = Union[bool, str]
 
 GrantId: TypeAlias = str
@@ -2280,6 +2442,8 @@ UsageScope: TypeAlias = Union[Literal["workspace", "own"], str]
 
 VariableKind: TypeAlias = Union["VariableKindText", "VariableKindList", "VariableKindQuery"]
 
+VersionKind: TypeAlias = Union[Literal["save", "outside"], str]
+
 Viz: TypeAlias = Union["VizNumber", "VizLine", "VizBar", "VizTable", "VizText"]
 
 WireState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
@@ -2343,6 +2507,8 @@ __all__ = [
     "ClosedPage",
     "ClosedReason",
     "CommitItem",
+    "CompleteRequest",
+    "CompletedPart",
     "Compute",
     "ComputeCreate",
     "ComputeLimits",
@@ -2369,6 +2535,8 @@ __all__ = [
     "DashboardObject",
     "DashboardVersion",
     "Deactivate",
+    "DeleteAnswer",
+    "DeletedFile",
     "Deprecated",
     "DeviceCode",
     "DeviceRequest",
@@ -2391,6 +2559,13 @@ __all__ = [
     "FailureCount",
     "FieldProblem",
     "Figures",
+    "FileEntry",
+    "FileId",
+    "FileList",
+    "FileRead",
+    "FileVersionEntry",
+    "FileVersionList",
+    "FileWriteHandleId",
     "FirstStep",
     "FirstSteps",
     "FlagList",
@@ -2408,6 +2583,7 @@ __all__ = [
     "GrantWarningCode",
     "GridPos",
     "Group",
+    "HandleRequest",
     "HandoverState",
     "HealthBody",
     "HealthState",
@@ -2436,6 +2612,8 @@ __all__ = [
     "Me",
     "MePatch",
     "Member",
+    "MoveAnswer",
+    "MoveRequest",
     "Named",
     "NewAlertRule",
     "NewCredential",
@@ -2507,6 +2685,7 @@ __all__ = [
     "RegisteredClient",
     "RenameRequest",
     "ResourceRef",
+    "RestoreRequest",
     "RestoreVersion",
     "ResultColumn",
     "ResultLimits",
@@ -2564,6 +2743,11 @@ __all__ = [
     "UndropRequest",
     "UpdateDashboard",
     "UpdateSavedQuery",
+    "UploadAnswer",
+    "UploadPart",
+    "UploadPartUrl",
+    "UploadRequest",
+    "UploadState",
     "UsageBasis",
     "UsageBody",
     "UsageScope",
@@ -2574,6 +2758,7 @@ __all__ = [
     "VariableKindText",
     "VersionFacts",
     "VersionInfo",
+    "VersionKind",
     "Viz",
     "VizBar",
     "VizLine",
@@ -2594,6 +2779,7 @@ __all__ = [
 
 
 OPERATIONS: dict[str, tuple[str, str]] = {
+    "abort_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:abort"),
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
     "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
@@ -2607,6 +2793,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
@@ -2636,6 +2823,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_dashboard": ("DELETE", "/api/v1/w/{ws}/dashboards/{dashboard}"),
+    "delete_file": ("DELETE", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
@@ -2670,6 +2858,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
+    "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
@@ -2717,6 +2906,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
+    "list_file_versions": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions"),
+    "list_files": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files"),
     "list_flags": ("GET", "/api/v1/org/flags"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
@@ -2745,6 +2936,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "move_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -2753,6 +2945,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "purge_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:purge"),
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
+    "read_file": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
@@ -2765,6 +2958,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
+    "restore_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore"),
     "restore_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries/{saved_query}:restore"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
@@ -2787,6 +2981,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "sign_out": ("POST", "/api/v1/auth/sign-out"),
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
+    "start_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:upload"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),

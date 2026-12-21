@@ -2585,6 +2585,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/volumes/{vol}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The files of a volume by path, flat or one level at a time. */
+        get: operations["list_files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A file of a volume, with a URL to download it from for a few minutes. */
+        get: operations["read_file"];
+        put?: never;
+        post?: never;
+        /** Deletes a file; its versions are kept as the volume's rules say. */
+        delete: operations["delete_file"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The versions of a file whose bytes are still held, or the files deleted at its path. */
+        get: operations["list_file_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Moves or renames a file inside its volume or, with a path that ends in `/`, a folder of at most 1,000 files. */
+        post: operations["move_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes an earlier version of a file its current one, or brings back a deleted file. */
+        post: operations["restore_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}/files:abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ends an upload and removes its parts. */
+        post: operations["abort_file_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}/files:complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes the uploaded parts the file's current version. */
+        post: operations["complete_file_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}/files:upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts an upload of one file in declared parts, each with a URL to send it to. */
+        post: operations["start_file_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An open upload: the parts the store holds, and a new URL for each of the others. */
+        get: operations["get_file_upload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/webhooks": {
         parameters: {
             query?: never;
@@ -3377,6 +3531,26 @@ export interface components {
              */
             snapshot_id?: string | null;
         };
+        /** @description `POST /volumes/{vol}/files:complete`. `Idempotency-Key` optional. */
+        CompleteRequest: {
+            /** @description The upload's handle. */
+            handle: components["schemas"]["FileWriteHandleId"];
+            /** @description Every declared part, in order. Their checksums are the ones `files:upload` declared. */
+            parts: components["schemas"]["CompletedPart"][];
+        };
+        /** @description One stored part, as the store answered its `PUT`. */
+        CompletedPart: {
+            /**
+             * @description The `ETag` header of the part's `PUT`, with its quotes. A browser reads it only when the store's CORS rules
+             *     expose `ETag`.
+             */
+            etag: string;
+            /**
+             * Format: int32
+             * @description The part's number.
+             */
+            number: number;
+        };
         /** @description A compute (`GET /computes/{compute}`, each item of `GET /computes`). */
         Compute: {
             /** @description The bounds of Auto's values. */
@@ -3819,6 +3993,32 @@ export interface components {
              */
             reassign_to?: string;
         };
+        /**
+         * @description The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which
+         *     an undelete (`:restore` with `file_id`) names.
+         */
+        DeleteAnswer: {
+            /** @description The file's id. */
+            file_id: components["schemas"]["FileId"];
+            /** @description The deleted row's token. */
+            version: string;
+        };
+        /** @description A deleted file of the path: what an undelete (`:restore` with `file_id`) names. */
+        DeletedFile: {
+            /**
+             * Format: date-time
+             * @description RFC 3339.
+             */
+            deleted_at: string;
+            /** @description The file's id. */
+            file_id: components["schemas"]["FileId"];
+            /** @description Whether it has more versions than these. */
+            more_versions: boolean;
+            /** @description The deleted row's token, the undelete's `if_version`. */
+            version: string;
+            /** @description Its newest versions whose bytes are still held, newest first, at most 100; none when it cannot come back. */
+            versions: components["schemas"]["FileVersionEntry"][];
+        };
         /** @description A deprecated operation. */
         Deprecated: {
             /** @description The release that deprecated it. */
@@ -4140,6 +4340,99 @@ export interface components {
              */
             wall_ns: number;
         };
+        /** @description A file as a list or a completed upload shows it. */
+        FileEntry: {
+            /** @description The file's id. */
+            file_id: components["schemas"]["FileId"];
+            /**
+             * Format: date-time
+             * @description RFC 3339.
+             */
+            modified_at: string;
+            /** @description The principal that wrote the current version, with its name; absent for bytes written outside the platform. */
+            modified_by?: components["schemas"]["PrincipalRef"];
+            /** @description The path in the volume. */
+            path: string;
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            size: number;
+            /** @description The current version's token (`If-Match` / `if_version` of the next write). */
+            version: string;
+        };
+        /**
+         * @description A file id.
+         * @example fil_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        FileId: string;
+        /**
+         * @description `GET /volumes/{vol}/files?prefix=&delimiter=&page_token=&page_size=`: cursor-paged by path (TA4.3); `.staging/`
+         *     and `.versions/` never shown. Without `delimiter` every file under the prefix, flat. With `delimiter=/` (the only
+         *     one) one level: the files directly under the prefix and its `folders`, which page together in one byte order, so
+         *     `page_size` counts both.
+         */
+        FileList: {
+            /** @description The page. */
+            files: components["schemas"]["FileEntry"][];
+            /** @description With `delimiter=/`: the page's folders, each the path from the volume's root with its final `/`. */
+            folders?: string[];
+            /** @description The next page's token; absent on the last page. */
+            next_page_token?: components["schemas"]["PageToken"];
+        };
+        /**
+         * @description The answer to `GET /volumes/{vol}/files/{path}` (`{path}` is one percent-encoded segment): the file, and
+         *     where its bytes are. No content passes through this API.
+         */
+        FileRead: {
+            /** @description The file as it was when the URL was made. */
+            file: components["schemas"]["FileEntry"];
+            /**
+             * @description `GET` it with no credentials: the store sends the bytes as a download. It reads this one object for at most 15
+             *     minutes, maybe less; anyone who has it can use it. A write to the file may end it sooner (`404`) or make it
+             *     read the new bytes: ask again for another.
+             */
+            url: string;
+        };
+        /** @description A version of a file whose bytes are still held. */
+        FileVersionEntry: {
+            /**
+             * Format: date-time
+             * @description RFC 3339.
+             */
+            committed_at: string;
+            /** @description What made it. */
+            kind: components["schemas"]["VersionKind"];
+            /**
+             * Format: int64
+             * @description Bytes; absent when they were not recorded.
+             */
+            size?: number;
+            /**
+             * @description The version's name, which `:restore` takes: `s<number>`, or `x<store version id>` for an outside write found
+             *     only in the store's history.
+             */
+            version: string;
+            /** @description The principal that wrote it, with its name; absent for bytes written outside the platform. */
+            written_by?: components["schemas"]["PrincipalRef"];
+        };
+        /**
+         * @description The answer to `GET /volumes/{vol}/files/{path}/versions`: the versions of the file at the path or, with
+         *     `deleted=true`, the files deleted there. `page_size` counts the one it lists.
+         */
+        FileVersionList: {
+            /** @description With `deleted=true`: the files deleted at the path, the newest delete first. */
+            deleted?: components["schemas"]["DeletedFile"][];
+            /** @description The next page's token; absent on the last page. */
+            next_page_token?: components["schemas"]["PageToken"];
+            /** @description The live file's versions, newest first; empty with `deleted=true`. */
+            versions: components["schemas"]["FileVersionEntry"][];
+        };
+        /**
+         * @description A file write handle id.
+         * @example fwh_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        FileWriteHandleId: string;
         /** @description One first step. */
         FirstStep: {
             /**
@@ -4339,6 +4632,11 @@ export interface components {
             team?: string | null;
             /** @description The team's name; null also when the team is gone. */
             team_name?: string | null;
+        };
+        /** @description `POST /volumes/{vol}/files:abort`. `Idempotency-Key` optional. */
+        HandleRequest: {
+            /** @description The upload's handle. */
+            handle: components["schemas"]["FileWriteHandleId"];
         };
         /** @description Where a take over is. */
         HandoverState: "handing_over" | string;
@@ -4590,6 +4888,26 @@ export interface components {
             name: string;
             /** @description The principal. */
             principal: components["schemas"]["PrincipalRef"];
+        };
+        /** @description The answer to `:move`. */
+        MoveAnswer: {
+            /** @description The file at its new path; absent for a folder. Its `file_id` and `version` are the same as before the move. */
+            file?: components["schemas"]["FileEntry"];
+            /**
+             * Format: int32
+             * @description How many files moved; `0` when the file was at that path already.
+             */
+            moved: number;
+        };
+        /**
+         * @description `POST /volumes/{vol}/files/{path}:move`: moves a file inside its volume or, when both paths end in `/`, every file
+         *     of a folder.
+         */
+        MoveRequest: {
+            /** @description The file's `version` as the caller read it. Required for a file, refused for a folder. */
+            if_version?: string;
+            /** @description The new path in the same volume. A folder's ends in `/`. */
+            to: string;
         };
         /** @description The body that makes or renames a team or a service principal (a merge patch for a rename). */
         Named: {
@@ -5430,7 +5748,19 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan" | "branch") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch") | string;
+        };
+        /**
+         * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
+         *     `file_id`, brings back a file deleted at the path.
+         */
+        RestoreRequest: {
+            /** @description The deleted file to bring back. */
+            file_id?: components["schemas"]["FileId"];
+            /** @description The file's `version` as the caller read it; with `file_id`, the deleted file's. */
+            if_version: string;
+            /** @description The version's name, as `list_file_versions` gives it. */
+            version: string;
         };
         /** @description `POST …:restore`. */
         RestoreVersion: {
@@ -6058,6 +6388,88 @@ export interface components {
             /** @description A note for the version, at most 500 characters. */
             note?: string | null;
         };
+        /** @description The answer to `files:upload`: `201`. */
+        UploadAnswer: {
+            /**
+             * Format: date-time
+             * @description When the handle ends, RFC 3339 (24 h after the start; housekeeping aborts it then). The parts' URLs end
+             *     sooner.
+             */
+            expires_at: string;
+            /** @description The file's id (kept across moves). */
+            file_id: components["schemas"]["FileId"];
+            /** @description The upload's handle: `:complete`, `:abort` and the resume read name it. */
+            handle: components["schemas"]["FileWriteHandleId"];
+            /** @description One URL per declared part. */
+            parts: components["schemas"]["UploadPartUrl"][];
+        };
+        /** @description One declared part of an upload. */
+        UploadPart: {
+            /**
+             * Format: int32
+             * @description 1..n, no gap.
+             */
+            number: number;
+            /** @description SHA-256, base64. */
+            sha256: string;
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            size: number;
+        };
+        /** @description A part's URL: `PUT` the part's bytes there with exactly `headers`. */
+        UploadPartUrl: {
+            /** @description The headers to send, signed with the URL (`content-length`, `x-amz-checksum-sha256`). */
+            headers: string[][];
+            /**
+             * Format: int32
+             * @description The part's number.
+             */
+            number: number;
+            /**
+             * @description The URL: pre-signed for the store's public address, or the file proxy's. Never on the console's own origin,
+             *     so the console's `connect-src` names that host.
+             */
+            url: string;
+        };
+        /** @description `POST /volumes/{vol}/files:upload`. `Idempotency-Key` is optional and the start does not replay under it: a retry starts a second upload (the first is aborted by housekeeping after 24 hours), and the same key with another request is not refused. */
+        UploadRequest: {
+            /** @description The version token the upload replaces; absent for a new file. */
+            if_version?: string;
+            /** @description The parts, in order. */
+            parts: components["schemas"]["UploadPart"][];
+            /** @description The file's path in the volume. */
+            path: string;
+            /**
+             * Format: int64
+             * @description The file's size: at most 5 GB.
+             */
+            size: number;
+        };
+        /**
+         * @description The answer to `GET /volumes/{vol}/uploads/{handle}`: an open upload as a client that lost its state goes on with
+         *     it. It sends the `missing` parts, then calls `:complete` with their `ETag`s and the ones in `stored`.
+         */
+        UploadState: {
+            /**
+             * Format: date-time
+             * @description When the handle ends, RFC 3339. Reading the upload does not move it.
+             */
+            expires_at: string;
+            /** @description The file's id. */
+            file_id: components["schemas"]["FileId"];
+            /** @description The handle. */
+            handle: components["schemas"]["FileWriteHandleId"];
+            /** @description The other parts, each with a new URL. */
+            missing: components["schemas"]["UploadPartUrl"][];
+            /** @description The parts as `files:upload` declared them, so a client can check it holds the same bytes. */
+            parts: components["schemas"]["UploadPart"][];
+            /** @description The file's path in the volume. */
+            path: string;
+            /** @description The parts the store holds with their declared size and SHA-256. */
+            stored: components["schemas"]["CompletedPart"][];
+        };
         /** @description What the figures are counted from. */
         UsageBasis: ("queries" | "hours") | string;
         /** @description The answer of `GET /api/v1/w/{ws}/usage`. */
@@ -6173,6 +6585,8 @@ export interface components {
             /** @description The platform release. */
             platform: string;
         };
+        /** @description How a version came to be. */
+        VersionKind: ("save" | "outside") | string;
         /** @description How a panel draws its rows. */
         Viz: {
             /** @enum {string} */
@@ -15915,6 +16329,541 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UsageBody"];
                 };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_files: {
+        parameters: {
+            query?: {
+                /** @description Only the paths that start with this text. */
+                prefix?: string;
+                /** @description With `/`, one level: the files directly under `prefix`, and its folders. */
+                delimiter?: "/";
+                /** @description The most files and folders of one page. */
+                page_size?: number;
+                /** @description The `next_page_token` of the page before. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of files, and of folders with `delimiter=/`. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    read_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file and its URL. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileRead"];
+                };
+            };
+            /** @description This install's storage gives no URLs. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_file: {
+        parameters: {
+            query: {
+                /** @description The `version` of the file as the caller read it. */
+                if_version: string;
+            };
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's id and its new token, which an undelete names. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAnswer"];
+                };
+            };
+            /** @description The file was changed since `if_version`. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_file_versions: {
+        parameters: {
+            query?: {
+                /** @description With `true`, the files deleted at the path, in place of the live file's versions. */
+                deleted?: "true" | "false";
+                /** @description The most versions, or deleted files, of one page. */
+                page_size?: number;
+                /** @description The `next_page_token` of the page before. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of versions, or of deleted files with `deleted=true`, newest first. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileVersionList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    move_file: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            /** @description How many files moved, and the file when one was named. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveAnswer"];
+                };
+            };
+            /** @description The file was changed since `if_version`, a file of the folder changed during the move, another file is at a new path, or the file or the folder is too large. Nothing moved. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    restore_file: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileEntry"];
+                };
+            };
+            /** @description The file was changed since `if_version`, the version's bytes are no longer held, the volume keeps no versions, or the delete has not finished. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    abort_file_upload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandleRequest"];
+            };
+        };
+        responses: {
+            /** @description The upload has ended. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The upload had ended already, or became the file. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complete_file_upload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteRequest"];
+            };
+        };
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileEntry"];
+                };
+            };
+            /** @description The file was changed since the upload began, or the upload has ended. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    start_file_upload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadRequest"];
+            };
+        };
+        responses: {
+            /** @description The upload's handle and its parts' URLs. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadAnswer"];
+                };
+            };
+            /** @description The file was changed since `if_version`, or this install's storage takes no uploads. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_file_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                handle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadState"];
+                };
+            };
+            /** @description The upload has ended, or this install's storage takes no uploads. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
