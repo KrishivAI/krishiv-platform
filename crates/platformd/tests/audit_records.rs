@@ -116,7 +116,8 @@ impl World {
             .ok_or("setup makes the default workspace")?;
         made.tx.commit().await?;
         let any: SocketAddr = "127.0.0.1:0".parse()?;
-        let started = start(&ServeConfig {
+        // Its own task: `start` is polled beside this test's future, not under it, so their stack frames do not add up.
+        let config = ServeConfig {
             app: db.options(Role::App),
             cross_org: db.options(Role::CrossOrg),
             position: db.options(Role::Position),
@@ -136,8 +137,8 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
-        })
-        .await?;
+        };
+        let started = tokio::spawn(async move { start(&config).await }).await??;
         let public = started.public_addr()?;
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(started.run(async move {
@@ -202,6 +203,56 @@ impl World {
         let his = self.token(TokenScope::Write).await;
         self.person = asha;
         Ok((ravi, his?))
+    }
+
+    /// The text of a read-only token of Mira, a second admin of the organization and of the workspace. A refused change
+    /// is refused by the token's scope, whoever holds it; a second holder keeps each one's refusals of a minute under
+    /// the cap of denied records a principal writes.
+    async fn second_reader(&mut self) -> Result<String, Box<dyn Error>> {
+        let mira = Uuid::now_v7();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', 'Mira', 'mira', 'mira@example.com', 'mira@example.com', 'active')",
+        )
+        .bind(self.org)
+        .bind(mira)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)",
+        )
+        .bind(self.org)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'admin', $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(mira)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let asha = std::mem::replace(&mut self.person, mira);
+        let hers = self.token(TokenScope::Read).await;
+        self.person = asha;
+        hers
     }
 
     /// The text of a new full session.
@@ -336,24 +387,24 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 96;
+const OPERATIONS: usize = 108;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
     let mut w = World::new().await?;
     // A token that may only read is refused every change; an audited read is refused to who has no role.
-    let reader = w.token(TokenScope::Read).await?;
+    let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
     let all = operations();
     assert_eq!(all.len(), OPERATIONS);
-    for (operation, entry) in all {
+    for (n, (operation, entry)) in all.into_iter().enumerate() {
         let path = w.path(entry, "any");
         // A workspace's trail is hidden from him with its workspace; the organization's is only refused.
         let (who, refused) = match entry.audit {
             Audit::AuditedRead(_) if entry.path.contains("{ws}") => (&his, 404),
             Audit::AuditedRead(_) => (&his, 403),
-            _ => (&reader, 403),
+            _ => (&readers[n % readers.len()], 403),
         };
         let (status, body) = w
             .send(
@@ -398,6 +449,7 @@ impl Run<'_> {
         operation: &'static str,
         call: Call<'_>,
         outcome: &str,
+        answer: Option<u16>,
     ) -> Result<Value, Box<dyn Error>> {
         let entry = *operations().get(operation).ok_or(operation)?;
         let path = self.w.path(entry, call.last);
@@ -416,7 +468,7 @@ impl Run<'_> {
         let records = audit_action(action).ok_or(action)?.records;
         let good = match outcome {
             "allowed" => (200..300).contains(&status),
-            _ => status >= 400,
+            _ => answer.map_or(status >= 400, |expected| status == expected),
         };
         let expected = match records {
             AuditRecords::DeniedOnly => Vec::new(),
@@ -443,13 +495,26 @@ impl Run<'_> {
         call: Call<'_>,
     ) -> Result<Value, Box<dyn Error>> {
         self.allowed.insert(operation);
-        self.call(operation, call, "allowed").await
+        self.call(operation, call, "allowed", None).await
     }
 
     /// A call that is allowed and then fails.
     async fn fails(&mut self, operation: &'static str, call: Call<'_>) -> TestResult {
         self.failed.insert(operation);
-        self.call(operation, call, "failed").await.map(|_| ())
+        self.call(operation, call, "failed", None).await.map(|_| ())
+    }
+
+    /// A call that is allowed and then fails with `status`, so not for another reason.
+    async fn fails_with(
+        &mut self,
+        status: u16,
+        operation: &'static str,
+        call: Call<'_>,
+    ) -> TestResult {
+        self.failed.insert(operation);
+        self.call(operation, call, "failed", Some(status))
+            .await
+            .map(|_| ())
     }
 }
 
@@ -878,6 +943,23 @@ async fn every_operation_run() -> TestResult {
     )
     .await?;
 
+    // What time costs: the declared tag keys and a budget.
+    let keys = |key: &str| json!({"keys": [{"key": key}]});
+    run.made("declare_cost_tags", with("", keys("team")))
+        .await?;
+    run.fails("declare_cost_tags", stale("", keys("project")))
+        .await?;
+    let budget = || json!({"name": "all", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100});
+    let made = run.made("create_budget", with("", budget())).await?;
+    let id = text(&made, "id")?;
+    run.fails("create_budget", with("", budget())).await?;
+    run.made("update_budget", with(&id, json!({"amount": 200})))
+        .await?;
+    run.fails("update_budget", stale(&id, json!({"amount": 300})))
+        .await?;
+    run.fails("delete_budget", stale(&id, Value::Null)).await?;
+    run.made("delete_budget", to(&id)).await?;
+
     // The people, the teams and the service principals.
     let ben = json!({"name": "Ben", "email": "ben@example.com"});
     let added = run.made("add_person", with("", ben.clone())).await?;
@@ -1027,6 +1109,46 @@ async fn every_operation_run() -> TestResult {
         .execute(&mut admin)
         .await?;
     run.made("install_samples", to("")).await?;
+
+    // The saved queries and the dashboards.
+    let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
+    let board = |title: &str| json!({"version": 1, "title": title, "panels": []});
+    for (operations, first, second) in [
+        (
+            [
+                "create_saved_query",
+                "update_saved_query",
+                "restore_saved_query",
+                "delete_saved_query",
+            ],
+            query("SELECT 1"),
+            query("SELECT 2"),
+        ),
+        (
+            [
+                "create_dashboard",
+                "update_dashboard",
+                "restore_dashboard",
+                "delete_dashboard",
+            ],
+            board("One"),
+            board("Two"),
+        ),
+    ] {
+        let [create, update, restore, delete] = operations;
+        let body = json!({"name": "sales", "document": first});
+        let made = run.made(create, with("", body.clone())).await?;
+        let id = text(&made, "id")?;
+        run.fails_with(409, create, with("", body)).await?;
+        let body = json!({"document": second});
+        run.made(update, with(&id, body.clone())).await?;
+        run.fails_with(412, update, stale(&id, body)).await?;
+        let body = json!({"number": 1});
+        run.made(restore, with(&id, body.clone())).await?;
+        run.fails_with(412, restore, stale(&id, body)).await?;
+        run.fails_with(412, delete, stale(&id, Value::Null)).await?;
+        run.made(delete, to(&id)).await?;
+    }
 
     // The catalog's comment change, and the trash's undrops and purges.
     let lake = Lake::new(run.w).await?;

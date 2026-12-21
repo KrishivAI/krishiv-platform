@@ -59,6 +59,7 @@
 //! in the role `platform-mcp`: the MCP role of the same process or container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
 //! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -117,6 +118,8 @@ use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
+use krishiv_platform_cost::budgets::Budgets;
+use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::credential::passkey::Party;
@@ -131,7 +134,10 @@ use krishiv_platform_outbound::{Egress, Rules};
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
+use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::health::QueriesHealth;
+use krishiv_platform_records::hours::UsageSplit;
+use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -675,6 +681,8 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(krishiv_platform_cost::entries());
+    entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(alert_rule_entries());
     entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
@@ -1027,8 +1035,26 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         store.clone(),
         Arc::new(SystemClock),
         Arc::new(RoleCheck::new(store.clone())),
-    );
+    )
+    .rates(size_rates());
     let router = mount_usage(router, &usage)?;
+    // The organization's declared cost tag keys and the workspaces' budgets; the role check says who is an admin.
+    let budgets = Budgets::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(RoleCheck::new(store.clone())),
+        Sizes {
+            cores: size_cores(),
+            rates: size_rates(),
+        },
+    );
+    let router = krishiv_platform_cost::mount(router, &budgets)?;
+    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
+    let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+    );
+    let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
     // The notebooks' sessions, presence and tickets; the compute loop fills the signer's slot.
     let ticket_signer = SignerSlot::default();
     let router = mount_notebooks(
@@ -1293,6 +1319,30 @@ async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
         .map_err(|source| ServeError::Bind { addr, source })
 }
 
+/// The cores of each size of the operator's list, on all its machines, for the usage split. A size too large for the
+/// column is left out, as one that is in no list.
+fn size_cores() -> BTreeMap<String, i32> {
+    SizeList::open_default()
+        .all()
+        .iter()
+        .filter_map(|s| {
+            Some((
+                s.name.clone(),
+                s.cpu.checked_mul(s.machines)?.try_into().ok()?,
+            ))
+        })
+        .collect()
+}
+
+/// The operator's cost of an hour of each size that has one, for the usage answer.
+fn size_rates() -> BTreeMap<String, u64> {
+    SizeList::open_default()
+        .all()
+        .iter()
+        .filter_map(|s| Some((s.name.clone(), s.cost_per_hour?)))
+        .collect()
+}
+
 impl Started {
     /// The ops listener's bound address.
     ///
@@ -1374,6 +1424,18 @@ impl Started {
             .chain(records::records_work(&self.store, &counters))
             .chain([Arc::new(diagnoses) as _])
             .chain(krishiv_platform_api::housekeeping::api_work())
+            .chain([
+                Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
+                Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
+                Arc::new(UsageExpire::default()) as _,
+                Arc::new(BudgetWatch::new(
+                    self.store.clone(),
+                    Sizes {
+                        cores: size_cores(),
+                        rates: size_rates(),
+                    },
+                )) as _,
+            ])
             .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
                 self.store.clone(),
             ))

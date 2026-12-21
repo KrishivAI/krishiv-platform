@@ -42,18 +42,21 @@ use krishiv_platform_catalog::api::trash_routes;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_cost::budgets::Budgets;
+use krishiv_platform_cost::watch::Sizes;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope, mcp_sign_in, oidc_provider_routes, own};
+use krishiv_platform_records::hours::{Due, Outcome, UsageSplit};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::init_identity;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
-    BranchId, McpClientId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
-    ServicePrincipalId, TeamId, TokenId, WorkspaceId,
+    BranchId, BudgetId, ComputeId, McpClientId, OidcProviderId, OperationId, OrgId, PersonId,
+    PlatformId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -79,6 +82,8 @@ enum Class {
     /// By id under `/api/v1/w/{ws}/` or `/api/v1/org/`: the other organization's object is absent, also inside the
     /// caller's own workspace.
     ById,
+    /// A budget of a workspace, or its status: the other organization's is absent.
+    Budget,
     /// A live securable of the catalog by id or by name: the other organization's is absent, also inside the caller's
     /// own workspace ([`the_other_organizations_securables_are_absent`]).
     Securable,
@@ -149,6 +154,84 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/w/{ws}/queries/{query_id}",
         Class::NotServed(
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/versions",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/diff",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/versions",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/diff",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts",
+        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts/{alert}",
+        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts/{alert}/evaluations",
+        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+    ),
+    (
+        "/api/v1/w/{ws}/objects/{object}/history",
+        Class::NotServed(
+            "records, an object's history: a shape only, until every change leaves its record",
         ),
     ),
     (
@@ -301,6 +384,7 @@ const CLASSES: &[(&str, Class)] = &[
     ),
     ("/api/v1/org/role-bindings", Class::Org),
     ("/api/v1/org/grants", Class::Org),
+    ("/api/v1/org/cost-tags", Class::Org),
     (
         "/api/v1/w/{ws}/settings/{key}",
         Class::NotServed("workspace settings, TN1-1 part c"),
@@ -318,6 +402,9 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/shared", Class::Workspace),
     ("/api/v1/w/{ws}/dropped", Class::Workspace),
     ("/api/v1/w/{ws}/usage", Class::Workspace),
+    ("/api/v1/w/{ws}/budgets", Class::Workspace),
+    ("/api/v1/w/{ws}/budgets/{budget}", Class::Budget),
+    ("/api/v1/w/{ws}/budgets/{budget}/status", Class::Budget),
     ("/api/v1/w/{ws}/catalogs", Class::Workspace),
     ("/api/v1/w/{ws}/catalogs/{cat}", Class::Securable),
     ("/api/v1/w/{ws}/catalogs/{cat}/schemas", Class::Securable),
@@ -338,6 +425,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(krishiv_platform_access::entries());
+    entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries
 }
@@ -378,6 +466,8 @@ struct Side {
     /// A workspace operation and an organization operation.
     ws_op: OperationId,
     org_op: OperationId,
+    /// A budget of the workspace for the team; [`world`] makes it through the API.
+    budget: String,
 }
 
 impl Side {
@@ -414,6 +504,7 @@ impl Side {
             self.token_id.clone(),
             self.ws_op.to_string(),
             self.org_op.to_string(),
+            self.budget.clone(),
         ] {
             if let Some((_, body)) = id.split_once('_') {
                 out.push(body.to_owned());
@@ -659,6 +750,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         client,
         ws_op: ops[0],
         org_op: ops[1],
+        budget: String::new(),
     })
 }
 
@@ -718,6 +810,16 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         Arc::new(RoleCheck::new(db.store.clone())),
     );
     let router = mount_usage(router, &usage)?;
+    let budgets = Budgets::new(
+        db.store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(RoleCheck::new(db.store.clone())),
+        Sizes {
+            cores: [("small".to_owned(), 4)].into(),
+            rates: [].into(),
+        },
+    );
+    let router = krishiv_platform_cost::mount(router, &budgets)?;
     let router =
         trash_routes::mount_trash(router, &platformd::trash::trash_routes(db.store.clone()))?;
     let browse = platformd::trash::browse_routes(db.store.clone(), Arc::new(NoFiles));
@@ -731,7 +833,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
     let a = side(&db, "alpha").await?;
     let b = side(&db, "beta").await?;
     let app = app(&db)?;
-    let w = World { db, app, a, b };
+    let mut w = World { db, app, a, b };
     // Grants in each, through the API, so the lists have rows of their own to show: on the workspace to the
     // service principal (`shared` `by_me`) and to the admin's team (`with_me`), and on the team to the service
     // principal (the organization's grants).
@@ -762,11 +864,31 @@ async fn world() -> Result<World, Box<dyn Error>> {
             let (status, answer) = w.send(s, "POST", &uri, Some(body)).await?;
             assert_eq!(status, StatusCode::OK, "POST {uri}: {answer}");
         }
+        // A declared cost tag key whose description holds the organization's id.
+        let keys = json!({ "keys": [{ "key": "project", "description": s.org.to_string() }] });
+        let (status, answer) = w
+            .send(s, "PUT", "/api/v1/org/cost-tags", Some(keys))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "PUT cost tags: {answer}");
     }
+    let budgets = [w.team_budget(&w.a).await?, w.team_budget(&w.b).await?];
+    [w.a.budget, w.b.budget] = budgets;
     Ok(w)
 }
 
 impl World {
+    /// Makes a budget for the side's team and answers its id.
+    async fn team_budget(&self, of: &Side) -> Result<String, Box<dyn Error>> {
+        let uri = format!("/api/v1/w/{}/budgets", of.ws_id());
+        let team = TeamId::from_uuid(of.team).to_string();
+        let body = json!({
+            "name": "team", "scope": { "kind": "team", "id": team }, "unit": "core_hours", "amount": 100,
+        });
+        let (status, answer) = self.send(of, "POST", &uri, Some(body)).await?;
+        assert_eq!(status, StatusCode::CREATED, "POST {uri}: {answer}");
+        Ok(answer["id"].as_str().ok_or("a budget id")?.to_owned())
+    }
+
     async fn send(
         &self,
         who: &Side,
@@ -1035,7 +1157,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 9, "the workspace GETs served");
+    assert_eq!(tested, 10, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1247,6 +1369,128 @@ async fn the_other_organizations_workspace_takes_no_write() -> TestResult {
     Ok(())
 }
 
+/// The other organization's budget is absent by its id, under either workspace, for every method; it stays as it was.
+#[tokio::test]
+async fn the_other_organizations_budget_is_absent() -> TestResult {
+    let w = world().await?;
+    let absent = BudgetId::from_uuid(Uuid::now_v7()).to_string();
+    let at = |ws: &str, budget: &str| format!("/api/v1/w/{ws}/budgets/{budget}");
+    let paths: Vec<_> = public_gets()
+        .iter()
+        .map(|e| e.path)
+        .filter(|path| CLASSES.contains(&(*path, Class::Budget)))
+        .collect();
+    assert_eq!(paths.len(), 2, "the budget GETs served");
+    for (me, other) in w.pairs() {
+        for path in &paths {
+            let uri = |ws: &str, budget: &str| path.replace("{ws}", ws).replace("{budget}", budget);
+            let own = uri(&me.ws_id(), &me.budget);
+            let (status, answer) = w.send(me, "GET", &own, None).await?;
+            assert_eq!(status, StatusCode::OK, "GET {own}: {answer}");
+            assert_own_only(&answer, me, other, &own);
+            let (status, none) = w.send(me, "GET", &uri(&me.ws_id(), &absent), None).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "absent: {none}");
+            let theirs = uri(&me.ws_id(), &other.budget);
+            let (status, answer) = w.send(me, "GET", &theirs, None).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "GET {theirs}: {answer}");
+            assert_eq!(error_shape(&answer), error_shape(&none), "GET {theirs}");
+            for budget in [&other.budget, &me.budget] {
+                let uri = uri(&other.ws_id(), budget);
+                let (status, answer) = w.send(me, "GET", &uri, None).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "GET {uri}: {answer}");
+                assert!(leaks(&answer, other).is_empty(), "GET {uri}: {answer}");
+            }
+        }
+        for ws in [me.ws_id(), other.ws_id()] {
+            let uri = at(&ws, &other.budget);
+            for (method, body) in [("PATCH", Some(json!({ "amount": 1 }))), ("DELETE", None)] {
+                let (status, answer) = w.send(me, method, &uri, body).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
+                assert!(leaks(&answer, other).is_empty(), "{method} {uri}: {answer}");
+            }
+        }
+        let kept = at(&other.ws_id(), &other.budget);
+        let (status, answer) = w.send(other, "GET", &kept, None).await?;
+        assert_eq!(status, StatusCode::OK, "GET {kept}: {answer}");
+        assert_eq!(answer["amount"], 100, "{answer}");
+    }
+    Ok(())
+}
+
+/// A budget that a route makes names its scope as the split writes it into the day sums: otherwise it would count
+/// nothing and look healthy. No route gives a compute a team yet, so the hour's team is set here.
+#[tokio::test]
+async fn a_budget_counts_what_the_split_writes_for_its_scope() -> TestResult {
+    let w = world().await?;
+    let (s, compute, member) = (&w.a, Uuid::new_v4(), Uuid::new_v4());
+    let make = "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+                backend, spark_version, owner_principal, created_by) VALUES ($1, $2, $3, 'etl', 'etl', \
+                'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', 'sql', 'local', '4.1', $4, $4)";
+    exec(
+        &w.db,
+        s.org,
+        Some(s.ws),
+        make,
+        &[s.org, s.ws, compute, s.admin],
+    )
+    .await?;
+    let uri = format!("/api/v1/w/{}/budgets", s.ws_id());
+    let scope = json!({ "kind": "compute", "id": ComputeId::from_uuid(compute).to_string() });
+    let body = json!({ "name": "etl", "scope": scope, "unit": "core_hours", "amount": 100 });
+    let (status, answer) = w.send(s, "POST", &uri, Some(body)).await?;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+
+    let hour = 3_600_000_000;
+    let now = jiff::Timestamp::now().as_microsecond();
+    let due = Due {
+        org: s.org,
+        workspace: s.ws,
+        compute,
+        member,
+        hour: now - now.rem_euclid(hour) - 5 * hour,
+    };
+    let split = UsageSplit::new(w.db.store.clone(), [("small".to_owned(), 4)].into());
+    // Two stretches of ten minutes; the hour has its team from the second split on. Their start comes from
+    // `due.hour`, not from the database's clock, so the hour may turn while the test runs.
+    let ran = "INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, \
+               started_at, stopped_at, billable, bill_reason) \
+               SELECT $1, $2, gen_random_uuid(), $3, 'etl', $4, 'small', h, h + interval '10 minutes', true, 'normal' \
+               FROM (SELECT timestamptz 'epoch' + $5 * interval '1 microsecond' AS h) AS at";
+    for minute in [0, 20] {
+        let mut tx = w.db.store.workspace(s.org, s.ws).await?;
+        sqlx::query(ran)
+            .bind(s.org)
+            .bind(s.ws)
+            .bind(compute)
+            .bind(member)
+            .bind(due.hour + minute * 60_000_000)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        assert_eq!(
+            split.split_hour(&due).await?,
+            Outcome::Written,
+            "minute {minute}"
+        );
+        let owned = "UPDATE usage_hour_state SET owner_team_id = $2 WHERE compute_id = $1::text";
+        exec(&w.db, s.org, Some(s.ws), owned, &[compute, s.team]).await?;
+    }
+    let mut tx = w.db.store.workspace(s.org, s.ws).await?;
+    let counted: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT b.name, sum(d.quantity_us)::bigint FROM budgets b \
+         JOIN usage_day_sums d USING (org_id, workspace_id, dimension, value) GROUP BY b.name ORDER BY b.name",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let minutes = 1_200_000_000;
+    assert_eq!(
+        counted,
+        [("etl".to_owned(), minutes), ("team".to_owned(), minutes)]
+    );
+    Ok(())
+}
+
 /// The organization's lists and the caller's own show nothing of the other organization; the other side's team
 /// and token by id are absent.
 #[tokio::test]
@@ -1276,7 +1520,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             assert_own_only(&answer, me, other, &format!("GET {uri}"));
         }
     }
-    assert_eq!(tested, 6, "the organization and own GETs served");
+    assert_eq!(tested, 7, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

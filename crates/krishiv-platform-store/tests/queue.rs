@@ -28,6 +28,7 @@ const YEAR: SignedDuration = SignedDuration::from_hours(365 * 24);
 #[derive(Debug)]
 struct Counting {
     name: &'static str,
+    begins: AtomicUsize,
     calls: AtomicUsize,
     steps: usize,
     fail: bool,
@@ -37,6 +38,7 @@ impl Counting {
     fn new(name: &'static str) -> Arc<Self> {
         Arc::new(Self {
             name,
+            begins: AtomicUsize::new(0),
             calls: AtomicUsize::new(0),
             steps: 1,
             fail: false,
@@ -55,6 +57,10 @@ impl Work for Counting {
 
     fn period(&self) -> SignedDuration {
         PERIOD
+    }
+
+    fn begin(&self) {
+        self.begins.fetch_add(1, Ordering::SeqCst);
     }
 
     fn run<'a>(
@@ -376,12 +382,14 @@ async fn a_piece_in_steps_and_a_failing_piece() -> Result<(), Box<dyn Error>> {
     let s = setup().await?;
     let steps = Arc::new(Counting {
         name: "test.steps",
+        begins: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
         steps: 3,
         fail: false,
     });
     let failing = Arc::new(Counting {
         name: "test.failing",
+        begins: AtomicUsize::new(0),
         calls: AtomicUsize::new(0),
         steps: 1,
         fail: true,
@@ -460,4 +468,28 @@ async fn wait_for(done: impl Fn() -> bool) -> Result<(), Box<dyn Error>> {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     Err("timed out".into())
+}
+
+/// Each claim begins the work once, however many steps it takes, so a place kept from a run that was cut off is gone.
+#[tokio::test]
+async fn every_claim_begins_the_work_once() -> Result<(), Box<dyn Error>> {
+    let s = setup().await?;
+    let work = Arc::new(Counting {
+        name: "test.begins",
+        begins: AtomicUsize::new(0),
+        calls: AtomicUsize::new(0),
+        steps: 3,
+        fail: false,
+    });
+    let hk = worker(&s, vec![work.clone()], Housekeeping::TICK)?;
+    hk.start().await?;
+    for run in 1..=2 {
+        assert_eq!(hk.pass().await?.finished, ["test.begins"]);
+        assert_eq!(
+            (work.begins.load(Ordering::SeqCst), work.calls()),
+            (run, 3 * run)
+        );
+        s.clock.advance(PERIOD);
+    }
+    Ok(())
 }
