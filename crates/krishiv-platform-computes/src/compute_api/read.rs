@@ -255,7 +255,15 @@ fn wire(
         kind: row.kind,
         size: row.size,
         profile: row.profile,
-        enforcement: LimitEnforcement::of(&in_effect, &in_force, &row.backend),
+        enforcement: LimitEnforcement::of(
+            &in_effect,
+            &in_force,
+            &row.backend,
+            !live.is_empty()
+                && live
+                    .iter()
+                    .all(|m| crate::resource_groups::takes_time_limit(m.engine_version.as_deref())),
+        ),
         backend: row.backend,
         workload: row.workload,
         state: String::new(),

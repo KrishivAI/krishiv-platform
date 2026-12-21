@@ -625,7 +625,7 @@ impl Specs for PlatformSpecs {
         &self,
         key: &ComputeKey,
         _compute: &ComputeRow,
-        _member: &MemberRow,
+        member: &MemberRow,
     ) -> Result<Option<Value>, BackendError> {
         let Some(store) = &self.groups else {
             return Ok(None);
@@ -633,7 +633,9 @@ impl Specs for PlatformSpecs {
         // The text reaches the log: without the database's own words.
         let read = async {
             let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-            let Some((document, limits)) = resource_groups::compute_document(&mut tx, key).await?
+            let Some((document, limits)) =
+                resource_groups::compute_document(&mut tx, key, member.engine_version.as_deref())
+                    .await?
             else {
                 tx.commit().await?;
                 return Ok(None);

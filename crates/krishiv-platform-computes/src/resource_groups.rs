@@ -36,7 +36,9 @@ const SMALL_JOBS_MEMORY: &str = "25%";
 /// The document that puts `limits` in force on a member of a compute with `profile`. `limits` holds only what is to
 /// be in force: a limit that is stored and still pending is left out by the caller.
 ///
-/// `time_limit_seconds` is not in it: the engine's groups have no time limit.
+/// `time_limit_seconds` is every leaf's `perQueryExecutionTimeLimit`, in seconds (`"600s"`): a statement that runs
+/// longer is cancelled. Only an engine from 0.3 reads that key, and an older one refuses the whole document, so the
+/// caller leaves the time limit out for a member whose engine is older ([`takes_time_limit`]).
 #[must_use]
 pub fn document(profile: Profile, limits: &Limits) -> Value {
     let leaf = |name: &str, concurrency: u32, waiting: u32| {
@@ -47,6 +49,9 @@ pub fn document(profile: Profile, limits: &Limits) -> Value {
         });
         if let Some(bytes) = limits.memory_per_query_bytes {
             group["perQueryMemoryLimit"] = bytes.into();
+        }
+        if let Some(seconds) = limits.time_limit_seconds {
+            group["perQueryExecutionTimeLimit"] = format!("{seconds}s").into();
         }
         group
     };
@@ -89,8 +94,21 @@ pub fn version(document: &Value) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The first engine (major, minor) whose groups take `perQueryExecutionTimeLimit` (engine #1323, 0.3.0).
+const TIME_LIMIT_SINCE: (u32, u32) = (0, 3);
+
+/// Whether a member running `engine_version` reads a statement time limit from its groups. An engine older than
+/// 0.3, or one whose version is not known, refuses a document that has one.
+#[must_use]
+pub fn takes_time_limit(engine_version: Option<&str>) -> bool {
+    engine_version
+        .and_then(|v| crate::engine::Version::parse(v).ok())
+        .is_some_and(|v| (v.major, v.minor) >= TIME_LIMIT_SINCE)
+}
+
 /// The document a member of compute `key` is to hold, without the agents' groups, and the compute's limits in force
 /// in it: those an admin named since 0.1 (`Limits::confirmed_by`), with Auto's values ([`crate::auto::Auto::limits`]).
+/// The time limit is left out for a member on `engine_version` that does not take it ([`takes_time_limit`]).
 /// `None` when the compute is gone or its backend reads no groups file the platform writes ([`writes_groups`]).
 ///
 /// # Errors
@@ -98,6 +116,7 @@ pub fn version(document: &Value) -> String {
 pub async fn compute_document(
     conn: &mut sqlx::PgConnection,
     key: &crate::claims::ComputeKey,
+    engine_version: Option<&str>,
 ) -> Result<Option<(Value, Limits)>, krishiv_platform_store::StoreError> {
     use krishiv_platform_store::StoreError;
     use sqlx::Row as _;
@@ -130,7 +149,10 @@ pub async fn compute_document(
         &row.try_get::<Value, _>("auto_values")?,
     )
     .map_err(|e| refused(&e))?;
-    let in_force = auto.limits(limits.confirmed_by(&confirmed));
+    let mut in_force = auto.limits(limits.confirmed_by(&confirmed));
+    if !takes_time_limit(engine_version) {
+        in_force.time_limit_seconds = None;
+    }
     Ok(Some((document(profile, &in_force), in_force)))
 }
 
@@ -175,6 +197,7 @@ mod tests {
                             "hardConcurrencyLimit": 2_147_483_647,
                             "maxQueued": 2_147_483_647,
                             "perQueryMemoryLimit": 1_073_741_824,
+                            "perQueryExecutionTimeLimit": "600s",
                         }],
                     }],
                     "defaultGroup": "root.queries",
@@ -198,12 +221,14 @@ mod tests {
                             "hardConcurrencyLimit": 2_147_483_647,
                             "maxQueued": 2_147_483_647,
                             "perQueryMemoryLimit": 1_073_741_824,
+                            "perQueryExecutionTimeLimit": "600s",
                         },
                         {
                             "name": "small_jobs",
                             "hardConcurrencyLimit": 4,
                             "maxQueued": 2_147_483_647,
                             "perQueryMemoryLimit": 1_073_741_824,
+                            "perQueryExecutionTimeLimit": "600s",
                             "softMemoryLimit": "25%",
                         },
                     ],
@@ -230,20 +255,44 @@ mod tests {
             "defaultGroup": "root.queries",
         });
         assert_eq!(document(Profile::Agent, &Limits::default()), unlimited);
-        // A session's time limit is not the groups' to hold.
+    }
+
+    #[test]
+    fn the_time_limit_is_in_every_leaf_for_an_engine_that_takes_it() {
         let time = Limits {
-            time_limit_seconds: Some(600),
+            time_limit_seconds: Some(90),
             ..Limits::default()
         };
-        assert_eq!(document(Profile::Agent, &time), unlimited);
+        let held = document(Profile::Sql, &time);
+        for leaf in [0, 1] {
+            assert_eq!(
+                held["rootGroups"][0]["subGroups"][leaf]["perQueryExecutionTimeLimit"],
+                "90s"
+            );
+        }
+        assert!(
+            held["rootGroups"][0]
+                .get("perQueryExecutionTimeLimit")
+                .is_none()
+        );
+        for (v, takes) in [
+            (Some("0.3.0"), true),
+            (Some("0.3.0-rc.1"), true),
+            (Some("1.0.2"), true),
+            (Some("0.2.9"), false),
+            (Some("not a version"), false),
+            (None, false),
+        ] {
+            assert_eq!(takes_time_limit(v), takes, "{v:?}");
+        }
     }
 
     #[test]
     fn a_held_document_is_compared_by_content() {
         let wanted = document(Profile::Batch, &SET);
         let other_order = r#"{ "defaultGroup": "root.queries", "rootGroups": [{"subGroups": [{
-            "perQueryMemoryLimit": 1073741824, "maxQueued": 2147483647, "hardConcurrencyLimit": 2147483647,
-            "name": "queries"}], "maxQueued": 0, "hardConcurrencyLimit": 8, "name": "root"}] }"#;
+            "perQueryExecutionTimeLimit": "600s", "perQueryMemoryLimit": 1073741824, "maxQueued": 2147483647,
+            "hardConcurrencyLimit": 2147483647, "name": "queries"}], "maxQueued": 0, "hardConcurrencyLimit": 8, "name": "root"}] }"#;
         assert!(in_force(other_order, &wanted));
         assert!(in_force(&wanted.to_string(), &wanted));
 

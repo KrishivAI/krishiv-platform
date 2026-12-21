@@ -350,12 +350,14 @@ pub struct LimitEnforcement {
 
 impl LimitEnforcement {
     /// The enforcement of each limit `in_effect` sets. On a backend whose members take the platform's group document
-    /// ([`crate::resource_groups::writes_groups`]) `concurrency`, `max_queued` and `memory_per_query_bytes` are
+    /// ([`crate::resource_groups::writes_groups`]) `concurrency`, `max_queued` and `memory_per_query_bytes` (and
+    /// `time_limit_seconds` when `time_held`: every live member's engine takes it,
+    /// [`crate::resource_groups::takes_time_limit`]) are
     /// [`Enforcement::Locked`] where `in_force` (the limits the pass writes) holds the same value: the pass sets them on
     /// every running member and on each one that replaces it. Every other limit that is set is
     /// [`Enforcement::Pending`]; on a `registered` compute, which has no member, [`Enforcement::NotApplicable`].
     #[must_use]
-    pub fn of(in_effect: &Limits, in_force: &Limits, backend: &str) -> Self {
+    pub fn of(in_effect: &Limits, in_force: &Limits, backend: &str, time_held: bool) -> Self {
         let word = if backend == "registered" {
             Enforcement::NotApplicable
         } else {
@@ -381,7 +383,14 @@ impl LimitEnforcement {
                 in_effect.memory_per_query_bytes,
                 in_force.memory_per_query_bytes,
             ),
-            time_limit_seconds: stated(in_effect.time_limit_seconds.is_some()),
+            time_limit_seconds: if time_held {
+                grouped(
+                    in_effect.time_limit_seconds.map(u64::from),
+                    in_force.time_limit_seconds.map(u64::from),
+                )
+            } else {
+                stated(in_effect.time_limit_seconds.is_some())
+            },
             max_queued: grouped(
                 in_effect.max_queued.map(u64::from),
                 in_force.max_queued.map(u64::from),
