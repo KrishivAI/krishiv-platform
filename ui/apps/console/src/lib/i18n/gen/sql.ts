@@ -50,6 +50,11 @@ export const downloadParquet = (): string => msg("sql", "downloadParquet", "Parq
 export const downloadAll = (): string => msg("sql", "downloadAll", "Download all as CSV");
 export const downloadKept = (): string => msg("sql", "downloadKept", "A result can be downloaded for an hour after its last page was read; after that, run the statement again.");
 export const loadingMore = (): string => msg("sql", "loadingMore", "Loading more rows");
+export const rowsSoFar = (): string => msg("sql", "rowsSoFar", "These are the rows so far. More are read as you scroll.");
+export const truncatedRunning = (): string => msg("sql", "truncatedRunning", "Cancel the statement if these are enough.");
+export const pageGone = (): string => msg("sql", "pageGone", "The compute no longer holds the next rows. Run the statement again to read them.");
+export const goneTitle = (): string => msg("sql", "goneTitle", "The compute no longer holds these rows");
+export const goneBody = (): string => msg("sql", "goneBody", "Run the statement again to see its result.");
 export const pageFailed = (): string => msg("sql", "pageFailed", "The next rows could not be read.");
 export const cancelledBody = (): string => msg("sql", "cancelledBody", "The statement was cancelled before it finished.");
 export const runAgain = (): string => msg("sql", "runAgain", "Run again");

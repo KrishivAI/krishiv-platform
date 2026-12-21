@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
+import { ApiError } from "#lib/api/client.ts";
 import {
   messageLines,
+  nextPageRead,
+  resultProblem,
   planLines,
   tabAfterKey,
   canRun,
@@ -305,5 +308,35 @@ describe("the messages tab", () => {
       "One row of this result is larger than 16 MiB and is shown alone.",
     ]);
     expect(lines[0]?.at).toBe("");
+  });
+});
+
+describe("reading a result while it runs", () => {
+  const error = (status: number, cls?: string, code = "conflict") =>
+    new ApiError(status, { code, message: "x", support_id: "sup-1", ...(cls && { class: cls }) });
+
+  it("tells the page errors apart by class, then by status and whether the statement still ran", () => {
+    expect(resultProblem(error(409, "KRISHIV_STATEMENT_PAGE_GONE"), true)).toBe("gone");
+    expect(resultProblem(error(409, "KRISHIV_STATEMENT_PAGE_GONE"), false)).toBe("gone");
+    expect(resultProblem(error(409, "KRISHIV_STATEMENT_NOT_FINISHED"), true)).toBe("wait");
+    expect(resultProblem(error(422, "KRISHIV_STATEMENT_TYPE_NOT_SHOWN"), true)).toBe("notShown");
+    expect(resultProblem(error(409, "DIVIDE_BY_ZERO"), true)).toBe("ended");
+    expect(resultProblem(error(409, "DIVIDE_BY_ZERO"), false)).toBe("failed");
+    expect(resultProblem(error(410), true)).toBe("ended");
+    expect(resultProblem(error(410), false)).toBe("expired");
+    expect(resultProblem(error(503, undefined, "unavailable"), true)).toBe("failed");
+    expect(resultProblem(new TypeError("network"), true)).toBe("failed");
+  });
+
+  it("reads on at once after rows, after a pause when a page came empty, and never past a problem", () => {
+    const at = { loaded: 10, lastVisible: 9, hasNext: true, problem: undefined, lastPageRows: 10 };
+    expect(nextPageRead(at)).toBe("now");
+    expect(nextPageRead({ ...at, lastPageRows: 0 })).toBe("soon");
+    expect(nextPageRead({ ...at, loaded: 0, lastVisible: -1, lastPageRows: 0 })).toBe("soon");
+    expect(nextPageRead({ ...at, hasNext: false })).toBe("none");
+    expect(nextPageRead({ ...at, loaded: 10_000 })).toBe("none");
+    expect(nextPageRead({ ...at, problem: "failed" })).toBe("none");
+    expect(nextPageRead({ ...at, problem: "gone" })).toBe("none");
+    expect(nextPageRead({ ...at, hasNext: false, problem: "wait", lastPageRows: undefined })).toBe("soon");
   });
 });

@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The SQL editor's model (UI1-5a): what a statement's state means on the page, which text a run sends, how a
 // result value is shown, and how many rows the console holds. No DOM, no calls.
+import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/sql.ts";
 
@@ -107,6 +108,45 @@ export function shouldReadMore(o: {
   failed: boolean;
 }): boolean {
   return o.hasNext && !o.fetching && !o.failed && o.loaded < HOLD_ROWS && o.lastVisible >= o.loaded - READ_AHEAD_ROWS;
+}
+
+/** How long to wait before a page that came back empty is asked again (the server itself waits a few seconds for rows). */
+export const EMPTY_PAGE_PAUSE_MS = 1_000;
+
+/**
+ * Why a result page could not be read:
+ * - `gone`: the compute no longer holds that page; the rows shown stay, the rest needs a new run;
+ * - `notShown`: the rows cannot be shown here (a type or a row too large); reading again does not help;
+ * - `expired`: the result's hour is over;
+ * - `ended`: the statement ended while it was read; its own state says how;
+ * - `wait`: the rows are not ready yet; ask again;
+ * - `failed`: anything else; the person may try again.
+ */
+export type ResultProblem = "gone" | "notShown" | "expired" | "ended" | "wait" | "failed";
+
+/** `running`: the statement was still running by the console's last read of it. */
+export function resultProblem(error: unknown, running: boolean): ResultProblem {
+  if (!(error instanceof ApiError)) return "failed";
+  if (error.body?.class === "KRISHIV_STATEMENT_PAGE_GONE") return "gone";
+  if (error.body?.class === "KRISHIV_STATEMENT_NOT_FINISHED") return "wait";
+  if (error.status === 422) return "notShown";
+  if (error.status === 410 || error.code === "KRISHIV_STATEMENT_EXPIRED") return running ? "ended" : "expired";
+  if (error.status === 409 && running) return "ended";
+  return "failed";
+}
+
+/** When to read on: `now`, `soon` (after a pause: the last read brought no rows) or not at all. */
+export function nextPageRead(o: {
+  loaded: number;
+  lastVisible: number;
+  hasNext: boolean;
+  problem: ResultProblem | undefined;
+  /** Rows of the last page read; undefined before the first. */
+  lastPageRows: number | undefined;
+}): "now" | "soon" | "none" {
+  if (o.problem === "wait") return "soon";
+  if (!shouldReadMore({ ...o, fetching: false, failed: o.problem !== undefined })) return "none";
+  return o.lastPageRows === 0 ? "soon" : "now";
 }
 
 /** The rows of the loaded pages, cut at the hold; `truncated` when rows remain unread past it. */

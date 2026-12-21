@@ -58,11 +58,13 @@
     errorPosition,
     failureBody,
     heldRows,
+    EMPTY_PAGE_PAUSE_MS,
     HOLD_ROWS,
+    nextPageRead,
+    resultProblem,
     isTerminal,
     progressText,
     runText,
-    shouldReadMore,
   } from "#lib/sql/model.ts";
   import { drafts, onDraftAdded } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
@@ -448,17 +450,58 @@
   const stmt = createQuery(() => statementQuery(ws, runId));
   const s = $derived(runId !== undefined ? stmt.data : undefined);
   const busy = $derived(submitting || (runId !== undefined && !isTerminal(s?.state)));
-  const relation = $derived(s?.state === "succeeded" && s.statement_kind !== "command");
+  const command = $derived(s?.state === "succeeded" && s.statement_kind === "command");
 
-  const result = createInfiniteQuery(() => resultQuery(ws, runId ?? "", relation && runId !== undefined));
+  // The rows are read while the statement still runs: the engine holds a bounded part of an unread result, so a
+  // larger one finishes only as its pages are read.
+  const running = $derived(!submitting && s?.state === "running");
+  const readable = $derived(
+    !submitting && runId !== undefined && s?.statement_kind !== "command" && (running || s?.state === "succeeded"),
+  );
+  const result = createInfiniteQuery(() => resultQuery(ws, runId ?? "", readable));
   const pages = $derived(result.data?.pages ?? []);
   const held = $derived(heldRows(pages));
-  const columns = $derived(pages[0]?.columns ?? []);
-  const expired = $derived(
-    result.error instanceof ApiError &&
-      (result.error.status === 410 || result.error.code === "KRISHIV_STATEMENT_EXPIRED"),
-  );
+  // A page read before the first rows may come without columns.
+  const columns = $derived(pages.find((p) => p.columns.length > 0)?.columns ?? []);
+  const problem = $derived(readable && result.error ? resultProblem(result.error, running) : undefined);
   const oversized = $derived(pages.some((p) => p.oversized_row));
+
+  // The last row the grid shows; the next page is read when it nears the end of the rows read so far.
+  let lastVisible = $state(-1);
+  const nextRead = $derived(
+    !readable || result.isFetching
+      ? "none"
+      : nextPageRead({
+          loaded: held.rows.length,
+          lastVisible,
+          hasNext: result.hasNextPage,
+          problem,
+          lastPageRows: pages.at(-1)?.rows.length,
+        }),
+  );
+  $effect(() => {
+    if (nextRead === "none") return;
+    if (nextRead === "now") {
+      untrack(readOn);
+      return;
+    }
+    const timer = setTimeout(readOn, EMPTY_PAGE_PAUSE_MS);
+    return () => clearTimeout(timer);
+  });
+
+  // The rows ended (the last page, or an answer that the statement is over) before the state was read again: read it
+  // now, not at the next poll.
+  const over = $derived(
+    running && (problem === "ended" || (pages.length > 0 && !result.hasNextPage && !result.isFetching)),
+  );
+  $effect(() => {
+    if (over) untrack(() => void stmt.refetch());
+  });
+
+  /** Reads the next page, or the first one when none was read yet. */
+  function readOn() {
+    void (pages.length > 0 ? result.fetchNextPage() : result.refetch());
+  }
 
   // The progress line counts up while a run is going.
   let now = $state(Date.now());
@@ -509,6 +552,7 @@
 
   async function submit(p: Pending, token: number) {
     submitting = true;
+    lastVisible = -1;
     lastRun = p;
     ranFrom = p.from;
     ranText = p.text;
@@ -561,19 +605,6 @@
     } finally {
       if (seq === cancelSeq) cancelling = false;
     }
-  }
-
-  function visible(last: number) {
-    if (
-      shouldReadMore({
-        loaded: held.rows.length,
-        lastVisible: last,
-        hasNext: result.hasNextPage,
-        fetching: result.isFetchingNextPage,
-        failed: result.isFetchNextPageError,
-      })
-    )
-      void result.fetchNextPage();
   }
 
   const fmtCount = $derived(new Intl.NumberFormat(locale()));
@@ -719,15 +750,9 @@
             <ErrorState error={callError} onRetry={run} />
           {:else if !runId && !submitting}
             <Empty icon="code" title={m.idleTitle()} body={m.idleBody()} />
-          {:else if busy}
-            <div class="sqlx-progress" role="status" aria-live="polite">
-              <p>
-                <span class="k-badge k-badge--info">{m.running()}</span>
-                <span>{progressText(s, compute?.state)}</span>
-                {#if s}<span class="muted">{m.elapsed({ time })}</span>{/if}
-              </p>
-              <progress aria-label={progressText(s, compute?.state)}></progress>
-            </div>
+          {:else if busy && (submitting || held.rows.length === 0)}
+            {@render progress()}
+            {@render noRows()}
           {:else if s?.state === "failed"}
             <div class="sqlx-failed">
               <ErrorState error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
@@ -745,11 +770,9 @@
                 </p>
               {/if}
             </div>
-          {:else if s?.state === "cancelled"}
-            <p class="sqlx-ok" role="status">
-              <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
-            </p>
-          {:else if s && !relation}
+          {:else if s?.state === "cancelled" && held.rows.length === 0}
+            {@render cancelled()}
+          {:else if s && command}
             <p class="sqlx-ok" role="status">
               <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span><span>
                 {m.commandDone({ time })}
@@ -757,7 +780,7 @@
                 {#if costText(s)}{costText(s)}.{/if}
               </span>
             </p>
-          {:else if expired}
+          {:else if problem === "expired"}
             <Empty icon="hist" title={m.expiredTitle()} body={m.expiredBody()}>
               {#snippet actions()}
                 <button class="k-btn k-btn--primary" onclick={() => void run(lastRun)} disabled={!compute}>
@@ -765,43 +788,52 @@
                 </button>
               {/snippet}
             </Empty>
-          {:else if result.error && pages.length === 0}
-            <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+          {:else if problem && problem !== "wait" && held.rows.length === 0}
+            {@render noRows()}
           {:else if s}
-            <div class="sqlx-done">
-              <p class="sqlx-ok" role="status" aria-live="polite">
-                <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
-                <span>{doneLine}</span>
-              </p>
-              {#if runId}
-                {@const id = runId}
-                <Dropdown label={m.download()} buttonClass="k-btn k-btn--sm k-btn--ghost">
-                  {#snippet button()}<Icon name="down" small /><span>{m.download()}</span>{/snippet}
-                  {#snippet items(close)}
-                    <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
-                    {#each DOWNLOAD_FORMATS as f (f)}
-                      <a
-                        role="menuitem"
-                        href={downloadHref(workspaceId.data, id, f)}
-                        download={downloadName(file, f)}
-                        onclick={close}
-                      >
-                        {f === "csv" ? m.downloadCsv() : m.downloadParquet()}
-                      </a>
-                    {/each}
-                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                  {/snippet}
-                </Dropdown>
-              {/if}
-            </div>
-            <!-- The download's time limit as a line, not a title: touch and keyboard reach it too. -->
-            {#if runId}<p class="sqlx-note">{m.downloadKept()}</p>{/if}
+            <!-- One block from the first rows to the end of the run: the grid keeps its place and the focus. -->
+            {#if busy}
+              {@render progress()}
+            {:else if s.state === "cancelled"}
+              {@render cancelled()}
+            {:else}
+              <div class="sqlx-done">
+                <p class="sqlx-ok" role="status" aria-live="polite">
+                  <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
+                  <span>{doneLine}</span>
+                </p>
+                {#if runId}
+                  {@const id = runId}
+                  <Dropdown label={m.download()} buttonClass="k-btn k-btn--sm k-btn--ghost">
+                    {#snippet button()}<Icon name="down" small /><span>{m.download()}</span>{/snippet}
+                    {#snippet items(close)}
+                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
+                      {#each DOWNLOAD_FORMATS as f (f)}
+                        <a
+                          role="menuitem"
+                          href={downloadHref(workspaceId.data, id, f)}
+                          download={downloadName(file, f)}
+                          onclick={close}
+                        >
+                          {f === "csv" ? m.downloadCsv() : m.downloadParquet()}
+                        </a>
+                      {/each}
+                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                    {/snippet}
+                  </Dropdown>
+                {/if}
+              </div>
+              <!-- The download's time limit as a line, not a title: touch and keyboard reach it too. -->
+              {#if runId}<p class="sqlx-note">{m.downloadKept()}</p>{/if}
+            {/if}
             <ResultTabs {ws} statement={s} truncated={held.truncated} {oversized}>
               {#snippet results()}
                 {#if held.truncated}
                   <p class="sqlx-note">
                     {m.truncated({ rows: fmtCount.format(HOLD_ROWS) })}
-                    {#if runId}
+                    {#if busy}
+                      {m.truncatedRunning()}
+                    {:else if runId && s?.state === "succeeded"}
                       <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
                       <a href={downloadHref(workspaceId.data, runId, "csv")} download={downloadName(file, "csv")}>
                         {m.downloadAll()}
@@ -815,18 +847,31 @@
                   <ResultGrid
                     {columns}
                     rows={held.rows}
-                    rowCount={result.hasNextPage ? (s?.row_count ?? -1) : undefined}
+                    rowCount={readable && result.hasNextPage ? (s?.row_count ?? -1) : undefined}
                     label={m.resultRows()}
-                    onVisible={visible}
+                    onVisible={(last) => (lastVisible = last)}
                   />
                 {/if}
-                {#if result.isFetchingNextPage || result.isPending}
-                  <p class="sqlx-note" role="status">{m.loadingMore()}</p>
-                {:else if result.error}
+                {#if problem === "gone"}
+                  <p class="sqlx-note" role="alert">
+                    {m.pageGone()}
+                    {@render runAgain()}
+                  </p>
+                {:else if problem === "notShown"}
                   <p class="sqlx-note" role="alert">
                     {m.pageFailed()}
-                    <button class="k-btn k-btn--sm" onclick={() => void result.fetchNextPage()}>{m.retry()}</button>
+                    {result.error instanceof ApiError ? result.error.body?.message : ""}
                   </p>
+                {:else if problem === "failed" && !result.isFetching}
+                  <p class="sqlx-note" role="alert">
+                    {m.pageFailed()}
+                    <button class="k-btn k-btn--sm" onclick={readOn}>{m.retry()}</button>
+                  </p>
+                {:else if running}
+                  <!-- One note that stays while pages come: "loading" would flicker at each read. -->
+                  {#if result.hasNextPage && !held.truncated}<p class="sqlx-note">{m.rowsSoFar()}</p>{/if}
+                {:else if readable && (result.isFetching || problem === "wait")}
+                  <p class="sqlx-note" role="status">{m.loadingMore()}</p>
                 {/if}
               {/snippet}
             </ResultTabs>
@@ -836,3 +881,35 @@
     </section>
   </div>
 </div>
+
+{#snippet progress()}
+  <div class="sqlx-progress" role="status" aria-live="polite">
+    <p>
+      <span class="k-badge k-badge--info">{m.running()}</span>
+      <span>{progressText(s, compute?.state)}</span>
+      {#if s}<span class="muted">{m.elapsed({ time })}</span>{/if}
+    </p>
+    <progress aria-label={progressText(s, compute?.state)}></progress>
+  </div>
+{/snippet}
+
+{#snippet cancelled()}
+  <p class="sqlx-ok" role="status">
+    <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
+  </p>
+{/snippet}
+
+{#snippet runAgain()}
+  <button class="k-btn k-btn--sm" onclick={() => void run(lastRun)} disabled={busy || !compute}>{m.runAgain()}</button>
+{/snippet}
+
+<!-- Why no row of the result can be shown, while it runs or after. -->
+{#snippet noRows()}
+  {#if problem === "gone"}
+    <Empty icon="hist" title={m.goneTitle()} body={m.goneBody()} actions={runAgain} />
+  {:else if problem === "notShown"}
+    <ErrorState error={result.error} />
+  {:else if problem === "failed"}
+    <ErrorState error={result.error} onRetry={readOn} />
+  {/if}
+{/snippet}
