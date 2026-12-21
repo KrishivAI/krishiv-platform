@@ -441,7 +441,17 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-computes/src/statements.rs",
         ],
     ),
-    // A mode named without its type would pass the line above.
+    (
+        // It may read any path its member may, so nobody but the load itself may ask for one.
+        "SessionMode::Load",
+        &[
+            "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // The mode of a load's row, which never takes a statement's session, nor a statement's row a load's.
+            "crates/krishiv-platform-computes/src/statements.rs",
+            "crates/krishiv-platform-engine-client/src/client.rs",
+        ],
+    ),
+    // A mode named without its type would pass the lines above.
     ("SessionMode::{", &[]),
     ("SessionMode::*", &[]),
     (

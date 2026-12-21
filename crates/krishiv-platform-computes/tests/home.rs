@@ -336,6 +336,14 @@ async fn recent_holds_the_callers_newest_statements_only() -> TestResult {
         ids.push(statement(&db, &w, c, alice, state, 100 - i).await?);
     }
     statement(&db, &w, c, bob, "succeeded", 0).await?;
+    // A table load is no query: the newest row, and not listed.
+    let load = statement(&db, &w, c, alice, "succeeded", 0).await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE console_statements SET origin = 'load' WHERE id = $1")
+        .bind(load)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     let other = workspace(&db, "faaaaaaaaaaaaaaaaaaaaaaaaa").await?;
     let oc = compute(&db, &other, "etl", "faaaaaaaaaaaaaaaaaaaaaaaab", false).await?;
     statement(&db, &other, oc, alice, "succeeded", 0).await?;
