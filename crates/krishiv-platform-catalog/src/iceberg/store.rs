@@ -537,7 +537,7 @@ pub async fn create_schema(
     }
 }
 
-fn is_unique_violation(e: &sqlx::Error) -> bool {
+pub(crate) fn is_unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(d) if d.code().as_deref() == Some(UNIQUE_VIOLATION))
 }
 
@@ -845,6 +845,100 @@ pub async fn find_table(
     .fetch_optional(&mut *conn)
     .await?;
     row.as_ref().map(table_row).transpose()
+}
+
+/// A live table with the schema and the catalog it is in.
+#[derive(Debug, Clone)]
+pub struct PlacedTable {
+    /// The catalog.
+    pub catalog: CatalogRow,
+    /// The schema.
+    pub schema: SchemaRow,
+    /// The table.
+    pub table: TableRow,
+}
+
+/// The live Iceberg tables of these ids, each with its schema and catalog, in no set order. An id of nothing, of a
+/// dropped table, or of a table whose schema or catalog is dropped is left out.
+///
+/// # Errors
+/// The store failed.
+pub async fn tables_by_ids(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<PlacedTable>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tables = sqlx::query(concat!(
+        "SELECT ",
+        table_columns!(),
+        " ",
+        table_from!(),
+        " AND o.id = ANY($1)"
+    ))
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let tables = tables
+        .iter()
+        .map(table_row)
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids: Vec<Uuid> = tables.iter().map(|t| t.schema_id).collect();
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        schema_columns!(),
+        " FROM schemas \
+         WHERE id = ANY($1) AND deleted_at IS NULL AND NOT starts_with(name_key, '__')"
+    ))
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let schemas = rows
+        .iter()
+        .map(|row| schema_row(row).map(|s| (s.id, s)))
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let ids: Vec<Uuid> = schemas.values().map(|s| s.catalog_id).collect();
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        catalog_columns!(),
+        " FROM catalogs WHERE id = ANY($1) AND deleted_at IS NULL"
+    ))
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let catalogs = rows
+        .iter()
+        .map(|row| catalog_row(row).map(|c| (c.id, c)))
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    Ok(tables
+        .into_iter()
+        .filter_map(|table| {
+            let schema = schemas.get(&table.schema_id)?.clone();
+            let catalog = catalogs.get(&schema.catalog_id)?.clone();
+            Some(PlacedTable {
+                catalog,
+                schema,
+                table,
+            })
+        })
+        .collect())
+}
+
+/// The comment stored on a live object, or none.
+///
+/// # Errors
+/// The store failed.
+pub async fn object_comment(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let comment: Option<Option<String>> =
+        sqlx::query_scalar("SELECT comment FROM objects WHERE id = $1 AND deleted_at IS NULL")
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(comment.flatten())
 }
 
 /// What the next commit of a table is named by, and whether the table is `reconciling`.

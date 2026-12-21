@@ -49,7 +49,21 @@ pub mod volume_files;
 pub mod webhook_routes;
 pub mod webhook_sender;
 
+use std::sync::Arc;
+
+use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
+use krishiv_platform_catalog::context::ContextItems;
+use krishiv_platform_store::Store;
+
+/// What the workspaces wrote about their tables, over the grants in `store`, as `serve` has it with no storage root
+/// configured: tables with no metadata to read. For a test suite that mounts the routes on a frame of its own.
+#[must_use]
+pub fn context_items(store: Store) -> ContextItems {
+    let holds = Arc::new(RoleCheck::new(store.clone()));
+    let iceberg = mounts::iceberg_state(store, Arc::new(mounts::NoCommits));
+    ContextItems::new(iceberg, holds)
+}
 
 /// Every entry of the platform: the frame's, then each module's in layer order.
 #[must_use]
@@ -62,6 +76,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
+    entries.extend(krishiv_platform_catalog::context::routes::entries());
     entries.extend(krishiv_platform_catalog::api::secrets::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_cost::entries());
