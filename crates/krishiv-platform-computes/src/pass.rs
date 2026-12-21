@@ -1650,6 +1650,21 @@ where
                 f.close_interval(m.id, ended.max(start), word).await?;
             }
         }
+        if event == MemberEvent::ResumeServing {
+            // The switch left the old member's drain on a `replace_overlap` row, which is not billed. It serves
+            // again: that row ends now and a billable one opens, as the member's first did.
+            if f.close_interval(m.id, now, "Resumed").await? {
+                f.open_interval(&OpenInterval {
+                    member: &row,
+                    compute_name: &snap.compute.name,
+                    started_at: now,
+                    billable: true,
+                    bill_reason: "normal",
+                    first: None,
+                })
+                .await?;
+            }
+        }
         if let Some(ComputeEffect::StopCompute(reason)) = t.compute {
             let stopped = self
                 .stop_compute(f, snap, reason, causes.unwrap_or_default())

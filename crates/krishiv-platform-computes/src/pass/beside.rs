@@ -48,6 +48,9 @@ where
             None,
         )
         .await?;
+        if let Some(version) = &snap.wanted_engine {
+            f.record_engine(id, version).await?;
+        }
         f.event(
             &snap.compute.name,
             Some(id),

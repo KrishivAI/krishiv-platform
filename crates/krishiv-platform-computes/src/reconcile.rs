@@ -476,7 +476,27 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
             next_due = next_due.min(in_motion);
         }
         (Step::ResumeOld { old }, _) => {
-            actions.push(Action::ResumeOld(old));
+            // A member whose graceful stop is delivered cannot serve again (the claim refuses it): its drain goes on.
+            let signalled = s.members.iter().any(|m| {
+                m.id == old && matches!(m.state_reason.as_deref(), Some(STOP_SENT | KILL_REFUSED))
+            });
+            if !signalled {
+                // It serves again in this pass: no observation of its pre-resume drain may stop it after that.
+                actions.retain(|a| {
+                    !matches!(a, Action::Observe(id) | Action::RenewToken(id) | Action::RenewTrust(id) if *id == old)
+                });
+                actions.push(Action::ResumeOld(old));
+                next_due = next_due.min(in_motion);
+            }
+        }
+        (Step::Abandon { member }, _) => {
+            actions.retain(|a| {
+                !matches!(a, Action::Launch(id) | Action::Observe(id) | Action::RenewToken(id) | Action::RenewTrust(id) | Action::TimeOut(id) if *id == member)
+            });
+            actions.push(Action::Stop {
+                member,
+                drain: false,
+            });
             next_due = next_due.min(in_motion);
         }
         (Step::AwaitStart | Step::AwaitDrain, _) => next_due = next_due.min(in_motion),
@@ -600,8 +620,10 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     {
         queued_due = queued_due.min(in_motion);
     }
-    let keeps_slot =
-        (run && resizing && !serving) || actions.iter().any(|a| matches!(a, Action::Insert { .. }));
+    let keeps_slot = (run && resizing && !serving)
+        || actions
+            .iter()
+            .any(|a| matches!(a, Action::Insert { .. } | Action::StartBeside));
     Plan {
         actions,
         next_due,
@@ -1461,6 +1483,41 @@ mod tests {
     fn with_slot(mut s: Snapshot) -> Snapshot {
         s.start_turn = Some(1);
         s
+    }
+
+    #[test]
+    fn a_replace_keeps_its_slot_and_a_resumed_member_is_not_observed_in_the_same_pass() {
+        let router = Policy {
+            router_on: true,
+            ..Policy::default()
+        };
+        // Router on: the resize starts beside, and the slot it queued for stays held.
+        let serving = member(1, MemberState::Running, StartCause::Start, 0);
+        let p = plan(&resized(vec![serving], None), at(1), &router);
+        assert!(p.actions.contains(&Action::StartBeside), "{:?}", p.actions);
+        assert!(p.keeps_slot);
+        // The new member is gone while the old one drains with no stop delivered: it resumes, and nothing else
+        // of this pass touches it.
+        let mut old = member(1, MemberState::Draining, StartCause::Start, 0);
+        old.accepts_new = false;
+        old.state_reason = Some("replaced".to_owned());
+        let p = plan(&resized(vec![old.clone()], None), at(1), &router);
+        let id = old.id;
+        assert!(
+            p.actions.contains(&Action::ResumeOld(id)),
+            "{:?}",
+            p.actions
+        );
+        assert!(!p.actions.contains(&Action::Observe(id)), "{:?}", p.actions);
+        // With the stop delivered the claim would refuse it: the drain goes on.
+        old.state_reason = Some(STOP_SENT.to_owned());
+        let p = plan(&resized(vec![old], None), at(1), &router);
+        assert!(
+            !p.actions.contains(&Action::ResumeOld(id)),
+            "{:?}",
+            p.actions
+        );
+        assert!(p.actions.contains(&Action::Observe(id)), "{:?}", p.actions);
     }
 
     #[test]

@@ -1553,19 +1553,45 @@ impl Fenced {
         stop_reason: &str,
     ) -> Result<bool, StoreError> {
         let k = self.claim.key;
-        let done = sqlx::query!(
-            "UPDATE compute_intervals SET stopped_at = to_timestamp($4::bigint / 1000000.0), stop_reason = $5, \
-                 updated_at = now() \
+        // Never before the interval's own start: a member that ends right after a switch was last seen before the
+        // interval the switch opened, and the row's check refuses an end before its start.
+        let done = sqlx::query(
+            "UPDATE compute_intervals SET stopped_at = greatest(started_at, to_timestamp($4::bigint / 1000000.0)), \
+                 stop_reason = $5, updated_at = now() \
              WHERE org_id = $1 AND workspace_id = $2 AND member_id = $3 AND stopped_at IS NULL",
-            k.org_id,
-            k.workspace_id,
-            member_id,
-            stopped_at.as_microsecond(),
-            stop_reason,
         )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(stopped_at.as_microsecond())
+        .bind(stop_reason)
         .execute(&mut *self.tx)
         .await?;
         Ok(done.rows_affected() == 1)
+    }
+
+    /// Writes the engine version a member started beside the serving one is for, so an attempt that ends before it
+    /// launches is still the attempt for that target and no other (the launch writes the version it runs).
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn record_engine(
+        &mut self,
+        member_id: Uuid,
+        version: &str,
+    ) -> Result<(), StoreError> {
+        let k = self.claim.key;
+        sqlx::query(
+            "UPDATE compute_members SET engine_version = $4 \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND engine_version IS NULL",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(version)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
     }
 
     /// The switch of a replace (spec 7.2 step 2), in this one transaction: `new` takes sessions and `old` stops

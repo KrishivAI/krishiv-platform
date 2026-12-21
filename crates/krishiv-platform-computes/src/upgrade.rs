@@ -79,6 +79,7 @@ fn seat(m: &MemberRow, engine: Option<&str>) -> Seat {
         accepts_new: m.accepts_new,
         size: m.size.clone(),
         engine_version: version,
+        beside: m.start_cause == StartCause::Upgrade,
     }
 }
 

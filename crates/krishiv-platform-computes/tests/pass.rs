@@ -2262,6 +2262,14 @@ async fn a_resize_with_the_router_on_starts_beside_tests_and_switches() -> TestR
             .any(|i| i.3 == "replace_overlap"),
         "the old member bills the overlap"
     );
+    // The new member's own row, before the switch, was the overlap too: not billed, and the switch ended it.
+    assert!(
+        intervals(&db, key)
+            .await?
+            .iter()
+            .any(|i| { i.1.as_deref() == Some("Switched") && !i.2 && i.3 == "replace_overlap" }),
+        "the replacement's start is not billed"
+    );
     assert_eq!(
         rows.last().map(|m| m.1.as_str()),
         Some("running"),

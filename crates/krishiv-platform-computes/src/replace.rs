@@ -72,6 +72,8 @@ pub struct Seat {
     pub size: String,
     /// The engine version it runs; `None` before it reported one.
     pub engine_version: Option<String>,
+    /// It was started beside a serving member (cause `upgrade`): the only kind the decision ends on its own.
+    pub beside: bool,
 }
 
 impl Seat {
@@ -171,6 +173,23 @@ pub fn decide(wanted: &Wanted, members: &[Seat], input: Input) -> Step {
     let wanted_serving = live().any(|m| m.serves() && m.is_wanted(wanted));
     let draining_old = live().find(|m| m.state == MemberState::Draining && !m.is_wanted(wanted));
 
+    // A member started beside for a target that is not the wanted one any more (the size or the engine changed
+    // again before the switch), and one left running with nothing serving to replace (the old member failed): it
+    // takes no session and nothing else would end it, so it stops now.
+    let superseded = live().find(|m| {
+        m.beside && !m.accepts_new && m.state != MemberState::Draining && !m.is_wanted(wanted)
+    });
+    if let Some(m) = superseded {
+        return Step::Abandon { member: m.id };
+    }
+    if stale_serving.is_none()
+        && draining_old.is_none()
+        && !wanted_serving
+        && let Some(m) = beside.filter(|m| m.beside)
+    {
+        return Step::Abandon { member: m.id };
+    }
+
     let Some(old) = stale_serving else {
         // Nothing stale serves: either settled, an old member is draining behind a switch, or the switch's new
         // member is gone and the old one is to serve again.
@@ -217,6 +236,7 @@ mod tests {
             accepts_new,
             size: size.to_owned(),
             engine_version: Some(version.to_owned()),
+            beside: !accepts_new && state != MemberState::Draining,
         }
     }
 
@@ -316,6 +336,32 @@ mod tests {
         assert_eq!(
             decide(&wanted(), &ended, input(Probe::Passed)),
             Step::Settled
+        );
+    }
+
+    #[test]
+    fn a_beside_member_for_a_superseded_target_is_stopped_before_a_new_one_starts() {
+        // V2 runs beside V1; the wanted engine is V3 now.
+        let members = [old(Running, true), seat(2, Running, false, "M", "9.0")];
+        assert_eq!(
+            decide(&wanted(), &members, input(Probe::NotRun)),
+            Step::Abandon { member: id(2) }
+        );
+    }
+
+    #[test]
+    fn a_beside_member_left_with_nothing_to_replace_is_stopped() {
+        // The serving member failed: the ordinary start follows, and the member beside would take no session.
+        let members = [new(Running, false)];
+        assert_eq!(
+            decide(&wanted(), &members, input(Probe::NotRun)),
+            Step::Abandon { member: id(2) }
+        );
+        // A member that serves, or an old one draining behind a switch, is left alone.
+        let draining = [old(Draining, false), new(Running, false)];
+        assert_eq!(
+            decide(&wanted(), &draining, input(Probe::NotRun)),
+            Step::AwaitDrain
         );
     }
 
