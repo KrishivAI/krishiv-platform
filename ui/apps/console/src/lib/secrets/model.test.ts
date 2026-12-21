@@ -109,8 +109,9 @@ describe("a refusal", () => {
 
   it("does not claim that nothing was saved when the answer to a value is lost", () => {
     for (const e of [new TypeError("Failed to fetch"), api(502)])
-      for (const doing of ["create", "replace"] as const) expect(text(e, doing)).toMatch(/may or may not be saved/);
-    expect(text(api(502), "comment")).toBe("Nothing was saved: no room");
+      for (const doing of ["create", "replace", "comment"] as const)
+        expect(text(e, doing)).toMatch(/may or may not be saved/);
+    expect(text(api(502), "comment")).toMatch(/the comment may or may not be saved/);
   });
 
   it("tells a taken name, a lost object and an older version apart", () => {
@@ -125,6 +126,8 @@ describe("a refusal", () => {
     expect(notDeleted(api(412), "pg")).toMatch(/not deleted/);
     expect(notDeleted(api(403), "pg")).toMatch(/Only the owner/);
     expect(notDeleted(api(400), "pg")).toBe("pg was not deleted: no room");
+    for (const e of [new TypeError("Failed to fetch"), api(502)])
+      expect(notDeleted(e, "pg")).toMatch(/pg may or may not be deleted/);
   });
 });
 

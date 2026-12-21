@@ -78,6 +78,7 @@ export const commentSaved = (values: { name: string | number }): string => msg("
 export const deleted = (values: { name: string | number }): string => msg("secrets", "deleted", "Deleted {name}.", values);
 export const notSaved = (values: { reason: string | number }): string => msg("secrets", "notSaved", "Nothing was saved: {reason}", values);
 export const lostAnswer = (): string => msg("secrets", "lostAnswer", "The answer did not arrive, so the secret may or may not be saved. Look at the list before you try again.");
+export const lostComment = (): string => msg("secrets", "lostComment", "The answer did not arrive, so the comment may or may not be saved. Look at the list before you try again.");
 export const nameTaken = (values: { name: string | number }): string => msg("secrets", "nameTaken", "This schema already has something named {name}. Pick another name.", values);
 export const mayNotCreate = (): string => msg("secrets", "mayNotCreate", "You may not make secrets in this schema. Its owner or an admin can give you the right to create secrets in it.");
 export const mayNotChange = (values: { name: string | number }): string => msg("secrets", "mayNotChange", "Only the owner of {name}, or someone who manages it, can change it.", values);
@@ -89,4 +90,5 @@ export const deleteTitle = (values: { name: string | number }): string => msg("s
 export const deleteBody = (): string => msg("secrets", "deleteBody", "The value is gone at once and for good: a secret does not go to Recently deleted. Queries and jobs that read it fail from then on.");
 export const deleteTyped = (values: { name: string | number }): string => msg("secrets", "deleteTyped", "Type {name} to confirm", values);
 export const deleteFailed = (values: { name: string | number; reason: string | number }): string => msg("secrets", "deleteFailed", "{name} was not deleted: {reason}", values);
+export const deleteLost = (values: { name: string | number }): string => msg("secrets", "deleteLost", "The answer did not arrive, so {name} may or may not be deleted. Look at the list before you try again.", values);
 export const deleteChanged = (values: { name: string | number }): string => msg("secrets", "deleteChanged", "Someone else changed {name} in the meantime, so it was not deleted. The list now shows it as it is: look at it, then delete it again.", values);

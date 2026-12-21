@@ -96,10 +96,9 @@ export type Doing = "create" | "replace" | "comment";
 /** Why the server refused, in the page's words; `stale`: the form is based on an older version. */
 export function refusal(error: unknown, doing: Doing, name: string): { text: string; stale: boolean } {
   const say = (text: string) => ({ text, stale: false });
-  if (!(error instanceof ApiError))
-    return say(doing === "comment" ? m.notSaved({ reason: String(error) }) : m.lostAnswer());
-  // A gateway's error does not say what the server did with the request either.
-  if (error.status >= 500 && doing !== "comment") return say(m.lostAnswer());
+  // A lost answer, or a gateway's error, does not say what the server did with the request.
+  if (!(error instanceof ApiError) || error.status >= 500)
+    return say(doing === "comment" ? m.lostComment() : m.lostAnswer());
   if (error.status === 412) return { text: m.changedMeanwhile({ name }), stale: true };
   if (error.status === 409 && doing === "create") return say(m.nameTaken({ name }));
   if (error.status === 403 && !/quota_exceeded/i.test(error.code))
@@ -112,7 +111,8 @@ export function refusal(error: unknown, doing: Doing, name: string): { text: str
 export function notDeleted(error: unknown, name: string): string {
   if (error instanceof ApiError && error.status === 412) return m.deleteChanged({ name });
   if (error instanceof ApiError && error.status === 403) return m.mayNotChange({ name });
-  return m.deleteFailed({ name, reason: error instanceof Error ? error.message : String(error) });
+  if (!(error instanceof ApiError) || error.status >= 500) return m.deleteLost({ name });
+  return m.deleteFailed({ name, reason: error.message });
 }
 
 /** What a secret is for, in words; a kind this console does not know keeps its name. */

@@ -54,10 +54,12 @@
     (opener?.isConnected ? opener : newButton)?.focus();
   }
   const reread = () => client.invalidateQueries({ queryKey: secretsKey(ws) });
-  async function saved(text: string) {
+  // A save can finish after its form was replaced by another: that one keeps its draft.
+  async function saved(text: string, which: Open) {
     said = text;
-    await Promise.all([close(), reread()]);
+    await Promise.all([closing(which), reread()]);
   }
+  const closing = (which: Open) => (open === which ? close() : undefined);
   async function current(secretId: string): Promise<Secret | undefined> {
     const { data } = await list.refetch();
     return data?.pages.flatMap((p) => p.items).find((s) => s.id === secretId);
@@ -127,10 +129,23 @@
 
   {#key open}
     {#if open?.form === "comment"}
+      {@const which = open}
       {@const secret = open.secret}
-      <CommentForm {ws} {secret} current={() => current(secret.id)} onclose={close} onsaved={saved} />
+      <CommentForm
+        {ws}
+        {secret}
+        current={() => current(secret.id)}
+        onclose={() => closing(which)}
+        onsaved={(text) => saved(text, which)}
+      />
     {:else if open}
-      <SecretForm {ws} secret={open.form === "replace" ? open.secret : undefined} onclose={close} onsaved={saved} />
+      {@const which = open}
+      <SecretForm
+        {ws}
+        secret={open.form === "replace" ? open.secret : undefined}
+        onclose={() => closing(which)}
+        onsaved={(text) => saved(text, which)}
+      />
     {/if}
   {/key}
 

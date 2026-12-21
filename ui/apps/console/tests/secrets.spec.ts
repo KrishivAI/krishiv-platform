@@ -188,6 +188,29 @@ test("a comment is saved on the version read, and a newer one is loaded first", 
   expect(sent[1]?.request.postDataJSON()).toEqual({ comment: null });
 });
 
+test("a save that ends after its form was closed leaves the form opened since alone", async ({ page }) => {
+  await open(page);
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(`**${W}/secrets/${GIT.id}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    await answered;
+    await route.fulfill({ json: { ...GIT, comment: "Mine", version: 5 } });
+  });
+  await page.getByRole("button", { name: "Edit comment: main.sales.git_token" }).click();
+  const first = page.getByRole("form", { name: "Comment of git_token" });
+  await first.getByLabel("Comment").fill("Mine");
+  await first.getByRole("button", { name: "Save comment" }).click();
+  await first.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: `Edit comment: ${PG.full_name}` }).click();
+  const second = page.getByRole("form", { name: `Comment of ${PG.name}` });
+  await second.getByLabel("Comment").fill("Draft");
+  answer();
+  await expect(page.getByRole("status").getByText("Saved the comment of git_token.")).toBeVisible();
+  await expect(second.getByLabel("Comment")).toHaveValue("Draft");
+});
+
 test("Delete asks for the name, says the value is gone for good, and sends the version", async ({ page }) => {
   const path = `${W}/objects/${PG.id}`;
   const overrides: Overrides = { [`DELETE ${path}`]: { status: 403, json: ERROR("permission_denied") } };
