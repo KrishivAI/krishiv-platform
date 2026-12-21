@@ -5,6 +5,8 @@
 //! [`ROUTES`] is the list of the whole module. An entry joins the API frame's table together with its handler, because
 //! `serve` refuses an entry with no handler: the agents, their credentials and their admission to a workspace are
 //! mounted by the identity crate (`agent_routes`); the rest is a **draft** until its handlers land.
+//! The context items' routes are served too: their handlers are in `krishiv-platform-catalog` (`context`), next to
+//! the tables the items name.
 
 use jiff::Timestamp;
 use krishiv_platform_types::{
@@ -13,6 +15,9 @@ use krishiv_platform_types::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use utoipa::PartialSchema as _;
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::{AdditionalProperties, Schema};
 
 use crate::limits::{COUNT_MAX, Limits, LimitsError, in_range};
 use crate::proposal::{ProposalKind, ProposalState};
@@ -552,7 +557,7 @@ pub enum ProposalPayload {
 }
 
 /// What a context item holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum ContextDocument {
     /// A business term.
@@ -612,12 +617,13 @@ impl ContextDocument {
 }
 
 /// `POST /w/{ws}/context`, and `PUT /w/{ws}/context/{item}` with `If-Match`: the whole item.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WriteContextItem {
     /// Unique among the workspace's items of its kind.
     pub name: String,
     /// What it holds.
+    #[schema(schema_with = written_document)]
     pub document: ContextDocument,
     /// Where it comes from: a document, a dashboard, a person.
     pub source: String,
@@ -629,8 +635,23 @@ pub struct WriteContextItem {
     pub published: bool,
 }
 
+/// The document as a request writes it: [`ContextDocument`]'s own schema in place, each kind refusing a field it does
+/// not know. Not a reference to the component: an answer's `kind` is open to later kinds, a request's is not.
+fn written_document() -> RefOr<Schema> {
+    let mut schema = ContextDocument::schema();
+    if let RefOr::T(Schema::OneOf(kinds)) = &mut schema {
+        for kind in &mut kinds.items {
+            if let RefOr::T(Schema::Object(fields)) = kind {
+                fields.additional_properties =
+                    Some(Box::new(AdditionalProperties::FreeForm(false)));
+            }
+        }
+    }
+    schema
+}
+
 /// Columns of one table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ColumnsOf {
     /// The table.
@@ -640,7 +661,7 @@ pub struct ColumnsOf {
 }
 
 /// One item of the workspace's context.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct ContextItem {
     /// `ctx_...`.
     pub id: ContextItemId,

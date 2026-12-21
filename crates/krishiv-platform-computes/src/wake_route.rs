@@ -59,6 +59,7 @@ use uuid::Uuid;
 
 use crate::admission::Admission;
 use crate::claims::{self, ComputeKey};
+use crate::quota::{KRISHIV_COMPUTE_QUOTA_EXCEEDED, Over};
 use crate::refusal::GateRefusal;
 use crate::start::{AskError, Asked, AskedStart, Outside, start_in, wake_displaced};
 use crate::start_queue::{self, Full};
@@ -151,7 +152,7 @@ pub struct Woken {
 type Last = Option<(Instant, Answer)>;
 
 /// What a call answered; a `202` or a per-compute `429` is repeated from memory inside [`IDEMPOTENT_FOR`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Answer {
     /// A start was made, or one made before stands.
     Starting {
@@ -161,6 +162,8 @@ enum Answer {
     Refused(GateRefusal),
     /// The queue of starts is full: the install's state, so no wake is counted and nothing is remembered.
     Full(Full),
+    /// The organization's vCPU quota is reached; counted and recorded as a refusal of the gate is.
+    Quota(Over),
     /// Guard 2: too many wakes of the compute from all sources (repeated to every source for up to the window).
     Limited,
     /// Guard 2: too many wakes from this source (never repeated to another).
@@ -219,7 +222,8 @@ impl WakeApi {
             *id == compute_id
                 || Arc::strong_count(slot) > 1
                 || slot.try_lock().map_or(true, |last| {
-                    last.is_some_and(|(at, _)| now.duration_since(at) < self.window)
+                    last.as_ref()
+                        .is_some_and(|(at, _)| now.duration_since(*at) < self.window)
                 })
         });
         Arc::clone(recent.entry(compute_id).or_default())
@@ -347,8 +351,9 @@ async fn wake(
     let slot = api.slot(compute_id, now);
     let mut last = slot.lock().await;
     let remembered = last
+        .as_ref()
         .filter(|(at, _)| now.duration_since(*at) < api.window)
-        .map(|(_, answer)| answer);
+        .map(|(_, answer)| answer.clone());
     // A start is repeated only while it stands: one that lost its place in the queue meanwhile is asked again.
     let remembered = match remembered {
         Some(Answer::Starting { .. }) => stands(&api.store, &key).await?,
@@ -363,7 +368,7 @@ async fn wake(
             // Only a start is remembered: a refusal runs the gate again on the next call, so a cause lifted since
             // is seen at once; a source's own limit is not another source's answer.
             if matches!(answer, Answer::Starting { .. } | Answer::Limited) {
-                *last = Some((Instant::now(), answer));
+                *last = Some((Instant::now(), answer.clone()));
             }
             answer
         }
@@ -375,6 +380,7 @@ async fn wake(
             Ok((StatusCode::ACCEPTED, ApiJson(Woken { state })))
         }
         Answer::Refused(refusal) => Err(refused(refusal)),
+        Answer::Quota(over) => Err(HttpError(over.error())),
         Answer::Full(full) => {
             full.count(&api.metrics, AskedStart::Wake.class());
             Err(HttpError(full.error()))
@@ -489,7 +495,7 @@ async fn wake_once(
                 return Ok(started(asked));
             }
             Err(AskError::Full(full)) => return Ok(Answer::Full(full)),
-            Err(AskError::Refused(_)) => {
+            Err(AskError::Refused(_) | AskError::Quota(_)) => {
                 savepoint(&mut tx, "ROLLBACK TO SAVEPOINT wake_repeat").await?;
             }
             Err(AskError::NotFound) => return Err(not_found()),
@@ -546,6 +552,18 @@ async fn wake_once(
             .await
             .map_err(internal)?;
             Answer::Refused(refusal)
+        }
+        Err(AskError::Quota(over)) => {
+            savepoint(&mut tx, "ROLLBACK TO SAVEPOINT wake_start").await?;
+            audit::write_record(
+                &mut tx,
+                &record(Outcome::Failed {
+                    reason_class: KRISHIV_COMPUTE_QUOTA_EXCEEDED,
+                }),
+            )
+            .await
+            .map_err(internal)?;
+            Answer::Quota(over)
         }
         // Nothing is committed: not a wake guard 2 counts, and no record either (`Audit` has the request's).
         Err(AskError::Full(full)) => return Ok(Answer::Full(full)),

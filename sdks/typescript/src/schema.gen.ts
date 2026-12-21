@@ -1011,6 +1011,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/quotas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's quotas. */
+        get: operations["get_organization_quotas"];
+        /** Sets the organization's quotas (the open edition; elsewhere they are the plan's). */
+        put: operations["set_organization_quotas"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/role-bindings": {
         parameters: {
             query?: never;
@@ -1781,6 +1799,42 @@ export interface paths {
         /** Asks the compute to stop (MANAGE): `202` with the operation; its members drain when the reconcile loop runs; only `:start` starts it again. */
         post: operations["stop_compute"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the workspace's context items: all of them for a workspace admin, and for any other member the published ones whose tables they may all see. A page can hold fewer items than asked for, or none, and still name a next page. */
+        get: operations["list_context_items"];
+        put?: never;
+        /** Adds a context item: a business term, how two tables join, or a verified query. It is a draft unless `published` is true. The tables it names must exist; their columns are not checked. */
+        post: operations["create_context_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/context/{item}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replaces a context item. Its kind cannot change. */
+        put: operations["update_context_item"];
+        post?: never;
+        /** Deletes a context item. */
+        delete: operations["delete_context_item"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3447,6 +3501,13 @@ export interface components {
         };
         /** @description Why a console page is closed; an open value. */
         ClosedReason: ("role" | "phase") | string;
+        /** @description Columns of one table. */
+        ColumnsOf: {
+            /** @description The columns, in the join's order. */
+            columns: string[];
+            /** @description The table. */
+            table: components["schemas"]["TableId"];
+        };
         /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
         CommitItem: {
             /** @description When. */
@@ -3742,6 +3803,53 @@ export interface components {
             /** @description The token, for the compute's Spark Connect or Flight SQL endpoint. */
             token: components["schemas"]["Secret"];
         };
+        /** @description What a context item holds. */
+        ContextDocument: {
+            /** @description What it means here. */
+            definition: string;
+            kind: "term" | string;
+            /** @description Other names for it. */
+            synonyms?: string[];
+        } | {
+            /** @description The side that refers. */
+            from: components["schemas"]["ColumnsOf"];
+            kind: "relationship" | string;
+            /** @description What the join means: "the date the order shipped". */
+            role: string;
+            /** @description The side referred to. */
+            to: components["schemas"]["ColumnsOf"];
+        } | {
+            kind: "verified_query" | string;
+            /** @description The question. */
+            question: string;
+            /** @description The statement. */
+            sql: string;
+        };
+        /** @description One item of the workspace's context. */
+        ContextItem: {
+            /** @description What it holds. */
+            document: components["schemas"]["ContextDocument"];
+            /** @description `ctx_...`. */
+            id: components["schemas"]["ContextItemId"];
+            /** @description Unique among the workspace's items of its kind. */
+            name: string;
+            /** @description Whether tools answer it. */
+            published: boolean;
+            /** @description Where it comes from, as its author states it. A context tool answers it with `id` and `version`. */
+            source: string;
+            /** @description The tables it is about. */
+            tables: components["schemas"]["TableId"][];
+            /**
+             * Format: int64
+             * @description For `If-Match`.
+             */
+            version: number;
+        };
+        /**
+         * @description A context item id.
+         * @example ctx_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        ContextItemId: string;
         /** @description One declared cost tag key. */
         CostTagKey: {
             /** @description What the key is for, at most 200 characters; may be empty. */
@@ -5199,6 +5307,27 @@ export interface components {
             /** @description The organization's name: 1 to 100 characters after surrounding space is dropped, no control or format characters. */
             name: string;
         };
+        /** @description The body that sets the organization's limits. */
+        OrgQuotaValues: {
+            /**
+             * Format: int64
+             * @description The vCPUs running at once; `null` removes the limit.
+             */
+            compute_vcpus: number | null;
+        };
+        /** @description The organization's limits; `null` is no limit. */
+        OrgQuotas: {
+            /**
+             * Format: int64
+             * @description The vCPUs running at once, over every workspace.
+             */
+            compute_vcpus: number | null;
+            /**
+             * Format: int64
+             * @description Raised by every change, `0` while nothing is set; the `ETag`.
+             */
+            version: number;
+        };
         /** @description The caller's organization. */
         Organization: {
             /**
@@ -6151,6 +6280,11 @@ export interface components {
             /** @description The version. */
             version: components["schemas"]["VersionFacts"];
         };
+        /**
+         * @description A table id.
+         * @example tbl_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        TableId: string;
         /** @description `GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted. */
         TableStats: {
             /** @description The commits that moved the head of `main`, newest first. */
@@ -6579,6 +6713,42 @@ export interface components {
         };
         /** @description A workspace's state. */
         WorkspaceState: ("creating" | "active" | "deleted") | string;
+        /** @description `POST /w/{ws}/context`, and `PUT /w/{ws}/context/{item}` with `If-Match`: the whole item. */
+        WriteContextItem: {
+            /** @description What a context item holds. */
+            document: {
+                /** @description What it means here. */
+                definition: string;
+                /** @enum {string} */
+                kind: "term";
+                /** @description Other names for it. */
+                synonyms?: string[];
+            } | {
+                /** @description The side that refers. */
+                from: components["schemas"]["ColumnsOf"];
+                /** @enum {string} */
+                kind: "relationship";
+                /** @description What the join means: "the date the order shipped". */
+                role: string;
+                /** @description The side referred to. */
+                to: components["schemas"]["ColumnsOf"];
+            } | {
+                /** @enum {string} */
+                kind: "verified_query";
+                /** @description The question. */
+                question: string;
+                /** @description The statement. */
+                sql: string;
+            };
+            /** @description Unique among the workspace's items of its kind. */
+            name: string;
+            /** @description Whether members and tools read it. */
+            published?: boolean;
+            /** @description Where it comes from: a document, a dashboard, a person. */
+            source: string;
+            /** @description The tables it is about ([`ContextDocument::tables`]). The author vouches that a verified query's are all here. */
+            tables?: components["schemas"]["TableId"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -9660,6 +9830,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OneUseCode"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_organization_quotas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The quotas. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgQuotas"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_organization_quotas: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgQuotaValues"];
+            };
+        };
+        responses: {
+            /** @description The quotas. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgQuotas"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -12997,6 +13246,185 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Operation"];
                 };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_context_items: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The context items. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["ContextItem"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_context_item: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteContextItem"];
+            };
+        };
+        responses: {
+            /** @description The context item. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextItem"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_context_item: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteContextItem"];
+            };
+        };
+        responses: {
+            /** @description The context item. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextItem"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_context_item: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                item: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
