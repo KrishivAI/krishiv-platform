@@ -8,7 +8,7 @@
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { pickCompute, storedChoice } from "#lib/computes/ComputePicker.svelte";
-  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -23,7 +23,8 @@
 
   const text = $derived(sampleText(parts));
   const usable = createQuery(() => usableComputesQuery(ws));
-  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws)));
+  const wsDefault = createQuery(() => defaultComputeQuery(ws));
+  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const stopped = $derived(compute !== null && compute.state !== "running");
 
   // Read, never recorded, never starts a compute: a stopped one answers `{estimate: null}`.
@@ -69,7 +70,7 @@
 <div class="s-wrap">
   <pre class="s-text"><code>{text}</code></pre>
 
-  {#if usable.isPending}
+  {#if usable.isPending || wsDefault.isPending}
     <Loading />
   {:else if usable.isError}
     <ErrorState read error={usable.error} onRetry={() => usable.refetch()} />

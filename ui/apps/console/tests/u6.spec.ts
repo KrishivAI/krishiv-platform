@@ -83,7 +83,7 @@ const PAGES: {
   { path: "/w/acme/access", ready: "Access", controls: 31 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 24 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
-  { path: "/w/acme/settings", ready: "Settings", controls: 20 },
+  { path: "/w/acme/settings", ready: "Settings", controls: 18 },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
   { path: "/org/people", ready: "People", controls: 25 },

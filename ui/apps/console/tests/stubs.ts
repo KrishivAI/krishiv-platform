@@ -39,7 +39,7 @@ export const WORKSPACE = {
 export const SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
     [
-      { key: "compute.default", value: "cmp-1", version: 2 },
+      { key: "compute.default", value: "cmp-2", version: 2 },
       { key: "statement.read_threshold_bytes", value: 10_000_000_000, version: 0 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
       { key: "results.download_max_rows", value: 500_000, version: 4 },

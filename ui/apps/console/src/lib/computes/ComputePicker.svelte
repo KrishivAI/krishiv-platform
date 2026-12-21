@@ -18,7 +18,7 @@
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { chooseCompute } from "#lib/computes/current.svelte.ts";
-  import { computeSizesQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import { price, stateView } from "#lib/computes/state.ts";
   import Dropdown from "#lib/frame/Dropdown.svelte";
   import * as m from "#lib/i18n/gen/compute-state.ts";
@@ -28,10 +28,11 @@
   let { ws, compact = false }: { ws: string; compact?: boolean } = $props();
 
   const usable = createQuery(() => usableComputesQuery(ws));
+  const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
   const list = $derived(usable.data?.items ?? []);
   // One choice a workspace for the whole tab (current.svelte.ts), so the frame's and the toolbar's picker agree.
-  const current = $derived(pickCompute(list, storedChoice(ws)));
+  const current = $derived(pickCompute(list, storedChoice(ws), wsDefault.data));
 
   const dot = (tone: string) => (tone === "plain" ? "k-dot" : `k-dot k-dot--${tone}`);
   const meta = (c: { size: string; state: Parameters<typeof stateView>[0] }) =>
