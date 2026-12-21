@@ -1736,6 +1736,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/computes/{compute}:resize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Changes the compute's size (MANAGE): `202` with the operation, whose `progress.mode` is `replace` (the new member starts beside the old one) or `stop_start` (clients are dropped); `succeeded` at once on a stopped compute. */
+        post: operations["resize_compute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/computes/{compute}:restart": {
         parameters: {
             query?: never;
@@ -3912,6 +3929,11 @@ export interface components {
             kind: string;
             /** @description Its name. */
             name: string;
+        };
+        /** @description The body of `:resize`. */
+        ComputeResize: {
+            /** @description A size of the install's list that is open to new computes. */
+            size: string;
         };
         /** @description One size. */
         ComputeSize: {
@@ -13442,6 +13464,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComputeToken"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resize_compute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComputeResize"];
+            };
+        };
+        responses: {
+            /** @description The resize's operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
