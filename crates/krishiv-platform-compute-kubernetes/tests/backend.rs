@@ -406,6 +406,18 @@ async fn a_spec_with_resource_groups_still_makes_the_member() -> Result<(), Back
     b.validate(&grouped).await?;
     b.create(&grouped).await?;
     assert_eq!(fake.state().objects.len(), 1);
+    // The document rides in the settings ConfigMap beside `engine.conf`; a spec without one has no such key.
+    let configs = fake.state().configs.values().cloned().collect::<Vec<_>>();
+    assert_eq!(configs.len(), 1);
+    assert_eq!(
+        configs[0].get("resource-groups.json").map(String::as_str),
+        Some("{}")
+    );
+    assert!(configs[0].contains_key("engine.conf"));
+    let plain = Fake::default();
+    backend(&plain).create(&spec(10)).await?;
+    let configs = plain.state().configs.values().cloned().collect::<Vec<_>>();
+    assert!(!configs[0].contains_key("resource-groups.json"));
     Ok(())
 }
 

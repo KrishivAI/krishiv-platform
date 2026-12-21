@@ -78,6 +78,9 @@ pub const RUN_AS: i64 = 65_532;
 /// The fetch init container's name (only with an environment).
 pub const FETCH_CONTAINER: &str = "fetch";
 
+/// The size limit of the `groups` volume: the document is one ConfigMap value, under 1 MiB, and is replaced whole.
+const GROUPS_LIMIT: u64 = 4 << 20;
+
 /// The stage init container's name.
 pub const STAGE_CONTAINER: &str = "stage";
 
@@ -115,6 +118,8 @@ pub mod paths {
     pub const ENGINE_CONFIG: &str = "/etc/krishiv/engine";
     /// The `spill` volume: the engine's spill directory and its `TMPDIR` (the root filesystem is read-only).
     pub const SPILL: &str = "/var/run/krishiv/spill";
+    /// The `groups` volume: the resource groups document, which the engine may replace.
+    pub const GROUPS: &str = "/var/run/krishiv/groups";
     /// The `env` volume: the unpacked Python environment (fetch writes, engine reads).
     pub const ENV: &str = "/var/run/krishiv/env";
 }
@@ -260,6 +265,7 @@ pub fn build(
             ..Volume::default()
         },
         empty_dir("spill", spill_bytes),
+        empty_dir("groups", GROUPS_LIMIT),
         memory_dir("identity-staged"),
         memory_dir("member-token-staged"),
     ];
@@ -269,6 +275,7 @@ pub fn build(
         mount("member-token-staged", paths::MEMBER_TOKEN, true),
         mount("engine-config", paths::ENGINE_CONFIG, true),
         mount("spill", paths::SPILL, false),
+        mount("groups", paths::GROUPS, false),
     ];
     if let (Some(env), Some(bytes)) = (&spec.environment_ref, env_bytes) {
         volumes.push(empty_dir("env", bytes));
@@ -458,6 +465,8 @@ fn stage(config: &OperatorConfig) -> Container {
             mount("member-token", paths::MEMBER_TOKEN_SOURCE, true),
             mount("identity-staged", paths::IDENTITY, false),
             mount("member-token-staged", paths::MEMBER_TOKEN, false),
+            mount("engine-config", paths::ENGINE_CONFIG, true),
+            mount("groups", paths::GROUPS, false),
         ]),
         resources: Some(resources(COLLECTOR)),
         security_context: Some(restricted()),
@@ -810,6 +819,7 @@ fetch_max_entries = 1000
                 "member-token-staged",
                 "engine-config",
                 "spill",
+                "groups",
                 "env"
             ]
         );
@@ -819,7 +829,9 @@ fetch_max_entries = 1000
                 "identity",
                 "member-token",
                 "identity-staged",
-                "member-token-staged"
+                "member-token-staged",
+                "engine-config",
+                "groups"
             ]
         );
         assert_eq!(by_name("stage").args, Some(vec!["stage".to_owned()]));
@@ -882,7 +894,8 @@ fetch_max_entries = 1000
                 );
                 let writable = matches!(
                     (c.name.as_str(), vm.name.as_str()),
-                    ("engine", "spill")
+                    ("engine", "spill" | "groups")
+                        | ("stage", "groups")
                         | ("fetch", "env")
                         | ("stage", "identity-staged" | "member-token-staged")
                         | ("token-renew", "member-token-staged")

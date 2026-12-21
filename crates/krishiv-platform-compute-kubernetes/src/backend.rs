@@ -55,10 +55,11 @@ const CLIENT_CA_FILE: &str = "client-ca.pem";
 /// The `data` key of both token Secrets.
 const TOKEN_FILE: &str = "token";
 /// The engine settings the operator sets itself.
-const OPERATOR_KEYS: [&str; 3] = [
+const OPERATOR_KEYS: [&str; 4] = [
     "krishiv.server.tls.certFile",
     "krishiv.server.tls.keyFile",
     "krishiv.spill.dir",
+    settings::GROUPS_FILE_SETTING,
 ];
 /// The longest drain grace the object takes.
 const MAX_GRACE_SECS: u64 = 86_400;
@@ -240,8 +241,6 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
                 "the kubernetes backend does not run a Python environment yet",
             ));
         }
-        // `resource_groups` is not given to the member yet: every spec carries one, and the engine must be able to
-        // replace the file, which a mounted secret is not. Until then the member starts with no groups.
         let EngineArtifact::Image(image) = &spec.engine else {
             return Err(invalid(
                 "the kubernetes backend runs an image, not a binary",
@@ -319,7 +318,12 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
     ) -> Result<(), BackendError> {
         let m = spec.member_id;
         let labels = labels(spec, self.install);
-        let conf = BTreeMap::from([(settings::ENGINE_CONF_KEY.to_owned(), engine_conf(spec)?)]);
+        let mut conf = BTreeMap::from([(settings::ENGINE_CONF_KEY.to_owned(), engine_conf(spec)?)]);
+        // The document is not secret: it rides in the settings ConfigMap, and the operator copies it into the
+        // engine's own volume once, so the engine can replace it. A replacement Pod starts with this one.
+        if let Some(groups) = &spec.resource_groups {
+            conf.insert(settings::GROUPS_KEY.to_owned(), groups.clone());
+        }
         self.cluster
             .apply_config(&names::config(&m), &labels, conf)
             .await
@@ -442,15 +446,6 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             return Ok(reference(m));
         }
         let object = self.object(spec)?;
-        if spec.resource_groups.is_some() {
-            tracing::warn!(
-                backend = "kubernetes",
-                org_id = %spec.org_id,
-                workspace_id = %spec.workspace_id,
-                compute_id = %spec.compute_id,
-                "the member starts with no resource groups file; stored limits answer pending and are not enforced on any backend yet"
-            );
-        }
         match self.write_all(spec, &object).await {
             Ok(()) => Ok(reference(m)),
             Err(e) => {
