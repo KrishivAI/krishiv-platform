@@ -83,6 +83,13 @@ const PAGES: Screen[] = [
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
   { name: "usage", path: "/w/acme/usage", ready: "Usage", at: NOW, part: ".k-stats" },
   {
+    name: "budgets",
+    path: "/w/acme/usage/budgets",
+    ready: "Budgets",
+    at: NOW,
+    part: ".bu-list > li:nth-child(2) .bu-alerts",
+  },
+  {
     name: "compute-new",
     path: "/w/acme/computes/new",
     ready: "New compute",
