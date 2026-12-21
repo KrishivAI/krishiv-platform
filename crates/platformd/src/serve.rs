@@ -74,6 +74,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::ext::Extensions;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use jiff::Timestamp;
@@ -85,7 +86,6 @@ use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::access::AccessCheck;
-use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
@@ -112,7 +112,6 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
     frame_error,
 };
-use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
@@ -153,7 +152,6 @@ use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
-use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
 use crate::agent_sessions::MemberSessions;
@@ -677,6 +675,12 @@ impl OpsProbe for Ready {
 /// when the install has no store for them ([`crate::volume_files`]).
 #[must_use]
 pub fn public_entries() -> Vec<&'static RouteEntry> {
+    public_entries_with(&Extensions::open())
+}
+
+/// [`public_entries`] over `ext`: the workspace lifecycle is `ext`'s.
+#[must_use]
+pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(krishiv_platform_identity::routes::entries());
     entries.extend(krishiv_platform_identity::own::entries());
@@ -689,7 +693,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
     entries.extend(krishiv_platform_access::entries());
-    entries.extend(krishiv_platform_tenancy::entries());
+    entries.extend(ext.tenancy.entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
@@ -707,11 +711,6 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     // Self-hosted only: the open edition's binary is the one that mounts it.
     entries.extend(system_health_entries());
     entries
-}
-
-/// What the workspace routes ask about a workspace's name: the catalog's answer.
-fn workspace_names() -> Arc<dyn CatalogNames> {
-    Arc::new(WorkspaceNames)
 }
 
 /// The compatibility row, read on the cross-organization pool (the row is granted to it), each statement bounded
@@ -849,6 +848,14 @@ pub fn oidc_client(
 /// # Errors
 /// [`ServeError`] from the first step that fails; nothing is bound then unless the bind itself failed.
 pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
+    start_with(config, &Extensions::open()).await
+}
+
+/// [`start`] over `ext`, the extensions this binary links.
+///
+/// # Errors
+/// As [`start`].
+pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
@@ -921,7 +928,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         },
     )?;
     let volumes = VolumeStore::from_config(config)?;
-    let mut entries = public_entries();
+    let mut entries = public_entries_with(ext);
     if volumes.is_none() {
         volume_files::leave_out(&mut entries);
     }
@@ -1030,7 +1037,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
     let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
-    let router = krishiv_platform_tenancy::mount(router, &workspace_names())?;
+    let router = ext.tenancy.mount(router, &store)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
     let router = krishiv_platform_computes::compute_api::mount(router)?;
@@ -1289,6 +1296,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(ext.tenancy.work(&store));
     Ok(Started {
         store,
         ops,
@@ -1462,10 +1470,6 @@ impl Started {
         // The records work counts into it; the metrics registry (OB-T1) reads it when it lands.
         let counters = Arc::new(RecordsCounters::default());
         let mut loop_ = Housekeeping::new(self.store.clone(), clock, Uuid::new_v4());
-        // No steps yet: an organization admin's `POST /org/workspaces` makes the workspace `active` on the runner's
-        // first attempt. The catalog and storage steps join when their modules are composed here.
-        let runner =
-            WorkspaceCreate::new(self.store.clone(), Vec::new(), Arc::new(log_step_failure));
         // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
         let diagnoses = Diagnoses::new(
             self.store.clone(),
@@ -1496,7 +1500,6 @@ impl Started {
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
-            .chain([Arc::new(runner) as _])
             .chain([Arc::new(crate::trash::trash_purge(|held| {
                 log("trash_purge_held", held)
             })) as _])
@@ -1882,21 +1885,6 @@ fn log_diagnoses_failure(failure: &DiagnosesFailure<'_>) {
             *error,
         ),
     }
-}
-
-fn log_step_failure(failure: &StepFailure) {
-    log(
-        "workspace_create_step_failed",
-        &format!(
-            "operation {} workspace {} step {} support_id {}: {} ({})",
-            failure.operation,
-            failure.workspace_id,
-            failure.step,
-            failure.support_id,
-            failure.error.message(),
-            failure.error.cause().map_or("no cause", |c| c.as_str()),
-        ),
-    );
 }
 
 #[cfg(test)]
