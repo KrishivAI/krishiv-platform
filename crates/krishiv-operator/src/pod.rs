@@ -60,11 +60,12 @@ pub const READY_PATH: &str = "/readyz";
 /// The Kueue queue label.
 pub const QUEUE_LABEL: &str = "kueue.x-k8s.io/queue-name";
 /// The labels (TA2.14) copied from the object to its Pod and Service; the member label also selects the Pod.
-pub const COPIED_LABELS: [&str; 5] = [
+pub const COPIED_LABELS: [&str; 6] = [
     INSTALL_LABEL,
     "krishiv.ai/org",
     "krishiv.ai/workspace",
     "krishiv.ai/compute",
+    "krishiv.ai/owner",
     MEMBER_LABEL,
 ];
 /// The member label, the Service's selector with the install label; its value is `spec.memberId`.
@@ -77,6 +78,9 @@ pub const RUN_AS: i64 = 65_532;
 
 /// The fetch init container's name (only with an environment).
 pub const FETCH_CONTAINER: &str = "fetch";
+
+/// The size limit of the `groups` volume: the document is one ConfigMap value, under 1 MiB, and is replaced whole.
+const GROUPS_LIMIT: u64 = 4 << 20;
 
 /// The stage init container's name.
 pub const STAGE_CONTAINER: &str = "stage";
@@ -115,6 +119,8 @@ pub mod paths {
     pub const ENGINE_CONFIG: &str = "/etc/krishiv/engine";
     /// The `spill` volume: the engine's spill directory and its `TMPDIR` (the root filesystem is read-only).
     pub const SPILL: &str = "/var/run/krishiv/spill";
+    /// The `groups` volume: the resource groups document, which the engine may replace.
+    pub const GROUPS: &str = "/var/run/krishiv/groups";
     /// The `env` volume: the unpacked Python environment (fetch writes, engine reads).
     pub const ENV: &str = "/var/run/krishiv/env";
 }
@@ -260,6 +266,7 @@ pub fn build(
             ..Volume::default()
         },
         empty_dir("spill", spill_bytes),
+        empty_dir("groups", GROUPS_LIMIT),
         memory_dir("identity-staged"),
         memory_dir("member-token-staged"),
     ];
@@ -269,6 +276,7 @@ pub fn build(
         mount("member-token-staged", paths::MEMBER_TOKEN, true),
         mount("engine-config", paths::ENGINE_CONFIG, true),
         mount("spill", paths::SPILL, false),
+        mount("groups", paths::GROUPS, false),
     ];
     if let (Some(env), Some(bytes)) = (&spec.environment_ref, env_bytes) {
         volumes.push(empty_dir("env", bytes));
@@ -458,6 +466,8 @@ fn stage(config: &OperatorConfig) -> Container {
             mount("member-token", paths::MEMBER_TOKEN_SOURCE, true),
             mount("identity-staged", paths::IDENTITY, false),
             mount("member-token-staged", paths::MEMBER_TOKEN, false),
+            mount("engine-config", paths::ENGINE_CONFIG, true),
+            mount("groups", paths::GROUPS, false),
         ]),
         resources: Some(resources(COLLECTOR)),
         security_context: Some(restricted()),
@@ -646,6 +656,7 @@ fetch_max_entries = 1000
             (INSTALL_LABEL.to_owned(), "inst-1".to_owned()),
             (MEMBER_LABEL.to_owned(), "mem_1".to_owned()),
             ("krishiv.ai/org".to_owned(), "org_1".to_owned()),
+            ("krishiv.ai/owner".to_owned(), "owner_1".to_owned()),
             ("unrelated".to_owned(), "x".to_owned()),
         ]));
         obj
@@ -810,6 +821,7 @@ fetch_max_entries = 1000
                 "member-token-staged",
                 "engine-config",
                 "spill",
+                "groups",
                 "env"
             ]
         );
@@ -819,7 +831,9 @@ fetch_max_entries = 1000
                 "identity",
                 "member-token",
                 "identity-staged",
-                "member-token-staged"
+                "member-token-staged",
+                "engine-config",
+                "groups"
             ]
         );
         assert_eq!(by_name("stage").args, Some(vec!["stage".to_owned()]));
@@ -882,7 +896,8 @@ fetch_max_entries = 1000
                 );
                 let writable = matches!(
                     (c.name.as_str(), vm.name.as_str()),
-                    ("engine", "spill")
+                    ("engine", "spill" | "groups")
+                        | ("stage", "groups")
                         | ("fetch", "env")
                         | ("stage", "identity-staged" | "member-token-staged")
                         | ("token-renew", "member-token-staged")
@@ -915,6 +930,10 @@ fetch_max_entries = 1000
         assert_eq!(
             labels.get("krishiv.ai/org").map(String::as_str),
             Some("org_1")
+        );
+        assert_eq!(
+            labels.get("krishiv.ai/owner").map(String::as_str),
+            Some("owner_1")
         );
         assert!(!labels.contains_key("unrelated"));
         let svc_labels = m.service.metadata.labels.clone().unwrap_or_default();

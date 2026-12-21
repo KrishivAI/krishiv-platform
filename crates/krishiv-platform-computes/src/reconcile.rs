@@ -625,6 +625,7 @@ mod tests {
 
     fn compute(desired: DesiredState) -> ComputeRow {
         ComputeRow {
+            owner_principal: Uuid::from_u128(9),
             name: "etl".to_owned(),
             kind: "shared".to_owned(),
             profile: Profile::Sql,

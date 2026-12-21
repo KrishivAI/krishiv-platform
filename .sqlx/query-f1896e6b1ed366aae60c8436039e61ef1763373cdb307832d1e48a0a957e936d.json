@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, mode, auto_bounds, pinned, auto_values, desired_state, stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", generation FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "query": "SELECT owner_principal, name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, mode, auto_bounds, pinned, auto_values, desired_state, stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", generation FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "owner_principal",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "owner_principal"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "kind",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "profile",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "size",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "backend",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "spark_version",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "engine_setting",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "idle_timeout",
         "type_info": "Int4",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "mode",
         "type_info": "Text",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "auto_bounds",
         "type_info": "Jsonb",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "pinned",
         "type_info": "TextArray",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "auto_values",
         "type_info": "Jsonb",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "desired_state",
         "type_info": "Text",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "stop_reason",
         "type_info": "Text",
         "origin": {
@@ -158,19 +169,19 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "deleted!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "has_workload!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "generation",
         "type_info": "Int8",
         "origin": {
@@ -196,6 +207,7 @@
       false,
       false,
       false,
+      false,
       true,
       false,
       false,
@@ -208,5 +220,5 @@
       false
     ]
   },
-  "hash": "0bb1b46e637aa81356b02cf15b8495357bb2f35106fb06ae095f727e8f3266d2"
+  "hash": "f1896e6b1ed366aae60c8436039e61ef1763373cdb307832d1e48a0a957e936d"
 }

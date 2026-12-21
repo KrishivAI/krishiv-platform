@@ -322,6 +322,7 @@ impl Specs for FixedSpecs {
             org_id: key.org_id,
             workspace_id: key.workspace_id,
             compute_id: key.compute_id,
+            owner_id: compute.owner_principal,
             size: MemberSize {
                 name: member.size.clone(),
                 cpu_millis: 1000,
