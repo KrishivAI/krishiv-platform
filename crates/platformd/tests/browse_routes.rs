@@ -12,13 +12,13 @@ use axum::{Extension, Router};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_api::idempotency::Idempotency;
-use krishiv_platform_api::{ApiRouter, Caller, CallerToken, FrameConfig, Listener, RouteTable};
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_catalog::api::browse::{entries, mount_browse};
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
@@ -61,18 +61,18 @@ impl TableFiles for OneFile {
 }
 
 impl Commits for OneFile {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         unreachable!("a browse route commits nothing")
     }
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         unreachable!("a browse route commits nothing")
     }
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         Arc::new(OneFile)
     }
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
@@ -905,6 +905,28 @@ async fn a_functions_signature_takes_run_and_its_body_manage() -> TestResult {
         .ok(w.boss, &format!("schemas/{}/objects", w.schema))
         .await?;
     assert!(listed["items"][0]["details"].get("signature").is_none());
+
+    // `RUN` on the schema flows to its functions, and still shows no body.
+    let other = w.object(w.schema, "function", "function", "g").await?;
+    w.run(
+        r#"INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by)
+           VALUES ($1, $2, $3, 'sql', '{"returns": "date"}', 'SELECT 2', $3)"#,
+        other,
+    )
+    .await?;
+    let other = format!("objects/{other}");
+    assert_eq!(w.get(w.reader, &other).await?.0, 404);
+    w.grant(w.reader, "RUN", "schema", w.schema).await?;
+    let seen = w.ok(w.reader, &other).await?;
+    assert_eq!(seen["details"]["signature"], json!({"returns": "date"}));
+    assert!(seen["details"].get("body").is_none(), "{seen}");
+
+    // `MANAGE` by a grant shows the body of that function only: the reader owns neither.
+    w.grant(w.reader, "MANAGE", "function", function).await?;
+    let managed = w.ok(w.reader, &path).await?;
+    assert_eq!(managed["details"]["body"], "SELECT 1");
+    let seen = w.ok(w.reader, &other).await?;
+    assert!(seen["details"].get("body").is_none(), "{seen}");
     Ok(())
 }
 
