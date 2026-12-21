@@ -675,6 +675,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
+    entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(alert_rule_entries());
     entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
@@ -1029,6 +1030,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         },
     );
     let router = krishiv_platform_cost::mount(router, &budgets)?;
+    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
+    let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+    );
+    let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
     // The notebooks' sessions, presence and tickets; the compute loop fills the signer's slot.
     let ticket_signer = SignerSlot::default();
     let router = mount_notebooks(

@@ -34,6 +34,7 @@ pub mod diagnosis;
 pub mod expire;
 pub mod figures;
 pub mod health;
+pub mod history;
 pub mod hours;
 pub mod ingest;
 pub mod late;

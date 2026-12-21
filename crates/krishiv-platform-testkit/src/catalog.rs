@@ -558,6 +558,19 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
 /// secret or its hash: no secret column, SH1-1; a table whose loop needs only some columns); every other table's
 /// is `{table}`.
 pub const XORG_SELECT: &[(&str, &[&str])] = &[
+    // The alert evaluator's find step: which alerts are due or running, and never a document, statement or number.
+    ("alerts", &["org_id", "workspace_id"]),
+    (
+        "alert_states",
+        &[
+            "org_id",
+            "workspace_id",
+            "alert_id",
+            "next_due_at",
+            "started_at",
+        ],
+    ),
+    ("alert_evaluations", &["org_id", "workspace_id"]),
     // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
     // retire step (the secrets' store note, sections 3, 5, 7.2).
     (

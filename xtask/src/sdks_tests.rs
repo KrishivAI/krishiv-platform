@@ -103,3 +103,32 @@ fn a_shape_that_would_be_typed_wrongly_is_an_error() {
     let beside = module(json!({"A": {"properties": {}, "allOf": []}}));
     assert_eq!(beside, Err("A: `properties` beside `allOf`".to_owned()));
 }
+
+#[test]
+fn the_variants_of_a_tagged_union_are_classes() -> Result<(), String> {
+    let variant = |tag: &str, field: &str| {
+        json!({
+            "type": "object",
+            "required": ["type", field],
+            "properties": {"type": {"type": "string", "enum": [tag]}, field: {"type": "string"}},
+        })
+    };
+    let source = json!({"oneOf": [variant("saved_query", "name"), variant("sql", "sql")]});
+    let text = module(json!({"Source": source.clone()}))?;
+    assert!(
+        text.contains("class SourceSavedQuery(TypedDict):"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Source: TypeAlias = Union[\"SourceSavedQuery\", \"SourceSql\"]\n"),
+        "{text}"
+    );
+    assert!(text.contains("    \"SourceSql\",\n"), "{text}");
+
+    let taken = module(json!({"Source": source, "SourceSql": {"type": "string"}}));
+    assert_eq!(
+        taken,
+        Err("Source: its variant `SourceSql` is a schema's name too".to_owned())
+    );
+    Ok(())
+}
