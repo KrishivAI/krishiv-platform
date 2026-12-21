@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
+import { GIT_SERVED } from "#lib/notebooks/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -106,6 +107,21 @@ const WAITING: Record<string, readonly string[]> = {
   ],
 };
 
+/** What the notebook page's Git panel calls; `notebooks/served.ts` keeps it out of reach (NB2-6). */
+const GIT_ROUTES: readonly string[] = [
+  "GET /w/{}/git-copies",
+  "GET /w/{}/git-copies/{}",
+  "GET /w/{}/git-copies/{}/operations/{}",
+  "POST /w/{}/git-copies/{}:abort-merge",
+  "POST /w/{}/git-copies/{}:checkout",
+  "POST /w/{}/git-copies/{}:commit",
+  "POST /w/{}/git-copies/{}:discard",
+  "POST /w/{}/git-copies/{}:pull",
+  "POST /w/{}/git-copies/{}:push",
+  "POST /w/{}/git-copies/{}:resolve",
+  "POST /w/{}/git-copies/{}:status",
+];
+
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
 const CLOSED_PAGES = ["jobs", "projects", "notebooks", "files"];
 
@@ -133,6 +149,7 @@ describe("the routes the console calls", () => {
   const waiting = new Set(Object.values(WAITING).flat());
   const parts = Object.entries(COMPUTE_PARTS) as [ServedPart, readonly string[]][];
   const closed = new Set(parts.filter(([part]) => !SERVED[part]).flatMap(([, routes]) => routes));
+  if (!GIT_SERVED) for (const c of GIT_ROUTES) closed.add(c);
 
   it("are served, or wait for the row that brings them", () => {
     const missing = [...called]
@@ -153,6 +170,11 @@ describe("the routes the console calls", () => {
       ).toEqual([]);
       expect(SERVED[part], part).toBe(routes.every((c) => served.has(c)));
     }
+  });
+
+  it("open the Git panel exactly when the server answers all of it", () => {
+    expect(GIT_ROUTES.filter((c) => !called.has(c))).toEqual([]);
+    expect(GIT_SERVED).toBe(GIT_ROUTES.every((c) => served.has(c)));
   });
 
   it("belong to no page the menu opens while they wait", () => {

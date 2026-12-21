@@ -3072,6 +3072,210 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/git-copies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The caller's own working copies of Git repositories. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["list_git_copies"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One working copy as the last operation left it; starts nothing. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["get_git_copy"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}/operations/{o}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One operation of the copy. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["get_git_operation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:status": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reads the copy's changes again. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["refresh_git_status"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:pull": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Fetches and merges the remote branch; conflicts leave the copy merging. 409 `KRISHIV_GIT_MERGING` while a merge is open. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["pull_git_copy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:commit": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Commits the chosen paths, notebooks without outputs. While merging, `paths` is empty and every settled path goes in; 409 `KRISHIV_GIT_CONFLICTS` while a conflict is unsettled. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["commit_git_copy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:push": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Pushes the branch. The operation fails with `KRISHIV_GIT_PUSH_REJECTED` when the remote has new commits. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["push_git_copy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:checkout": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Switches the branch, or creates it from the current commit. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["checkout_git_branch"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:discard": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Puts the paths back to the last commit; added files are deleted. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["discard_git_changes"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:abort-merge": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Gives the merge up and puts the files back as they were before the pull. 409 `KRISHIV_GIT_NOT_MERGING` without one. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["abort_git_merge"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}:resolve": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Settles one conflicted file with a whole side, or with the file as it is now. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["resolve_git_conflict"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/git-copies/{c}/conflicts/{path}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One conflict: the size and hash of its sides, without their content. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["get_git_conflict"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3834,7 +4038,9 @@ export interface components {
       since: string;
     };
     NotebookTicketRequest: {
-      file_id: string;
+      file_id?: string;
+      /** @description Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`). Not yet served. */
+      git_copy_id?: string;
       /** @enum {string} */
       right: "read" | "edit" | "run";
       /** @description With `run`: the kernel the socket is for (the caller's own). */
@@ -6977,6 +7183,82 @@ export interface components {
     StatementPosition: {
       line: number;
       column?: number;
+    };
+    GitCopyList: {
+      copies: components["schemas"]["GitCopy"][];
+    };
+    GitCopy: {
+      id: string;
+      repo_url: string;
+      branch: string;
+      /** @description The copy's folder: its files lie under `git/{folder}/` of the caller's own volume. */
+      folder: string;
+      /** @description The secret the remote is read and written with; absent for a public repository. */
+      secret?: {
+        id: string;
+        name: string;
+      };
+      /** @description The last commit; absent before the first. */
+      head?: string;
+      /** @description Commits the remote branch does not have; absent when the branch has no remote branch. */
+      ahead?: number;
+      /** @description Commits of the remote branch the copy does not have, as of the last fetch. */
+      behind?: number;
+      merging: boolean;
+      /** @description At most 1,000; `changes_total` counts all. */
+      changes: components["schemas"]["GitChange"][];
+      changes_total: number;
+      conflicts: components["schemas"]["GitConflict"][];
+      /**
+       * Format: date-time
+       * @description When the changes were last read; absent before the first time.
+       */
+      status_at?: string;
+      /** @description The operation queued or running now. */
+      operation?: components["schemas"]["GitOperation"];
+    };
+    GitChange: {
+      path: string;
+      /** @enum {string} */
+      change: "added" | "changed" | "deleted";
+    };
+    GitConflict: {
+      path: string;
+      /** @enum {string} */
+      state: "unsettled" | "mine" | "theirs" | "edited";
+      mine: components["schemas"]["GitSide"];
+      theirs: components["schemas"]["GitSide"];
+    };
+    GitSide: {
+      /** @description True when this side deleted the file; the other fields are absent then. */
+      absent?: boolean;
+      size?: number;
+      hash?: string;
+      /** @description Where the data plane serves the side's bytes, with a ticket asked with `git_copy_id`. */
+      relay_path?: string;
+    };
+    GitOperation: {
+      id: string;
+      /** @enum {string} */
+      kind: "clone" | "status" | "pull" | "commit" | "push" | "checkout" | "discard" | "abort_merge";
+      /** @enum {string} */
+      state: "queued" | "running" | "done" | "failed";
+      /** Format: date-time */
+      started_at: string;
+      /** Format: date-time */
+      ended_at?: string;
+      error?: components["schemas"]["GitOperationError"];
+    };
+    GitOperationError: {
+      code: string;
+      /** @description Text of the Git client or the remote; shown as text only. */
+      message: string;
+      paths?: string[];
+      /** @description Files kept under another name when an operation was lost. */
+      recovered?: {
+        path: string;
+        recovered_path: string;
+      }[];
     };
   };
   responses: never;
@@ -16244,6 +16526,444 @@ export interface operations {
         headers: {
           /** @description The request's support id. */
           "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_git_copies: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The copies. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitCopyList"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_git_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The copy. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitCopy"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_git_operation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+        /** @description The operation's id. */
+        o: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  refresh_git_status: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  pull_git_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  commit_git_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          message: string;
+          paths: string[];
+        };
+      };
+    };
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  push_git_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  checkout_git_branch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          branch: string;
+          create?: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  discard_git_changes: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          paths: string[];
+        };
+      };
+    };
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  abort_git_merge: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitOperation"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  resolve_git_conflict: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          path: string;
+          /** @enum {string} */
+          take: "mine" | "theirs" | "edited";
+        };
+      };
+    };
+    responses: {
+      /** @description The conflict as it is now. Not yet in notebooks section 15, which names no status for this answer: 200 is the console's proposal. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitConflict"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_git_conflict: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The Git copy's id. */
+        c: string;
+        /** @description The file's path in the repository, as one segment. */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The conflict. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GitConflict"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
           [name: string]: unknown;
         };
         content: {
