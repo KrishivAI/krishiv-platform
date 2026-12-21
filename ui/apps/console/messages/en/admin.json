@@ -1,0 +1,11 @@
+{
+  "title": "Admin · {organization}",
+  "backToWorkspace": "Back to {ws}",
+  "people": "People",
+  "teams": "Teams",
+  "servicePrincipals": "Service principals",
+  "signIn": "Sign-in",
+  "workspaces": "Workspaces",
+  "settings": "Settings",
+  "audit": "Audit"
+}

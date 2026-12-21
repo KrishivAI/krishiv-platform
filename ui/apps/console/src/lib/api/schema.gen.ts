@@ -2527,6 +2527,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/audit/actions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The registered audit actions. */
+    get: operations["list_audit_actions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/audit": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A workspace's audit records, newest first: every record for an admin, else the caller's own. A read of other people's records leaves an audit record itself, one for each page. */
+    get: operations["search_audit"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/audit/{record}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One audit record of a workspace. A read of another person's record leaves an audit record itself. */
+    get: operations["get_audit_record"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/org/audit": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The organization's own audit records, newest first, for its admins; a workspace's records are in that workspace's list. A read of other people's records leaves an audit record itself, one for each page. */
+    get: operations["search_org_audit"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/org/audit/{record}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One of the organization's own audit records, for its admins. A read of another person's record leaves an audit record itself. */
+    get: operations["get_org_audit_record"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/connections": {
     parameters: {
       query?: never;
@@ -3794,10 +3879,7 @@ export interface components {
       text: string;
     };
     WorkspaceList: {
-      items: {
-        id: string;
-        name: string;
-      }[];
+      items: components["schemas"]["Workspace"][];
       next_page_token?: string;
     };
     Capabilities: {
@@ -5827,6 +5909,107 @@ export interface components {
        * @description The rows its queries wrote.
        */
       rows_written?: number | null;
+    };
+    /** @description An audit action. */
+    AuditActionInfo: {
+      /** @description The name a record holds, `<resource>.<verb>`. */
+      action: string;
+      /** @description Whether it is an audited read. */
+      audited_read: boolean;
+      /** @description The fields its `changes` may hold. */
+      changes: components["schemas"]["AuditFieldInfo"][];
+      /** @description The ids of the operations that make it. */
+      operations: string[];
+      /** @description The resource. */
+      resource: string;
+      /** @description The verb. */
+      verb: string;
+    };
+    /** @description The body of `GET /api/v1/audit/actions`. */
+    AuditActions: {
+      /** @description The actions, in order of the name. */
+      actions: components["schemas"]["AuditActionInfo"][];
+    };
+    /** @description One field that changed. */
+    AuditChange: {
+      /** @description The field. */
+      field: string;
+      /** @description Its value before; `<changed>` for a secret, null when it had none. */
+      from?: string | null;
+      /** @description Its value after; `<changed>` for a secret, null when it has none. */
+      to?: string | null;
+    };
+    /** @description One audit record. */
+    AuditEntry: {
+      /** @description The action, one of `GET /api/v1/audit/actions`. */
+      action: string;
+      actor?: components["schemas"]["AuditParty"] | null;
+      /** @description When it was written (RFC 3339). */
+      at: string;
+      /** @description How a refusal was decided, for an admin; else null. */
+      chain?: unknown;
+      /** @description The fields that changed. */
+      changes: components["schemas"]["AuditChange"][];
+      /** @description `console`, `cli`, `api`, `mcp` or `engine`. */
+      client?: string | null;
+      /** @description The client's address, for an admin and for the record's principal; else null. */
+      client_ip?: string | null;
+      /** @description The compute, when the action is one of a compute or ran on one. */
+      compute_id?: string | null;
+      /** @description Other facts, by name. */
+      details: unknown;
+      /** @description The record's id (`aud_`). */
+      id: string;
+      object?: components["schemas"]["AuditObject"] | null;
+      /** @description The id of the principal the actor acted for. */
+      on_behalf_of?: string | null;
+      /** @description `allowed`, `denied` or `failed`. */
+      outcome: string;
+      principal?: components["schemas"]["AuditParty"] | null;
+      /** @description The privilege that was checked. */
+      privilege?: string | null;
+      /** @description The query. */
+      query_id?: string | null;
+      /** @description Why it was denied or failed, as an error class or code. */
+      reason_class?: string | null;
+      /**
+       * Format: int64
+       * @description How many equal refusals this record stands for, when it stands for more than one.
+       */
+      repeat_count?: number | null;
+      /** @description `platform` or `engine`. */
+      source: string;
+      /** @description The request's support id. */
+      support_id?: string | null;
+      /** @description The token's id, never its value. */
+      token_id?: string | null;
+      /** @description The client's user agent, as `client_ip`. */
+      user_agent?: string | null;
+    };
+    /** @description A field of an audit action's `changes`. */
+    AuditFieldInfo: {
+      /** @description The field's name. */
+      name: string;
+      /** @description Whether it is a secret: the record says it changed, never from what to what. */
+      secret: boolean;
+    };
+    /** @description What was acted on. */
+    AuditObject: {
+      /** @description Its id, when it has one. */
+      id?: string | null;
+      /** @description Its kind, such as `workspace`. */
+      kind: string;
+      /** @description Its name at the time, when the record holds it. */
+      name?: string | null;
+    };
+    /** @description Who acted, or for whom. */
+    AuditParty: {
+      /** @description Its id (`usr_` or `sp_`). */
+      id: string;
+      /** @description `person`, `service` or `agent`. */
+      kind?: string | null;
+      /** @description Its name when the record was written, else its name now; null when it has none. */
+      name?: string | null;
     };
     /** @description One object in a list, without its document. */
     ObjectSummary: {
@@ -13417,6 +13600,234 @@ export interface operations {
       /** @description The error object (TA4.6). */
       default: {
         headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_audit_actions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The registered actions, in order of the name. A route registers its action when its fields are listed; until then a record may name an action this list does not have. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditActions"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  search_audit: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
+        page_token?: string;
+        /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves. */
+        principal?: string;
+        /** @description The id (`sp_`) of the agent or service that acted for someone else. */
+        actor?: string;
+        /** @description An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`. */
+        action?: string;
+        /** @description The kind of the object acted on, such as `workspace`. */
+        object_kind?: string;
+        /** @description The id of the object acted on. */
+        object_id?: string;
+        /** @description How it ended: `allowed`, `denied` or `failed`. */
+        outcome?: "allowed" | "denied" | "failed";
+        /** @description Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`. */
+        from?: string;
+        /** @description Records before this time; absent, up to now. */
+        to?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of records. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["AuditEntry"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_audit_record: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        record: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The record. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditEntry"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  search_org_audit: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
+        page_token?: string;
+        /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves. */
+        principal?: string;
+        /** @description The id (`sp_`) of the agent or service that acted for someone else. */
+        actor?: string;
+        /** @description An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`. */
+        action?: string;
+        /** @description The kind of the object acted on, such as `workspace`. */
+        object_kind?: string;
+        /** @description The id of the object acted on. */
+        object_id?: string;
+        /** @description How it ended: `allowed`, `denied` or `failed`. */
+        outcome?: "allowed" | "denied" | "failed";
+        /** @description Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`. */
+        from?: string;
+        /** @description Records before this time; absent, up to now. */
+        to?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of records. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["AuditEntry"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_org_audit_record: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        record: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The record. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditEntry"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {

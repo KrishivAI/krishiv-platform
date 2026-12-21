@@ -1,0 +1,20 @@
+{
+  "title": "Settings",
+  "intro": "What the organization is called. Only organization admins see this page.",
+  "formLabel": "Organization settings",
+  "general": "General",
+  "name": "Organization name",
+  "nameHelp": "Shown at the top of the Admin area. At most 100 characters.",
+  "nameRequired": "Enter a name.",
+  "nameLong": "Use at most 100 characters.",
+  "nameHidden": "The name has a character that cannot be seen, such as a tab or a zero-width space. Type it again.",
+  "unsaved": "Unsaved changes",
+  "discard": "Discard",
+  "save": "Save changes",
+  "saving": "Saving…",
+  "saved": "Saved.",
+  "failed": "Not saved: {reason}",
+  "stale": "Someone else changed this to {value} while you were here. Save again to replace it.",
+  "forbiddenTitle": "Only organization admins change these settings",
+  "forbiddenBody": "Ask an organization admin to change them."
+}
