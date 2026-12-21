@@ -11,7 +11,7 @@ use uuid::Uuid;
 macro_rules! columns {
     () => {
         "id, kind, proposer_id, proposer_name, summary, target, base_version, object_type, object_id, verb, \
-         state, payload_bytes, version, \
+         state, payload_bytes, version, decided_by, error_class, \
          (extract(epoch FROM created_at) * 1000000)::bigint AS created_us, \
          (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_us"
     };
@@ -46,6 +46,10 @@ pub struct ProposalRow {
     pub payload_bytes: u64,
     /// Its version.
     pub version: i64,
+    /// Who decided, once somebody has.
+    pub decided_by: Option<Uuid>,
+    /// Of a failed one, the error's class.
+    pub error_class: Option<String>,
     /// When it was filed, in microseconds since the epoch.
     pub created_us: i64,
     /// When it lapses unless somebody decides, in microseconds since the epoch.
@@ -80,6 +84,8 @@ fn proposal(row: &sqlx::postgres::PgRow) -> Result<ProposalRow, sqlx::Error> {
         state: parse(row.try_get("state")?)?,
         payload_bytes: u64::try_from(bytes).unwrap_or(0),
         version: row.try_get("version")?,
+        decided_by: row.try_get("decided_by")?,
+        error_class: row.try_get("error_class")?,
         created_us: row.try_get("created_us")?,
         expires_us: row.try_get("expires_us")?,
     })
