@@ -5457,8 +5457,8 @@ export interface components {
             job_id?: string | null;
             /** @description The job run. */
             job_run_id?: string | null;
-            /** @description The compute member (process) it ran in; absent until a member sent its first event of the query. */
-            member_id?: string | null;
+            /** @description The compute member (process) it ran in. */
+            member_id: string;
             /**
              * Format: int64
              * @description The most memory it held.

@@ -557,9 +557,10 @@ async fn the_detail_is_the_live_row_else_the_newest_ended_one() -> TestResult {
 }
 
 /// A row that the platform wrote before the submit has no member until the engine's first event, and none at all when
-/// no event comes: both phases leave it out, in the list and by id.
+/// no event comes. `/api/v1` (v0.1.0) promises `member_id` on every query, so both phases leave such a row out, in the
+/// list and by id (404), and show it once a member is known.
 #[tokio::test]
-async fn a_query_without_a_member_is_shown_without_one() -> TestResult {
+async fn a_query_without_a_member_is_left_out_until_one_is_known() -> TestResult {
     let f = fixture().await?;
     let me = f.me();
     seed(
@@ -583,18 +584,20 @@ async fn a_query_without_a_member_is_shown_without_one() -> TestResult {
     let ws = f.ws();
     let (status, page) = get(&app, &format!("/api/v1/w/{ws}/queries")).await?;
     assert_eq!(status, StatusCode::OK, "{page}");
-    let members: Vec<Option<&Value>> = page["items"]
-        .as_array()
-        .ok_or("no items")?
-        .iter()
-        .map(|q| q.get("member_id"))
-        .collect();
-    assert_eq!(members, [None, None, Some(&Value::from("m1"))]);
+    assert_eq!(ids(&page), ["q_known"]);
+    assert_eq!(page["items"][0]["member_id"], "m1", "{page}");
     for id in ["q_live", "q_old"] {
         let (status, one) = get(&app, &format!("/api/v1/w/{ws}/queries/{id}")).await?;
-        assert_eq!(status, StatusCode::OK, "{one}");
-        assert_eq!(one.get("member_id"), None, "{one}");
+        assert_eq!(status, StatusCode::NOT_FOUND, "{one}");
     }
+    sqlx::query("UPDATE query_live SET member_id = 'm2' WHERE query_id = 'q_live'")
+        .execute(&mut admin)
+        .await?;
+    let (status, one) = get(&app, &format!("/api/v1/w/{ws}/queries/q_live")).await?;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["member_id"], "m2", "{one}");
+    let (_, page) = get(&app, &format!("/api/v1/w/{ws}/queries")).await?;
+    assert_eq!(ids(&page), ["q_live", "q_known"]);
     Ok(())
 }
 

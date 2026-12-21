@@ -1,5 +1,6 @@
-- Changed: a query of the query history may have no `member_id`: the field is absent until a compute member sent its first
-  event of the query.
+- Changed: the query list and `GET /api/v1/w/{ws}/queries/{query_id}` leave out a query that no compute member has sent an
+  event of yet (`404` by id), normally for the seconds between a job's submit and the engine's first record; `member_id`
+  stays on every query.
 - Fixed: a query whose records come after the platform ended it keeps the time it ran: a late `Started` fills a missing start,
   and the engine's end record gives the start when the `Started` was lost. A query cancelled in the queue gets none.
 - Added: a query of a job's SQL task is in the live queries with its job, run and task before it is submitted, and ends
