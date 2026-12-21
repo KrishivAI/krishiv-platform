@@ -86,6 +86,10 @@ pub(crate) struct Started {
     pub(crate) timeout: Option<Duration>,
     /// How long the attempt runs already.
     pub(crate) running_for: Duration,
+    /// [`crate::sql_task::now`] taken just before the read of `running_for` was sent: never later than the database
+    /// sampled it, so a deadline from it does not pass the timeout, and after the transaction's other reads, so their
+    /// time is not taken off the statements' share.
+    pub(crate) asked: Duration,
     /// The query ids of the statements started so far, in their order.
     pub(crate) query_ids: Vec<String>,
     /// How many statements have a recorded outcome; all of them succeeded, or the attempt would be over.
@@ -157,6 +161,7 @@ impl Executor<'_> {
         let task = outcome::definition(&mut tx, &claim.holder, claim.job_version_id)
             .await?
             .and_then(|d| d.tasks.into_iter().find(|t| t.key == key.task_key));
+        let asked = crate::sql_task::now();
         let row = sqlx::query(
             "SELECT r.job_id, r.run_as_principal, r.parameters, a.query_ids, \
                     greatest(extract(epoch FROM clock_timestamp() - a.started_at), 0)::float8 AS running_for, \
@@ -195,6 +200,7 @@ impl Executor<'_> {
                 row.try_get::<Option<f64>, _>("running_for")?.unwrap_or(0.0),
             )
             .map_err(decode)?,
+            asked,
             query_ids: row.try_get("query_ids")?,
             ended: usize::try_from(ended).map_err(decode)?,
         })

@@ -8,6 +8,9 @@
 
 mod common;
 
+pub mod agent;
+pub mod agent_routes;
+pub mod agent_sweep;
 pub mod auth;
 pub mod authn;
 pub mod authority;
@@ -71,6 +74,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(auth::entries());
     entries.extend(me::entries());
     entries.extend(org::entries());
+    entries.extend(agent_routes::entries());
     entries.extend(workspace::entries());
     entries.extend(tenancy::entries());
     entries
