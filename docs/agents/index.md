@@ -37,12 +37,14 @@ Only organization admins create agents. An agent is admitted to a workspace as a
 - cannot create agents, credentials or tokens;
 - is not a seat.
 
-## Credentials and tokens *(design)*
+## Credentials
 
 An agent signs in with a client id and a secret. The secret is shown once and stored hashed. An agent has at most
 two live credentials, so a secret can be rotated with no gap; each has an end date, 90 days by default (an
 organization setting). Transferring the agent to another owner ends every credential and token it has: make a new
 credential for the new owner.
+
+## Tokens *(design)*
 
 The agent exchanges its credential for tokens of at most 15 minutes. A token is good for one surface of one
 workspace, named by its audience: `krishiv:ws:<id>` (its computes), `krishiv:ws:<id>:gateway`, `krishiv:ws:<id>:mcp`

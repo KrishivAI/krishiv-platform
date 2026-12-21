@@ -900,13 +900,20 @@ async fn list_credentials(
         .map_err(|e| store_failure(&e))?;
     commit(tx).await?;
     let key = |c: &AgentCredential| (c.created_at.to_string(), c.id.as_uuid());
-    // Two at most: a page is cut here, not in the statement.
-    if let Some(after) = after {
-        items = items
-            .into_iter()
-            .skip_while(|c| key(c) != after)
-            .skip(1)
-            .collect();
+    // Two at most: a page is cut here, not in the statement. The cut keeps what sorts after
+    // the cursor, as the statement's order does, so a cursor credential that expired or was
+    // deleted between two pages still continues the list.
+    if let Some((at, id)) = after {
+        let at: jiff::Timestamp = at.parse().map_err(|_| {
+            HttpError(ApiError::invalid_fields(
+                "The page token is not one this server wrote.",
+                vec![FieldProblem {
+                    field: "page_token".to_owned(),
+                    problem: "is not valid".to_owned(),
+                }],
+            ))
+        })?;
+        items.retain(|c| (c.created_at, c.id.as_uuid()) > (at, id));
     }
     let size = usize::try_from(size).unwrap_or(usize::MAX);
     let more = items.len() > size;

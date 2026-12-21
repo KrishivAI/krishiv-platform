@@ -490,7 +490,8 @@ async fn not_member(
 ///
 /// With a `reassign_to` that parses, the person's row and the new owner's are held `FOR NO KEY UPDATE` first, in
 /// id order in one statement, so two crossed reassigns (X to Y, Y to X) queue instead of deadlocking: the second
-/// then reads its new owner `deactivated` ([`Refused::ReassignInactive`]). Then the admin bindings. The person's
+/// then reads its new owner `deactivated` ([`Refused::ReassignInactive`]). Then the admin bindings, then the rows of
+/// the person's teams (`agent::lock_teams`) before anything is written, as a resume takes them. The person's
 /// sessions, sign-ins and tokens are deleted before the owned objects are read, and the record lists what
 /// [`owned::reassign`] moved (`RETURNING`), not what was read.
 ///
@@ -528,6 +529,13 @@ pub async fn deactivate(
     if changed && last_admin(tx, org_id, id).await? {
         return Ok(Err(Refused::LastAdmin));
     }
+    // The teams' rows before anything is written: a resume of a team's agent holds the team's row and then raises
+    // the workspaces' versions, which this raises below.
+    let teams = if changed {
+        crate::agent::lock_teams(tx, org_id, id).await?
+    } else {
+        Vec::new()
+    };
     if changed {
         for &statement in &[
             "DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2",
@@ -569,7 +577,7 @@ pub async fn deactivate(
         crate::invitation::void(tx, org_id, id).await?;
         set_state(tx, org_id, id, "deactivated").await?;
         principal_state::announce(tx, org_id, id, actor, Change::Deactivated).await?;
-        suspended_agents = crate::agent::person_left(tx, org_id, id, actor).await?;
+        suspended_agents = crate::agent::person_left(tx, org_id, id, &teams, actor).await?;
     }
     Ok(Ok(Deactivated {
         name,

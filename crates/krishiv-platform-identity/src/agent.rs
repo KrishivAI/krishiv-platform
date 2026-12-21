@@ -765,16 +765,18 @@ async fn owned_by(
     .await
 }
 
-/// Suspends the agents nobody answers for once the person `id` is deactivated: their own, and those of their teams
-/// that have no other active person. The caller holds the person's row and has set their state. The teams' rows are
-/// held from here, so two people who leave a team at once do not each count the other.
-pub(crate) async fn person_left(
+/// Locks the rows of the teams the person `id` is in, in id order, and returns their ids for [`person_left`]. A
+/// deactivation takes them before it writes anything else, so two people who leave a team at once do not each count
+/// the other, and before the workspaces' permission versions, as a [`resume`] takes an owning team's row first.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn lock_teams(
     tx: &mut TenantTx,
     org_id: Uuid,
     id: Uuid,
-    by: Uuid,
-) -> Result<Vec<ServicePrincipalId>, StoreError> {
-    let teams: Vec<Uuid> = sqlx::query_scalar(
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
         "SELECT id FROM principals WHERE org_id = $1 AND kind = 'team' \
          AND id IN (SELECT team_id FROM team_members WHERE org_id = $1 AND principal_id = $2) \
          ORDER BY id FOR NO KEY UPDATE",
@@ -782,9 +784,21 @@ pub(crate) async fn person_left(
     .bind(org_id)
     .bind(id)
     .fetch_all(&mut **tx)
-    .await?;
+    .await
+}
+
+/// Suspends the agents nobody answers for once the person `id` is deactivated: their own, and those of `teams` (their
+/// teams, held by [`lock_teams`]) that have no other active person. The caller holds the person's row and has set
+/// their state.
+pub(crate) async fn person_left(
+    tx: &mut TenantTx,
+    org_id: Uuid,
+    id: Uuid,
+    teams: &[Uuid],
+    by: Uuid,
+) -> Result<Vec<ServicePrincipalId>, StoreError> {
     let mut suspended = owners_left(tx, org_id, &[id], by, "owner_deactivated").await?;
-    suspended.extend(teams_left(tx, org_id, &teams, by).await?);
+    suspended.extend(teams_left(tx, org_id, teams, by).await?);
     Ok(suspended)
 }
 

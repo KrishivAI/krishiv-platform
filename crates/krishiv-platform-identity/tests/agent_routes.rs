@@ -85,6 +85,9 @@ struct World {
     app: Router,
     org: Uuid,
     asha: Uuid,
+    /// When every MCP token [`World::mcp_token`] writes ends: one fixed time, so a test's
+    /// sweep times do not move with how long it ran.
+    tokens_end: Timestamp,
 }
 
 struct Answer {
@@ -144,7 +147,19 @@ impl World {
                 ..FrameConfig::default()
             },
         )?;
-        Ok(Self { db, app, org, asha })
+        // Whole seconds: the column keeps microseconds, and the time read back is this one.
+        let tokens_end = Timestamp::from_second(
+            Timestamp::now()
+                .checked_add(SignedDuration::from_hours(1))?
+                .as_second(),
+        )?;
+        Ok(Self {
+            db,
+            app,
+            org,
+            asha,
+            tokens_end,
+        })
     }
 
     /// A token of `principal` of `kind` with `scope`; its text.
@@ -251,14 +266,21 @@ impl World {
     }
 
     /// An MCP token id of `principal` in `ws`.
+    /// An MCP token of `principal` in `ws` that ends at [`World::tokens_end`].
     async fn mcp_token(&self, ws: Uuid, principal: Uuid) -> TestResult {
-        self.exec(
-            Some(ws),
+        let mut tx = self.db.store.workspace(self.org, ws).await?;
+        sqlx::query(
             "INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
-             VALUES ($1, $2, gen_random_uuid()::text, $3, 'client', now() + interval '1 hour')",
-            &[self.org, ws, principal],
+             VALUES ($1, $2, gen_random_uuid()::text, $3, 'client', $4::text::timestamptz)",
         )
-        .await
+        .bind(self.org)
+        .bind(ws)
+        .bind(principal)
+        .bind(self.tokens_end.to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn call(
@@ -431,9 +453,13 @@ fn team(id: Uuid) -> Value {
     json!({"kind": "team", "id": TeamId::from_uuid(id).to_string()})
 }
 
+/// The names on a page; an answer that is not a page fails the test, so an error is never
+/// read as an empty list.
 fn names(answer: &Answer) -> Vec<&str> {
-    answer.body["items"]
-        .as_array()
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let items = answer.body["items"].as_array();
+    assert!(items.is_some(), "a page: {}", answer.body);
+    items
         .into_iter()
         .flatten()
         .filter_map(|a| a["name"].as_str())
@@ -850,6 +876,11 @@ async fn an_agent_has_two_live_credentials_at_most_and_shows_a_secret_once() -> 
     assert_eq!(list.body["items"].as_array().map(Vec::len), Some(2));
     assert_eq!(list.body["items"][0]["id"], id, "the oldest first");
     assert!(!list.body.to_string().contains("client_secret"));
+    let page = w
+        .call(&hers, "GET", &format!("{uri}?page_size=1"), None, None)
+        .await?;
+    assert_eq!(page.body["items"][0]["id"], id, "{}", page.body);
+    let cursor = page.body["next_page_token"].as_str().ok_or("a token")?;
 
     // One that expired holds no place; one that is deleted neither.
     w.exec(
@@ -862,6 +893,23 @@ async fn an_agent_has_two_live_credentials_at_most_and_shows_a_secret_once() -> 
     .await?;
     let expired = w.call(&hers, "GET", &uri, None, None).await?;
     assert_eq!(expired.body["items"].as_array().map(Vec::len), Some(1));
+    // A page cut at a credential that has since expired goes on with the next one.
+    let rest = w
+        .call(
+            &hers,
+            "GET",
+            &format!("{uri}?page_size=1&page_token={cursor}"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(rest.status, StatusCode::OK, "{}", rest.body);
+    assert_eq!(rest.body["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        rest.body["items"][0]["id"], second.body["id"],
+        "{}",
+        rest.body
+    );
     let next = w.call(&hers, "POST", &uri, None, Some(json!({}))).await?;
     assert_eq!(next.status, StatusCode::CREATED, "{}", next.body);
     let second_uri = format!("{uri}/{}", second.body["id"].as_str().ok_or("an id")?);
@@ -1486,12 +1534,15 @@ impl Asked {
     }
 }
 
-/// `minutes` from now, as the housekeeping loop's clock reads it.
-fn after(minutes: i64) -> Result<Timestamp, Box<dyn Error>> {
-    Ok(Timestamp::now().checked_add(SignedDuration::from_mins(minutes))?)
-}
-
 impl World {
+    /// The housekeeping loop's clock `minutes` after the MCP tokens were written: their
+    /// fixed end ([`World::tokens_end`]) is minute 60.
+    fn after(&self, minutes: i64) -> Result<Timestamp, Box<dyn Error>> {
+        Ok(self
+            .tokens_end
+            .checked_add(SignedDuration::from_mins(minutes - 60))?)
+    }
+
     /// One step of `work` at `now`.
     async fn step(&self, work: &dyn Work, now: Timestamp) -> TestResult {
         let mut tx = self.db.store.cross_organization().await?;
@@ -1608,20 +1659,20 @@ async fn the_sweep_asks_every_engine_of_the_organization_until_the_last_token_en
         agents.sort();
         members.iter().map(|m| (*m, agents.clone())).collect()
     };
-    w.step(&sweep, after(0)?).await?;
+    w.step(&sweep, w.after(0)?).await?;
     assert!(asked.take().is_empty(), "nobody is suspended");
 
     w.switch(&admin, &support, "suspend", None).await?;
     let gone = w.call(&admin, "DELETE", &reports.uri, None, None).await?;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
-    w.step(&sweep, after(0)?).await?;
+    w.step(&sweep, w.after(0)?).await?;
     assert_eq!(asked.take(), each(&[&support, &reports]));
 
     w.switch(&admin, &support, "resume", None).await?;
     // The last token ends in an hour, and a compute's clock may be behind.
-    w.step(&sweep, after(63)?).await?;
+    w.step(&sweep, w.after(63)?).await?;
     assert_eq!(asked.take(), each(&[&reports]));
-    w.step(&sweep, after(66)?).await?;
+    w.step(&sweep, w.after(66)?).await?;
     assert!(asked.take().is_empty(), "every token ended");
     Ok(())
 }
@@ -1661,14 +1712,14 @@ async fn a_second_end_still_counts_the_tokens_the_first_one_ended() -> TestResul
     let mut agents: Vec<String> = [&paused, &moved, &gone].map(|a| a.id.to_string()).to_vec();
     agents.sort();
     for minutes in [6, 63] {
-        w.step(&sweep, after(minutes)?).await?;
+        w.step(&sweep, w.after(minutes)?).await?;
         assert_eq!(asked.take(), [(member, agents.clone())], "{minutes}");
     }
-    w.step(&sweep, after(66)?).await?;
+    w.step(&sweep, w.after(66)?).await?;
     assert!(asked.take().is_empty(), "every token ended");
 
     // Those still admitted lose the time, not the row; the deleted agent's row goes.
-    w.remove(after(66)?).await?;
+    w.remove(w.after(66)?).await?;
     for (agent, left) in [(&paused, 1), (&moved, 1), (&gone, 0)] {
         assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, left);
         assert_eq!(w.count(Some(sales), LEAVING, agent.id).await?, 0);
@@ -1700,9 +1751,9 @@ async fn an_agents_limits_go_once_its_last_token_ended_unless_it_is_admitted_aga
     )
     .await?;
 
-    w.remove(after(63)?).await?;
+    w.remove(w.after(63)?).await?;
     assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, 1);
-    w.remove(after(66)?).await?;
+    w.remove(w.after(66)?).await?;
     assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, 0);
     let limited = "SELECT count(*) FROM agent_workspace_limits \
                    WHERE org_id = $1 AND agent_id = $2 AND max_concurrent = 2 AND leaves_at IS NULL";
@@ -1735,11 +1786,11 @@ async fn a_deleted_agents_rows_go_once_its_last_token_ended_and_its_principal_st
     let gone = w.call(&admin, "DELETE", &agent.uri, None, None).await?;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
 
-    w.remove(after(63)?).await?;
+    w.remove(w.after(63)?).await?;
     for sql in [AGENTS, CREDENTIALS, SUSPENSIONS] {
         assert_eq!(w.count(None, sql, agent.id).await?, 1, "{sql}");
     }
-    w.remove(after(66)?).await?;
+    w.remove(w.after(66)?).await?;
     for sql in [AGENTS, CREDENTIALS, SUSPENSIONS] {
         assert_eq!(w.count(None, sql, agent.id).await?, 0, "{sql}");
     }
