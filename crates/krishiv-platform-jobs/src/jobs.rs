@@ -47,6 +47,7 @@ use krishiv_platform_store::records::audit::{Change, Object};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::names;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId, PlatformId,
     RunId, ServicePrincipalId, WorkspaceId, has_id_form,
@@ -512,7 +513,7 @@ fn name_key(name: &str) -> Result<String, ApiError> {
     if name == "." || name == ".." {
         return Err(bad_field("name", "is reserved: choose another"));
     }
-    let key = name.to_lowercase();
+    let key = names::name_key(name);
     // `/jobs/fires` is a route of its own, so a job of that name could not be reached by it.
     if key == RESERVED_NAME {
         return Err(bad_field("name", "is reserved: choose another"));
@@ -522,6 +523,12 @@ fn name_key(name: &str) -> Result<String, ApiError> {
         return Err(bad_field("name", "has the form of an id: choose another"));
     }
     Ok(key)
+}
+
+/// The key to look a path's name up by. `None`, which matches no row, for text with U+0000: the database refuses
+/// it and no job's name holds it.
+fn path_key(name: &str) -> Option<String> {
+    (!name.contains('\0')).then(|| names::name_key(name))
 }
 
 /// The database's time: what decides a trigger's next fire. This copy's own clock may be ahead, and
@@ -579,7 +586,7 @@ impl Target {
             "SELECT id, name FROM jobs WHERE CASE WHEN $1::uuid IS NULL THEN name_key = $2 ELSE id = $1 END",
         )
         .bind(id)
-        .bind(job.to_lowercase())
+        .bind(path_key(job))
         .fetch_optional(&mut **tx)
         .await
         .map_err(sql_error)?;
@@ -728,7 +735,7 @@ impl Jobs {
                 }
                 None => {
                     sqlx::query_scalar("SELECT id FROM jobs WHERE name_key = $1 FOR UPDATE")
-                        .bind(job.to_lowercase())
+                        .bind(path_key(job))
                         .fetch_optional(&mut **tx)
                         .await
                 }
@@ -750,7 +757,7 @@ impl Jobs {
             None => {
                 let text = format!("{ROW_SELECT} WHERE j.name_key = $1");
                 sqlx::query(sqlx::AssertSqlSafe(text))
-                    .bind(job.to_lowercase())
+                    .bind(path_key(job))
                     .fetch_optional(&mut **tx)
                     .await
             }

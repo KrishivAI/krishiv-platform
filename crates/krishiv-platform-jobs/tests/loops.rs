@@ -153,6 +153,7 @@ impl Copy {
                 Report::Dispatch(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 Report::Reaper(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 Report::Sweeper(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
+                Report::Paused(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 _ => true,
             };
             if bad {

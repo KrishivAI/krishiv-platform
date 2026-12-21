@@ -10,21 +10,31 @@
 //!   [`crate::loops::TaskRunner::stop`] and record it with [`Sweeper::closed`]. Until then the attempt's retry is not
 //!   claimed.
 //!
+//! - **The failing schedule** (CG-2). [`Sweeper::pause_failing`] pauses a job whose last scheduled runs all failed, as
+//!   many as its `pause_after_failures`. It counts the ended runs of the current version since the last resume: any run
+//!   that succeeded ends the row, a manual run that failed, a cancelled and a skipped run do not count. It locks the job
+//!   and then its triggers, as a pause by a person does; it is not part of the run's end, which holds the run.
+//!
 //! Every copy sweeps. Two that sweep at once end a run once, and a close can be repeated.
 //!
 //! The removal of job computes (and the reason `compute_gone`) is not here: no compute belongs to a run yet.
 
 use std::time::Duration;
 
+use krishiv_platform_store::outbox::NewEvent;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_types::{JobId, PlatformId as _};
+use serde_json::json;
 use sqlx::Row as _;
 use uuid::Uuid;
 
+use crate::definition::PAUSE_AFTER_FAILURES;
 use crate::model::TaskKind;
 use crate::outcome;
 use crate::reaper::{Work, work_of};
-use crate::scheduler::{Actor, Holder, attempt_key};
+use crate::record;
+use crate::scheduler::{Actor, HeldTx as _, Holder, attempt_key};
 
 /// The error class of an attempt that ran when its run's timeout passed.
 pub const RUN_TIMEOUT: &str = "KRISHIV_JOB_RUN_TIMEOUT";
@@ -36,6 +46,28 @@ pub const CLOSING: usize = 16;
 const PAGE: i64 = 200;
 /// Most owed closes of one pass.
 const OWED: i64 = 1000;
+/// Most jobs one search for failing schedules reads at a time.
+const FAILING_PAGE: i64 = 200;
+// The jobs whose last scheduled runs all failed: `$1` is the default number, `n.most` the job's.
+macro_rules! failing {
+    () => {
+        "FROM jobs j \
+     JOIN job_versions v ON v.org_id = j.org_id AND v.workspace_id = j.workspace_id AND v.id = j.current_version_id \
+     CROSS JOIN LATERAL (SELECT coalesce((v.definition->>'pause_after_failures')::bigint, $1) AS most) n \
+     CROSS JOIN LATERAL ( \
+         SELECT count(*) AS ended, bool_and(last.state <> 'succeeded') AS all_failed FROM ( \
+             SELECT r.state FROM runs r \
+             WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
+               AND r.job_version_id = j.current_version_id AND r.ended_at IS NOT NULL \
+               AND r.ended_at > coalesce(j.resumed_at, '-infinity') \
+               AND (r.state = 'succeeded' \
+                    OR (r.state IN ('failed', 'timed_out') AND r.trigger_kind <> 'manual')) \
+             ORDER BY r.ended_at DESC LIMIT n.most) last) s \
+     WHERE NOT j.paused AND n.most > 0 AND s.ended = n.most AND s.all_failed \
+       AND EXISTS (SELECT 1 FROM job_triggers t WHERE t.org_id = j.org_id AND t.workspace_id = j.workspace_id \
+                                                  AND t.job_id = j.id AND t.enabled)"
+    };
+}
 /// The timeline's actor.
 const ACTOR: Actor = Actor::Loop("jobs.sweeper");
 
@@ -56,6 +88,17 @@ pub struct Pass {
     /// The runs it ended.
     pub timed_out: Vec<Uuid>,
     /// What failed, by run; the next pass tries those again.
+    pub failed: Vec<(Uuid, StoreError)>,
+    /// The search itself failed and ended the pass.
+    pub search_failed: Option<StoreError>,
+}
+
+/// What [`Sweeper::pause_failing`] did.
+#[derive(Debug, Default)]
+pub struct Pauses {
+    /// The jobs it paused.
+    pub paused: Vec<Uuid>,
+    /// What failed, by job; the next pass tries those again.
     pub failed: Vec<(Uuid, StoreError)>,
     /// The search itself failed and ended the pass.
     pub search_failed: Option<StoreError>,
@@ -137,6 +180,121 @@ impl Sweeper<'_> {
             end.count(self.metrics);
         }
         Ok(end.is_some())
+    }
+
+    /// Pauses the jobs of every organization whose schedule keeps failing. Like [`Sweeper::time_out`] it returns no
+    /// `Result`: each pause is committed on its own.
+    pub async fn pause_failing(&self) -> Pauses {
+        let mut done = Pauses::default();
+        let mut after = Uuid::nil();
+        loop {
+            let page = match self.failing(after).await {
+                Ok(page) => page,
+                Err(error) => {
+                    done.search_failed = Some(error);
+                    return done;
+                }
+            };
+            let Some((_, last)) = page.last() else {
+                return done;
+            };
+            after = *last;
+            for (holder, job) in page {
+                match self.pause(&holder, job).await {
+                    Ok(true) => done.paused.push(job),
+                    Ok(false) => {}
+                    Err(error) => done.failed.push((job, error)),
+                }
+            }
+        }
+    }
+
+    /// One page of the jobs to pause, by id.
+    async fn failing(&self, after: Uuid) -> Result<Vec<(Holder, Uuid)>, StoreError> {
+        let mut tx = self.store.cross_organization().await?;
+        let rows = sqlx::query(concat!(
+            "SELECT j.org_id, j.workspace_id, j.id ",
+            failing!(),
+            " AND j.id > $2 ORDER BY j.id LIMIT $3"
+        ))
+        .bind(i64::from(PAUSE_AFTER_FAILURES))
+        .bind(after)
+        .bind(FAILING_PAGE)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        rows.into_iter()
+            .map(|row| {
+                let holder = Holder {
+                    org_id: row.try_get("org_id")?,
+                    workspace_id: row.try_get("workspace_id")?,
+                };
+                Ok((holder, row.try_get("id")?))
+            })
+            .collect()
+    }
+
+    /// Pauses the job if its schedule still fails; `false` when it does not, or another writer holds it.
+    async fn pause(&self, holder: &Holder, job: Uuid) -> Result<bool, StoreError> {
+        let mut tx = holder.begin(self.store).await?;
+        // Locked first and judged by a second statement, which sees a resume or a new version that just ended.
+        let locked: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM jobs WHERE id = $1 FOR UPDATE SKIP LOCKED")
+                .bind(job)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if locked.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let Some(row) = sqlx::query(concat!(
+            "SELECT j.name, j.version, n.most ",
+            failing!(),
+            " AND j.id = $2"
+        ))
+        .bind(i64::from(PAUSE_AFTER_FAILURES))
+        .bind(job)
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        let name: String = row.try_get("name")?;
+        let version: i64 = row.try_get("version")?;
+        let failures: i64 = row.try_get("most")?;
+        sqlx::query(
+            "UPDATE jobs SET paused = true, version = version + 1, updated_at = now() WHERE id = $1",
+        )
+        .bind(job)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE job_triggers SET enabled = false, next_fire_at = NULL, updated_at = now() WHERE job_id = $1",
+        )
+        .bind(job)
+        .execute(&mut *tx)
+        .await?;
+        record::auto_paused(&mut tx, job, &name, &failures.to_string()).await?;
+        let data = json!({
+            "job_id": JobId::from_uuid(job).to_string(),
+            "reason": "consecutive_failures",
+            "consecutive_failures": failures,
+        });
+        tx.append(&NewEvent {
+            id: Uuid::now_v7(),
+            kind: "job.paused".to_owned(),
+            workspace_id: Some(holder.workspace_id),
+            subject_type: "job".to_owned(),
+            subject_id: job,
+            seq: version + 1,
+            actor: json!({ "system": "jobs.sweeper" }).to_string(),
+            data: data.to_string(),
+            schema: 1,
+        })
+        .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     /// The ended attempts of every organization whose session's close is owed, in random order and at most 1,000: a
