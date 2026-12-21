@@ -102,6 +102,8 @@ use krishiv_platform_api::{
     ApiRouter, FrameConfig, Listener, Metrics, MountError, Protocol, RouteEntry, RouteProblem,
     RouteTable, VERSION, frame_entries,
 };
+use krishiv_platform_catalog::context::ContextItems;
+use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_catalog::iceberg::commit::route::Commits;
 use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
@@ -686,6 +688,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
+    entries.extend(krishiv_platform_catalog::context::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
@@ -1034,11 +1037,6 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
     let router = mount_queries(router, &queries)?;
-    let mcp_reads = Arc::new(StoreReads::new(
-        computes.clone(),
-        queries,
-        Arc::new(RoleCheck::new(store.clone())),
-    ));
     // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
     let alert_rules = AlertRules::new(
         store.clone(),
@@ -1159,6 +1157,18 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let router = mount_browse(router, &browse)?;
     let router = mount_branches(router, &crate::trash::branch_routes(store.clone()))?;
+    // What the workspace wrote about its tables: the routes, and the MCP tools that read the same items.
+    let context = ContextItems::new(
+        iceberg_state.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+    );
+    let router = mount_context(router, &context)?;
+    let mcp_reads = Arc::new(StoreReads::new(
+        computes.clone(),
+        queries,
+        context,
+        Arc::new(RoleCheck::new(store.clone())),
+    ));
     let iceberg = Protocol::new(
         ICEBERG_ROOT,
         mounts::iceberg(iceberg_state.clone()),

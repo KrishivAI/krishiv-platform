@@ -411,6 +411,13 @@ class ClosedPage(TypedDict):
     reason: Required["ClosedReason"]
 
 
+class ColumnsOf(TypedDict):
+    """Columns of one table."""
+
+    columns: Required[list[str]]
+    table: Required["TableId"]
+
+
 class CommitItem(TypedDict):
     """`GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first."""
 
@@ -551,6 +558,18 @@ class ComputeToken(TypedDict):
 
     expires_at: Required[str]
     token: Required["Secret"]
+
+
+class ContextItem(TypedDict):
+    """One item of the workspace's context."""
+
+    document: Required["ContextDocument"]
+    id: Required["ContextItemId"]
+    name: Required[str]
+    published: Required[bool]
+    source: Required[str]
+    tables: Required[list["TableId"]]
+    version: Required[int]
 
 
 class CostTagKey(TypedDict):
@@ -2240,6 +2259,16 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+
+class WriteContextItem(TypedDict):
+    """`POST /w/{ws}/context`, and `PUT /w/{ws}/context/{item}` with `If-Match`: the whole item."""
+
+    document: Required[dict[str, Any]]
+    name: Required[str]
+    published: NotRequired[bool]
+    source: Required[str]
+    tables: NotRequired[list["TableId"]]
+
 AgentCredentialId: TypeAlias = str
 
 AgentOwnerKind: TypeAlias = Literal["person", "team"]
@@ -2265,6 +2294,10 @@ ChangeKind: TypeAlias = Union[Literal["added", "removed", "changed", "moved"], s
 ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
 
 ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
+
+ContextDocument: TypeAlias = dict[str, Any]
+
+ContextItemId: TypeAlias = str
 
 CredentialId: TypeAlias = str
 
@@ -2366,6 +2399,8 @@ StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_sta
 
 SupportId: TypeAlias = str
 
+TableId: TypeAlias = str
+
 TeamId: TypeAlias = str
 
 Theme: TypeAlias = Union[Literal["system", "light", "dark"], str]
@@ -2448,6 +2483,7 @@ __all__ = [
     "ClientRequest",
     "ClosedPage",
     "ClosedReason",
+    "ColumnsOf",
     "CommitItem",
     "Compute",
     "ComputeCreate",
@@ -2459,6 +2495,9 @@ __all__ = [
     "ComputeSize",
     "ComputeSizeList",
     "ComputeToken",
+    "ContextDocument",
+    "ContextItem",
+    "ContextItemId",
     "CostTagKey",
     "CostTagKeys",
     "CostTags",
@@ -2666,6 +2705,7 @@ __all__ = [
     "SuspendAgent",
     "SwitchNotebookCompute",
     "SystemHealthBody",
+    "TableId",
     "TableStats",
     "Team",
     "TeamId",
@@ -2709,6 +2749,7 @@ __all__ = [
     "WorkspaceNamed",
     "WorkspaceRole",
     "WorkspaceState",
+    "WriteContextItem",
 ]
 
 
@@ -2735,6 +2776,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
+    "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
@@ -2756,6 +2798,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
+    "delete_context_item": ("DELETE", "/api/v1/w/{ws}/context/{item}"),
     "delete_dashboard": ("DELETE", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
@@ -2841,6 +2884,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
+    "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
@@ -2933,6 +2977,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
+    "update_context_item": ("PUT", "/api/v1/w/{ws}/context/{item}"),
     "update_dashboard": ("PATCH", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),
     "update_me": ("PATCH", "/api/v1/me"),
