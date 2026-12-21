@@ -38,7 +38,7 @@ use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
     HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
     PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TagId, TeamId, TokenId,
-    WorkspaceId,
+    VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -82,6 +82,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("token", "token"),
     // A kind word (`…/objects/{type}/{id}/…`): it names no object itself, the `id` or `tag` with it does.
     ("type", "object"),
+    ("vol", "volume"),
     ("webhook", "webhook"),
     ("ws", "workspace"),
 ];
@@ -382,6 +383,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "tag" => id::<TagId>(text),
         "team" => id::<TeamId>(text),
         "token" => id::<TokenId>(text),
+        "vol" => id::<VolumeId>(text),
         "ws" => id::<WorkspaceId>(text),
         // `type` is a kind word, never an object of its own.
         _ => None,

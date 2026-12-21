@@ -21,7 +21,5 @@
   "laterBody": "This part of the console is not available on this server yet.",
   "notFoundTitle": "Not found",
   "notFoundBody": "This page does not exist, or you cannot see it.",
-  "reconnecting": "Reconnecting. What you see may be out of date.",
-  "polling": "Live updates are off; this page refreshes every few seconds.",
   "partial": "{part} is not available here: {reason}"
 }

@@ -3,10 +3,9 @@
 <!-- SQL editor, `/w/{ws}/sql` and `/w/{ws}/sql/{file}` (wireframe sql-editor.html; UI1-5a: editor, run, cancel, grid).
      Run (Ctrl Enter) sends the statement, or the selection, to the compute of the picker through `platformd`'s
      temporary statement routes (computes section 10, BP4, task HQ1-1; this page never talks to a compute directly while
-     they are the path). The state follows `statement.state` on the workspace stream; Cancel is there from the first
+     they are the path). The state is read every 2 s; Cancel is there from the first
      moment; the rows are read a page at a time as the grid scrolls, up to the console's hold. Without a compute the
-     person may use, the editor is read-only and Run is absent. UI1-5b: before a run the plan's estimate is read; past
-     the workspace's threshold (UI8, default 10 GB) the page shows it and asks once for that text on that compute; a
+     person may use, the editor is read-only and Run is absent. A
      finished run shows its cost when the install prices computes. The text is a file of My files: `/w/{ws}/sql/{file}`
      opens one, every edit is written 2 s after the last keystroke, and a new query becomes "Untitled.sql" (or the first
      free "Untitled n.sql") on its first save, the address following it. A file someone else saved since it was opened
@@ -17,9 +16,6 @@
      files (and the new query); the list and the tab that showed are remembered per workspace, so `/w/{ws}/sql`
      opens that tab again; a closed tab comes back with the reopen button or Alt Shift T. -->
 <script module lang="ts">
-  // A new query's text until its first save makes it a file, per workspace, kept across navigation within the
-  // console. Not in browser storage: SQL may hold what storage must not.
-  const drafts: Record<string, string> = {};
   // The new query's autosave per workspace while it has no file yet, kept beside `drafts`: a first save still in
   // flight when the person leaves the page (or the workspace) and comes back must not be followed by a second
   // "Untitled n.sql" of the same text.
@@ -31,7 +27,6 @@
 </script>
 
 <script lang="ts">
-  import { SvelteSet } from "svelte/reactivity";
   import "#lib/sql/sql.css";
   import { tick, untrack } from "svelte";
   import { beforeNavigate, goto } from "$app/navigation";
@@ -51,12 +46,9 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { keys } from "#lib/query.ts";
   import {
-    askKey,
     canRun,
-    CONFIRM_ABOVE_BYTES,
     costText,
     dataBytes,
-    decimalBytes,
     DOWNLOAD_FORMATS,
     downloadHref,
     downloadName,
@@ -68,20 +60,13 @@
     heldRows,
     HOLD_ROWS,
     isTerminal,
-    needsConfirm,
     progressText,
     runText,
     shouldReadMore,
   } from "#lib/sql/model.ts";
+  import { drafts, onDraftAdded } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
-  import {
-    cancelStatement,
-    completeStatement,
-    estimateStatement,
-    resultQuery,
-    runStatement,
-    statementQuery,
-  } from "#lib/sql/queries.ts";
+  import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { Autosave, encodePath, pathProblem, tabName, type SaveState } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
@@ -98,7 +83,7 @@
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
   const live = getLive();
-  $effect(() => live?.watch(["statement.state", "compute.state"]));
+  $effect(() => live?.watch(["compute.state"]));
 
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
@@ -313,6 +298,17 @@
     untrack(() => void open(w, f));
   });
 
+  // Run again from Queries may add to this workspace's new query while it shows here: the editor read `drafts`
+  // when it opened, so it takes the new text now, or its next edit would write the older text over it.
+  $effect(() =>
+    onDraftAdded((w) => {
+      if (!editor || w !== ws || file !== "" || save?.path || opening) return;
+      const text = drafts[w] ?? m.starter();
+      if (editor.read().doc !== text) editor.replace(text);
+      save?.change(text);
+    }),
+  );
+
   function edited(text: string) {
     docVersion++;
     if (opening || missing || openError !== undefined) return;
@@ -422,8 +418,6 @@
   // Each cancel call; only the newest clears `cancelling` (an older one may answer after the next run started).
   let cancelSeq = 0;
 
-  // UI8: a statement whose estimate reads past the workspace's threshold waits here for one "Run anyway"; the same
-  // text on the same compute is not asked about again in this tab.
   // `again`: sent by "Run again" from the last run, not read from the editor, whose text may have changed since.
   type Pending = {
     text: string;
@@ -433,11 +427,8 @@
     /** `docVersion` of the editor text it was read from. */
     version?: number;
   };
-  let estimating = $state(false);
   // The statement the last run sent: "Run again" on an expired result sends it, not the editor's text as it is now.
   let lastRun: Pending | undefined;
-  let asking = $state<(Pending & { bytes: number; files: number; threshold: number }) | undefined>();
-  const confirmed = new SvelteSet<string>();
 
   // A new workspace is a new editor: nothing of the last one's run carries over.
   let runWs = "";
@@ -446,10 +437,7 @@
     runWs = ws;
     runToken++;
     runId = undefined;
-    estimating = false;
-    asking = undefined;
     lastRun = undefined;
-    confirmed.clear();
     callError = undefined;
     submitting = false;
     cancelling = false;
@@ -457,9 +445,9 @@
     cancelSeq++;
   });
 
-  const stmt = createQuery(() => statementQuery(ws, runId, () => live?.state === "live"));
+  const stmt = createQuery(() => statementQuery(ws, runId));
   const s = $derived(runId !== undefined ? stmt.data : undefined);
-  const busy = $derived(estimating || submitting || (runId !== undefined && !isTerminal(s?.state)));
+  const busy = $derived(submitting || (runId !== undefined && !isTerminal(s?.state)));
   const relation = $derived(s?.state === "succeeded" && s.statement_kind !== "command");
 
   const result = createInfiniteQuery(() => resultQuery(ws, runId ?? "", relation && runId !== undefined));
@@ -516,32 +504,7 @@
     void save?.flush();
     editor.mark(null);
     callError = undefined;
-    asking = undefined;
-    if (!confirmed.has(askKey(p.text, p.compute))) {
-      estimating = true;
-      let e;
-      try {
-        e = await estimateStatement(ws, p.text, p.compute);
-      } catch {
-        // No estimate is no reason to stop a run: the run itself answers any error the estimate met.
-        e = undefined;
-      }
-      if (token !== runToken) return;
-      estimating = false;
-      if (needsConfirm(e) && e?.estimate) {
-        asking = { ...p, ...e.estimate, threshold: e.confirm_above_bytes ?? CONFIRM_ABOVE_BYTES };
-        return;
-      }
-    }
     await submit(p, token);
-  }
-
-  function runAnyway() {
-    const p = asking;
-    if (!p) return;
-    confirmed.add(askKey(p.text, p.compute));
-    asking = undefined;
-    void submit(p, ++runToken);
   }
 
   async function submit(p: Pending, token: number) {
@@ -576,13 +539,6 @@
   }
 
   async function cancel() {
-    // A hung estimate is no reason to be stuck: Cancel drops it (its answer is ignored). No run is live while an
-    // estimate is (`canRun` refuses while busy), so `runId` here is only the last, finished statement.
-    if (estimating) {
-      runToken++;
-      estimating = false;
-      return;
-    }
     if (cancelling) return;
     // The statement is on its way and has no id yet (`runId` is still the last, finished one): cancel it once the
     // id arrives.
@@ -675,7 +631,7 @@
         {/if}
         {#if !noCompute}
           {#if busy}
-            <button class="k-btn" onclick={cancel} disabled={cancelling || (!estimating && !submitting && !runId)}>
+            <button class="k-btn" onclick={cancel} disabled={cancelling || (!submitting && !runId)}>
               <Icon name="x" />{cancelling ? m.cancelling() : m.cancel()}
             </button>
           {:else}
@@ -742,7 +698,6 @@
           onRun={() => void run()}
           onChange={edited}
           onSelection={(has) => (hasSelection = has)}
-          complete={(text, cursor, signal) => completeStatement(ws, { text, cursor, compute: compute?.name }, signal)}
         />
 
         <div class="sqlx-res">
@@ -762,24 +717,6 @@
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
           {:else if callError}
             <ErrorState error={callError} onRetry={run} />
-          {:else if asking}
-            <div class="sqlx-ask" role="alertdialog" aria-labelledby="sqlx-ask-t" aria-describedby="sqlx-ask-b">
-              <p id="sqlx-ask-t" class="sqlx-ask-t">
-                {m.estimateTitle({ bytes: decimalBytes(asking.bytes, locale()) })}
-              </p>
-              <p id="sqlx-ask-b">
-                {m.estimateBody({
-                  files: fmtCount.format(asking.files),
-                  threshold: decimalBytes(asking.threshold, locale()),
-                })}
-              </p>
-              <div class="sqlx-ask-a">
-                <button class="k-btn k-btn--primary" onclick={runAnyway}>{m.estimateRun()}</button>
-                <button class="k-btn" onclick={() => (asking = undefined)}>{m.estimateCancel()}</button>
-              </div>
-            </div>
-          {:else if estimating}
-            <p class="sqlx-ok" role="status" aria-live="polite">{m.estimating()}</p>
           {:else if !runId && !submitting}
             <Empty icon="code" title={m.idleTitle()} body={m.idleBody()} />
           {:else if busy}
