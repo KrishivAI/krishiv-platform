@@ -253,8 +253,10 @@
     onSettled: refreshAll,
   }));
 
-  // Delete asks once; a 412 (changed since read) says so and reads it again.
+  // Delete asks once, for the version shown when it asked: a refresh meanwhile does not change what is sent, so a
+  // change since then is a 412, which says so and reads it again.
   let removeOpen = $state(false);
+  let removing = $state<Agent | undefined>();
   let removeStale = $state(false);
   const remove = createMutation(() => ({
     mutationFn: async (one: Agent) => {
@@ -287,6 +289,7 @@
     done = "";
     suspendOpen = false;
     removeOpen = false;
+    removing = undefined;
     removeStale = false;
     untrack(() => {
       change.reset();
@@ -365,6 +368,7 @@
           disabled={remove.isPending}
           onclick={() => {
             clearAnswers();
+            removing = a;
             removeOpen = true;
           }}
         >
@@ -525,11 +529,13 @@
     </Confirm>
     <Confirm
       bind:open={removeOpen}
-      title={m.removeTitle({ name: a.name })}
+      title={m.removeTitle({ name: (removing ?? a).name })}
       action={m.remove()}
       danger
       busy={remove.isPending}
-      onconfirm={() => remove.mutate(a)}
+      onconfirm={() => {
+        if (removing) remove.mutate(removing);
+      }}
     >
       <p>{m.removeBody()}</p>
     </Confirm>

@@ -77,6 +77,7 @@ test("a new agent needs a name, an owner and a purpose; it is made once and open
   await page.getByRole("textbox", { name: "Purpose" }).fill("Forecasts demand");
   await page.getByRole("button", { name: "Make agent" }).click();
   await expect(page).toHaveURL(/\/org\/agents\/sp_/);
+  await expect(page.getByRole("heading", { name: "forecaster", level: 1 })).toBeVisible();
   const sent = sentTo(stubs, "POST", LIST);
   expect(sent).toHaveLength(1);
   expect(sent[0]?.request.postDataJSON()).toEqual({
