@@ -3,11 +3,10 @@
 //! The agents module: agents as principals with an owner, their limits, the proposals they file and the record of
 //! every tool call.
 //!
-//! **Draft: shapes only.** The routes and bodies ([`api`]), the limits and the group document a compute takes
-//! ([`limits`]), the states of a proposal ([`proposal`]), who ends a
-//! suspension ([`suspension`]) and the activity row ([`activity`]). Nothing is mounted and
-//! nothing reads or writes the tables of the migration `agents_tables` yet. The journey tests in `tests/` are ignored
-//! until their step lands.
+//! The routes' bodies ([`api`]), the limits and the group document a compute takes ([`limits`]), the states of a
+//! proposal ([`proposal`]), who ends a suspension ([`suspension`]) and the activity row ([`activity`]). The identity
+//! crate serves the agents, their credentials and their admission to workspaces; the other shapes have no reader or
+//! writer yet, and the journey tests in `tests/` are ignored until their step lands.
 
 pub mod activity;
 pub mod api;

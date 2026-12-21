@@ -374,8 +374,23 @@ pub async fn delete(
     .bind(team_id)
     .fetch_one(&mut **tx)
     .await?;
-    if admin > 0 {
-        return Ok(Err(Refused::InUse(vec!["org_role_bindings"])));
+    // A deleted agent counts too: its row, kept for the audit trail, still names its owner.
+    let owns: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE org_id = $1 AND owner_id = $2)",
+    )
+    .bind(org_id)
+    .bind(team_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let held: Vec<&'static str> = [
+        (admin > 0).then_some("org_role_bindings"),
+        owns.then_some("agents"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !held.is_empty() {
+        return Ok(Err(Refused::InUse(held)));
     }
     let members: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM team_members WHERE org_id = $1 AND team_id = $2 RETURNING principal_id",
@@ -597,7 +612,8 @@ pub async fn add_member(
 }
 
 /// Takes `principal` (its id text) out of the team and writes `team.member_removed` (see the module doc); the
-/// answer is the member as it was, for the handler's record. `actor` is who did it, for the event.
+/// answer is the member as it was and the agents of a team with no active person left, which are suspended, for the
+/// handler's record. `actor` is who did it, for the event.
 ///
 /// # Errors
 /// The database.
@@ -607,7 +623,7 @@ pub async fn remove_member(
     id: TeamId,
     principal: &str,
     actor: Uuid,
-) -> Result<Result<Member, Refused>, StoreError> {
+) -> Result<Result<(Member, Vec<ServicePrincipalId>), Refused>, StoreError> {
     let Some((member_id, kind)) = principal_of(principal) else {
         return Ok(Err(Refused::NotMember));
     };
@@ -631,9 +647,10 @@ pub async fn remove_member(
         return Ok(Err(Refused::NotMember));
     };
     bump(tx, org_id, id).await?;
+    let suspended = crate::agent::teams_left(tx, org_id, &[id.as_uuid()], actor).await?;
     raise_versions(tx, org_id).await?;
     member_removed(tx, org_id, id.as_uuid(), member_id, actor).await?;
-    Ok(Ok(member(removed)?.1))
+    Ok(Ok((member(removed)?.1, suspended)))
 }
 
 /// Raises the team's version (its `member_count` changed); the caller holds the row.

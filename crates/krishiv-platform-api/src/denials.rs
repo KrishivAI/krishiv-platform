@@ -51,6 +51,7 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// those parameters. A route of a workspace means a notebook session by `session`, and a route of the caller their own
 /// sign-in.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
+    ("agent", "agent"),
     ("alert", "alert"),
     ("branch", "branch"),
     ("budget", "budget"),
@@ -371,7 +372,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             })
             .map(|_| text.to_owned()),
         "record" => text.parse::<AuditRecordId>().ok().map(|id| id.to_string()),
-        "service_principal" => id::<ServicePrincipalId>(text),
+        "agent" | "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),
         "team" => id::<TeamId>(text),
