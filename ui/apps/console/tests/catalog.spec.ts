@@ -1393,20 +1393,25 @@ test.describe("data in", () => {
     expect(sentTo(stubs, path).map((r) => r.postDataJSON())).toEqual([{ to: "archive/" }]);
   });
 
-  test("a refused move stays in its dialog with the server's reason and reads the folder again", async ({ page }) => {
+  test("a move to a path that is taken stays in its dialog with the server's reason, and reads the folder again", async ({
+    page,
+  }) => {
     const stubs = await openVolume(page, { ...VOLUME, [`POST ${AT}:move`]: CHANGED });
     const before = stubs.listed.length;
     await page.getByRole("button", { name: "Rename or move readme.txt" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("New path in this volume").fill("notes.txt");
     await dialog.getByRole("button", { name: "Move" }).click();
+    // The file is as it was, so the refusal is about something else: the server's sentence says what.
     await expect(dialog.getByRole("alert")).toHaveText("The file changed since you read it. Read it again.");
     await expect(dialog.getByLabel("New path in this volume")).toHaveValue("notes.txt");
     await expect(dialog.getByRole("button", { name: "Move" })).toBeEnabled();
     expect(stubs.listed.length).toBeGreaterThan(before);
   });
 
-  test("a second try after a file changed names the version now shown", async ({ page }) => {
+  test("a rename of a file that changed moves nothing and says so; a second try names the version now shown", async ({
+    page,
+  }) => {
     const stubs = await openVolume(page, { ...VOLUME, [`POST ${AT}:move`]: CHANGED });
     await page.getByRole("button", { name: "Rename or move readme.txt" }).click();
     const dialog = page.getByRole("dialog");
@@ -1415,8 +1420,9 @@ test.describe("data in", () => {
     await writtenMeanwhile(page);
     const go = dialog.getByRole("button", { name: "Move" });
     await go.click();
-    await expect(dialog.getByRole("alert")).toHaveText("The file changed since you read it. Read it again.");
+    await expect(dialog.getByRole("alert")).toHaveText("Changed since you opened it");
     await expect(dialog.getByText("2 KiB, modified Dec 12, 2026, 10:30 AM")).toBeVisible();
+    expect(sentTo(stubs, `${AT}:move`)).toHaveLength(1);
     await go.click();
     await expect.poll(() => sentTo(stubs, `${AT}:move`).length).toBe(2);
     expect(sentTo(stubs, `${AT}:move`).map((r) => r.postDataJSON())).toEqual([
@@ -1426,25 +1432,107 @@ test.describe("data in", () => {
   });
 
   test("after any other error a second try still names the version the person saw", async ({ page }) => {
-    const stubs = await openVolume(page, {
-      ...VOLUME,
-      [`DELETE ${AT}`]: BROKEN,
-    });
+    const stubs = await openVolume(page, { ...VOLUME, [`POST ${AT}:move`]: BROKEN });
+    await page.getByRole("button", { name: "Rename or move readme.txt" }).click();
     const dialog = page.getByRole("dialog");
-    const alert = dialog.getByRole("alert");
-    const versionsSent = () =>
-      stubs.sent
-        .filter((s) => s.method === "DELETE")
-        .map((s) => new URL(s.request.url()).searchParams.get("if_version"));
-    await page.getByRole("button", { name: "Delete readme.txt" }).click();
+    await dialog.getByLabel("New path in this volume").fill("notes.txt");
     await writtenMeanwhile(page);
-    const go = dialog.getByRole("button", { name: "Delete" });
+    const go = dialog.getByRole("button", { name: "Move" });
     await go.click();
-    await expect(alert).toHaveText("Try again.");
+    await expect(dialog.getByRole("alert")).toHaveText("Try again.");
     await inList(page, "2 KiB");
     await expect(dialog.getByText("5 bytes, modified Dec 11, 2026, 9:00 AM")).toBeVisible();
     await go.click();
-    await expect.poll(versionsSent).toEqual([README.version, README.version]);
+    await expect
+      .poll(() => sentTo(stubs, `${AT}:move`).map((r) => (r.postDataJSON() as { if_version: string }).if_version))
+      .toEqual([README.version, README.version]);
+  });
+
+  test("a path the server would refuse is said on its field and not sent; its own refusal shows there too", async ({
+    page,
+  }) => {
+    const stubs = await openVolume(page, {
+      ...VOLUME,
+      [`POST ${AT}:move`]: {
+        status: 400,
+        json: {
+          error: {
+            code: "invalid_request",
+            class: "KRISHIV_FILE_PATH_INVALID",
+            message: "The path is not valid.",
+            support_id: "stub-400",
+          },
+        },
+      },
+    });
+    await page.getByRole("button", { name: "Rename or move readme.txt" }).click();
+    const dialog = page.getByRole("dialog");
+    const field = dialog.getByLabel("New path in this volume");
+    const go = dialog.getByRole("button", { name: "Move" });
+    await field.fill(".versions/a");
+    await expect(field).toHaveAccessibleDescription(
+      "The folders .versions and .staging are kept for the volume itself.",
+    );
+    await expect(go).toBeDisabled();
+    await axe(page);
+    await field.fill("notes.txt");
+    await expect(field).toHaveAttribute("aria-invalid", "false");
+    expect(sentTo(stubs, `${AT}:move`)).toEqual([]);
+    await go.click();
+    await expect(field).toHaveAccessibleDescription("The path is not valid.");
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("a folder of more than 1,000 files moves in parts; Retry goes on after a file changed", async ({ page }) => {
+    const folder = `${FILES_API}/incoming%2F:move`;
+    const big = {
+      status: 409,
+      json: {
+        error: {
+          code: "conflict",
+          class: "KRISHIV_FOLDER_TOO_LARGE_TO_MOVE",
+          message: "The folder has more than 1000 files.",
+          support_id: "stub-409",
+        },
+      },
+    };
+    const day = (n: number) => `${FILES_API}/incoming%2Fday${n}%2F:move`;
+    const stubs = await openVolume(page, {
+      ...VOLUME,
+      [`POST ${folder}`]: big,
+      [`POST ${day(1)}`]: { json: { moved: 1000 } },
+      [`POST ${day(2)}`]: [CHANGED, { json: { moved: 1 } }],
+    });
+    let left = ["incoming/day1/", "incoming/day2/"];
+    await page.route(
+      (u) => u.pathname === FILES_API && u.searchParams.get("prefix") === "incoming/",
+      (route) => route.fulfill({ json: { files: [], folders: left } }),
+    );
+    await page.getByRole("button", { name: "Rename or move incoming" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("New path in this volume").fill("archive");
+    await dialog.getByRole("button", { name: "Move" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText(
+      "Stopped after 1,000 files: The file changed since you read it. Read it again.",
+    );
+    left = ["incoming/day2/"];
+    await dialog.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Moved 1 file to archive/" })).toBeVisible();
+    expect(sentTo(stubs, day(1)).map((r) => r.postDataJSON())).toEqual([{ to: "archive/day1/" }]);
+    expect(sentTo(stubs, day(2)).map((r) => r.postDataJSON())).toEqual([
+      { to: "archive/day2/" },
+      { to: "archive/day2/" },
+    ]);
+  });
+
+  test("a delete of a file that changed deletes nothing, says so and reads the folder again", async ({ page }) => {
+    const stubs = await openVolume(page, { ...VOLUME, [`DELETE ${AT}`]: CHANGED });
+    await writtenMeanwhile(page);
+    await page.getByRole("button", { name: "Delete readme.txt" }).click();
+    await expect(page.getByRole("alert")).toHaveText("readme.txt was not deleted: changed since you opened it");
+    await inList(page, "2 KiB");
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.method === "DELETE")).toHaveLength(1);
   });
 
   test("a folder's page keeps an Undo for each delete, and leaves them behind", async ({ page }) => {
@@ -1454,7 +1542,6 @@ test.describe("data in", () => {
       [`POST ${FILES_API}/incoming%2F:move`]: { json: { moved: 3 } },
     });
     await page.getByRole("button", { name: "Delete readme.txt" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
     await page.getByRole("button", { name: "Rename or move incoming" }).click();
     await page.getByRole("dialog").getByLabel("New path in this volume").fill("archive");
@@ -1466,7 +1553,7 @@ test.describe("data in", () => {
     await expect(page.getByText("Moved 3 files to archive/")).toHaveCount(0);
   });
 
-  test("a deleted file comes back with Undo", async ({ page }) => {
+  test("a delete asks nothing, and Undo brings the same file back", async ({ page }) => {
     const stubs = await openVolume(page, {
       ...VOLUME,
       [`DELETE ${AT}`]: { json: { file_id: GONE.file_id, version: GONE.version } },
@@ -1474,9 +1561,9 @@ test.describe("data in", () => {
       [`POST ${AT}:restore`]: { json: README },
     });
     await page.getByRole("button", { name: "Delete readme.txt" }).click();
-    const dialog = page.getByRole("dialog", { name: "Delete readme.txt?" });
-    await dialog.getByRole("button", { name: "Delete" }).click();
     await expect(page.getByRole("status").filter({ hasText: "readme.txt is deleted" })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
     const deleted = stubs.sent.filter((s) => s.method === "DELETE");
     expect(deleted.map((s) => new URL(s.request.url()).searchParams.get("if_version"))).toEqual([README.version]);
     await page.getByRole("button", { name: "Undo" }).click();
@@ -1494,15 +1581,42 @@ test.describe("data in", () => {
       [`GET ${AT}/versions`]: { json: { versions: [], deleted: [{ ...GONE, versions: [] }] } },
     });
     await page.getByRole("button", { name: "Delete readme.txt" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.getByRole("alert")).toHaveText(
       "readme.txt cannot come back: this volume holds no version of it.",
     );
   });
 
+  test("Undo waits for a busy file; when it cannot come back, its deleted versions are one click away", async ({
+    page,
+  }) => {
+    const busy = {
+      status: 409,
+      json: {
+        error: { code: "conflict", class: "KRISHIV_FILE_BUSY", message: "The file is busy.", support_id: "stub-409" },
+      },
+    };
+    const stubs = await openVolume(page, {
+      ...VOLUME,
+      [`DELETE ${AT}`]: { json: { file_id: GONE.file_id, version: GONE.version } },
+      [`GET ${AT}/versions`]: { json: { versions: [], deleted: [GONE] } },
+      [`POST ${AT}:restore`]: [busy, busy, CHANGED],
+    });
+    await page.getByRole("button", { name: "Delete readme.txt" }).click();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("button", { name: "Restoring…" })).toBeDisabled();
+    await expect(page.getByRole("alert")).toHaveText(
+      "readme.txt could not come back: The file changed since you read it. Read it again.",
+    );
+    expect(sentTo(stubs, `${AT}:restore`)).toHaveLength(3);
+    await page.getByRole("button", { name: "Show its deleted versions" }).click();
+    const dialog = page.getByRole("dialog", { name: "Restore a deleted file" });
+    await expect(dialog.getByLabel("The file's path in this volume")).toHaveValue("readme.txt");
+    await expect(dialog.getByRole("button", { name: /^Bring back the file deleted / })).toHaveCount(1);
+  });
+
   test("a file's versions: the newest is the file as it is, an older one is put back", async ({ page }) => {
-    const outside = { ...saved(3, "09"), kind: "outside", written_by: undefined };
+    const outside = { ...saved(3, "09"), version: "x3HL4kqtJvjVBH40N", kind: "outside", written_by: undefined };
     const stubs = await openVolume(page, {
       ...VOLUME,
       [`GET ${AT}/versions`]: { json: { versions: [saved(110, "11"), saved(5, "10"), outside] } },

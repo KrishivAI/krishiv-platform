@@ -10,7 +10,14 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
-  import { baseName, refusal, restoreVersion, versionsQuery, type FileVersionEntry } from "./fileActions.ts";
+  import {
+    baseName,
+    fileChanged,
+    refusal,
+    restoreVersion,
+    versionsQuery,
+    type FileVersionEntry,
+  } from "./fileActions.ts";
   import type { FileEntry } from "./files.ts";
   import FilesDialog from "./FilesDialog.svelte";
 
@@ -29,7 +36,7 @@
     dateText: (iso: string) => string;
     /** The version put back. */
     onrestored: (version: FileVersionEntry) => void;
-    /** A refusal, with its error: the file may have changed since the list was read. */
+    /** A refusal, with its error. The file may have changed, or a version gone, so the folder and this list are read again. */
     onrefused: (error: unknown) => Promise<void>;
     onclose: () => void;
   } = $props();
@@ -48,7 +55,7 @@
       onrestored(v);
       open = false;
     } catch (e) {
-      error = refusal(e);
+      error = fileChanged(e) ? m.filesChanged() : refusal(e);
       await onrefused(e);
     } finally {
       busy = false;

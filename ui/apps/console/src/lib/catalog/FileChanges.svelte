@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The Files tab's changes to what is there: its dialogs (rename or move, delete, versions, restore a deleted file)
-     and the lines that say what was done, with Undo after a delete. The tab opens them by the functions below. A
-     refused change reads the folder again. When the refusal says that the file changed, the dialog shows the file as
+<!-- The Files tab's changes to what is there: its dialogs (rename or move, versions, restore a deleted file) and
+     the lines that say what was done. A delete asks nothing: its line has an Undo, which stays until the folder is
+     left. The tab opens them by the functions below. A refused change reads the folder again. When the refusal says that the file changed, the dialog shows the file as
      it is now and a second try names that version; after any other error it still names the one the person saw. -->
 <script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
   import { useQueryClient } from "@tanstack/svelte-query";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/files.ts";
@@ -18,9 +19,13 @@
     baseName,
     deleteFile,
     fileChanged,
+    isRefusal,
     moveFile,
+    moveFolder,
+    MoveStopped,
     moveTarget,
     NothingHeld,
+    pathProblem,
     refusal,
     undoDelete,
     type DeleteAnswer,
@@ -54,36 +59,59 @@
   type Deleted = { path: string; answer: DeleteAnswer };
   const MAX_UNDO = 5;
   let undos = $state.raw<readonly Deleted[]>([]);
-  let undoError = $state<string | undefined>();
+  /** The delete being undone. */
+  let undoing = $state.raw<Deleted | undefined>();
+  /** What went wrong outside a dialog, and the path whose deleted versions may help. */
+  let problem = $state.raw<{ text: string; at?: string } | undefined>();
 
   /** What is being moved: a file, or a folder (its path ends in `/`). */
   let moving = $state<{ path: string; file?: FileEntry } | undefined>();
   let moveOpen = $state(false);
   let to = $state("");
   const target = $derived(moving && moveTarget(moving.path, to));
+  /** The server refused the path itself. */
+  let pathRefused = $state(false);
+  /** A folder's move stopped at a file that changed: the same move again. */
+  let again = $state(false);
+  let movedSoFar = $state(0);
+  const pathError = $derived.by(() => {
+    switch (target === undefined ? undefined : pathProblem(target)) {
+      case "empty":
+        return m.filesPathEmpty();
+      case "dots":
+        return m.filesPathDots();
+      case "characters":
+        return m.filesPathCharacters();
+      case "reserved":
+        return m.filesPathReserved();
+      case "long":
+        return m.filesPathLong();
+      default:
+        return undefined;
+    }
+  });
 
-  let deleting = $state<FileEntry | undefined>();
-  let deleteOpen = $state(false);
+  /** The files whose delete is on its way. */
+  const deleting = new SvelteSet<string>();
 
   let versionsOf = $state<FileEntry | undefined>();
-  let findDeleted = $state(false);
+  /** "Restore a deleted file" is open, at a path to look at when one is known. */
+  let findDeleted = $state<{ at?: string } | undefined>();
 
   export function move(path: string, file?: FileEntry) {
     moving = { path, file };
     to = path;
     error = undefined;
+    pathRefused = false;
+    again = false;
+    movedSoFar = 0;
     moveOpen = true;
-  }
-  export function remove(file: FileEntry) {
-    deleting = file;
-    error = undefined;
-    deleteOpen = true;
   }
   export function versions(file: FileEntry) {
     versionsOf = file;
   }
   export function deleted() {
-    findDeleted = true;
+    findDeleted = {};
   }
 
   const refresh = () => client.invalidateQueries({ queryKey: keys.filesAll(ws, vol) });
@@ -95,7 +123,7 @@
 
   function say(next: string | undefined) {
     done = next;
-    undoError = undefined;
+    problem = undefined;
   }
 
   // What was done in one folder is not said in another.
@@ -107,71 +135,103 @@
     });
   });
 
-  /** One change at a time; a refusal stays in the dialog. `changed`: it was refused because the file changed. */
-  async function act(change: () => Promise<void>, changed: () => void) {
-    if (busy) return;
+  async function confirmMove() {
+    const item = moving;
+    const there = target;
+    if (busy || item === undefined || there === undefined || pathError !== undefined) return;
+    const shown = () => moveOpen && moving === item;
     busy = true;
     error = undefined;
+    pathRefused = false;
+    again = false;
+    movedSoFar = 0;
     try {
-      await change();
+      if (item.file) {
+        const answer = await moveFile(ws, vol, item.path, there, item.file.version);
+        say(m.filesMoved({ name: baseName(item.path), path: answer.file?.path ?? there }));
+      } else {
+        const count = await moveFolder(ws, vol, item.path, there, (n) => (movedSoFar = n), shown);
+        say(m.filesMovedFolder({ count, path: there }));
+      }
+      if (moving === item) moveOpen = false;
       void refresh();
     } catch (e) {
-      error = refusal(e);
+      const stopped = e instanceof MoveStopped ? e : undefined;
+      const why = stopped ? stopped.cause : e;
+      if (stopped && why === undefined) {
+        // The dialog was closed between two calls of a large folder's move.
+        say(m.filesMovedPart({ count: stopped.moved, path: there }));
+        void refresh();
+        return;
+      }
+      const text = stopped ? m.filesMoveStopped({ count: stopped.moved, reason: refusal(why) }) : refusal(why);
+      error = text;
       await refresh();
-      if (fileChanged(e)) changed();
+      if (!shown()) {
+        // Closed, or open for something else: the refusal is said on the page.
+        error = undefined;
+        problem = { text };
+        return;
+      }
+      pathRefused = isRefusal(why, "KRISHIV_FILE_PATH_INVALID", "KRISHIV_NAME_RESERVED");
+      if (!fileChanged(why)) return;
+      if (item.file === undefined) again = true;
+      else {
+        // The same refusal says that another file is at the new path; then this one is as it was.
+        const now = asNow(item.file);
+        if (now.version !== item.file.version) error = m.filesChanged();
+        moving = { path: item.path, file: now };
+      }
     } finally {
       busy = false;
     }
   }
 
-  function confirmMove() {
-    const item = moving;
-    const there = target;
-    if (item === undefined || there === undefined) return;
-    void act(
-      async () => {
-        const answer = await moveFile(ws, vol, item.path, there, item.file?.version);
-        moveOpen = false;
-        say(
-          item.file
-            ? m.filesMoved({ name: baseName(item.path), path: answer.file?.path ?? there })
-            : m.filesMovedFolder({ count: answer.moved, path: there }),
-        );
-      },
-      () => {
-        if (moving === item && item.file) moving = { path: item.path, file: asNow(item.file) };
-      },
-    );
-  }
-
-  function confirmDelete() {
-    const file = deleting;
-    if (file === undefined) return;
-    void act(
-      async () => {
-        const answer = await deleteFile(ws, vol, file);
-        deleteOpen = false;
-        say(undefined);
-        undos = [{ path: file.path, answer }, ...undos].slice(0, MAX_UNDO);
-      },
-      () => {
-        if (deleting === file) deleting = asNow(file);
-      },
-    );
+  /** Deletes at once, if the file is still the one its row shows; the line that says so has the Undo. */
+  export async function remove(file: FileEntry) {
+    if (deleting.has(file.file_id)) return;
+    deleting.add(file.file_id);
+    const from = document.activeElement;
+    try {
+      const answer = await deleteFile(ws, vol, file);
+      say(undefined);
+      undos = [{ path: file.path, answer }, ...undos].slice(0, MAX_UNDO);
+      await tick();
+      // The row and its button go; the focus goes to the Undo unless the person has moved on.
+      if (document.activeElement === from) document.getElementById(`${id}-undo-${answer.version}`)?.focus();
+    } catch (e) {
+      const name = baseName(file.path);
+      problem = {
+        text: fileChanged(e) ? m.filesDeleteChanged({ name }) : m.filesDeleteFailed({ name, reason: refusal(e) }),
+      };
+    } finally {
+      deleting.delete(file.file_id);
+    }
+    void refresh();
   }
 
   async function undo(gone: Deleted) {
     const { path, answer } = gone;
     if (busy) return;
     busy = true;
-    undoError = undefined;
+    undoing = gone;
+    problem = undefined;
     try {
       await undoDelete(ws, vol, path, answer);
       undos = undos.filter((u) => u !== gone);
       say(m.filesBroughtBack({ path }));
     } catch (e) {
-      undoError = e instanceof NothingHeld ? m.filesNothingHeld({ name: baseName(path) }) : refusal(e);
+      const name = baseName(path);
+      if (e instanceof NothingHeld) problem = { text: m.filesNothingHeld({ name }) };
+      else {
+        // Restored by someone else, or a volume that keeps no versions: there is nothing left to undo.
+        if (isRefusal(e, "KRISHIV_FILE_NOT_DELETED", "KRISHIV_VOLUME_NOT_VERSIONED")) {
+          undos = undos.filter((u) => u !== gone);
+        }
+        problem = { text: m.filesUndoFailed({ name, reason: refusal(e) }), at: path };
+      }
     } finally {
+      undoing = undefined;
       busy = false;
     }
     void refresh();
@@ -189,49 +249,59 @@
     <Icon name="check" />
     <span id="{id}-{gone.answer.version}">{m.filesDeleted({ name: baseName(gone.path) })}</span>
     <button
+      id="{id}-undo-{gone.answer.version}"
       class="k-btn k-btn--sm"
       type="button"
       aria-describedby="{id}-{gone.answer.version}"
       disabled={busy}
       onclick={() => undo(gone)}
     >
-      {m.filesUndo()}
+      {undoing === gone ? m.filesUndoing() : m.filesUndo()}
     </button>
   </div>
 {/each}
-{#if undoError}<p role="alert">{undoError}</p>{/if}
+{#if problem}
+  {@const { text, at } = problem}
+  <p role="alert">{text}</p>
+  {#if at !== undefined}
+    <div>
+      <button class="k-btn k-btn--sm" type="button" onclick={() => (findDeleted = { at })}>
+        {m.filesUndoVersions()}
+      </button>
+    </div>
+  {/if}
+{/if}
 
 {#if moving}
   {@const name = baseName(moving.path)}
   <Confirm
     bind:open={moveOpen}
     title={m.filesMoveTitle({ name })}
-    action={m.filesMove()}
-    busy={busy || target === undefined}
+    action={again ? m.filesRetry() : m.filesMove()}
+    busy={busy || target === undefined || pathError !== undefined}
     onconfirm={confirmMove}
   >
     <div class="k-field">
       <label for="{id}-to">{m.filesMoveTo()}</label>
-      <input id="{id}-to" class="k-input mono" bind:value={to} autocomplete="off" spellcheck="false" />
+      <input
+        id="{id}-to"
+        class="k-input mono"
+        bind:value={to}
+        oninput={() => {
+          pathRefused = false;
+          again = false;
+        }}
+        aria-invalid={pathError !== undefined || pathRefused}
+        aria-describedby={pathError !== undefined ? `${id}-path` : pathRefused ? `${id}-error` : undefined}
+        autocomplete="off"
+        spellcheck="false"
+      />
+      {#if pathError}<p id="{id}-path" role="alert">{pathError}</p>{/if}
     </div>
     {#if moving.file}<p>{sizeAndTime(moving.file)}</p>{/if}
     <p>{moving.file ? m.filesMoveBody() : m.filesMoveFolderBody()}</p>
-    {#if error}<p role="alert">{error}</p>{/if}
-  </Confirm>
-{/if}
-
-{#if deleting}
-  <Confirm
-    bind:open={deleteOpen}
-    title={m.filesDeleteTitle({ name: baseName(deleting.path) })}
-    action={m.filesDelete()}
-    danger
-    {busy}
-    onconfirm={confirmDelete}
-  >
-    <p>{sizeAndTime(deleting)}</p>
-    <p>{m.filesDeleteBody()}</p>
-    {#if error}<p role="alert">{error}</p>{/if}
+    {#if busy && movedSoFar > 0}<p role="status">{m.filesMovedSoFar({ count: movedSoFar })}</p>{/if}
+    {#if error}<p id="{id}-error" role="alert">{error}</p>{/if}
   </Confirm>
 {/if}
 
@@ -259,11 +329,12 @@
     {ws}
     {vol}
     {prefix}
+    at={findDeleted.at}
     {dateText}
     onrestored={(path) => {
       say(m.filesBroughtBack({ path }));
       void refresh();
     }}
-    onclose={() => (findDeleted = false)}
+    onclose={() => (findDeleted = undefined)}
   />
 {/if}

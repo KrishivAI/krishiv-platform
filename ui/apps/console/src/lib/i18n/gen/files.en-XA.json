@@ -44,13 +44,35 @@
     "one": "[Mövéd {count} fîlé tö {path} ··········]",
     "other": "[Mövéd {count} fîléš tö {path} ··········]"
   },
+  "filesMovedPart": {
+    "one": "[{count} fîlé îš át {path}. Thé réšt štáýéd whéré ît wáš. ·····················]",
+    "other": "[{count} fîléš áré át {path}. Thé réšt štáýéd whéré théý wéré. ·······················]"
+  },
+  "filesMovedSoFar": {
+    "one": "[{count} fîlé mövéd šö fár ········]",
+    "other": "[{count} fîléš mövéd šö fár ·········]"
+  },
+  "filesMoveStopped": {
+    "one": "[Štöppéd áftér {count} fîlé: {reason} ·············]",
+    "other": "[Štöppéd áftér {count} fîléš: {reason} ·············]"
+  },
+  "filesRetry": "[Rétrý ·]",
+  "filesChanged": "[Çháñgéd šîñçé ýöü öpéñéd ît ·········]",
+  "filesPathEmpty": "[Å páth háš ñö émptý párt: wrîté öñé / bétwééñ ñáméš. ···················]",
+  "filesPathDots": "[Å páth háš ñö párt ñáméd . ör .. ···········]",
+  "filesPathCharacters": "[Å páth háš ñö báçkšlášh áñd ñö çöñtröl çháráçtér. ··················]",
+  "filesPathReserved": "[Thé földérš .véršîöñš áñd .štágîñg áré képt för thé völümé îtšélf. ·························]",
+  "filesPathLong": "[Thé páth îš löñgér tháñ 512 býtéš. ············]",
   "filesAsItIs": "[{size}, mödîfîéd {when} ········]",
   "filesDelete": "[Délété ·]",
   "filesDeleteOf": "[Délété {name} ····]",
-  "filesDeleteTitle": "[Délété {name}? ····]",
-  "filesDeleteBody": "[Qüérîéš áñd péöplé thát réád thîš fîlé štöp fîñdîñg ît. Ît çáñ çömé báçk öñlý whîlé thîš völümé štîll höldš îtš véršîöñš. ···············································]",
   "filesDeleted": "[{name} îš délétéd ·····]",
+  "filesDeleteChanged": "[{name} wáš ñöt délétéd: çháñgéd šîñçé ýöü öpéñéd ît ···················]",
+  "filesDeleteFailed": "[{name} wáš ñöt délétéd: {reason} ···········]",
   "filesUndo": "[Üñdö ·]",
+  "filesUndoing": "[Réštörîñg… ··]",
+  "filesUndoFailed": "[{name} çöüld ñöt çömé báçk: {reason} ·············]",
+  "filesUndoVersions": "[Šhöw îtš délétéd véršîöñš ········]",
   "filesBroughtBack": "[{path} îš báçk ····]",
   "filesNothingHeld": "[{name} çáññöt çömé báçk: thîš völümé höldš ñö véršîöñ öf ît. ······················]",
   "filesVersions": "[Véršîöñš ··]",

@@ -17,6 +17,7 @@
     ws,
     vol,
     prefix,
+    at,
     dateText,
     onrestored,
     onclose,
@@ -25,6 +26,8 @@
     vol: string;
     /** The open folder, which the path starts with. */
     prefix: string;
+    /** A path to look at once, without asking for one. */
+    at?: string;
     dateText: (iso: string) => string;
     onrestored: (path: string) => void;
     onclose: () => void;
@@ -33,8 +36,9 @@
   let open = $state(true);
   // where the typing starts; the dialog is made anew each time it opens
   // svelte-ignore state_referenced_locally
-  let typed = $state(prefix);
-  let asked = $state("");
+  let typed = $state(at ?? prefix);
+  // svelte-ignore state_referenced_locally
+  let asked = $state(at ?? "");
   let busy = $state(false);
   let error = $state<string | undefined>();
   const id = $props.id();

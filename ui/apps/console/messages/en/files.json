@@ -44,13 +44,35 @@
     "one": "Moved {count} file to {path}",
     "other": "Moved {count} files to {path}"
   },
+  "filesMovedPart": {
+    "one": "{count} file is at {path}. The rest stayed where it was.",
+    "other": "{count} files are at {path}. The rest stayed where they were."
+  },
+  "filesMovedSoFar": {
+    "one": "{count} file moved so far",
+    "other": "{count} files moved so far"
+  },
+  "filesMoveStopped": {
+    "one": "Stopped after {count} file: {reason}",
+    "other": "Stopped after {count} files: {reason}"
+  },
+  "filesRetry": "Retry",
+  "filesChanged": "Changed since you opened it",
+  "filesPathEmpty": "A path has no empty part: write one / between names.",
+  "filesPathDots": "A path has no part named . or ..",
+  "filesPathCharacters": "A path has no backslash and no control character.",
+  "filesPathReserved": "The folders .versions and .staging are kept for the volume itself.",
+  "filesPathLong": "The path is longer than 512 bytes.",
   "filesAsItIs": "{size}, modified {when}",
   "filesDelete": "Delete",
   "filesDeleteOf": "Delete {name}",
-  "filesDeleteTitle": "Delete {name}?",
-  "filesDeleteBody": "Queries and people that read this file stop finding it. It can come back only while this volume still holds its versions.",
   "filesDeleted": "{name} is deleted",
+  "filesDeleteChanged": "{name} was not deleted: changed since you opened it",
+  "filesDeleteFailed": "{name} was not deleted: {reason}",
   "filesUndo": "Undo",
+  "filesUndoing": "Restoring…",
+  "filesUndoFailed": "{name} could not come back: {reason}",
+  "filesUndoVersions": "Show its deleted versions",
   "filesBroughtBack": "{path} is back",
   "filesNothingHeld": "{name} cannot come back: this volume holds no version of it.",
   "filesVersions": "Versions",
