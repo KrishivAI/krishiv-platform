@@ -3426,3 +3426,126 @@ async fn a_policy_refuses_a_create_past_it_and_the_compliance_list_names_what_br
     );
     Ok(())
 }
+
+/// A person with one policy of `max_computes` and `sizes_allowed`, for the tests below.
+async fn a_person_under_a_policy(w: &World, max: i32) -> Result<(), Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES ($1, $2, 'person', 'Asha', 'asha', 'asha@example.com', 'asha@example.com')",
+    )
+    .bind(w.org)
+    .bind(w.principal)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind, max_computes) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'person', $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.principal)
+    .bind(max)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_creates_at_once_past_max_computes_make_exactly_one() -> TestResult {
+    let w = World::new().await?;
+    a_person_under_a_policy(&w, 1).await?;
+    let body = |name: &str| serde_json::json!({ "name": name, "size": "XS" });
+    let (a, b) = (body("one"), body("two"));
+    let base = w.base();
+    let (first, second) = tokio::join!(
+        w.json("POST", &base, &a, None),
+        w.json("POST", &base, &b, None)
+    );
+    let mut statuses = [first?.0, second?.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_is_checked_on_create_and_a_null_patch_removes_a_restriction() -> TestResult {
+    let w = World::new().await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES ($1, $2, 'person', 'Asha', 'asha', 'asha@example.com', 'asha@example.com')",
+    )
+    .bind(w.org)
+    .bind(w.principal)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let uri = format!(
+        "/api/v1/w/{}/compute-policies",
+        WorkspaceId::from_uuid(w.ws)
+    );
+    let who = PersonId::from_uuid(w.principal).to_string();
+    let refused = [
+        (
+            "sizes_allowed",
+            serde_json::json!({ "sizes_allowed": ["nope"] }),
+        ),
+        ("sizes_allowed", serde_json::json!({ "sizes_allowed": [] })),
+        ("max_size", serde_json::json!({ "max_size": "nope" })),
+        (
+            "profiles_allowed",
+            serde_json::json!({ "profiles_allowed": ["nope"] }),
+        ),
+        (
+            "profiles_allowed",
+            serde_json::json!({ "profiles_allowed": [] }),
+        ),
+        ("idle_min", serde_json::json!({ "idle_min": 0 })),
+        (
+            "idle_max",
+            serde_json::json!({ "idle_min": 600, "idle_max": 60 }),
+        ),
+    ];
+    for (field, mut body) in refused {
+        body["subject"] = serde_json::json!(who);
+        let (status, _, answer) = w.json("POST", &uri, &body, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field}: {answer}");
+        assert!(answer.to_string().contains(field), "{field}: {answer}");
+    }
+    // A subject that is not in the organization.
+    let stranger = PersonId::from_uuid(Uuid::new_v4()).to_string();
+    let (status, _, answer) = w
+        .json(
+            "POST",
+            &uri,
+            &serde_json::json!({ "subject": stranger }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+
+    // A made policy; a merge patch of `null` removes the restriction it names.
+    let (status, headers, made) = w
+        .json(
+            "POST",
+            &uri,
+            &serde_json::json!({ "subject": who, "sizes_allowed": ["XS"], "max_computes": 3 }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let one = format!("{uri}/{}", made["id"].as_str().ok_or("id")?);
+    let tag = headers[header::ETAG].to_str()?.to_owned();
+    let (status, _, patched) = w
+        .json(
+            "PATCH",
+            &one,
+            &serde_json::json!({ "sizes_allowed": null }),
+            Some(("if-match", &tag)),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["sizes_allowed"], Value::Null);
+    assert_eq!(patched["max_computes"], 3);
+    Ok(())
+}

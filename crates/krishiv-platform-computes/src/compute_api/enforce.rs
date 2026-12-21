@@ -135,6 +135,14 @@ pub(super) async fn check(
         return Err(refusal(&found));
     }
     if new && let Some(limit) = policy::max_computes(&applicable) {
+        // One create of this owner at a time counts and inserts: under READ COMMITTED two could both count
+        // `limit - 1`. The lock is held to the commit.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || $2::text, 0))")
+            .bind(workspace_id)
+            .bind(owner)
+            .execute(&mut **tx)
+            .await
+            .map_err(internal)?;
         let owned: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM computes \
              WHERE workspace_id = $1 AND owner_principal = $2 AND deleted_at IS NULL",

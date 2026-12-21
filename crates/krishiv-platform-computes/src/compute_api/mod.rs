@@ -397,7 +397,7 @@ pub static POLICY_LIST: RouteEntry = RouteEntry::new(
 .lists(&["id"])
 .doc(Doc {
     operation_id: "list_compute_policies",
-    summary: "The workspace's compute policies, oldest first.",
+    summary: "The workspace's compute policies, oldest first. A person's own policy replaces every team policy; among team policies any one that allows a compute is enough, and `max_computes` is the largest, or unlimited when a team has none.",
     request: None,
     answers: &[Answer::json(
         200,
