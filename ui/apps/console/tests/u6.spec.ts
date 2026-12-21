@@ -8,6 +8,7 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
@@ -76,7 +77,8 @@ const PAGES: {
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
   { path: "/w/acme/settings", ready: "Settings", controls: 18 },
-  { path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 },
+  // Not found until its routes are served (`secrets-unserved.spec.ts`).
+  ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
