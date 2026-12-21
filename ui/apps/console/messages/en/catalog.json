@@ -124,11 +124,6 @@
   "sampleNoCompute": "No compute to sample on",
   "sampleNoComputeBody": "A sample runs on a compute you may use. Ask a workspace admin for one.",
   "sampleStopped": "{compute} is stopped. Sampling starts it first, and it is billed while it runs.",
-  "sampleEstimating": "Reading the plan's estimate on {compute}…",
-  "sampleEstimate": {
-    "one": "Reads about {bytes} from {count} file on {compute}.",
-    "other": "Reads about {bytes} from {count} files on {compute}."
-  },
   "sampleNoEstimate": "Runs on {compute}. No estimate of what it reads.",
   "sampleRun": "Run sample",
   "sampleAgain": "Run again",
