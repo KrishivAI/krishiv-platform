@@ -28,7 +28,6 @@ use std::time::Duration;
 
 use krishiv_platform_api::CapScope;
 
-use krishiv_platform_types::{ComputeId, WorkspaceId};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -47,17 +46,7 @@ pub const MINTS_PER_PRINCIPAL_MINUTE: u32 = 120;
 /// At most this many entries in a workspace's `statements.allowed_origins`.
 pub const MAX_ALLOWED_ORIGINS: usize = 20;
 
-/// The audience of a statement token for `compute` of `workspace`: `krishiv:cmp:<workspace>/<compute>`.
-#[must_use]
-pub fn compute_audience(workspace: WorkspaceId, compute: ComputeId) -> String {
-    format!("krishiv:cmp:{workspace}/{compute}")
-}
-
-/// Whether `audience` is the statement audience of `compute` of `workspace`: compared whole, never by prefix.
-#[must_use]
-pub fn is_compute_audience(audience: &str, workspace: WorkspaceId, compute: ComputeId) -> bool {
-    audience == compute_audience(workspace, compute)
-}
+pub use krishiv_platform_api::workspace_token::{compute_audience, is_compute_audience};
 
 /// The answer of a mint. Its `Debug` redacts the token.
 #[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -277,7 +266,7 @@ fn ipv6_host(host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use krishiv_platform_types::PlatformId as _;
+    use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
     use uuid::Uuid;
 
     use super::*;
