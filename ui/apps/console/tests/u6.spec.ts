@@ -72,7 +72,8 @@ const PAGES: {
     },
   },
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
-  { path: "/w/acme/usage", ready: "Usage", controls: 18, part: ".k-stats" },
+  { path: "/w/acme/usage", ready: "Usage", controls: 19, part: ".k-stats" },
+  { path: "/w/acme/usage/budgets", ready: "Budgets", controls: 26, part: ".bu-list > li:nth-child(2) .bu-alerts" },
   {
     path: "/w/acme/computes/new",
     ready: "New compute",

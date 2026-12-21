@@ -3,4 +3,7 @@
 // The Usage page's query keys, on their own so that no other page loads them.
 export const usageKeys = {
   usage: (ws: string, view: object) => ["w", ws, "usage", view] as const,
+  costTags: () => ["org", "cost-tags"] as const,
+  budgets: (ws: string) => ["w", ws, "budgets"] as const,
+  budgetStatus: (ws: string, budget: string) => ["w", ws, "budgets", budget, "status"] as const,
 };
