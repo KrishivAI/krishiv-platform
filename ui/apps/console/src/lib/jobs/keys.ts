@@ -18,6 +18,5 @@ export const jobKeys = {
   // One run and its task attempts (`GET …/runs/{run}`, `…/tasks`).
   run: (ws: string, run: string) => ["w", ws, "run", "one", run] as const,
   // Two runs side by side (`GET …/runs/{a}/comparison?with={b}`): a change of either one changes it.
-  runComparison: (ws: string, a: string, b: string) => ["w", ws, "run", "comparison", a, b] as const,
   runTasks: (ws: string, run: string) => ["w", ws, "run", "one", run, "tasks"] as const,
 };

@@ -304,12 +304,12 @@ test("a file that is not there says so and offers a new query", async ({ page })
   await expect(fileName(page)).toHaveText("New query");
 });
 
-/** Every statement call the page starts (estimate or run), by its path. */
+/** Every statement call the page starts by its path. */
 function statementPosts(page: Page): string[] {
   const posts: string[] = [];
   page.on("request", (r) => {
     const path = new URL(r.url()).pathname;
-    if (r.method() === "POST" && /\/statements(:estimate)?$/.test(path)) posts.push(path);
+    if (r.method() === "POST" && /\/statements$/.test(path)) posts.push(path);
   });
   return posts;
 }
