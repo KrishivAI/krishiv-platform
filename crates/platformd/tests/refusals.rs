@@ -235,6 +235,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("restore_saved_query", [404, 404, 404, 404]),
     ("restore_workspace", [403, 403, 403, 200]),
     ("retry_workspace", [403, 403, 403, 409]),
+    ("send_product_events", [202, 202, 202, 202]),
     ("set_flag_rule", [403, 403, 403, 404]),
     ("revoke_my_sessions", [204, 204, 204, 204]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
@@ -793,6 +794,7 @@ impl World {
             "add_grants" | "remove_grants" => {
                 json!({"object": ws, "grantee": person, "verbs": ["USE"]})
             }
+            "send_product_events" => json!({"events": []}),
             "explain_access" => json!({"principal": person, "verb": "USE", "object": ws}),
             "set_org_role_binding" => json!({"roles": ["org_admin"]}),
             "set_role_binding" => json!({"roles": ["viewer"]}),

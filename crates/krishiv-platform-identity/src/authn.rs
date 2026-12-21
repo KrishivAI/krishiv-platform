@@ -36,10 +36,11 @@ use axum::http::header::{AUTHORIZATION, COOKIE, USER_AGENT};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{
-    Caller, CallerClient, CallerToken, CapScope, HttpError, Restricted, TokenCap,
+    Caller, CallerClient, CallerService, CallerSession, CallerToken, CapScope, HttpError,
+    Restricted, TokenCap,
 };
 use krishiv_platform_store::Store;
-use krishiv_platform_types::{SessionId, TokenId};
+use krishiv_platform_types::{PlatformId as _, SessionId, TokenId};
 use uuid::Uuid;
 
 use crate::common::{Presented, TokenKind, TokenScope};
@@ -132,6 +133,14 @@ pub async fn authenticate(
                 },
                 workspaces: signed.workspaces.as_slice().into(),
             });
+        }
+        if let Some(session) = signed.session() {
+            request
+                .extensions_mut()
+                .insert(CallerSession(session.as_uuid()));
+        }
+        if signed.is_service() {
+            request.extensions_mut().insert(CallerService);
         }
         request.extensions_mut().insert(signed);
     }

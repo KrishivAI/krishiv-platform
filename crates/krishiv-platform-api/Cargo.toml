@@ -12,6 +12,7 @@ publish = false
 
 [dependencies]
 axum = { workspace = true, features = ["json", "query", "tokio", "http1"] }
+hmac = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-http = { workspace = true }
@@ -21,6 +22,7 @@ krishiv-platform-types = { workspace = true }
 krishiv-sandbox-protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }

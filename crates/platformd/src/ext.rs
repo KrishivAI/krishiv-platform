@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
+use krishiv_platform_ext::EventSink;
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
@@ -21,6 +22,8 @@ use crate::serve::log;
 pub struct Extensions {
     /// The workspace lifecycle.
     pub tenancy: Arc<dyn Tenancy>,
+    /// Where product events go; `None`: the staging folder of a storage root, and no events without one.
+    pub events: Option<Arc<dyn EventSink>>,
 }
 
 impl Extensions {
@@ -29,6 +32,7 @@ impl Extensions {
     pub fn open() -> Self {
         Self {
             tenancy: Arc::new(LegacyTenancy),
+            events: None,
         }
     }
 }

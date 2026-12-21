@@ -64,14 +64,23 @@ impl EventQueue {
         }
     }
 
-    /// Flushes to `sink` every [`EVENT_FLUSH_EVERY`], until the task is dropped.
-    pub async fn run(self: Arc<Self>, sink: Arc<dyn EventSink>) {
+    /// Flushes to `sink` every [`EVENT_FLUSH_EVERY`]; when `stop` ends, writes what is still held and returns. A
+    /// write under way is never cut short.
+    pub async fn run(
+        self: Arc<Self>,
+        sink: Arc<dyn EventSink>,
+        stop: impl Future<Output = ()> + Send,
+    ) {
+        let mut stop = std::pin::pin!(stop);
         let mut every = tokio::time::interval(EVENT_FLUSH_EVERY);
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            every.tick().await;
-            self.flush(sink.as_ref()).await;
+            tokio::select! {
+                _ = every.tick() => self.flush(sink.as_ref()).await,
+                () = &mut stop => break,
+            }
         }
+        self.flush(sink.as_ref()).await;
     }
 }
 
@@ -190,7 +199,10 @@ mod tests {
         let queue = Arc::new(EventQueue::new(8, Arc::new(Metrics::new())));
         let sink = Arc::new(Sink::default());
         let held: Arc<dyn EventSink> = sink.clone();
-        let flusher = tokio::spawn(Arc::clone(&queue).run(held));
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let flusher = tokio::spawn(Arc::clone(&queue).run(held, async {
+            let _ = stopped.await;
+        }));
         tokio::task::yield_now().await;
         queue.record(event("one"));
         queue.record(event("two"));
@@ -198,6 +210,9 @@ mod tests {
         assert!(sink.batches().is_empty());
         tokio::time::sleep(EVENT_FLUSH_EVERY).await;
         assert_eq!(sink.batches(), [["one", "two"]]);
-        flusher.abort();
+        queue.record(event("three"));
+        assert!(stop.send(()).is_ok(), "the flusher waits");
+        assert!(flusher.await.is_ok(), "the flusher ends");
+        assert_eq!(sink.batches(), [vec!["one", "two"], vec!["three"]]);
     }
 }

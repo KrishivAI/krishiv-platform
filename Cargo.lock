@@ -2380,6 +2380,7 @@ name = "krishiv-platform-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "hmac",
  "jiff 0.2.46",
  "krishiv-platform-ext",
  "krishiv-platform-http",
@@ -2390,6 +2391,7 @@ dependencies = [
  "krishiv-sandbox-protocol",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",

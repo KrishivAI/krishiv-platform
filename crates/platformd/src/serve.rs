@@ -86,14 +86,17 @@ use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::access::AccessCheck;
+use krishiv_platform_api::analytics_switch::{ANALYTICS_SWITCH_TTL, AnalyticsSwitch};
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::emit::Events;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
+use krishiv_platform_api::product_events::{EVENT_QUEUE_CAPACITY, EventQueue};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
 };
@@ -124,6 +127,8 @@ use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
+use krishiv_platform_ext::storage::folder::FolderBackend;
+use krishiv_platform_ext::{EventSink, StagingEventSink};
 use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
@@ -145,6 +150,7 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
+use krishiv_platform_store::install::analytics_actor_key;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
@@ -780,6 +786,8 @@ pub struct Started {
     /// The worker that copies and clears the volumes' files; `None` without a store for them.
     copies: Option<VolumeCopies>,
     authority: Option<Arc<InstallAuthority>>,
+    /// The product events' queue and where `run` writes it; `None` without a place to write.
+    events: Option<(Arc<EventQueue>, Arc<dyn EventSink>)>,
     engine: Arc<dyn StatementEngine>,
     /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`]).
     computes: Option<Computes>,
@@ -999,6 +1007,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         metrics: Arc::clone(&metrics),
         ..FrameConfig::default()
     };
+    let events = product_events(config, ext, &store, &metrics).await?;
     // One check for the gate and for `/me/capabilities`, so the console's menu cannot differ from the routes.
     let access: Arc<dyn AccessCheck> = Arc::new(PublicCheck::new(&store));
     let router = ApiRouter::new(public_table, Listener::Public)
@@ -1015,8 +1024,11 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
             ),
         )
         .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
+        // Before the mounts: only what is mounted after it is recorded.
+        .events(events.as_ref().map(|(events, ..)| Arc::clone(events)))
         .mount_version()?
-        .mount_audit_actions()?;
+        .mount_audit_actions()?
+        .mount_product_events()?;
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
@@ -1310,6 +1322,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         extra_work,
         copies,
         authority,
+        events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
@@ -1674,6 +1687,17 @@ impl Started {
                 }
             }
         });
+        // Stops at the second stage, when the public listener has drained, and writes what is still held.
+        let mut events = tokio::spawn({
+            let stop = at(staged.clone(), 2);
+            let events = self.events;
+            async move {
+                match events {
+                    Some((queue, sink)) => queue.run(sink, stop).await,
+                    None => stop.await,
+                }
+            }
+        });
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1739,6 +1763,9 @@ impl Started {
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());
         }
+        if let Err(e) = (&mut events).await {
+            log("product_events_failed", &e.to_string());
+        }
 
         // The first real error, else the early end itself.
         let mut failed = None;
@@ -1762,6 +1789,37 @@ impl Started {
         });
         failed.map_or(Ok(()), |e| Err(ServeError::Serve(e)))
     }
+}
+
+/// The router's recorder, the queue it fills and the sink `run` writes it to.
+type ProductEvents = (Arc<Events>, Arc<EventQueue>, Arc<dyn EventSink>);
+
+/// The edition's sink, else the staging folder of the storage root; `None` without either. The install's actor key
+/// is read, or drawn on the first start.
+async fn product_events(
+    config: &ServeConfig,
+    ext: &Extensions,
+    store: &Store,
+    metrics: &Arc<Metrics>,
+) -> Result<Option<ProductEvents>, ServeError> {
+    let Some(sink) = ext.events.clone().or_else(|| {
+        config.storage_root.as_ref().map(|root| {
+            Arc::new(StagingEventSink::new(FolderBackend::new(root.folder()))) as Arc<dyn EventSink>
+        })
+    }) else {
+        return Ok(None);
+    };
+    let key = step("the product events' actor key", async {
+        let mut tx = store.cross_organization().await?;
+        let key = analytics_actor_key(&mut tx).await?;
+        tx.commit().await?;
+        Ok(key)
+    })
+    .await?;
+    let queue = Arc::new(EventQueue::new(EVENT_QUEUE_CAPACITY, Arc::clone(metrics)));
+    let switch = AnalyticsSwitch::new(store.clone(), ANALYTICS_SWITCH_TTL);
+    let events = Arc::new(Events::new(switch, Arc::clone(&queue), key));
+    Ok(Some((events, queue, sink)))
 }
 
 /// Whether [`CONTAINER_PUBLISHED_ON_LOOPBACK`] is on: `1`; unset or empty is off.

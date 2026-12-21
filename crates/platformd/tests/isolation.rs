@@ -841,7 +841,8 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_health(router, &Health::new(db.store.clone()))?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
-        .mount_audit_actions()?;
+        .mount_audit_actions()?
+        .mount_product_events()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
     let router = agent_routes::mount(router)?;
     let grants = GrantRoutes::new(db.store.clone());
