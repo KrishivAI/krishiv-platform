@@ -67,11 +67,11 @@ impl fmt::Debug for TaskStatement<'_> {
 pub enum OpenAnswer {
     /// The session is open.
     Open(EngineSession),
-    /// The engine refused it.
+    /// Refused by the engine, or by the platform because the run-as identity may not run there.
     Failed {
-        /// The engine's error class.
+        /// The error class of who refused it.
         class: String,
-        /// The engine's message, cut to a length and without the statement's text. It can still quote a value of the
+        /// The message. The engine's is cut to a length and without the statement's text. It can still quote a value of the
         /// data. It is stored on the attempt.
         message: String,
     },

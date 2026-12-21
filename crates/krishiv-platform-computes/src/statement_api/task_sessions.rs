@@ -5,7 +5,8 @@
 //! - **One session, never another.** `open` answers the engine's own id of the session. Every later call names it, so it
 //!   reaches that session or none: after a close or a restart the engine refuses the call and runs nothing.
 //! - **The run-as identity is asked at each open.** One that was deactivated, or lost `RUN` on the compute, since the
-//!   run was placed gets no session ([`RUN_AS_NOT_ALLOWED`]).
+//!   run was placed gets no session ([`RUN_AS_NOT_ALLOWED`]). A denial is in the audit trail. An identity that no longer
+//!   sees the compute at all leaves no audit record, only the class on its attempt: no route's access check records it.
 //! - **A statement is sent once.** `run` sends it only when the caller does not say [`TaskStatement::follow`], and only
 //!   after the member answered a call that carries no statement. From then on it only reattaches, however often the
 //!   connection breaks.
@@ -482,6 +483,8 @@ impl ConnectSessions {
             .run(&caller, &Recorder::default(), workspace, compute)
             .await;
         match decision {
+            // `may_write` is for a person's console, which is read-only by default. A job's session writes, and the
+            // grants of its identity decide each commit.
             Ok(RunDecision::Allowed { .. }) => {}
             Ok(RunDecision::Hidden | RunDecision::Denied { .. }) => {
                 return OpenAnswer::Failed {
