@@ -404,7 +404,7 @@ impl Housekeeping {
             match work.run(&mut tx, now).await? {
                 Step::More => tx.commit().await?,
                 Step::Done => {
-                    let finished = super::finish(&mut tx, claim, self.clock.now()).await?;
+                    let finished = super::finish(&mut tx, claim, now).await?;
                     tx.commit().await?;
                     return Ok(finished);
                 }
