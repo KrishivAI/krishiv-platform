@@ -9,9 +9,10 @@
 
 use std::future::Future;
 
+use super::read_url::{ReadUrl, read_url};
 use super::sigv4::{self, Credentials, HttpRequest, Method, Scope};
 use super::sts::PROBE_PREFIX;
-use super::upload::{PartSpec, PartUrl, UploadedPart, upload_key};
+use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, upload_key};
 use super::xml;
 use super::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, Prefix,
@@ -110,6 +111,8 @@ pub(crate) fn error_code(body: &[u8]) -> String {
 pub struct S3Store<T> {
     pub(crate) transport: T,
     endpoint: Endpoint,
+    /// Where a pre-signed URL's holder reaches the store; `None`: nowhere, so none is signed.
+    public_endpoint: Option<Endpoint>,
     region: String,
     bucket: String,
     /// The root folder inside the bucket, ending in `/`, or empty for the bucket's top.
@@ -157,6 +160,7 @@ impl<T: S3Transport> S3Store<T> {
         };
         Ok(Self {
             transport,
+            public_endpoint: Some(endpoint.clone()),
             endpoint,
             region: region.to_owned(),
             bucket: bucket.to_owned(),
@@ -166,6 +170,24 @@ impl<T: S3Transport> S3Store<T> {
             copy_guard: CopyGuard::default(),
             copy_checksum: CopyChecksum::default(),
         })
+    }
+
+    /// The same store with pre-signed URLs at `endpoint`, the address browsers and the CLI reach it at (the default:
+    /// its own). A URL's signature covers the host, so it cannot be changed later.
+    ///
+    /// # Errors
+    /// [`StorageError::Config`] when `endpoint` is not `http(s)://host[:port]`.
+    pub fn with_public_endpoint(mut self, endpoint: &str) -> Result<Self, StorageError> {
+        self.public_endpoint = Some(Endpoint::parse(endpoint)?);
+        Ok(self)
+    }
+
+    /// The same store with no address outside its own network: every pre-signed URL is refused
+    /// ([`StorageError::NoPublicAddress`]), and the backend's own calls work as before.
+    #[must_use]
+    pub fn without_public_endpoint(mut self) -> Self {
+        self.public_endpoint = None;
+        self
     }
 
     /// The same store with another [`CopyGuard`] (the default lists the target first).
@@ -238,6 +260,21 @@ impl<T: S3Transport> S3Store<T> {
             None => format!("/{}", self.bucket),
         };
         HttpRequest::new(method, &self.endpoint.scheme, &self.endpoint.host, &path)
+    }
+
+    /// A request for `key` at the store's public address, to be pre-signed for someone else to send.
+    pub(super) fn public_request(
+        &self,
+        method: Method,
+        key: &str,
+    ) -> Result<HttpRequest, StorageError> {
+        let Some(Endpoint { scheme, host }) = &self.public_endpoint else {
+            return Err(StorageError::NoPublicAddress {
+                key: key.to_owned(),
+            });
+        };
+        let path = format!("/{}/{key}", self.bucket);
+        Ok(HttpRequest::new(method, scheme, host, &path))
     }
 
     pub(super) async fn send(
@@ -361,9 +398,65 @@ impl<T: S3Transport> S3Store<T> {
         }
     }
 
-    /// 's copy probe at start, run by a store with [`CopyChecksum::Sha256`] in every key mode (nothing to do with
-    /// [`CopyChecksum::None`]): it puts a small source with its `x-amz-checksum-sha256` under [`PROBE_PREFIX`],
-    /// copies it as [`S3Store::copy`] does (one `UploadPartCopy` into an upload created with
+    /// Deletes one exact key with `If-Match: etag`: `false` on a `412` (another object is there) and on a `404`
+    /// (none is). A store that ignores the header deletes whatever is there.
+    ///
+    /// # Errors
+    /// As [`S3Store::delete`]; a `409` (a write of the key at the same time) is a retryable
+    /// [`StorageError::Refused`].
+    pub async fn delete_match(&self, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+        exact(key)?;
+        let full = self.in_bucket(key)?;
+        let mut request = self.request(Method::Delete, Some(full.as_str()));
+        request
+            .headers
+            .push(("if-match".to_owned(), etag.to_owned()));
+        let response = self.send(request, key.as_str()).await?;
+        match response.status {
+            200 | 204 => Ok(true),
+            404 | 412 => Ok(false),
+            status => Err(StorageError::Refused {
+                operation: "DeleteObject",
+                key: key.to_string(),
+                status,
+                code: error_code(&response.body),
+            }),
+        }
+    }
+
+    /// Makes the bucket, for an install whose store is its own: `false` when this key's account already has it. A
+    /// bucket someone else has is refused, never used.
+    ///
+    /// # Errors
+    /// [`StorageError::Refused`] or [`StorageError::Io`], both with the bucket's name as their key.
+    pub async fn make_bucket(&self) -> Result<bool, StorageError> {
+        let mut request = self.request(Method::Put, None);
+        // S3 takes no constraint for its first region, and needs one for every other.
+        if self.region != "us-east-1" {
+            request.body = format!(
+                "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
+                 <LocationConstraint>{}</LocationConstraint></CreateBucketConfiguration>",
+                xml::escape(&self.region)
+            )
+            .into_bytes();
+        }
+        let response = self.send(request, &self.bucket).await?;
+        let code = error_code(&response.body);
+        match response.status {
+            200 => Ok(true),
+            409 if code == "BucketAlreadyOwnedByYou" => Ok(false),
+            status => Err(StorageError::Refused {
+                operation: "CreateBucket",
+                key: self.bucket.clone(),
+                status,
+                code,
+            }),
+        }
+    }
+
+    /// The copy probe at start, run by a store with [`CopyChecksum::Sha256`] in every key mode (nothing to do
+    /// with [`CopyChecksum::None`]): it puts a small source with its `x-amz-checksum-sha256` under
+    /// [`PROBE_PREFIX`], copies it as [`S3Store::copy`] does (one `UploadPartCopy` into an upload created with
     /// `x-amz-checksum-algorithm: SHA256`; a refused copy aborts its own upload), then deletes the target and the
     /// source, pass or fail. A copy that did not go the SHA256 way (the store kept no SHA-256 of the put, so the
     /// source's `HEAD` has none and the upload is a plain one) fails the probe too: the setting would do nothing
@@ -1027,6 +1120,14 @@ impl<T: S3Transport> StaticBackend<T> {
     pub async fn probe_copy_checksum(&self) -> Result<(), StorageError> {
         self.store.probe_copy_checksum().await
     }
+
+    /// Makes the store's bucket, [`S3Store::make_bucket`].
+    ///
+    /// # Errors
+    /// As [`S3Store::make_bucket`].
+    pub async fn make_bucket(&self) -> Result<bool, StorageError> {
+        self.store.make_bucket().await
+    }
 }
 
 impl<T: S3Transport> StorageBackend for StaticBackend<T> {
@@ -1077,6 +1178,10 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
         self.store.delete(key).await
     }
 
+    async fn delete_match(&self, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+        self.store.delete_match(key, etag).await
+    }
+
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
         self.store.copy(request).await
     }
@@ -1088,6 +1193,16 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
     ) -> Result<String, StorageError> {
         let vended = upload_key(self, request, key).await?;
         self.store.upload_start(&vended, key).await
+    }
+
+    async fn read_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        file_name: &str,
+        expires_secs: u32,
+    ) -> Result<ReadUrl, StorageError> {
+        read_url(self, &self.store, request, key, file_name, expires_secs).await
     }
 
     async fn part_url(
@@ -1115,6 +1230,16 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
         self.store
             .upload_put_part(&vended, key, upload_id, part, body)
             .await
+    }
+
+    async fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<Vec<StoredPart>, StorageError> {
+        let vended = upload_key(self, request, key).await?;
+        self.store.upload_list_parts(&vended, key, upload_id).await
     }
 
     async fn complete_upload(

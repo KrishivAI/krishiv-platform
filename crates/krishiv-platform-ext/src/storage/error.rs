@@ -79,6 +79,12 @@ pub enum StorageError {
         /// The key.
         key: String,
     },
+    /// The store has no address its URLs' holders can reach, so it signs none.
+    #[error("storage gives no URL for {key:?}: the store has no public address")]
+    NoPublicAddress {
+        /// The key.
+        key: String,
+    },
     /// A copy's target already exists (copies never replace an object).
     #[error("storage object {key:?} already exists")]
     AlreadyExists {

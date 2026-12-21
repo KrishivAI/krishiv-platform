@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! A plain-HTTP/1.1 transport for the MinIO tests: one connection a request (`connection: close`), the answer read
 //! to the end, a chunked body decoded. `https` is refused: the tests talk to a loopback MinIO. [`put_to`] sends a
-//! part to its pre-signed URL.
+//! part to its pre-signed URL, [`get_from`] reads an object from its own.
 
 use std::fmt::Write as _;
 use std::io;
@@ -256,6 +256,21 @@ pub async fn put_to(
         .find(|(k, _)| k.eq_ignore_ascii_case("etag"))
         .map(|(_, v)| v.trim().to_owned());
     Ok((status, etag))
+}
+
+/// `GET`s a pre-signed read URL as a browser does, with no header of its own.
+///
+/// # Errors
+/// When the URL is not plain `http`, the request cannot be sent, or the answer is not HTTP.
+pub async fn get_from(url: &str) -> Result<HttpResponse, crate::Error> {
+    let rest = url.strip_prefix("http://").ok_or("not an http URL")?;
+    let (host, target) = rest.split_at(rest.find('/').ok_or("no path")?);
+    let head = format!("GET {target} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n\r\n");
+    let mut stream = TcpStream::connect(host).await?;
+    stream.write_all(head.as_bytes()).await?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await?;
+    Ok(parse(&raw)?)
 }
 
 #[cfg(test)]
