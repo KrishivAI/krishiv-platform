@@ -11,18 +11,29 @@ export type UsageGroup = components["schemas"]["Group"];
 
 export const PERIODS = ["7d", "30d", "month", "last"] as const;
 export type Period = (typeof PERIODS)[number];
-export const GROUPS = ["person", "agent", "job", "compute", "day"] as const;
-export type GroupKey = (typeof GROUPS)[number];
+export const GROUPS = ["person", "agent", "job", "compute", "team", "day"] as const;
+/** A cost tag's key is declared by the organization, so it is not in `GROUPS`: `tag:cost_center`. */
+export type GroupKey = (typeof GROUPS)[number] | `tag:${string}`;
 export type View = { period: Period; by: GroupKey };
 
 const DAY_MS = 86_400_000;
+/** Compute hours are kept for this long; an older period has none (metering design). */
+const HOURS_DAYS = 35;
 const DEFAULTS: View = { period: "30d", by: "person" };
+
+export function parseGroup(text: string | null): GroupKey {
+  if (text && /^tag:[a-z][a-z0-9_]{0,31}$/.test(text)) return text as GroupKey;
+  return GROUPS.find((g) => g === text) ?? DEFAULTS.by;
+}
+
+/** The key of a grouping by cost tag, else undefined. */
+export const tagOf = (by: GroupKey): string | undefined => (by.startsWith("tag:") ? by.slice(4) : undefined);
 
 /** The address's view; a value this console does not know is the default. */
 export function parseView(params: Pick<URLSearchParams, "get">): View {
   return {
     period: PERIODS.find((p) => p === params.get("period")) ?? DEFAULTS.period,
-    by: GROUPS.find((g) => g === params.get("by")) ?? DEFAULTS.by,
+    by: parseGroup(params.get("by")),
   };
 }
 
@@ -53,6 +64,12 @@ export function rangeOf(period: Period, now: number): { from: string; to: string
   }
 }
 
+/** Whether the server has no answer for `view`: teams and tags are known only from the hours it still keeps. */
+export function tooOld(view: View, now: number): boolean {
+  const { from } = rangeOf(view.period, now);
+  return (view.by === "team" || tagOf(view.by) !== undefined) && Date.parse(from) < now - HOURS_DAYS * DAY_MS;
+}
+
 export function periodWord(period: Period): string {
   switch (period) {
     case "7d":
@@ -67,6 +84,8 @@ export function periodWord(period: Period): string {
 }
 
 export function groupWord(by: GroupKey): string {
+  const tag = tagOf(by);
+  if (tag !== undefined) return m.byTag({ key: tag });
   switch (by) {
     case "agent":
       return m.byAgent();
@@ -74,6 +93,8 @@ export function groupWord(by: GroupKey): string {
       return m.byJob();
     case "compute":
       return m.byCompute();
+    case "team":
+      return m.byTeam();
     case "day":
       return m.byDay();
     default:
@@ -101,17 +122,44 @@ export function timeText(ns: number, locale?: string): string {
   return m.hours({ hours, minutes: minutes % 60 });
 }
 
-/** A row of the table. `id` shows under a name (or alone, when the answer has no name for it). */
+/** Which of the figures that come from compute hours an answer has: a column without one value is left out. */
+export function hourColumns(u: UsageBody): { compute: boolean; core: boolean; cost: boolean } {
+  const any = (key: "compute_hours" | "core_hours" | "cost") =>
+    u.totals[key] != null || u.groups.some((g) => g[key] != null);
+  return { compute: any("compute_hours"), core: any("core_hours"), cost: any("cost") };
+}
+
+/** A row of the table. `id` shows under a name (or alone, when the answer has no name for it). `key` is unique in
+ * a table: `kind:` and a kind for the rows that stand for no one value, `=` and the value for the others, so a tag
+ * value that reads `kind:other` is still its own row. */
 export type Row = { key: string; name: string; note: string; known: boolean; figures: UsageGroup };
 
+/** The groups that stand for no one value of the key; undefined for any other. */
+function specialRow(g: UsageGroup): Row | undefined {
+  const row = (name: string, note: string): Row => ({ key: `kind:${g.kind}`, name, note, known: false, figures: g });
+  switch (g.kind) {
+    case "other":
+      return row(m.rowOther(), m.rowOtherNote());
+    case "idle":
+      return row(m.rowIdle(), m.rowIdleNote());
+    case "not_attributed":
+      return row(m.rowNotAttributed(), m.rowNotAttributedNote());
+    default:
+      return undefined;
+  }
+}
+
 function rowOf(g: UsageGroup, by: GroupKey, locale?: string): Row {
+  const special = specialRow(g);
+  if (special) return special;
   const row = (id: string | null | undefined, name: string | null | undefined, none: string, note = ""): Row => ({
-    key: id ?? "",
+    key: `=${id ?? ""}`,
     name: id == null ? none : name || id,
     note: id == null ? "" : note,
     known: id != null,
     figures: g,
   });
+  if (tagOf(by) !== undefined) return row(g.tag, undefined, m.noneTag());
   switch (by) {
     case "agent":
       return row(g.agent, g.agent_name, m.noneAgent());
@@ -119,6 +167,8 @@ function rowOf(g: UsageGroup, by: GroupKey, locale?: string): Row {
       return row(g.job, undefined, m.noneJob());
     case "compute":
       return row(g.compute, g.compute_name, m.noneCompute());
+    case "team":
+      return row(g.team, g.team_name ?? m.deletedTeam(), m.noneTeam(), g.team_name ? "" : (g.team ?? ""));
     case "day":
       return row(g.day, g.day ? dayText(g.day, locale) : undefined, "");
     default: {
@@ -128,9 +178,19 @@ function rowOf(g: UsageGroup, by: GroupKey, locale?: string): Row {
   }
 }
 
-/** The rows: days newest first, anything else by queries, most first (then by name, so the order is stable). */
+/** The rows: days newest first. Anything else by queries, most first, and teams and tags by core hours before that,
+ * as they are there for the cost; then by name, so the order is stable. Free time and the like come last. */
 export function rowsOf(groups: readonly UsageGroup[], by: GroupKey, locale?: string): Row[] {
   const rows = groups.map((g) => rowOf(g, by, locale));
   if (by === "day") return rows.sort((a, b) => b.key.localeCompare(a.key));
-  return rows.sort((a, b) => b.figures.queries - a.figures.queries || a.name.localeCompare(b.name));
+  const byHours = by === "team" || tagOf(by) !== undefined;
+  const last = (r: Row) => Number(specialRow(r.figures) !== undefined);
+  const hours = (r: Row) => (byHours ? (r.figures.core_hours ?? -Infinity) : 0);
+  return rows.sort(
+    (a, b) =>
+      last(a) - last(b) ||
+      (hours(a) === hours(b) ? 0 : hours(b) - hours(a)) ||
+      b.figures.queries - a.figures.queries ||
+      a.name.localeCompare(b.name),
+  );
 }

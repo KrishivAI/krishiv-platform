@@ -91,6 +91,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The `platform` key set, for the engine and a customer's own verifier. */
+        get: operations["get_platform_keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/methods": {
         parameters: {
             query?: never;
@@ -520,6 +537,129 @@ export interface paths {
         patch: operations["update_organization"];
         trace?: never;
     };
+    "/api/v1/org/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agents by name: all of the organization for its admins, and for anyone else those they answer for, as the owner or in the owning team. */
+        get: operations["list_agents"];
+        put?: never;
+        /** Makes an agent with an owner, a person or a team, and a purpose. It has no credential and is in no workspace. The name is fixed. */
+        post: operations["create_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/agents/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One agent, for its owner and the organization's admins; `404` for anyone else. */
+        get: operations["get_agent"];
+        put?: never;
+        post?: never;
+        /** Deletes an agent: its tokens and credentials end, and it leaves every workspace. Its name is free at once. */
+        delete: operations["delete_agent"];
+        options?: never;
+        head?: never;
+        /** Changes an agent's purpose or stated software, for its owner and the organization's admins. */
+        patch: operations["update_agent"];
+        trace?: never;
+    };
+    "/api/v1/org/agents/{agent}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An agent's live credentials, the oldest first: two at most, so one page. For its owner and the organization's admins. */
+        get: operations["list_agent_credentials"];
+        put?: never;
+        /** Makes a credential for an agent, from a console session of its owner or an organization admin. The secret is in this answer only. A third live one is `409`. */
+        post: operations["create_agent_credential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/agents/{agent}/credentials/{credential}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Ends a credential of an agent, for its owner and the organization's admins. A token made with it before lives on until it expires, within minutes; suspend the agent to end those at once. */
+        delete: operations["delete_agent_credential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/agents/{agent}:resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lets a suspended agent sign in again. What an organization admin suspended, only an admin resumes; an agent whose owner is deactivated, or is a team with no active member, is transferred first. An active agent is answered as it is, with no record. */
+        post: operations["resume_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/agents/{agent}:suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stops an agent, for its owner and the organization's admins: it can no longer sign in, and its tokens end. The body is optional. An agent already suspended is answered as it is, unless an admin takes over its owner's suspension. */
+        post: operations["suspend_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/agents/{agent}:transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Gives an agent another owner and ends its credentials and tokens, which the owner before may know. A suspended agent stays suspended; the owner it has already is answered as it is, with nothing ended and no record. */
+        post: operations["transfer_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/audit": {
         parameters: {
             query?: never;
@@ -547,6 +687,24 @@ export interface paths {
         /** One of the organization's own audit records, for its admins. A read of another person's record leaves an audit record itself. */
         get: operations["get_org_audit_record"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/cost-tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The cost tag keys the organization declares. */
+        get: operations["get_cost_tags"];
+        /** Replaces the list of cost tag keys the organization declares. */
+        put: operations["declare_cost_tags"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1170,6 +1328,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The agents admitted to the workspace, by name. */
+        get: operations["list_workspace_agents"];
+        put?: never;
+        /** Admits an agent to the workspace, as a viewer. One that is in already keeps its role and is answered as it is, with no record. */
+        post: operations["admit_agent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/agents/{agent}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Takes an agent out of the workspace: its tokens there end, and its roles and grants there go. */
+        delete: operations["remove_agent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/alert-rules": {
         parameters: {
             query?: never;
@@ -1272,6 +1465,60 @@ export interface paths {
         post?: never;
         /** Discards a branch, by id or by the name of a live one. Its creator or a workspace admin. */
         delete: operations["discard_branch"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/budgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's budgets by name: all for an admin, else those of the caller's teams. */
+        get: operations["list_budgets"];
+        put?: never;
+        /** Creates a budget for a calendar month. It alerts and stops nothing. */
+        post: operations["create_budget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/budgets/{budget}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One budget. */
+        get: operations["get_budget"];
+        put?: never;
+        post?: never;
+        /** Deletes a budget and the list of its alerts. */
+        delete: operations["delete_budget"];
+        options?: never;
+        head?: never;
+        /** Changes a budget; its scope and unit stay. An alert that its month has used up does not come again. */
+        patch: operations["update_budget"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/budgets/{budget}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a budget's month has used, its forecast and its alerts. */
+        get: operations["get_budget_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1431,6 +1678,23 @@ export interface paths {
         get: operations["list_compute_auto_decisions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/computes/{compute}/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A compute token for the caller; checks `RUN` on the compute. */
+        post: operations["create_compute_token"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2345,7 +2609,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The workspace's usage in a range: totals and groups by person, agent, job, compute or day (phase 1: from the query history, no compute-hours). */
+        /** The workspace's usage in a range: its queries, compute-hours, core-hours and cost, in total and by person, agent, job, compute, day, team or a cost tag. */
         get: operations["get_usage"];
         put?: never;
         post?: never;
@@ -2420,6 +2684,88 @@ export interface components {
             /** @description The `pending` person. */
             person: components["schemas"]["Person"];
         };
+        /** @description `POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold. */
+        AdmitAgent: {
+            /** @description The agent. */
+            agent: components["schemas"]["ServicePrincipalId"];
+        };
+        /** @description An agent. */
+        Agent: {
+            /**
+             * Format: date-time
+             * @description When it was made.
+             */
+            created_at: string;
+            /** @description `sp_...`: an agent is a service principal of kind `agent`. */
+            id: components["schemas"]["ServicePrincipalId"];
+            /** @description Its name. */
+            name: string;
+            /** @description Who answers for it. */
+            owner: components["schemas"]["PrincipalRef"];
+            /** @description What it is for. */
+            purpose: string;
+            /** @description What runs it, as its owner states it. */
+            software?: string;
+            /** @description Where it stands. */
+            state: components["schemas"]["AgentState"];
+            /** @description Of a suspended agent: whose suspension it is. An organization admin's is ended by an organization admin only. */
+            suspended_as?: components["schemas"]["Standing"];
+            /** @description Of a suspended agent: why, when a reason was given. */
+            suspension_reason?: string;
+            /**
+             * Format: date-time
+             * @description Of a suspended agent: when the last token it holds ends. Until then a compute may still take it.
+             */
+            tokens_end_at?: string;
+            /**
+             * Format: int64
+             * @description For `If-Match`.
+             */
+            version: number;
+        };
+        /** @description A credential, without its secret. */
+        AgentCredential: {
+            /** @description The client id the agent signs in with. */
+            client_id: string;
+            /**
+             * Format: date-time
+             * @description When it was made.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When it ends.
+             */
+            expires_at: string;
+            /** @description `agc_...`. */
+            id: components["schemas"]["AgentCredentialId"];
+            /**
+             * Format: date-time
+             * @description When it was last exchanged for a token.
+             */
+            last_used_at?: string;
+        };
+        /**
+         * @description A agent credential id.
+         * @example agc_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        AgentCredentialId: string;
+        /** @description The owner a request names: an agent owns nothing, so only a person or a team. */
+        AgentOwner: {
+            /** @description Its id, with the kind's prefix. */
+            id: string;
+            /** @description Its kind. */
+            kind: components["schemas"]["AgentOwnerKind"];
+        };
+        /**
+         * @description What an agent's owner may be.
+         * @enum {string}
+         */
+        AgentOwnerKind: "person" | "team";
+        /** @description Where an agent stands. */
+        AgentState: ("active" | "suspended") | string;
+        /** @description What an alert is about. */
+        AlertKind: ("threshold" | "forecast" | "anomaly" | "incomplete") | string;
         /** @description An alert rule as the API answers it. */
         AlertRule: {
             /** @description Who created it: `usr_...` or `sp_...`. */
@@ -2674,6 +3020,192 @@ export interface components {
         BranchScopeWord: ("workspace" | "table") | string;
         /** @description A branch's life. */
         BranchStateWord: ("live" | "discarding") | string;
+        /** @description An alert that a month has used up: it does not come again in that month, also when the spending falls. */
+        BudgetAlert: {
+            /**
+             * Format: date-time
+             * @description When it came up.
+             */
+            at: string;
+            /** @description The day of an anomaly. */
+            day?: string | null;
+            /** @description What it is about. */
+            kind: components["schemas"]["AlertKind"];
+            /** @description The month, `2026-12`. */
+            month: string;
+            /** @description Whether it had an event of its own; false for a threshold passed together with a higher one. */
+            sent: boolean;
+            /**
+             * Format: int32
+             * @description The percentage of a threshold.
+             */
+            threshold?: number | null;
+        };
+        /** @description A budget. */
+        BudgetBody: {
+            /**
+             * Format: int64
+             * @description The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.
+             */
+            amount: number;
+            /** @description Whether it alerts on an unusual day. */
+            anomaly: boolean;
+            /**
+             * Format: date-time
+             * @description When it was created.
+             */
+            created_at: string;
+            /** @description Where its alerts go. */
+            destination_ids: string[];
+            /** @description Whether it alerts on its forecast. */
+            forecast: boolean;
+            /** @description Its id (`bud_...`). */
+            id: string;
+            /** @description Its name. */
+            name: string;
+            /** @description What it counts. */
+            scope: components["schemas"]["BudgetScope"];
+            /** @description The name of the team or compute; null for another scope and when it is deleted. */
+            scope_name?: string | null;
+            /** @description Whether what it counts is still there. */
+            scope_state: components["schemas"]["ScopeState"];
+            /** @description The percentages that alert, in order. */
+            thresholds: number[];
+            /** @description The unit of its amount. */
+            unit: components["schemas"]["BudgetUnit"];
+            /**
+             * Format: int64
+             * @description Raised by every change; the `ETag`.
+             */
+            version: number;
+        };
+        /** @description A budget to create. */
+        BudgetCreate: {
+            /**
+             * Format: int64
+             * @description The amount for a calendar month in UTC.
+             */
+            amount: number;
+            /** @description Whether it alerts on a day that used more than twice what its weekday usually does; `true` when absent. */
+            anomaly?: boolean;
+            /** @description Where its alerts go. Must be empty: there are no notification destinations yet. */
+            destination_ids?: string[];
+            /** @description Whether it alerts when the month is on its way past the amount; `true` when absent. */
+            forecast?: boolean;
+            /** @description Its name, 1 to 128 characters, once in the workspace. */
+            name: string;
+            /** @description What it counts. Cannot be changed later. */
+            scope: components["schemas"]["BudgetScopeCreate"];
+            /** @description The percentages of the amount that alert, each once; 50, 80 and 100 when absent. */
+            thresholds?: number[];
+            /**
+             * @description The unit of its amount. Cannot be changed later. `cost` needs a rate on every size.
+             * @enum {string}
+             */
+            unit: "core_hours" | "cost";
+        };
+        /** @description A page of budgets. */
+        BudgetList: {
+            /** @description The budgets the caller may read, by name. */
+            items: components["schemas"]["BudgetBody"][];
+            /** @description The next page's token; null on the last page. */
+            next_page_token?: string | null;
+        };
+        /** @description A change of a budget: the fields to set. An absent field stays as it is. */
+        BudgetPatch: {
+            /**
+             * Format: int64
+             * @description The amount for a month.
+             */
+            amount?: number;
+            /** @description Whether it alerts on an unusual day. */
+            anomaly?: boolean;
+            /** @description Where its alerts go. Must be empty: there are no notification destinations yet. */
+            destination_ids?: string[];
+            /** @description Whether it alerts on its forecast. */
+            forecast?: boolean;
+            /** @description Its name. */
+            name?: string;
+            /** @description All percentages that alert. */
+            thresholds?: number[];
+        };
+        /** @description What a budget counts. */
+        BudgetScope: {
+            kind: "workspace" | string;
+        } | {
+            /** @description The team's id. */
+            id: string;
+            kind: "team" | string;
+        } | {
+            /** @description The compute's id. */
+            id: string;
+            kind: "compute" | string;
+        } | {
+            /** @description The job's id. */
+            id: string;
+            kind: "job" | string;
+        } | {
+            /** @description A declared key, or `query_tag`. */
+            key: string;
+            kind: "tag" | string;
+            /** @description The value. */
+            value: string;
+        };
+        /**
+         * @description What a new budget counts: the kind and the fields of that kind, no others. A request has one closed object where an
+         *     answer has [`BudgetScope`], whose kinds may grow.
+         */
+        BudgetScopeCreate: {
+            /** @description The id of the team, compute or job; for these kinds only. */
+            id?: string;
+            /** @description A declared cost tag key, or `query_tag`; for `tag` only. */
+            key?: string;
+            /** @description The kind. */
+            kind: components["schemas"]["BudgetScopeKind"];
+            /** @description The tag's value; for `tag` only. */
+            value?: string;
+        };
+        /**
+         * @description What kind of thing a new budget counts.
+         * @enum {string}
+         */
+        BudgetScopeKind: "workspace" | "team" | "compute" | "job" | "tag";
+        /** @description Whether a budget can be worked out. */
+        BudgetState: ("ok" | "incomplete") | string;
+        /** @description Where a budget stands in the present month. */
+        BudgetStatus: {
+            /** @description The alerts of this month and the one before, the newest first. */
+            alerts: components["schemas"]["BudgetAlert"][];
+            /** @description The budget's id. */
+            budget_id: string;
+            /** @description The sizes that ran and have no core count. */
+            cores_missing_sizes: string[];
+            /** @description The sizes that ran and have no rate. */
+            cost_missing_sizes: string[];
+            /**
+             * Format: int64
+             * @description The spending at the month's end at the pace of the last days; null before day 4 and with too few days.
+             */
+            forecast?: number | null;
+            /** @description The day on which the amount is reached at that pace; null when it is not in this month or is reached already. */
+            forecast_date?: string | null;
+            /** @description The month, `2026-12`. */
+            month: string;
+            /**
+             * Format: int64
+             * @description Used so far, in the budget's unit, rounded down; null when it cannot be worked out.
+             */
+            spent?: number | null;
+            /**
+             * Format: int64
+             * @description The part of `spent` that no longer changes.
+             */
+            spent_final?: number | null;
+            /** @description Whether it can be worked out. */
+            state: components["schemas"]["BudgetState"];
+        };
+        /** @description The unit of a budget's amounts. */
+        BudgetUnit: ("core_hours" | "cost") | string;
         /** @description What the caller may do in a workspace. */
         CapabilityReport: {
             /** @description The console pages that are not, with the reason. */
@@ -2770,6 +3302,13 @@ export interface components {
              *     else by its position from 0 (`/panels/revenue/source/sql`).
              */
             path: string;
+        };
+        /** @description `PATCH /org/agents/{agent}`, with `If-Match`. */
+        ChangeAgent: {
+            /** @description The new purpose. */
+            purpose?: string;
+            /** @description The new software; an empty string clears it. */
+            software?: string;
         };
         /** @description What a change did. */
         ChangeKind: ("added" | "removed" | "changed" | "moved") | string;
@@ -3123,6 +3662,59 @@ export interface components {
         ComputeSizeList: {
             /** @description In the admin's order. */
             items: components["schemas"]["ComputeSize"][];
+        };
+        /** @description A compute token for the caller (X10). */
+        ComputeToken: {
+            /**
+             * Format: date-time
+             * @description When it ends (RFC 3339).
+             */
+            expires_at: string;
+            /** @description The token, for the compute's Spark Connect or Flight SQL endpoint. */
+            token: components["schemas"]["Secret"];
+        };
+        /** @description One declared cost tag key. */
+        CostTagKey: {
+            /** @description What the key is for, at most 200 characters; may be empty. */
+            description?: string;
+            /** @description The key: a lower case letter, then lower case letters, digits and `_`, at most 32 characters. */
+            key: string;
+        };
+        /** @description The whole list of declared keys, as a `PUT` sends it. */
+        CostTagKeys: {
+            /** @description The keys, at most 10, each once. Keys that are not in it are no longer declared. */
+            keys: components["schemas"]["CostTagKey"][];
+        };
+        /** @description The organization's cost tag keys. */
+        CostTags: {
+            /** @description The keys that always count, declared or not. They cannot be in `keys`. */
+            built_in: string[];
+            /** @description The declared keys, in the order they were sent. */
+            keys: components["schemas"]["CostTagKey"][];
+            /**
+             * Format: int64
+             * @description Raised by every change; the `ETag`. `0` while nothing was ever declared.
+             */
+            version: number;
+        };
+        /** @description `POST /org/agents`. */
+        CreateAgent: {
+            /** @description Unique among the organization's live agents; fixed. */
+            name: string;
+            /** @description A person or a team. */
+            owner: components["schemas"]["AgentOwner"];
+            /** @description One line: what it is for. */
+            purpose: string;
+            /** @description What runs it, as stated. */
+            software?: string;
+        };
+        /** @description `POST /org/agents/{agent}/credentials`. */
+        CreateCredential: {
+            /**
+             * Format: date-time
+             * @description When it ends; at most the organization's longest life, which is also the default.
+             */
+            expires_at?: string;
         };
         CreateDashboard: {
             /** @description The document of version 1. */
@@ -3560,9 +4152,22 @@ export interface components {
             bytes_scanned: number;
             /**
              * Format: double
-             * @description Compute-hours: null in phase 1 (no `usage_hours` yet).
+             * @description The computes' running time, in hours, also the part that costs nothing. Null when `basis` is `queries`. Below
+             *     zero when a correction takes more from a group than the range has of it.
              */
             compute_hours?: number | null;
+            /**
+             * Format: double
+             * @description The running time that costs, times the cores of each size. Null also when the cores of one of its sizes are not
+             *     known (`cores_missing_sizes`).
+             */
+            core_hours?: number | null;
+            /**
+             * Format: int64
+             * @description Its cost at today's rates, in the smallest unit of the operator's currency. Null also when a size that ran in
+             *     the range has no rate (`cost_missing_sizes`).
+             */
+            cost?: number | null;
             /**
              * Format: int64
              * @description Their CPU time, in nanoseconds.
@@ -3750,7 +4355,7 @@ export interface components {
              */
             y: number;
         };
-        /** @description One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job). */
+        /** @description One group: a key is null when the answer is not grouped by it or the group has none; `kind` says why. */
         Group: components["schemas"]["Figures"] & {
             /** @description The agent's id: the actor when it is an agent, else the principal when it is one. */
             agent?: string | null;
@@ -3760,16 +4365,24 @@ export interface components {
             compute?: string | null;
             /** @description The compute's name. */
             compute_name?: string | null;
-            /** @description The UTC day of the queries' end, `YYYY-MM-DD`. */
+            /** @description The UTC day of the queries' end and of the hours, `YYYY-MM-DD`. */
             day?: string | null;
             /** @description The job's id. */
             job?: string | null;
+            /** @description What the keys stand for. */
+            kind: components["schemas"]["Kind"];
             /** @description The principal's id (`usr_...`, `sp_...`). */
             person?: string | null;
             /** @description The principal's kind (`person`, `service`, `agent`). */
             person_kind?: string | null;
             /** @description The principal's name. */
             person_name?: string | null;
+            /** @description The value of the cost tag. */
+            tag?: string | null;
+            /** @description The id of the team that owns the compute or job (`team_...`). */
+            team?: string | null;
+            /** @description The team's name; null also when the team is gone. */
+            team_name?: string | null;
         };
         /** @description Where a take over is. */
         HandoverState: "handing_over" | string;
@@ -3813,6 +4426,8 @@ export interface components {
             /** @description The console's state (`running`, `stopped`, `starting`, ...). */
             state: string;
         };
+        /** @description How idle time is known. */
+        IdleBasis: "inferred" | string;
         /** @description An invitation or a reset code, as its page shows it. */
         Invitation: {
             /** @description The address, masked (`a***@example.com`). */
@@ -3857,6 +4472,11 @@ export interface components {
             /** @description `Bearer`. */
             token_type: string;
         };
+        /** @description Which work has its job on its time. */
+        JobAttribution: {
+            /** @description The kinds of task whose queries carry their job. The time of every other kind counts under no job. */
+            task_kinds: string[];
+        };
         /** @description A kernel of a session. */
         Kernel: {
             /** @description Its id. */
@@ -3896,6 +4516,13 @@ export interface components {
         KernelStopReason: ("idle" | "lifetime") | string;
         /** @description Why a kernel stopped. */
         KernelStopped: ("user" | "idle" | "lifetime" | "admin" | "crash") | string;
+        /** @description The `platform` key set: a JWKS (RFC 7517 section 5). */
+        KeySet: {
+            /** @description The public keys, current and still verifying. */
+            keys: unknown[];
+        };
+        /** @description What a group's keys stand for. */
+        Kind: ("value" | "none" | "other" | "idle" | "not_attributed") | string;
         /** @description `last_failure`: the newest member's end, as the compute's event says it. */
         LastFailure: {
             /** @description When (RFC 3339). */
@@ -4036,6 +4663,11 @@ export interface components {
             /** @description The kind's parameters. */
             params?: Record<string, never>;
         };
+        /** @description The answer to a new credential: the only place its secret is ever shown. */
+        NewCredential: components["schemas"]["AgentCredential"] & {
+            /** @description The secret. */
+            client_secret: components["schemas"]["Secret"];
+        };
         /** @description The body of a rule. */
         NewFlagRule: {
             /** @description An RFC 3339 time from which the rule no longer applies. */
@@ -4120,6 +4752,13 @@ export interface components {
             name: string;
             /** @description An `https` address. */
             url: string;
+        };
+        /** @description A compute whose running time nobody measures. */
+        NotMetered: {
+            /** @description The compute (`cmp_...`). */
+            id: string;
+            /** @description Its name. */
+            name: string;
         };
         /** @description Editing is being handed over to the caller. */
         NotebookHandover: {
@@ -4840,7 +5479,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan" | "branch") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "file" | "notebook session" | "kernel" | "project plan" | "branch") | string;
         };
         /** @description `POST …:restore`. */
         RestoreVersion: {
@@ -5029,6 +5668,8 @@ export interface components {
              */
             version: number;
         };
+        /** @description Whether what the budget counts is still there. */
+        ScopeState: ("active" | "deleted" | "not_declared") | string;
         /** @description A second step a person can take at sign-in; an open value. */
         SecondStepKind: ("totp" | "passkey") | string;
         /** Format: password */
@@ -5215,6 +5856,8 @@ export interface components {
         };
         /** @description Where a sign-in stands after a call; an open value. */
         SignInState: ("signed_in" | "second_step" | "enrol") | string;
+        /** @description As whom somebody suspends or resumes an agent. An organization admin who also owns it acts as an admin. */
+        Standing: ("owner" | "org_admin") | string;
         /** @description A statement as the routes answer it. */
         StatementBody: {
             /** @description The compute's name. */
@@ -5289,6 +5932,11 @@ export interface components {
         StatementsUnavailable: ("no_member" | "engine_has_no_statements" | "engine_lacks_compute_audience" | "job_compute" | "registered") | string;
         /** @description The request's support id: its W3C trace id, also in the `X-Request-Id` header. */
         SupportId: string;
+        /** @description `POST /org/agents/{agent}:suspend`. */
+        SuspendAgent: {
+            /** @description Why; on the agent's page and in the audit record. One line of at most 500 characters. */
+            reason?: string;
+        };
         /** @description Moves a session to another compute. */
         SwitchNotebookCompute: {
             /** @description The name of a compute the caller may use. */
@@ -5408,6 +6056,11 @@ export interface components {
         };
         /** @description What a token may do: a cap on its holder's grants, never wider. */
         TokenScope: ("read" | "run" | "write") | string;
+        /** @description `POST /org/agents/{agent}:transfer`. */
+        TransferAgent: {
+            /** @description The new owner. */
+            owner: components["schemas"]["AgentOwner"];
+        };
         /** @description `POST /{catalogs|schemas|objects}/{id}:undrop` answer: what came back. */
         UndropAnswer: {
             /**
@@ -5455,25 +6108,49 @@ export interface components {
             note?: string | null;
         };
         /** @description What the figures are counted from. */
-        UsageBasis: "queries" | string;
+        UsageBasis: ("queries" | "hours") | string;
         /** @description The answer of `GET /api/v1/w/{ws}/usage`. */
         UsageBody: {
-            /** @description What the figures count (`queries` in phase 1). */
+            /** @description What the figures count. */
             basis: components["schemas"]["UsageBasis"];
             /**
              * Format: double
-             * @description Compute-hours of the range: null in phase 1.
+             * @description Compute-hours of the range, as in `totals`.
              */
             compute_hours?: number | null;
+            /**
+             * Format: double
+             * @description Core-hours of the range, as in `totals`.
+             */
+            core_hours?: number | null;
+            /** @description The sizes whose cores are not known, since no list has them. */
+            cores_missing_sizes: string[];
+            /**
+             * Format: int64
+             * @description Cost of the range, as in `totals`. The groups' costs add up to it, those that were left out included.
+             */
+            cost?: number | null;
+            /** @description The sizes that ran and have no rate. */
+            cost_missing_sizes: string[];
             /**
              * Format: date-time
              * @description The range's start (RFC 3339), inclusive.
              */
             from: string;
-            /** @description The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`). */
+            /** @description The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`, `team`, `tag:<key>`). */
             group_by: string[];
-            /** @description The groups, by day, person, agent, job then compute; empty with no `group_by`. */
+            /** @description The groups, by day, person, agent, job, compute, team then tag; empty with no `group_by`. */
             groups: components["schemas"]["Group"][];
+            /** @description How idle time is known. */
+            idle_basis: components["schemas"]["IdleBasis"];
+            /** @description Whether no hour of the range changes any more. A late record is then counted in a later hour. */
+            is_final: boolean;
+            /** @description Which work has its job on its time. */
+            job_attribution: components["schemas"]["JobAttribution"];
+            /** @description The registered computes, whose running time is in no figure; empty for a caller who is no admin. */
+            not_metered_computes: components["schemas"]["NotMetered"][];
+            /** @description The cost tag keys with more values in a month than count by name; the rest is in the group of kind `other`. */
+            other_keys: string[];
             /** @description Whose queries are counted. */
             scope: components["schemas"]["UsageScope"];
             /**
@@ -5481,10 +6158,16 @@ export interface components {
              * @description The range's end (RFC 3339), exclusive.
              */
             to: string;
-            /** @description The sums over every query of the range the caller may see, cut groups included. */
+            /** @description The sums over everything in the range the caller may see, cut groups included. */
             totals: components["schemas"]["Figures"];
             /** @description Whether groups past [`GROUP_LIMIT`] were left out (the totals still count them). */
             truncated: boolean;
+            /**
+             * Format: double
+             * @description The part of the queries' time, from 0 to 1, that was shared by wall time, since a query had no CPU figure. Null
+             *     without such time.
+             */
+            wall_share?: number | null;
             /** @description The workspace (`ws_...`). */
             workspace_id: string;
         };
@@ -5876,6 +6559,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Invitation"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_platform_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key set. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeySet"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -6996,6 +7712,476 @@ export interface operations {
             };
         };
     };
+    list_agents: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["Agent"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgent"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_agent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeAgent"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_agent_credentials: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The credentials. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["AgentCredential"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_agent_credential: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCredential"];
+            };
+        };
+        responses: {
+            /** @description The credential. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewCredential"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_agent_credential: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                credential: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resume_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    suspend_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SuspendAgent"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    transfer_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferAgent"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     search_org_audit: {
         parameters: {
             query?: {
@@ -7076,6 +8262,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEntry"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_cost_tags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The keys. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostTags"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    declare_cost_tags: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CostTagKeys"];
+            };
+        };
+        responses: {
+            /** @description The keys. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostTags"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -9418,6 +10683,136 @@ export interface operations {
             };
         };
     };
+    list_workspace_agents: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["Agent"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admit_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdmitAgent"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_agent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_alert_rules: {
         parameters: {
             query?: {
@@ -9961,6 +11356,260 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_budgets: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of budgets. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_budget: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetCreate"];
+            };
+        };
+        responses: {
+            /** @description The budget. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetBody"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                budget: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The budget. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetBody"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_budget: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                budget: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_budget: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                budget: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetPatch"];
+            };
+        };
+        responses: {
+            /** @description The budget. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetBody"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_budget_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                budget: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The status. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetStatus"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
@@ -10888,6 +12537,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutoDecisionList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_compute_token: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The token. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeToken"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -14322,7 +16014,7 @@ export interface operations {
     get_usage: {
         parameters: {
             query?: {
-                /** @description A comma list of `person`, `agent`, `job`, `compute` and `day`: the groups the answer holds besides the totals; absent, totals only. */
+                /** @description A comma list of `person`, `agent`, `job`, `compute`, `day`, `team` and one `tag:<key>` of a cost tag: the groups the answer holds besides the totals; absent, totals only. `team` and `tag:<key>` need a range that starts in the last 35 days. */
                 group_by?: string;
                 /** @description The range's start (RFC 3339, inclusive); absent, 30 days before `to`. At most 366 days before `to`. */
                 from?: string;

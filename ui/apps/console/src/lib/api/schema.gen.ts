@@ -2467,7 +2467,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The workspace's usage in a range: totals and groups by person, agent, job, compute or day (phase 1: from the query history, no compute-hours). */
+    /** The workspace's usage in a range: its queries, compute-hours, core-hours and cost, in total and by person, agent, job, compute, day, team or a cost tag. */
     get: operations["get_usage"];
     put?: never;
     post?: never;
@@ -2522,6 +2522,91 @@ export interface paths {
     put?: never;
     /** Purges a dropped catalog and everything in the trash under it for good, also what was dropped before it. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json. */
     post: operations["purge_catalog"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/audit/actions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The registered audit actions. */
+    get: operations["list_audit_actions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/audit": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A workspace's audit records, newest first: every record for an admin, else the caller's own. A read of other people's records leaves an audit record itself, one for each page. */
+    get: operations["search_audit"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/audit/{record}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One audit record of a workspace. A read of another person's record leaves an audit record itself. */
+    get: operations["get_audit_record"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/org/audit": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The organization's own audit records, newest first, for its admins; a workspace's records are in that workspace's list. A read of other people's records leaves an audit record itself, one for each page. */
+    get: operations["search_org_audit"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/org/audit/{record}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One of the organization's own audit records, for its admins. A read of another person's record leaves an audit record itself. */
+    get: operations["get_org_audit_record"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2980,6 +3065,78 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/org/cost-tags": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The cost tag keys the organization declares. */
+    get: operations["get_cost_tags"];
+    /** Replaces the list of cost tag keys the organization declares. */
+    put: operations["declare_cost_tags"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/budgets": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's budgets by name: all for an admin, else those of the caller's teams. */
+    get: operations["list_budgets"];
+    put?: never;
+    /** Creates a budget for a calendar month. It alerts and stops nothing. */
+    post: operations["create_budget"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/budgets/{budget}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One budget. */
+    get: operations["get_budget"];
+    put?: never;
+    post?: never;
+    /** Deletes a budget and the list of its alerts. */
+    delete: operations["delete_budget"];
+    options?: never;
+    head?: never;
+    /** Changes a budget; its scope and unit stay. An alert that its month has used up does not come again. */
+    patch: operations["update_budget"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/budgets/{budget}/status": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What a budget's month has used, its forecast and its alerts. */
+    get: operations["get_budget_status"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3408,7 +3565,8 @@ export interface components {
       bytes_scanned: number;
       /**
        * Format: double
-       * @description Compute-hours: null in phase 1 (no `usage_hours` yet).
+       * @description The computes' running time, in hours, also the part that costs nothing. Null when `basis` is `queries`. Below
+       *     zero when a correction takes more from a group than the range has of it.
        */
       compute_hours?: number | null;
       /**
@@ -3426,8 +3584,20 @@ export interface components {
        * @description Their wall time, in nanoseconds.
        */
       wall_ns: number;
+      /**
+       * Format: double
+       * @description The running time that costs, times the cores of each size. Null also when the cores of one of its sizes are not
+       *     known (`cores_missing_sizes`).
+       */
+      core_hours?: number | null;
+      /**
+       * Format: int64
+       * @description Its cost at today's rates, in the smallest unit of the operator's currency. Null also when a size that ran in
+       *     the range has no rate (`cost_missing_sizes`).
+       */
+      cost?: number | null;
     };
-    /** @description One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job). */
+    /** @description One group: a key is null when the answer is not grouped by it or the group has none; `kind` says why. */
     Group: components["schemas"]["Figures"] & {
       /** @description The agent's id: the actor when it is an agent, else the principal when it is one. */
       agent?: string | null;
@@ -3437,7 +3607,7 @@ export interface components {
       compute?: string | null;
       /** @description The compute's name. */
       compute_name?: string | null;
-      /** @description The UTC day of the queries' end, `YYYY-MM-DD`. */
+      /** @description The UTC day of the queries' end and of the hours, `YYYY-MM-DD`. */
       day?: string | null;
       /** @description The job's id. */
       job?: string | null;
@@ -3447,19 +3617,27 @@ export interface components {
       person_kind?: string | null;
       /** @description The principal's name. */
       person_name?: string | null;
+      /** @description What the keys stand for. */
+      kind: components["schemas"]["Kind"];
+      /** @description The value of the cost tag. */
+      tag?: string | null;
+      /** @description The id of the team that owns the compute or job (`team_...`). */
+      team?: string | null;
+      /** @description The team's name; null also when the team is gone. */
+      team_name?: string | null;
     };
     /**
      * @description What the figures are counted from.
      * @enum {string}
      */
-    UsageBasis: "queries";
+    UsageBasis: "queries" | "hours";
     /** @description The answer of `GET /api/v1/w/{ws}/usage`. */
     UsageBody: {
-      /** @description What the figures count (`queries` in phase 1). */
+      /** @description What the figures count. */
       basis: components["schemas"]["UsageBasis"];
       /**
        * Format: double
-       * @description Compute-hours of the range: null in phase 1.
+       * @description Compute-hours of the range, as in `totals`.
        */
       compute_hours?: number | null;
       /**
@@ -3467,9 +3645,9 @@ export interface components {
        * @description The range's start (RFC 3339), inclusive.
        */
       from: string;
-      /** @description The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`). */
+      /** @description The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`, `team`, `tag:<key>`). */
       group_by: string[];
-      /** @description The groups, by day, person, agent, job then compute; empty with no `group_by`. */
+      /** @description The groups, by day, person, agent, job, compute, team then tag; empty with no `group_by`. */
       groups: components["schemas"]["Group"][];
       /** @description Whose queries are counted. */
       scope: components["schemas"]["UsageScope"];
@@ -3478,12 +3656,42 @@ export interface components {
        * @description The range's end (RFC 3339), exclusive.
        */
       to: string;
-      /** @description The sums over every query of the range the caller may see, cut groups included. */
+      /** @description The sums over everything in the range the caller may see, cut groups included. */
       totals: components["schemas"]["Figures"];
       /** @description Whether groups past [`GROUP_LIMIT`] were left out (the totals still count them). */
       truncated: boolean;
       /** @description The workspace (`ws_...`). */
       workspace_id: string;
+      /**
+       * Format: double
+       * @description Core-hours of the range, as in `totals`.
+       */
+      core_hours?: number | null;
+      /** @description The sizes whose cores are not known, since no list has them. */
+      cores_missing_sizes: string[];
+      /**
+       * Format: int64
+       * @description Cost of the range, as in `totals`. The groups' costs add up to it, those that were left out included.
+       */
+      cost?: number | null;
+      /** @description The sizes that ran and have no rate. */
+      cost_missing_sizes: string[];
+      /** @description How idle time is known. */
+      idle_basis: components["schemas"]["IdleBasis"];
+      /** @description Whether no hour of the range changes any more. A late record is then counted in a later hour. */
+      is_final: boolean;
+      /** @description Which work has its job on its time. */
+      job_attribution: components["schemas"]["JobAttribution"];
+      /** @description The registered computes, whose running time is in no figure; empty for a caller who is no admin. */
+      not_metered_computes: components["schemas"]["NotMetered"][];
+      /** @description The cost tag keys with more values in a month than count by name; the rest is in the group of kind `other`. */
+      other_keys: string[];
+      /**
+       * Format: double
+       * @description The part of the queries' time, from 0 to 1, that was shared by wall time, since a query had no CPU figure. Null
+       *     without such time.
+       */
+      wall_share?: number | null;
     };
     /**
      * @description Whose queries the answer holds.
@@ -3847,10 +4055,7 @@ export interface components {
       text: string;
     };
     WorkspaceList: {
-      items: {
-        id: string;
-        name: string;
-      }[];
+      items: components["schemas"]["Workspace"][];
       next_page_token?: string;
     };
     Capabilities: {
@@ -5962,6 +6167,107 @@ export interface components {
       /** @description The new comment; null removes it. */
       comment?: string | null;
     };
+    /** @description An audit action. */
+    AuditActionInfo: {
+      /** @description The name a record holds, `<resource>.<verb>`. */
+      action: string;
+      /** @description Whether it is an audited read. */
+      audited_read: boolean;
+      /** @description The fields its `changes` may hold. */
+      changes: components["schemas"]["AuditFieldInfo"][];
+      /** @description The ids of the operations that make it. */
+      operations: string[];
+      /** @description The resource. */
+      resource: string;
+      /** @description The verb. */
+      verb: string;
+    };
+    /** @description The body of `GET /api/v1/audit/actions`. */
+    AuditActions: {
+      /** @description The actions, in order of the name. */
+      actions: components["schemas"]["AuditActionInfo"][];
+    };
+    /** @description One field that changed. */
+    AuditChange: {
+      /** @description The field. */
+      field: string;
+      /** @description Its value before; `<changed>` for a secret, null when it had none. */
+      from?: string | null;
+      /** @description Its value after; `<changed>` for a secret, null when it has none. */
+      to?: string | null;
+    };
+    /** @description One audit record. */
+    AuditEntry: {
+      /** @description The action, one of `GET /api/v1/audit/actions`. */
+      action: string;
+      actor?: components["schemas"]["AuditParty"] | null;
+      /** @description When it was written (RFC 3339). */
+      at: string;
+      /** @description How a refusal was decided, for an admin; else null. */
+      chain?: unknown;
+      /** @description The fields that changed. */
+      changes: components["schemas"]["AuditChange"][];
+      /** @description `console`, `cli`, `api`, `mcp` or `engine`. */
+      client?: string | null;
+      /** @description The client's address, for an admin and for the record's principal; else null. */
+      client_ip?: string | null;
+      /** @description The compute, when the action is one of a compute or ran on one. */
+      compute_id?: string | null;
+      /** @description Other facts, by name. */
+      details: unknown;
+      /** @description The record's id (`aud_`). */
+      id: string;
+      object?: components["schemas"]["AuditObject"] | null;
+      /** @description The id of the principal the actor acted for. */
+      on_behalf_of?: string | null;
+      /** @description `allowed`, `denied` or `failed`. */
+      outcome: string;
+      principal?: components["schemas"]["AuditParty"] | null;
+      /** @description The privilege that was checked. */
+      privilege?: string | null;
+      /** @description The query. */
+      query_id?: string | null;
+      /** @description Why it was denied or failed, as an error class or code. */
+      reason_class?: string | null;
+      /**
+       * Format: int64
+       * @description How many equal refusals this record stands for, when it stands for more than one.
+       */
+      repeat_count?: number | null;
+      /** @description `platform` or `engine`. */
+      source: string;
+      /** @description The request's support id. */
+      support_id?: string | null;
+      /** @description The token's id, never its value. */
+      token_id?: string | null;
+      /** @description The client's user agent, as `client_ip`. */
+      user_agent?: string | null;
+    };
+    /** @description A field of an audit action's `changes`. */
+    AuditFieldInfo: {
+      /** @description The field's name. */
+      name: string;
+      /** @description Whether it is a secret: the record says it changed, never from what to what. */
+      secret: boolean;
+    };
+    /** @description What was acted on. */
+    AuditObject: {
+      /** @description Its id, when it has one. */
+      id?: string | null;
+      /** @description Its kind, such as `workspace`. */
+      kind: string;
+      /** @description Its name at the time, when the record holds it. */
+      name?: string | null;
+    };
+    /** @description Who acted, or for whom. */
+    AuditParty: {
+      /** @description Its id (`usr_` or `sp_`). */
+      id: string;
+      /** @description `person`, `service` or `agent`. */
+      kind?: string | null;
+      /** @description Its name when the record was written, else its name now; null when it has none. */
+      name?: string | null;
+    };
     /** @description One object in a list, without its document. */
     ObjectSummary: {
       /** @description When it was created (RFC 3339). */
@@ -6528,6 +6834,264 @@ export interface components {
       /** @description The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`. */
       warehouse: string;
     };
+    /**
+     * @description What an alert is about.
+     * @enum {string}
+     */
+    AlertKind: "threshold" | "forecast" | "anomaly" | "incomplete";
+    /** @description An alert that a month has used up: it does not come again in that month, also when the spending falls. */
+    BudgetAlert: {
+      /**
+       * Format: date-time
+       * @description When it came up.
+       */
+      at: string;
+      /** @description The day of an anomaly. */
+      day?: string | null;
+      /** @description What it is about. */
+      kind: components["schemas"]["AlertKind"];
+      /** @description The month, `2026-12`. */
+      month: string;
+      /** @description Whether it had an event of its own; false for a threshold passed together with a higher one. */
+      sent: boolean;
+      /**
+       * Format: int32
+       * @description The percentage of a threshold.
+       */
+      threshold?: number | null;
+    };
+    /** @description A budget. */
+    BudgetBody: {
+      /**
+       * Format: int64
+       * @description The amount for a calendar month in UTC. An alert level, not a limit: nothing is stopped.
+       */
+      amount: number;
+      /** @description Whether it alerts on an unusual day. */
+      anomaly: boolean;
+      /**
+       * Format: date-time
+       * @description When it was created.
+       */
+      created_at: string;
+      /** @description Where its alerts go. */
+      destination_ids: string[];
+      /** @description Whether it alerts on its forecast. */
+      forecast: boolean;
+      /** @description Its id (`bud_...`). */
+      id: string;
+      /** @description Its name. */
+      name: string;
+      /** @description What it counts. */
+      scope: components["schemas"]["BudgetScope"];
+      /** @description The name of the team or compute; null for another scope and when it is deleted. */
+      scope_name?: string | null;
+      /** @description Whether what it counts is still there. */
+      scope_state: components["schemas"]["ScopeState"];
+      /** @description The percentages that alert, in order. */
+      thresholds: number[];
+      /** @description The unit of its amount. */
+      unit: components["schemas"]["BudgetUnit"];
+      /**
+       * Format: int64
+       * @description Raised by every change; the `ETag`.
+       */
+      version: number;
+    };
+    /** @description A budget to create. */
+    BudgetCreate: {
+      /**
+       * Format: int64
+       * @description The amount for a calendar month in UTC.
+       */
+      amount: number;
+      /** @description Whether it alerts on a day that used more than twice what its weekday usually does; `true` when absent. */
+      anomaly?: boolean;
+      /** @description Where its alerts go. Must be empty: there are no notification destinations yet. */
+      destination_ids?: string[];
+      /** @description Whether it alerts when the month is on its way past the amount; `true` when absent. */
+      forecast?: boolean;
+      /** @description Its name, 1 to 128 characters, once in the workspace. */
+      name: string;
+      /** @description What it counts. Cannot be changed later. */
+      scope: components["schemas"]["BudgetScopeCreate"];
+      /** @description The percentages of the amount that alert, each once; 50, 80 and 100 when absent. */
+      thresholds?: number[];
+      /**
+       * @description The unit of its amount. Cannot be changed later. `cost` needs a rate on every size.
+       * @enum {string}
+       */
+      unit: "core_hours" | "cost";
+    };
+    /** @description A page of budgets. */
+    BudgetList: {
+      /** @description The budgets the caller may read, by name. */
+      items: components["schemas"]["BudgetBody"][];
+      /** @description The next page's token; null on the last page. */
+      next_page_token?: string | null;
+    };
+    /** @description A change of a budget: the fields to set. An absent field stays as it is. */
+    BudgetPatch: {
+      /**
+       * Format: int64
+       * @description The amount for a month.
+       */
+      amount?: number;
+      /** @description Whether it alerts on an unusual day. */
+      anomaly?: boolean;
+      /** @description Where its alerts go. Must be empty: there are no notification destinations yet. */
+      destination_ids?: string[];
+      /** @description Whether it alerts on its forecast. */
+      forecast?: boolean;
+      /** @description Its name. */
+      name?: string;
+      /** @description All percentages that alert. */
+      thresholds?: number[];
+    };
+    /** @description What a budget counts. */
+    BudgetScope:
+      | {
+          /** @enum {string} */
+          kind: "workspace";
+        }
+      | {
+          /** @description The team's id. */
+          id: string;
+          /** @enum {string} */
+          kind: "team";
+        }
+      | {
+          /** @description The compute's id. */
+          id: string;
+          /** @enum {string} */
+          kind: "compute";
+        }
+      | {
+          /** @description The job's id. */
+          id: string;
+          /** @enum {string} */
+          kind: "job";
+        }
+      | {
+          /** @description A declared key, or `query_tag`. */
+          key: string;
+          /** @enum {string} */
+          kind: "tag";
+          /** @description The value. */
+          value: string;
+        };
+    /**
+     * @description What a new budget counts: the kind and the fields of that kind, no others. A request has one closed object where an
+     *     answer has [`BudgetScope`], whose kinds may grow.
+     */
+    BudgetScopeCreate: {
+      /** @description The id of the team, compute or job; for these kinds only. */
+      id?: string;
+      /** @description A declared cost tag key, or `query_tag`; for `tag` only. */
+      key?: string;
+      /** @description The kind. */
+      kind: components["schemas"]["BudgetScopeKind"];
+      /** @description The tag's value; for `tag` only. */
+      value?: string;
+    };
+    /**
+     * @description What kind of thing a new budget counts.
+     * @enum {string}
+     */
+    BudgetScopeKind: "workspace" | "team" | "compute" | "job" | "tag";
+    /**
+     * @description Whether a budget can be worked out.
+     * @enum {string}
+     */
+    BudgetState: "ok" | "incomplete";
+    /** @description Where a budget stands in the present month. */
+    BudgetStatus: {
+      /** @description The alerts of this month and the one before, the newest first. */
+      alerts: components["schemas"]["BudgetAlert"][];
+      /** @description The budget's id. */
+      budget_id: string;
+      /** @description The sizes that ran and have no core count. */
+      cores_missing_sizes: string[];
+      /** @description The sizes that ran and have no rate. */
+      cost_missing_sizes: string[];
+      /**
+       * Format: int64
+       * @description The spending at the month's end at the pace of the last days; null before day 4 and with too few days.
+       */
+      forecast?: number | null;
+      /** @description The day on which the amount is reached at that pace; null when it is not in this month or is reached already. */
+      forecast_date?: string | null;
+      /** @description The month, `2026-12`. */
+      month: string;
+      /**
+       * Format: int64
+       * @description Used so far, in the budget's unit, rounded down; null when it cannot be worked out.
+       */
+      spent?: number | null;
+      /**
+       * Format: int64
+       * @description The part of `spent` that no longer changes.
+       */
+      spent_final?: number | null;
+      /** @description Whether it can be worked out. */
+      state: components["schemas"]["BudgetState"];
+    };
+    /**
+     * @description The unit of a budget's amounts.
+     * @enum {string}
+     */
+    BudgetUnit: "core_hours" | "cost";
+    /** @description One declared cost tag key. */
+    CostTagKey: {
+      /** @description What the key is for, at most 200 characters; may be empty. */
+      description?: string;
+      /** @description The key: a lower case letter, then lower case letters, digits and `_`, at most 32 characters. */
+      key: string;
+    };
+    /** @description The whole list of declared keys, as a `PUT` sends it. */
+    CostTagKeys: {
+      /** @description The keys, at most 10, each once. Keys that are not in it are no longer declared. */
+      keys: components["schemas"]["CostTagKey"][];
+    };
+    /** @description The organization's cost tag keys. */
+    CostTags: {
+      /** @description The keys that always count, declared or not. They cannot be in `keys`. */
+      built_in: string[];
+      /** @description The declared keys, in the order they were sent. */
+      keys: components["schemas"]["CostTagKey"][];
+      /**
+       * Format: int64
+       * @description Raised by every change; the `ETag`. `0` while nothing was ever declared.
+       */
+      version: number;
+    };
+    /**
+     * @description How idle time is known.
+     * @enum {string}
+     */
+    IdleBasis: "inferred";
+    /** @description Which work has its job on its time. */
+    JobAttribution: {
+      /** @description The kinds of task whose queries carry their job. The time of every other kind counts under no job. */
+      task_kinds: string[];
+    };
+    /**
+     * @description What a group's keys stand for.
+     * @enum {string}
+     */
+    Kind: "value" | "none" | "other" | "idle" | "not_attributed";
+    /** @description A compute whose running time nobody measures. */
+    NotMetered: {
+      /** @description The compute (`cmp_...`). */
+      id: string;
+      /** @description Its name. */
+      name: string;
+    };
+    /**
+     * @description Whether what the budget counts is still there.
+     * @enum {string}
+     */
+    ScopeState: "active" | "deleted" | "not_declared";
   };
   responses: never;
   parameters: never;
@@ -13460,7 +14024,7 @@ export interface operations {
   get_usage: {
     parameters: {
       query?: {
-        /** @description A comma list of `person`, `agent`, `job`, `compute` and `day`: the groups the answer holds besides the totals; absent, totals only. */
+        /** @description A comma list of `person`, `agent`, `job`, `compute`, `day`, `team` and one `tag:<key>` of a cost tag: the groups the answer holds besides the totals; absent, totals only. `team` and `tag:<key>` need a range that starts in the last 35 days. */
         group_by?: string;
         /** @description The range's start (RFC 3339, inclusive); absent, 30 days before `to`. At most 366 days before `to`. */
         from?: string;
@@ -13479,15 +14043,19 @@ export interface operations {
       /** @description The usage the caller may see. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["UsageBody"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
@@ -13584,6 +14152,234 @@ export interface operations {
       /** @description The error object (TA4.6). */
       default: {
         headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_audit_actions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The registered actions, in order of the name. A route registers its action when its fields are listed; until then a record may name an action this list does not have. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditActions"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  search_audit: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
+        page_token?: string;
+        /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves. */
+        principal?: string;
+        /** @description The id (`sp_`) of the agent or service that acted for someone else. */
+        actor?: string;
+        /** @description An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`. */
+        action?: string;
+        /** @description The kind of the object acted on, such as `workspace`. */
+        object_kind?: string;
+        /** @description The id of the object acted on. */
+        object_id?: string;
+        /** @description How it ended: `allowed`, `denied` or `failed`. */
+        outcome?: "allowed" | "denied" | "failed";
+        /** @description Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`. */
+        from?: string;
+        /** @description Records before this time; absent, up to now. */
+        to?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of records. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["AuditEntry"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_audit_record: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        record: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The record. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditEntry"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  search_org_audit: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, id. */
+        page_token?: string;
+        /** @description A person's (`usr_`) or service principal's (`sp_`) id: what it did, or an agent did for it. A caller who is no admin may name only themselves. */
+        principal?: string;
+        /** @description The id (`sp_`) of the agent or service that acted for someone else. */
+        actor?: string;
+        /** @description An action of `GET /api/v1/audit/actions`, or the start of one that ends in `.`, such as `compute.`. */
+        action?: string;
+        /** @description The kind of the object acted on, such as `workspace`. */
+        object_kind?: string;
+        /** @description The id of the object acted on. */
+        object_id?: string;
+        /** @description How it ended: `allowed`, `denied` or `failed`. */
+        outcome?: "allowed" | "denied" | "failed";
+        /** @description Records of this time or later; absent, 24 hours before `to`. At most 31 days before `to`. */
+        from?: string;
+        /** @description Records before this time; absent, up to now. */
+        to?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of records. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["AuditEntry"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_org_audit_record: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        record: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The record. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AuditEntry"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
@@ -15028,6 +15824,339 @@ export interface operations {
       /** @description The error object (TA4.6). */
       default: {
         headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_cost_tags: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The keys. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CostTags"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  declare_cost_tags: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CostTagKeys"];
+      };
+    };
+    responses: {
+      /** @description The keys. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CostTags"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_budgets: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of budgets. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BudgetList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_budget: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BudgetCreate"];
+      };
+    };
+    responses: {
+      /** @description The budget. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BudgetBody"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_budget: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        budget: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The budget. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BudgetBody"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_budget: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        budget: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  update_budget: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        budget: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BudgetPatch"];
+      };
+    };
+    responses: {
+      /** @description The budget. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BudgetBody"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_budget_status: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        budget: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The status. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BudgetStatus"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {

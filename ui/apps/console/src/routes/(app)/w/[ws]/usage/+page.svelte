@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Usage, `/w/{ws}/usage` (the served `GET …/usage`): the totals of a period and one table grouped by person,
-     agent, job, compute or day; both choices live in the address. The server decides whose queries count and its
-     `scope` says which. Compute hours show once the server measures them (null until then). -->
+     agent, job, compute, team, cost tag or day; both choices live in the address. The server decides whose queries
+     count and its `scope` says which. Compute hours, core hours and cost show where the answer has them, and a line
+     says what is missing from them and why. -->
 <script lang="ts">
   import "#lib/usage/usage.css";
   import { goto } from "$app/navigation";
@@ -21,13 +22,17 @@
   import {
     GROUPS,
     groupWord,
+    hourColumns,
+    parseGroup,
     parseView,
     PERIODS,
     periodWord,
     rangeOf,
     rangeText,
     rowsOf,
+    tagOf,
     timeText,
+    tooOld,
     viewSearch,
     type View,
   } from "#lib/usage/model.ts";
@@ -38,20 +43,46 @@
   const view = $derived(parseView(page.url.searchParams));
   const loc = $derived(locale());
   const nf = $derived(new Intl.NumberFormat(loc));
+  const hf = $derived(new Intl.NumberFormat(loc, { maximumFractionDigits: 2 }));
+  const list = $derived(new Intl.ListFormat(loc));
+  // When a read finds the window closed (a refetch on focus a day later, say), it says so here, and the page turns
+  // to the closed note: the server answers no team or tag view that starts more than 35 days back.
+  let closedAt = $state(0);
+  const old = $derived(tooOld(view, Math.max(closedAt, Date.now())));
   const usage = createQuery(() => ({
     queryKey: keys.usage(ws, view),
-    queryFn: async () =>
-      body(
+    enabled: !old,
+    queryFn: async () => {
+      const at = Date.now();
+      if (tooOld(view, at)) {
+        closedAt = at;
+        throw new Error("the window has closed");
+      }
+      return body(
         await api.GET("/api/v1/w/{ws}/usage", {
-          params: { path: { ws }, query: { group_by: view.by, ...rangeOf(view.period, Date.now()) } },
+          params: { path: { ws }, query: { group_by: view.by, ...rangeOf(view.period, at) } },
         }),
-      ),
+      );
+    },
   }));
+  // The tags to group by. Without them the page still works, so a failure here says nothing.
+  const tags = createQuery(() => ({
+    queryKey: keys.costTags(),
+    queryFn: async () => body(await api.GET("/api/v1/org/cost-tags")),
+  }));
+  const groups = $derived.by(() => {
+    const declared = [...(tags.data?.keys.map((k) => k.key) ?? []), ...(tags.data?.built_in ?? [])];
+    const chosen = tagOf(view.by);
+    return [...GROUPS, ...[...new Set(chosen ? [...declared, chosen] : declared)].map((k) => `tag:${k}` as const)];
+  });
   const rows = $derived(rowsOf(usage.data?.groups ?? [], view.by, loc));
   // Back to the first rows whenever the view changes.
   let more = $state({ of: "", pages: 1 });
   const viewKey = $derived(`${ws} ${view.period} ${view.by}`);
   const shown = $derived(rows.slice(0, PAGE * (more.of === viewKey ? more.pages : 1)));
+
+  /** A figure the server has no value for is a dash, never a zero. */
+  const hoursText = (value: number | null | undefined) => (value == null ? "–" : hf.format(value));
 
   function choose(change: Partial<View>) {
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved; the rule does not see through `+`
@@ -69,6 +100,9 @@
       <h1>{m.title()}</h1>
       <p class="sub">{m.intro({ ws })}</p>
     </div>
+    <div class="actions">
+      <a class="k-btn" href={resolve("/(app)/w/[ws]/usage/budgets", { ws })}>{m.budgets()}</a>
+    </div>
   </div>
   <div class="us-filters">
     <label class="us-filter">
@@ -83,26 +117,26 @@
     </label>
     <label class="us-filter">
       <span>{m.groupBy()}</span>
-      <select
-        class="k-select"
-        value={view.by}
-        onchange={(e) => choose({ by: GROUPS.find((g) => g === e.currentTarget.value) ?? "person" })}
-      >
-        {#each GROUPS as g (g)}<option value={g}>{groupWord(g)}</option>{/each}
+      <select class="k-select" value={view.by} onchange={(e) => choose({ by: parseGroup(e.currentTarget.value) })}>
+        {#each groups as g (g)}<option value={g}>{groupWord(g)}</option>{/each}
       </select>
     </label>
   </div>
 
-  {#if usage.isPending}
+  {#if old}
+    <Empty title={m.tooOldTitle({ group: groupWord(view.by) })} body={m.tooOldBody()} icon="usage" />
+  {:else if usage.isPending}
     <Loading lines={5} />
   {:else if usage.isError}
     <ErrorState read error={usage.error} onRetry={() => usage.refetch()} />
   {:else}
     {@const u = usage.data}
+    {@const has = hourColumns(u)}
+    {@const unmetered = new Set(u.not_metered_computes.map((c) => c.id))}
     <p class="us-line">
       {rangeText(u.from, u.to, loc)}. {u.scope === "workspace" ? m.scopeWorkspace() : m.scopeOwn()}
     </p>
-    {#if u.totals.queries === 0}
+    {#if u.totals.queries === 0 && !has.compute}
       <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="usage" />
     {:else}
       <dl class="k-stats us-totals" aria-label={m.totalsLabel()}>
@@ -122,17 +156,52 @@
           <dt>{m.dataRead()}</dt>
           <dd>{dataBytes(u.totals.bytes_scanned, loc)}</dd>
         </div>
-        {#if u.compute_hours != null}
+        {#if u.totals.compute_hours != null}
           <div>
             <dt>{m.computeHours()}</dt>
-            <dd>{nf.format(u.compute_hours)}</dd>
+            <dd>{hf.format(u.totals.compute_hours)}</dd>
+          </div>
+        {/if}
+        {#if u.totals.core_hours != null}
+          <div>
+            <dt>{m.coreHours()}</dt>
+            <dd>{hf.format(u.totals.core_hours)}</dd>
+          </div>
+        {/if}
+        {#if u.totals.cost != null}
+          <div>
+            <dt>{m.cost()}</dt>
+            <dd>{nf.format(u.totals.cost)}</dd>
           </div>
         {/if}
       </dl>
-      {#if u.compute_hours == null}<p class="us-line">{m.noHours()}</p>{/if}
+      {#if u.basis !== "hours"}
+        <p class="us-line">{m.noHours()}</p>
+      {:else}
+        <ul class="us-notes">
+          {#if has.cost}<li>{m.costLine()}</li>{/if}
+          {#if !u.is_final}<li>{m.notFinal()}</li>{/if}
+          {#if u.cores_missing_sizes.length > 0}
+            <li>{m.coresMissing({ sizes: list.format(u.cores_missing_sizes) })}</li>
+          {/if}
+          {#if u.cost_missing_sizes.length > 0}
+            <li>{m.costMissing({ sizes: list.format(u.cost_missing_sizes) })}</li>
+          {/if}
+          {#if u.not_metered_computes.length > 0}
+            <li>{m.notMeteredLine({ names: list.format(u.not_metered_computes.map((c) => c.name)) })}</li>
+          {/if}
+          {#if view.by === "job"}
+            <li>
+              {u.job_attribution.task_kinds.length > 0
+                ? m.jobHours({ kinds: list.format(u.job_attribution.task_kinds) })
+                : m.jobNoHours()}
+            </li>
+          {/if}
+        </ul>
+      {/if}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tableLabel({ group: groupWord(view.by) })}>
-        <table class="k-grid k-grid--cards">
+        <table class={["k-grid k-grid--cards", has.compute && "us-wide"]}>
           <thead>
             <tr>
               <th>{groupWord(view.by)}</th>
@@ -140,6 +209,9 @@
               <th class="num">{m.time()}</th>
               <th class="num">{m.cpuTime()}</th>
               <th class="num">{m.dataRead()}</th>
+              {#if has.compute}<th class="num">{m.computeHours()}</th>{/if}
+              {#if has.core}<th class="num">{m.coreHours()}</th>{/if}
+              {#if has.cost}<th class="num">{m.cost()}</th>{/if}
             </tr>
           </thead>
           <tbody>
@@ -153,6 +225,21 @@
                 <td class="num" data-label={m.time()}>{timeText(r.figures.wall_ns, loc)}</td>
                 <td class="num" data-label={m.cpuTime()}>{timeText(r.figures.cpu_ns, loc)}</td>
                 <td class="num" data-label={m.dataRead()}>{dataBytes(r.figures.bytes_scanned, loc)}</td>
+                {#if view.by === "compute" && has.compute && unmetered.has(r.figures.compute ?? "")}
+                  <td class="num muted" colspan={1 + Number(has.core) + Number(has.cost)} data-label={m.computeHours()}>
+                    {m.notMetered()}
+                  </td>
+                {:else}
+                  {#if has.compute}
+                    <td class="num" data-label={m.computeHours()}>{hoursText(r.figures.compute_hours)}</td>
+                  {/if}
+                  {#if has.core}
+                    <td class="num" data-label={m.coreHours()}>{hoursText(r.figures.core_hours)}</td>
+                  {/if}
+                  {#if has.cost}
+                    <td class="num" data-label={m.cost()}>{hoursText(r.figures.cost)}</td>
+                  {/if}
+                {/if}
               </tr>
             {/each}
           </tbody>

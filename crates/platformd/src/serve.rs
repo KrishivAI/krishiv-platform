@@ -55,6 +55,7 @@
 //! container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
 //! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -113,8 +114,12 @@ use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
+use krishiv_platform_cost::budgets::Budgets;
+use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
+use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
+use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
@@ -126,7 +131,10 @@ use krishiv_platform_outbound::{Egress, Rules};
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::{Diagnoses, DiagnosesFailure, MemoryOfSize};
+use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::health::QueriesHealth;
+use krishiv_platform_records::hours::UsageSplit;
+use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -138,6 +146,7 @@ use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
+use crate::agent_sessions::MemberSessions;
 use crate::capability_lists::{CREATES, PAGES};
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
@@ -160,16 +169,17 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::compute_loop::{self, Computes};
+use crate::compute_loop::{self, Computes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
-use crate::notebooks_mount::{self, SignerSlot};
+use crate::notebooks_mount;
 use crate::program_engine::ProgramEngine;
 use crate::settings_file::Settings;
+use crate::statement_access::DecisionStatements;
 use crate::system_health::{
     CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
 };
@@ -657,10 +667,12 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::own::entries());
     entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
+    entries.extend(krishiv_platform_identity::agent_routes::entries());
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
+    entries.extend(krishiv_platform_identity::compute_token::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
@@ -668,6 +680,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(alert_rule_entries());
     entries.extend(audit_entries());
@@ -751,8 +764,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
-    /// Where the compute loop puts the signer for the notebook tickets.
-    ticket_signer: SignerSlot,
+    /// Where the compute loop puts the signer for the public listener's compute token route.
+    signer: TokenSignerSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
 }
@@ -864,6 +877,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
     let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
+    // Without an install authority this process runs no members, so there are no sessions to end.
+    let agent_sweep = authority.as_ref().map(|authority| {
+        let sessions = MemberSessions::new(Arc::clone(authority), Arc::clone(&metrics));
+        Arc::new(SuspendedSessions::new(Arc::new(sessions))) as Arc<dyn Work>
+    });
 
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
@@ -903,6 +921,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
+    let signer = TokenSignerSlot::default();
     computes.metrics = Arc::clone(&metrics);
     // Setup's redeem also makes the compute `default` (I12).
     let auth = AuthApi::new(
@@ -912,6 +931,10 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
+    .with_compute_tokens(
+        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
+        signer.clone(),
+    )
     .with_workspace_admin(Arc::new(
         krishiv_platform_access::workspace_admin::LockedManage,
     ))
@@ -962,10 +985,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::own::mount(router)?;
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
+    let router = krishiv_platform_identity::agent_routes::mount(router)?;
     let router = krishiv_platform_identity::team_routes::mount(router)?;
     let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
+    let router = krishiv_platform_identity::compute_token::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
     // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
     let grants = GrantRoutes::new(store.clone());
@@ -1009,20 +1034,29 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         store.clone(),
         Arc::new(SystemClock),
         Arc::new(RoleCheck::new(store.clone())),
-    );
+    )
+    .rates(size_rates());
     let router = mount_usage(router, &usage)?;
+    // The organization's declared cost tag keys and the workspaces' budgets; the role check says who is an admin.
+    let budgets = Budgets::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(RoleCheck::new(store.clone())),
+        Sizes {
+            cores: size_cores(),
+            rates: size_rates(),
+        },
+    );
+    let router = krishiv_platform_cost::mount(router, &budgets)?;
     // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
     let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
     );
     let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
-    // The notebooks' sessions, presence and tickets; the compute loop fills the signer's slot.
-    let ticket_signer = SignerSlot::default();
-    let router = mount_notebooks(
-        router,
-        &notebooks_mount::notebooks(&store, ticket_signer.clone()),
-    )?;
+    // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
+    // rotation replaces.
+    let router = mount_notebooks(router, &notebooks_mount::notebooks(&store, signer.clone()))?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let mut kept_root = None;
@@ -1187,8 +1221,8 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         }
         _ => None,
     };
-    // Auto's loop and the branches' housekeeping.
-    let mut extra_work = auto_work;
+    // The agents' sweep, auto's loop and the branches' housekeeping.
+    let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
     Ok(Started {
         store,
@@ -1204,7 +1238,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
-        ticket_signer,
+        signer,
         admission: config.admission,
     })
 }
@@ -1264,6 +1298,30 @@ async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
     TcpListener::bind(addr)
         .await
         .map_err(|source| ServeError::Bind { addr, source })
+}
+
+/// The cores of each size of the operator's list, on all its machines, for the usage split. A size too large for the
+/// column is left out, as one that is in no list.
+fn size_cores() -> BTreeMap<String, i32> {
+    SizeList::open_default()
+        .all()
+        .iter()
+        .filter_map(|s| {
+            Some((
+                s.name.clone(),
+                s.cpu.checked_mul(s.machines)?.try_into().ok()?,
+            ))
+        })
+        .collect()
+}
+
+/// The operator's cost of an hour of each size that has one, for the usage answer.
+fn size_rates() -> BTreeMap<String, u64> {
+    SizeList::open_default()
+        .all()
+        .iter()
+        .filter_map(|s| Some((s.name.clone(), s.cost_per_hour?)))
+        .collect()
 }
 
 impl Started {
@@ -1347,6 +1405,18 @@ impl Started {
             .chain(records::records_work(&self.store, &counters))
             .chain([Arc::new(diagnoses) as _])
             .chain(krishiv_platform_api::housekeeping::api_work())
+            .chain([
+                Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
+                Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
+                Arc::new(UsageExpire::default()) as _,
+                Arc::new(BudgetWatch::new(
+                    self.store.clone(),
+                    Sizes {
+                        cores: size_cores(),
+                        rates: size_rates(),
+                    },
+                )) as _,
+            ])
             .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
                 self.store.clone(),
             ))
@@ -1358,6 +1428,10 @@ impl Started {
                 log("trash_purge_held", held)
             })) as _])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
+            .chain(removal_work(
+                &self.store,
+                &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
+            ))
             .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
             .chain(self.extra_work)
         {
@@ -1469,9 +1543,12 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let store = self.store.clone();
             let storage_folder = self.storage_folder;
+            let readers = SignerReaders {
+                keys: platform_keys.clone(),
+                slot: self.signer,
+            };
             let signer_users = compute_loop::SignerUsers {
                 keys: platform_keys,
-                tickets: self.ticket_signer,
             };
             let admission = self.admission;
             let metrics = Arc::clone(&self.ready.metrics);
@@ -1498,6 +1575,7 @@ impl Started {
                         compute_internal_url,
                         signer_users,
                         storage_folder,
+                        readers,
                         admission,
                         metrics,
                         stop,

@@ -12,7 +12,8 @@
 //!
 //! The admin service's `GetVersion`, `GetReadiness`, `ListQueries`, `GetResourceGroupConfig` and
 //! `ReplaceResourceGroupConfig` (the compute manager's calls) answer [`State::admin`], with `ListQueries` counting
-//! the running operations.
+//! the running operations. `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
+//! a page.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
@@ -26,15 +27,17 @@ use std::time::{Duration, Instant};
 use crate::client::{ACT_AS_GROUPS, ACT_AS_USER, APPLIED, NO_PATHS, READ_ONLY};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    AdminQuery, Any, ArrowBatch, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo, ExecutePlanRequest,
-    ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetReadinessRequest,
-    GetReadinessResponse, GetResourceGroupConfigRequest, GetResourceGroupConfigResponse,
-    GetStatusRequest, GetStatusResponse, GetVersionRequest, GetVersionResponse, InterruptRequest,
-    InterruptResponse, ListQueriesRequest, ListQueriesResponse, OPERATION_STATE_CANCELLED,
-    OPERATION_STATE_FAILED, OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus,
-    QueryContext, ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse,
-    ReleaseSessionRequest, ReleaseSessionResponse, ReplaceResourceGroupConfigRequest,
-    ReplaceResourceGroupConfigResponse, ResultComplete, RpcStatus, SparkThrowable,
+    AdminQuery, AdminSession, Any, ArrowBatch, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo,
+    ExecutePlanRequest, ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse,
+    GetReadinessRequest, GetReadinessResponse, GetResourceGroupConfigRequest,
+    GetResourceGroupConfigResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
+    GetVersionResponse, InterruptRequest, InterruptResponse, KillSessionRequest,
+    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListSessionsRequest,
+    ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
+    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, QueryContext,
+    ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest,
+    ReleaseSessionResponse, ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse,
+    ResultComplete, RpcStatus, SparkThrowable,
 };
 use prost::Message as _;
 use tonic::body::Body;
@@ -154,6 +157,10 @@ pub struct State {
     pub releases: Vec<Option<String>>,
     /// The admin service's answers (`GetVersion`, `GetReadiness`; `ListQueries` counts the running operations).
     pub admin: Admin,
+    /// The sessions `ListSessions` gives; `KillSession` makes an open one `killed`.
+    pub admin_sessions: Vec<AdminSession>,
+    /// The admin service never answers `ListSessions`, as a stalled engine's.
+    pub stalled_sessions: bool,
 }
 
 /// What the fake's admin service answers.
@@ -799,6 +806,42 @@ impl UnaryService<ListQueriesRequest> for QueriesSvc {
     }
 }
 
+/// The sessions on a page of the fake's `ListSessions`: few, so a test sees more than one page.
+const FAKE_SESSIONS_PAGE: usize = 2;
+
+struct SessionsSvc(Fake);
+impl UnaryService<ListSessionsRequest> for SessionsSvc {
+    type Response = ListSessionsResponse;
+    type Future = BoxFuture<Result<Response<ListSessionsResponse>, Status>>;
+    fn call(&mut self, request: Request<ListSessionsRequest>) -> Self::Future {
+        let from: usize = request.get_ref().page_token.parse().unwrap_or(0);
+        let state = self.0.lock();
+        let stalled = state.stalled_sessions;
+        let sessions: Vec<AdminSession> = state
+            .admin_sessions
+            .iter()
+            .skip(from)
+            .take(FAKE_SESSIONS_PAGE)
+            .cloned()
+            .collect();
+        let next = from + sessions.len();
+        let next_page_token = if next < state.admin_sessions.len() {
+            next.to_string()
+        } else {
+            String::new()
+        };
+        Box::pin(async move {
+            if stalled {
+                std::future::pending::<()>().await;
+            }
+            Ok(Response::new(ListSessionsResponse {
+                sessions,
+                next_page_token,
+            }))
+        })
+    }
+}
+
 struct GroupsSvc(Fake);
 impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
     type Response = GetResourceGroupConfigResponse;
@@ -815,6 +858,34 @@ impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
                 file_etag,
             }))
         })
+    }
+}
+
+struct KillSvc(Fake);
+impl UnaryService<KillSessionRequest> for KillSvc {
+    type Response = KillSessionResponse;
+    type Future = BoxFuture<Result<Response<KillSessionResponse>, Status>>;
+    fn call(&mut self, request: Request<KillSessionRequest>) -> Self::Future {
+        let id = &request.get_ref().session_id;
+        let mut state = self.0.lock();
+        let answer = match state
+            .admin_sessions
+            .iter_mut()
+            .find(|s| s.session_id == *id)
+        {
+            Some(session) => {
+                "killed".clone_into(&mut session.state);
+                Ok(Response::new(KillSessionResponse {
+                    queries_cancelled: 0,
+                }))
+            }
+            None => Err(engine_error(
+                "INVALID_HANDLE.SESSION_NOT_FOUND",
+                "HY000",
+                "The handle is invalid. Session not found.",
+            )),
+        };
+        Box::pin(async move { answer })
     }
 }
 
@@ -956,6 +1027,16 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 "ListQueries" => {
                     Grpc::new(ProstCodec::default())
                         .unary(QueriesSvc(fake), req)
+                        .await
+                }
+                "ListSessions" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(SessionsSvc(fake), req)
+                        .await
+                }
+                "KillSession" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(KillSvc(fake), req)
                         .await
                 }
                 "GetResourceGroupConfig" => {

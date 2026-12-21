@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The Budgets page: how each budget's month stands and its alerts; a new budget checked and sent once; a name taken,
+// a change made meanwhile and a person who may not, each in the page's words; Delete asking first; the empty list,
+// no access, and one status that fails alone.
+import { expect, test, type Page } from "@playwright/test";
+import { ERROR } from "./auth-helpers";
+import { BUDGET_STATUS, BUDGETS, NOW, stubApi, TEAMS, type Overrides } from "./stubs";
+
+const PAGE = "/w/acme/usage/budgets";
+const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/budgets";
+const TEAM = { ...BUDGETS.items[2] };
+
+async function open(page: Page, overrides: Overrides = {}) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(PAGE);
+  await stubs.settled();
+  return stubs;
+}
+const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
+  stubs.sent.filter((s) => s.method === method && s.path === path);
+const card = (page: Page, name: string) => page.getByRole("article", { name });
+
+async function newBudget(page: Page) {
+  await page.getByRole("button", { name: "New budget" }).click();
+  const form = page.getByRole("form", { name: "New budget" });
+  await expect(form.getByLabel("Name")).toBeFocused();
+  return form;
+}
+
+test("each budget says what it counts and how its month stands", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Budgets");
+  await expect(page.getByRole("list", { name: "Budgets", exact: true }).getByRole("article")).toHaveCount(4);
+
+  const all = card(page, "Whole workspace");
+  await expect(all).toContainText("The whole workspace");
+  await expect(all).toContainText("Under");
+  await expect(all).toContainText("November 2026");
+  await expect(all).toContainText("5,880 of 12,000 core hours");
+  await expect(all).toContainText("49%");
+  await expect(all).toContainText("Forecast for the end of the month: 6,310 core hours.");
+  await expect(all).toContainText("No alerts in this month or the last.");
+
+  const team = card(page, "Team data-eng");
+  await expect(team.locator(".k-badge")).toHaveText("Over");
+  await expect(team).toContainText("107%");
+  await expect(team.getByRole("progressbar", { name: "Used of Team data-eng" })).toHaveAttribute("value", "100");
+
+  const tag = card(page, "Nightly project");
+  await expect(tag).toContainText("Tag project = nightly");
+  await expect(tag.locator(".k-badge")).toHaveText(["On its way over", "Tag not declared"]);
+  await expect(tag).toContainText("It reaches its amount on Nov 30, 2026.");
+});
+
+test("a size with no rate leaves the use unknown, with no figure and no bar", async ({ page }) => {
+  await open(page);
+  const etl = card(page, "etl-m in money");
+  await expect(etl.locator(".k-badge")).toHaveText("Not known");
+  await expect(etl).toContainText("Amount for a month: 500,000 (cost)");
+  await expect(etl).toContainText("The use cannot be worked out: no rate for the sizes M.");
+  await expect(etl.getByRole("progressbar")).toHaveCount(0);
+});
+
+test("three alerts show, newest first, and the rest on request", async ({ page }) => {
+  await open(page);
+  const alerts = card(page, "Nightly project").getByRole("listitem");
+  await expect(alerts).toHaveText([
+    /^On its way past the amount\s*Nov 27, 2026$/,
+    /^Passed 80% of the amount\s*Nov 25, 2026$/,
+    /^An unusual day: Nov 17, 2026\s*Nov 18, 2026$/,
+  ]);
+  await page.getByRole("button", { name: "Show all alerts" }).click();
+  await expect(alerts).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "Show all alerts" })).toHaveCount(0);
+});
+
+test("a new budget is checked, then sent once with an Idempotency-Key", async ({ page }) => {
+  const stubs = await open(page);
+  const form = await newBudget(page);
+  await form.getByLabel("What it counts").selectOption({ label: "One team" });
+  await form.getByLabel("Alert at, in percent").fill("80, 80");
+  await form.getByRole("button", { name: "Create budget" }).click();
+  for (const said of [
+    "Give the budget a name.",
+    "Choose a team.",
+    "Type a whole number from 1 to 5000000000.",
+    "Type one to five different whole numbers from 1 to 1000, for example 50, 80, 100.",
+  ])
+    await expect(form.getByText(said)).toBeVisible();
+  await expect(form.getByLabel("Name")).toBeFocused();
+  expect(sentTo(stubs, "POST", API)).toHaveLength(0);
+
+  await form.getByLabel("Name").fill("  Analysts  ");
+  await form.getByLabel("Team", { exact: true }).selectOption({ label: "analytics" });
+  await form.getByLabel("Amount for a month").fill("1500");
+  await form.getByLabel("Alert at, in percent").fill("100, 75");
+  await form.getByLabel("Alert on a day that used more than twice what its weekday usually does").uncheck();
+  await form.getByRole("button", { name: "Create budget" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New budget" })).toBeFocused();
+  const sent = sentTo(stubs, "POST", API);
+  expect(sent.map((s) => s.request.postDataJSON())).toEqual([
+    {
+      name: "Analysts",
+      scope: { kind: "team", id: TEAMS.items[0]?.id },
+      unit: "core_hours",
+      amount: 1500,
+      thresholds: [75, 100],
+      forecast: true,
+      anomaly: false,
+    },
+  ]);
+  expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+});
+
+test("a budget of a cost tag in money", async ({ page }) => {
+  const stubs = await open(page);
+  const form = await newBudget(page);
+  await form.getByLabel("Name").fill("Project x");
+  await form.getByLabel("What it counts").selectOption({ label: "One cost tag" });
+  await form.getByLabel("Tag", { exact: true }).selectOption("project");
+  await form.getByLabel("Value").fill("x");
+  await form.getByLabel("Unit").selectOption({ label: "Cost" });
+  await expect(form.getByText("Every compute size needs a rate.")).toBeVisible();
+  await form.getByLabel("Amount for a month").fill("90000");
+  await form.getByRole("button", { name: "Create budget" }).click();
+  await expect(form).toHaveCount(0);
+  expect(sentTo(stubs, "POST", API)[0]?.request.postDataJSON()).toMatchObject({
+    scope: { kind: "tag", key: "project", value: "x" },
+    unit: "cost",
+    amount: 90000,
+  });
+});
+
+test("a name taken, and what the server refuses, stay in the form", async ({ page }) => {
+  const overrides: Overrides = { [`POST ${API}`]: { status: 409, json: ERROR("conflict") } };
+  await open(page, overrides);
+  const form = await newBudget(page);
+  await form.getByLabel("Name").fill("Whole workspace");
+  await form.getByLabel("Amount for a month").fill("10");
+  await form.getByRole("button", { name: "Create budget" }).click();
+  await expect(form.getByRole("alert")).toHaveText("This workspace already has a budget named Whole workspace.");
+  await expect(form.getByLabel("Name")).toHaveValue("Whole workspace");
+  await form.getByLabel("Name").fill("Another name");
+  await expect(form.getByRole("alert")).toHaveText("This workspace already has a budget named Whole workspace.");
+  overrides[`POST ${API}`] = {
+    status: 400,
+    json: ERROR("invalid_request", [{ field: "unit", problem: "The size XL has no rate." }]),
+  };
+  await form.getByRole("button", { name: "Create budget" }).click();
+  await expect(form.getByRole("alert")).toHaveText("Unit: The size XL has no rate.");
+  overrides[`POST ${API}`] = { status: 403, json: ERROR("forbidden") };
+  await form.getByRole("button", { name: "Create budget" }).click();
+  await expect(form.getByRole("alert")).toHaveText("Only an admin of this workspace can do this.");
+});
+
+test("a change names its version; one made meanwhile is said, and its values are loaded", async ({ page }) => {
+  const at = `${API}/${TEAM.id}`;
+  const overrides: Overrides = { [`PATCH ${at}`]: { status: 412, json: ERROR("precondition_failed") } };
+  const stubs = await open(page, overrides);
+  await page.getByRole("button", { name: "Edit Team data-eng" }).click();
+  const form = page.getByRole("form", { name: "Edit Team data-eng" });
+  await expect(form.getByLabel("Name")).toBeFocused();
+  await expect(form.getByText("Team data-eng", { exact: true })).toBeVisible();
+  await expect(form.getByLabel("Unit")).toHaveCount(0);
+  await form.getByLabel("Amount for a month").fill("2500");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByRole("alert")).toContainText("Someone else changed this budget after you opened it.");
+
+  overrides[`GET ${API}`] = { status: 400, json: ERROR("invalid_request") };
+  await form.getByRole("button", { name: "Load the current values" }).click();
+  await expect(form.getByRole("alert")).toContainText("The current values could not be read:");
+  await expect(form.getByLabel("Amount for a month")).toHaveValue("2500");
+  await expect(card(page, "Whole workspace")).toBeVisible();
+  overrides[`GET ${API}`] = {
+    json: { items: BUDGETS.items.map((b) => (b.id === TEAM.id ? { ...b, amount: 2200, version: 4 } : b)) },
+  };
+  await form.getByRole("button", { name: "Load the current values" }).click();
+  await expect(form.getByLabel("Amount for a month")).toHaveValue("2200");
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  delete overrides[`PATCH ${at}`];
+  await form.getByLabel("Amount for a month").fill("2500");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit Team data-eng" })).toBeFocused();
+  const sent = sentTo(stubs, "PATCH", at);
+  expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"', '"4"']);
+  expect(sent[1]?.request.postDataJSON()).toEqual({
+    name: "Team data-eng",
+    amount: 2500,
+    thresholds: [50, 80, 100],
+    forecast: true,
+    anomaly: true,
+  });
+});
+
+test("Delete asks first, and the card goes", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, overrides);
+  await page.getByRole("button", { name: "Delete Team data-eng" }).click();
+  const ask = page.getByRole("dialog", { name: "Delete the budget Team data-eng?" });
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  expect(sentTo(stubs, "DELETE", `${API}/${TEAM.id}`)).toHaveLength(0);
+  overrides[`GET ${API}`] = { json: { items: BUDGETS.items.filter((b) => b.id !== TEAM.id) } };
+  await page.getByRole("button", { name: "Delete Team data-eng" }).click();
+  await ask.getByRole("button", { name: "Delete" }).click();
+  await expect(card(page, "Team data-eng")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New budget" })).toBeFocused();
+  const sent = sentTo(stubs, "DELETE", `${API}/${TEAM.id}`);
+  expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"']);
+});
+
+test("an alert of last month says its month", async ({ page }) => {
+  const at = (month: string, percent: number) => ({
+    month,
+    kind: "threshold",
+    threshold: percent,
+    sent: false,
+    at: "2026-11-01T00:20:00Z",
+  });
+  const now = BUDGET_STATUS.find((s) => s.budget_id === TEAM.id);
+  await open(page, {
+    [`GET ${API}/${TEAM.id}/status`]: { json: { ...now, alerts: [at("2026-11", 50), at("2026-10", 100)] } },
+  });
+  const alerts = card(page, "Team data-eng").getByRole("listitem");
+  await expect(alerts.nth(0).locator("span")).toHaveText("Passed 50% of the amount");
+  await expect(alerts.nth(1).locator("span")).toHaveText("Passed 100% of the amount (October 2026)");
+});
+
+test("no budgets yet is said", async ({ page }) => {
+  await open(page, { [`GET ${API}`]: { json: { items: [] } } });
+  await expect(page.getByText("No budgets yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: "New budget" })).toBeVisible();
+});
+
+test("a person the budgets are hidden from is told so, with no New budget", async ({ page }) => {
+  await open(page, { [`GET ${API}`]: { status: 404, json: ERROR("not_found") } });
+  await expect(page.getByText("Budgets are not available to you")).toBeVisible();
+  await expect(page.getByRole("button", { name: "New budget" })).toHaveCount(0);
+});
+
+test("a status that fails leaves the other budgets alone", async ({ page }) => {
+  await open(page, { [`GET ${API}/bud_all/status`]: { status: 500, json: ERROR("internal") } });
+  await expect(card(page, "Whole workspace").getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(card(page, "Team data-eng").locator(".k-badge")).toHaveText("Over");
+});

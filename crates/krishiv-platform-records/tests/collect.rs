@@ -184,7 +184,13 @@ async fn retries_after_the_stop_until_ingest_accepts() -> TestResult {
 
     let sent = fake.sent();
     assert_eq!(sent.len(), 2, "{sent:?}");
-    assert_eq!(sent[0], sent[1], "the retry posts the same batch");
+    // The retry read the file again first, a second later, and says so; the rest is the same batch.
+    assert!(sent[0].read_through.is_some() && sent[0].read_through < sent[1].read_through);
+    let first = IngestBatch {
+        read_through: sent[1].read_through,
+        ..sent[0].clone()
+    };
+    assert_eq!(first, sent[1], "the retry posts the same batch");
     assert!(sent[1].final_batch);
     assert_eq!(
         done.acked(),

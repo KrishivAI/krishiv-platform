@@ -35,6 +35,7 @@ admin cannot be deactivated or lose the role (`409 last_admin`).
 | `POST /api/v1/org/people/{person}/sessions:revoke-all` | Sign a person out everywhere. |
 | `/api/v1/org/teams`, `/api/v1/org/teams/{team}/members` | Teams and their members. |
 | `/api/v1/org/service-principals`, `.../{service_principal}/tokens` | Service principals and their tokens. |
+| `/api/v1/org/agents`, `/api/v1/w/{ws}/agents` | [Agents](../../agents/index.md), and their admission to a workspace. |
 | `/api/v1/w/{ws}/members` | The members of a workspace. |
 
 ## The first sign-in: the setup link
@@ -76,6 +77,7 @@ The organization's `sign_in.methods` setting chooses what is allowed: `password_
 | `POST /api/v1/auth/password`, `/auth/passkey:begin`, `/auth/passkey:finish`, `/auth/totp` | Sign in. The answer's `state` is `signed_in`, `second_step` or `enrol`. |
 | `GET /api/v1/auth/methods` | The sign-in methods the organization allows. |
 | `/api/v1/me/credentials`, `.../passkey:begin`, `.../totp:begin` | List and enrol credentials. A credential's kind is `password`, `passkey`, `totp` or `recovery`. |
+| `GET /api/v1/auth/keys` | The public keys that the platform's own tokens are signed with, as a JWKS. A token names its key in `kid`; read the set again when it names one you do not have. |
 | `POST /api/v1/auth/sign-out` | Sign out. |
 
 ## Single sign-on

@@ -7,6 +7,7 @@ import { expect, test } from "@playwright/test";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
+  AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
   DROPPED_PAGE,
   EXTERNAL,
@@ -76,6 +77,13 @@ const PAGES: Screen[] = [
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
   { name: "usage", path: "/w/acme/usage", ready: "Usage", at: NOW, part: ".k-stats" },
   {
+    name: "budgets",
+    path: "/w/acme/usage/budgets",
+    ready: "Budgets",
+    at: NOW,
+    part: ".bu-list > li:nth-child(2) .bu-alerts",
+  },
+  {
     name: "compute-new",
     path: "/w/acme/computes/new",
     ready: "New compute",
@@ -102,6 +110,7 @@ const PAGES: Screen[] = [
   { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
   { name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW },
+  { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -116,6 +125,10 @@ const PAGES: Screen[] = [
     at: NOW,
   },
   { name: "sign-in", path: "/org/sign-in", ready: "Sign-in", at: NOW },
+  { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
+  { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },
+  { name: "org-settings", path: "/org/settings", ready: "Settings", at: NOW },
+  { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
   {

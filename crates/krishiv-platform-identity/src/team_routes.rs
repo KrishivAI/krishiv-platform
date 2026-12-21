@@ -41,9 +41,12 @@ use krishiv_platform_api::{
 use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, Page, PlatformId as _, TeamId};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FieldProblem, Page, PlatformId as _, ServicePrincipalId, TeamId,
+};
 use serde_json::{Map, Value};
 
+use crate::agent;
 use crate::authn::Signed;
 use crate::org::{self, Member, Named, NewMember, Team};
 use crate::own::{
@@ -165,7 +168,12 @@ fn refusal(refused: Refused) -> HttpError {
                 format!("This team still has access that must be removed first: {named}."),
             )
             .with_class(PRINCIPAL_IN_USE, None)
-            .with_hint("Remove the team's organization role on the Organization page, then delete the team.")
+            .with_hint(if tables.contains(&"agents") {
+                "Give the team's agents another owner and remove its organization role, then delete the team. An agent \
+                 that was deleted while the team owned it counts too: the team stays until its record is purged."
+            } else {
+                "Remove the team's organization role on the Organization page, then delete the team."
+            })
             .with_facts(facts)
         }
     })
@@ -418,7 +426,7 @@ async fn list_members(
     }))
 }
 
-/// The record of a member change of the team `id`, read again in `tx` for its name.
+/// The record of a member change of the team `id`, read again in `tx` for its name, with the agents it suspended.
 async fn record_member(
     context: &Context,
     tx: &mut TenantTx,
@@ -426,19 +434,21 @@ async fn record_member(
     org_id: uuid::Uuid,
     id: TeamId,
     member: &Member,
+    suspended: &[ServicePrincipalId],
 ) -> Result<(), HttpError> {
     let team = team::row(tx, org_id, id)
         .await
         .map_err(|e| store_failure(&StoreError::from(e)))?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    record(
-        context,
-        tx,
-        entry,
-        &team,
-        &[("principal", member.id.as_str())],
-    )
-    .await
+    let agents = agent::suspended_details(suspended);
+    let mut details = vec![("principal", member.id.as_str())];
+    if let Some((count, ids)) = &agents {
+        details.extend([
+            ("suspended_count", count.as_str()),
+            ("suspended_agents", ids.as_str()),
+        ]);
+    }
+    record(context, tx, entry, &team, &details).await
 }
 
 /// `POST /api/v1/org/teams/{team}/members`: adds a person or a service principal; its answer is stored under the
@@ -469,7 +479,7 @@ async fn add_member(
             .await
             .map_err(|e| store_failure(&e))?
             .map_err(refusal)?;
-        record_member(&context, tx, &org::TEAM_MEMBER_ADD, org_id, id, &added).await?;
+        record_member(&context, tx, &org::TEAM_MEMBER_ADD, org_id, id, &added, &[]).await?;
         let location = format!("/api/v1/org/teams/{id}/members/{}", added.id);
         let body = serde_json::to_value(&added)
             .map_err(|_| internal("the team member cannot be written as JSON"))?;
@@ -513,11 +523,21 @@ async fn remove_member(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
-        let removed = team::remove_member(tx, org_id, id, &principal, context.signed.principal_id)
-            .await
-            .map_err(|e| store_failure(&e))?
-            .map_err(refusal)?;
-        record_member(&context, tx, &org::TEAM_MEMBER_REMOVE, org_id, id, &removed).await?;
+        let (removed, suspended) =
+            team::remove_member(tx, org_id, id, &principal, context.signed.principal_id)
+                .await
+                .map_err(|e| store_failure(&e))?
+                .map_err(refusal)?;
+        record_member(
+            &context,
+            tx,
+            &org::TEAM_MEMBER_REMOVE,
+            org_id,
+            id,
+            &removed,
+            &suspended,
+        )
+        .await?;
         Ok(())
     }
     .await;
