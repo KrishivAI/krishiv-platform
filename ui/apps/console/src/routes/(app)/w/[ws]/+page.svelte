@@ -13,13 +13,11 @@
   import { onboardingQuery, wantsSetupPage } from "#lib/onboarding.ts";
   import { takeSetupRedirect } from "#lib/prefs.ts";
   import Empty from "#lib/states/Empty.svelte";
-  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const onboarding = createQuery(() => ({ ...onboardingQuery(ws), retry: false }));
   const absent = $derived(onboarding.error instanceof ApiError && [404, 405].includes(onboarding.error.status));
-
-  const sampleCard = () => import("#lib/SampleCard.svelte");
 
   $effect(() => {
     if (wantsSetupPage(onboarding.data) && takeSetupRedirect(ws))
@@ -31,10 +29,11 @@
 <div class="k-page">
   <div class="k-page-head"><h1>{m.menuHome()}</h1></div>
   {#if absent}
-    {#await sampleCard() then { default: SampleCard }}<SampleCard {ws} />{:catch error}<ErrorState
-        read
-        {error}
-      />{/await}
+    <Lazy load={() => import("#lib/HomeSample.svelte")}>
+      {#snippet children(HomeSample)}
+        <HomeSample {ws} />
+      {/snippet}
+    </Lazy>
   {:else}
     <Empty title={m.homeEmptyTitle()} body={m.homeEmptyBody()} icon="home" />
   {/if}

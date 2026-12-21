@@ -8042,6 +8042,52 @@
             }
           }
         }
+      },
+      "post": {
+        "operationId": "create_catalog",
+        "summary": "Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateForeignCatalog"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/w/{ws}/catalogs/{cat}/schemas": {
@@ -9154,7 +9200,7 @@
             }
           },
           {
-            "description": "Jobs a person or service principal owns (`usr_…`, `sp_…`). Served by the jobs routes (`ListQuery`), not listed in openapi.json yet.",
+            "description": "Jobs a person or service principal owns (`usr_\u2026`, `sp_\u2026`). Served by the jobs routes (`ListQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "owner",
             "required": false,
@@ -9375,7 +9421,7 @@
             }
           },
           {
-            "description": "Fires of one job (`job_…`). Served by the jobs routes (`FiresQuery`), not listed in openapi.json yet.",
+            "description": "Fires of one job (`job_\u2026`). Served by the jobs routes (`FiresQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "job",
             "required": false,
@@ -10302,7 +10348,7 @@
             }
           },
           {
-            "description": "Runs of one job (`job_…`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
+            "description": "Runs of one job (`job_\u2026`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
             "in": "query",
             "name": "job",
             "required": false,
@@ -10384,7 +10430,7 @@
             }
           }
         },
-        "summary": "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
+        "summary": "The runs the caller may read, newest first; filters `job` (a `job_\u2026` id), `state`, `trigger`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -10484,7 +10530,7 @@
             }
           },
           {
-            "description": "The run to compare it with: `run_…`.",
+            "description": "The run to compare it with: `run_\u2026`.",
             "in": "query",
             "name": "with",
             "required": true,
@@ -10859,7 +10905,7 @@
             }
           },
           {
-            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "description": "On a per-person target, whose row (`usr_\u2026`, `sp_\u2026`): the caller's own without it. Only an admin may name another person.",
             "in": "query",
             "name": "person",
             "required": false,
@@ -10943,7 +10989,7 @@
             }
           },
           {
-            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "description": "On a per-person target, whose row (`usr_\u2026`, `sp_\u2026`): the caller's own without it. Only an admin may name another person.",
             "in": "query",
             "name": "person",
             "required": false,
@@ -11071,7 +11117,7 @@
             }
           },
           {
-            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "description": "On a per-person target, whose row (`usr_\u2026`, `sp_\u2026`): the caller's own without it. Only an admin may name another person.",
             "in": "query",
             "name": "person",
             "required": false,
@@ -11164,7 +11210,7 @@
             }
           },
           {
-            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "description": "On a per-person target, whose row (`usr_\u2026`, `sp_\u2026`): the caller's own without it. Only an admin may name another person.",
             "in": "query",
             "name": "person",
             "required": false,
@@ -11220,7 +11266,7 @@
     "/api/v1/w/{ws}/lookup": {
       "get": {
         "operationId": "lookup_name",
-        "summary": "A dotted name to the object's id and kind, with the alias rules; 404 when not visible (X8).",
+        "summary": "Dotted name to the ids and kinds of the securables that have it, with the alias rules; 404 when none is visible (X8). Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11237,7 +11283,16 @@
             "schema": {
               "type": "string"
             },
-            "description": "One to three dotted parts, quoted parts allowed: acme, acme.sales, acme.sales.orders."
+            "description": "One to three dotted parts as SQL writes them: acme, acme.sales, acme.`my table`."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only a securable of this kind (catalog, schema or an object kind); absent, every one of that name."
           }
         ],
         "responses": {
@@ -11589,7 +11644,7 @@
     "/api/v1/w/{ws}/dropped": {
       "get": {
         "operationId": "list_dropped",
-        "summary": "Recently deleted: the soft-deleted securables the caller may undrop (owner or workspace admin), newest drop first, before their purge_after. Draft shapes of the catalog API: not yet in openapi.json.",
+        "summary": "Recently deleted: the soft-deleted securables the caller owns or dropped (all of them for a workspace admin), newest drop first, before their purge_after. Without within, parent and name only the roots of each drop. Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11606,7 +11661,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "catalog, schema, table, view, function, volume, registered_model; absent, all."
+            "description": "catalog, schema, table, view, metric_view, materialized_view, streaming_table, function, volume, registered_model, index; absent, all."
           },
           {
             "name": "within",
@@ -11615,7 +11670,25 @@
             "schema": {
               "type": "string"
             },
-            "description": "A catalog or schema id: only what was dropped inside it."
+            "description": "A dropped schema or catalog id: only the rows that went with its drop, at every level under it."
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A schema or catalog id, live or dropped: only the rows directly in it, however they were dropped."
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only rows whose own (last) name part is this, compared as names are, not quoted; newest drop first."
           },
           {
             "name": "page_size",
@@ -12132,7 +12205,7 @@
     "/api/v1/w/{ws}/objects/{id}:purge": {
       "post": {
         "operationId": "purge_object",
-        "summary": "Purges a dropped object now: its rows, grants and (for a managed one) files. Not undoable. 403 neither owner nor workspace admin; 404 not in the trash or not visible. Draft shapes of the catalog API: not yet in openapi.json.",
+        "summary": "Purges a dropped object now: its rows, grants and (for a managed one) files. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -12152,11 +12225,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Purged."
-          },
           "202": {
-            "description": "Held: a folder purge has not emptied it yet; the sweeper finishes it."
+            "description": "Gone from the trash for every reader; the sweeper deletes the files and rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeAnswer"
+                }
+              }
+            }
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -12174,7 +12251,7 @@
     "/api/v1/w/{ws}/schemas/{sch}:purge": {
       "post": {
         "operationId": "purge_schema",
-        "summary": "Purges a dropped schema and the tree dropped with it now. Not undoable. 403 neither owner nor workspace admin; 404 not in the trash or not visible. Draft shapes of the catalog API: not yet in openapi.json.",
+        "summary": "Purges a dropped schema and everything in the trash under it for good, also what was dropped before it. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -12194,11 +12271,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Purged."
-          },
           "202": {
-            "description": "Held: a folder purge has not emptied it yet; the sweeper finishes it."
+            "description": "Gone from the trash for every reader; the sweeper deletes the files and rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeAnswer"
+                }
+              }
+            }
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -12216,7 +12297,7 @@
     "/api/v1/w/{ws}/catalogs/{cat}:purge": {
       "post": {
         "operationId": "purge_catalog",
-        "summary": "Purges a dropped catalog and the tree dropped with it now. Not undoable. 403 neither owner nor workspace admin; 404 not in the trash or not visible. Draft shapes of the catalog API: not yet in openapi.json.",
+        "summary": "Purges a dropped catalog and everything in the trash under it for good, also what was dropped before it. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -12236,11 +12317,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Purged."
-          },
           "202": {
-            "description": "Held: a folder purge has not emptied it yet; the sweeper finishes it."
+            "description": "Gone from the trash for every reader; the sweeper deletes the files and rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeAnswer"
+                }
+              }
+            }
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -12877,10 +12962,2930 @@
           "verb": "use"
         }
       }
+    },
+    "/api/v1/w/{ws}/connections": {
+      "get": {
+        "operationId": "list_connections",
+        "summary": "Connections the caller may USE, by name. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_connection",
+        "summary": "Creates a connection; needs CREATE CONNECTION on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateConnection"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}": {
+      "get": {
+        "operationId": "get_connection",
+        "summary": "One connection. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "con",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}:test": {
+      "post": {
+        "operationId": "test_connection",
+        "summary": "Tests it from a compute; a second call answers the test already running. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "con",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/capabilities": {
+      "get": {
+        "operationId": "get_connection_capabilities",
+        "summary": "What the last test found; 404 before the first one. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "con",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionCapabilities"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/sessions": {
+      "get": {
+        "operationId": "list_connection_sessions",
+        "summary": "Who holds sessions on the database; needs MANAGE. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "con",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionSessionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/catalogs/{cat}:refresh": {
+      "post": {
+        "operationId": "refresh_catalog",
+        "summary": "Reads a registered database's schemas and tables again. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cat",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRefresh"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables": {
+      "get": {
+        "operationId": "list_foreign_tables",
+        "summary": "The tables of a registered database, by schema name; 409 not_ready when no compute is there to ask. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cat",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForeignTableList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}": {
+      "get": {
+        "operationId": "get_foreign_table",
+        "summary": "One table of a registered database. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cat",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tbl",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForeignTableDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards": {
+      "get": {
+        "operationId": "list_dashboards",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`me`: only the caller's own.",
+            "in": "query",
+            "name": "created_by",
+            "required": false,
+            "schema": {
+              "enum": ["me"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Only the one of this name.",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ObjectSummary"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's dashboard objects the caller may read, by name, without their documents.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDashboard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardObject"
+                }
+              }
+            },
+            "description": "The dashboard.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Creates a dashboard and its version 1. A name in use is `409`.",
+        "x-krishiv-needs": {
+          "resource_kind": "dashboard",
+          "verb": "create"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}": {
+      "get": {
+        "operationId": "get_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardObject"
+                }
+              }
+            },
+            "description": "The dashboard.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One dashboard with its current document. `ETag` is the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateDashboard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardObject"
+                }
+              }
+            },
+            "description": "The dashboard.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Saves a new document, whole, and keeps its version. At most one version is kept a minute for each person. `If-Match` takes the `version` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "delete": {
+        "operationId": "delete_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a dashboard; its name is free at once. `If-Match` takes the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}/diff": {
+      "get": {
+        "operationId": "diff_dashboard_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+            }
+          },
+          {
+            "description": "The number of the version to start from.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version to compare with; the newest when absent.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectDiff"
+                }
+              }
+            },
+            "description": "The changes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What changed from one kept version to another, by path; a text of several lines also line by line.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}:run": {
+      "post": {
+        "operationId": "run_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunDashboard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardRun"
+                }
+              }
+            },
+            "description": "What each panel reads its rows from.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The state and the rows are read by each statement's id.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}/versions": {
+      "get": {
+        "operationId": "list_dashboard_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order number, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ObjectVersion"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of versions.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The kept versions, newest first, without their documents.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}:restore": {
+      "post": {
+        "operationId": "restore_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardObject"
+                }
+              }
+            },
+            "description": "The dashboard.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Saves a kept version's document as the current one, in a new version: nothing is lost. `If-Match` takes the `version` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alerts": {
+      "get": {
+        "operationId": "list_alerts",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AlertObject"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's alerts the caller may read, by name, with their states.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAlert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertObject"
+                }
+              }
+            },
+            "description": "The alert.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`).",
+        "x-krishiv-needs": {
+          "resource_kind": "alert",
+          "verb": "create"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alerts/{alert}": {
+      "delete": {
+        "operationId": "delete_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes an alert. `If-Match` takes the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertObject"
+                }
+              }
+            },
+            "description": "The alert.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One alert with its state. `ETag` is the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAlert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertObject"
+                }
+              }
+            },
+            "description": "The alert.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alerts/{alert}/evaluations": {
+      "get": {
+        "operationId": "list_alert_evaluations",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order started_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AlertEvaluation"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of evaluations.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The alert's recent evaluations, newest first.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/alerts/{alert}:evaluate": {
+      "post": {
+        "operationId": "evaluate_alert",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "alert",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertEvaluation"
+                }
+              }
+            },
+            "description": "The evaluation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/saved-queries/{saved_query}": {
+      "get": {
+        "operationId": "get_saved_query",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryObject"
+                }
+              }
+            },
+            "description": "The saved query.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One saved query with its current document. `ETag` is the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}": {
+      "get": {
+        "operationId": "get_saved_query_version",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryVersion"
+                }
+              }
+            },
+            "description": "The version.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One kept version with its document.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/saved-queries": {
+      "get": {
+        "operationId": "list_saved_queries",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`me`: only the caller's own.",
+            "in": "query",
+            "name": "created_by",
+            "required": false,
+            "schema": {
+              "enum": ["me"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Only the one of this name.",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ObjectSummary"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's saved query objects the caller may read, by name, without their documents.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/branches": {
+      "get": {
+        "operationId": "list_branches",
+        "summary": "Live and discarding branches; a table branch only when the caller sees its table. `table`: the branches that hold that table. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "table",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BranchList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_branch",
+        "summary": "Creates a branch, metadata only: CREATE BRANCH on the workspace, or SELECT on the one table. 409 KRISHIV_BRANCH_EXISTS or KRISHIV_TOO_MANY_BRANCHES. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBranch"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/branches/{branch}": {
+      "get": {
+        "operationId": "get_branch",
+        "summary": "One branch, by id or by the name of a live one. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discard_branch",
+        "summary": "Discards a branch: refused for reads and writes at once, its files removed later. Its creator or a workspace admin. Draft shapes of zero-copy branches. Not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Change": {
+        "description": "One change between two versions.",
+        "properties": {
+          "after": {
+            "description": "The newer version's value, any JSON value; absent where there is none, and for a text with `lines`."
+          },
+          "before": {
+            "description": "The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in\nhow their lines end have no `lines`, and both values. Any JSON value."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChangeKind",
+            "description": "What happened there."
+          },
+          "lines": {
+            "description": "The line diff of a text of several lines.",
+            "items": {
+              "$ref": "#/components/schemas/DiffLine"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "Where: the field names from the document's root, each after a `/`; an item of a list by its `id` or `name`,\nelse by its position from 0 (`/panels/revenue/source/sql`).",
+            "type": "string"
+          }
+        },
+        "required": ["path", "kind"],
+        "type": "object"
+      },
+      "ChangeKind": {
+        "anyOf": [
+          {
+            "enum": ["added", "removed", "changed", "moved"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a change did.",
+        "x-krishiv-open": true
+      },
+      "PurgeAnswer": {
+        "type": "object",
+        "description": "POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": ["id", "kind", "purged_rows", "purged_bytes"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "catalog",
+                  "schema",
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Open value: an unknown kind is kept as text."
+          },
+          "purged_rows": {
+            "type": "integer",
+            "description": "Itself and every row in the trash under it."
+          },
+          "purged_bytes": {
+            "type": "integer",
+            "description": "The stored bytes of the tables among them."
+          }
+        }
+      },
+      "LookupItem": {
+        "type": "object",
+        "required": ["id", "kind", "full_name"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "catalog",
+                  "schema",
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Open value: an unknown kind is kept as text."
+          },
+          "full_name": {
+            "type": "string",
+            "description": "The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled)."
+          }
+        }
+      },
+      "ConnectionOptions": {
+        "type": "object",
+        "description": "A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one.",
+        "required": ["host", "database", "user"],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "database": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "read.max_sessions": {
+            "type": "integer",
+            "description": "1 to 64; 4 by default."
+          },
+          "read.statement_timeout_seconds": {
+            "type": "integer"
+          },
+          "read.max_estimated_rows": {
+            "type": "integer"
+          },
+          "read.replica_host": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "Connection": {
+        "type": "object",
+        "description": "A connection.",
+        "required": ["id", "name", "kind", "options", "secret_ref", "owner", "created_at", "version"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "postgres; open value."
+          },
+          "options": {
+            "$ref": "#/components/schemas/ConnectionOptions"
+          },
+          "secret_ref": {
+            "type": "string",
+            "description": "The secret's name; its value never leaves the server."
+          },
+          "owner": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        }
+      },
+      "ConnectionList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "CreateConnection": {
+        "type": "object",
+        "description": "POST /connections.",
+        "required": ["name", "kind", "options", "secret_ref"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["postgres"]
+          },
+          "options": {
+            "$ref": "#/components/schemas/ConnectionOptions"
+          },
+          "secret_ref": {
+            "type": "string"
+          }
+        }
+      },
+      "Capability": {
+        "type": "object",
+        "description": "One answer of the connection test, with the fix when it is no.",
+        "required": ["ok"],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": ["string", "null"]
+          },
+          "fix": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "ConnectionCapabilities": {
+        "type": "object",
+        "description": "What the last test found; no column value is in it.",
+        "required": ["checked_at", "can_query", "can_replicate", "can_fresh_read", "can_sync", "warnings"],
+        "properties": {
+          "checked_at": {
+            "type": "string"
+          },
+          "checked_on_compute": {
+            "type": ["string", "null"]
+          },
+          "server_version": {
+            "type": ["string", "null"]
+          },
+          "service": {
+            "type": ["string", "null"],
+            "description": "rds, aurora, neon, ...; open value."
+          },
+          "is_replica": {
+            "type": "boolean"
+          },
+          "can_query": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "can_replicate": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "can_fresh_read": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "can_sync": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "identity_by_address": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConnectionSession": {
+        "type": "object",
+        "description": "Sessions one compute holds on the database now.",
+        "required": ["compute", "kind", "slots", "granted_at"],
+        "properties": {
+          "compute": {
+            "type": "string",
+            "description": "The compute's name."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "slots": {
+            "type": "integer"
+          },
+          "granted_at": {
+            "type": "string"
+          }
+        }
+      },
+      "ConnectionSessionList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionSession"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "CreateForeignCatalog": {
+        "type": "object",
+        "description": "POST /catalogs for a registered database.",
+        "required": ["name", "kind", "connection", "options"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["foreign"]
+          },
+          "connection": {
+            "type": "string",
+            "description": "The connection's id."
+          },
+          "options": {
+            "type": "object",
+            "required": ["database"],
+            "properties": {
+              "database": {
+                "type": "string"
+              },
+              "schemas": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Only these schemas; all the database user can see when absent."
+              }
+            }
+          }
+        }
+      },
+      "CatalogRefresh": {
+        "type": "object",
+        "description": "The last refresh; `refreshed` is false when one ran less than 10 seconds ago.",
+        "required": ["generation", "refreshed_at", "refreshed"],
+        "properties": {
+          "generation": {
+            "type": "integer"
+          },
+          "refreshed_at": {
+            "type": "string"
+          },
+          "refreshed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ForeignTable": {
+        "type": "object",
+        "description": "A table of a registered database, as the database lists it now.",
+        "required": ["name", "kind"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "table or view; open value."
+          },
+          "comment": {
+            "type": ["string", "null"]
+          },
+          "estimated_rows": {
+            "type": ["integer", "null"],
+            "description": "The database's own estimate."
+          },
+          "has_primary_key": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ForeignTableList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ForeignTable"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "ForeignTableDetail": {
+        "type": "object",
+        "description": "One table with its columns. No column value and no value statistic is in it.",
+        "required": ["name", "kind", "columns"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "table or view; open value."
+          },
+          "comment": {
+            "type": ["string", "null"]
+          },
+          "estimated_rows": {
+            "type": ["integer", "null"],
+            "description": "The database's own estimate."
+          },
+          "has_primary_key": {
+            "type": "boolean"
+          },
+          "last_analyzed_at": {
+            "type": ["string", "null"]
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogColumn"
+            }
+          }
+        }
+      },
       "ObjectPatch": {
         "type": "object",
         "required": [],
@@ -12918,7 +15923,20 @@
       },
       "DroppedObject": {
         "type": "object",
-        "required": ["id", "kind", "name", "dropped_at", "purge_after", "children", "grants", "name_taken"],
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "dropped_at",
+          "purge_after",
+          "children",
+          "grants",
+          "name_taken",
+          "parent_id",
+          "parent_dropped",
+          "purge_rows",
+          "purge_bytes"
+        ],
         "properties": {
           "id": {
             "type": "string"
@@ -12927,7 +15945,23 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
+                "enum": [
+                  "catalog",
+                  "schema",
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
               },
               {
                 "type": "string"
@@ -12937,7 +15971,7 @@
           },
           "name": {
             "type": "string",
-            "description": "The dotted name at the drop."
+            "description": "The dotted name at the drop, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled)."
           },
           "dropped_at": {
             "type": "string",
@@ -12954,9 +15988,17 @@
             "type": "string",
             "description": "RFC 3339, fixed at the drop; UNDROP answers 404 from then on."
           },
+          "parent_id": {
+            "type": ["string", "null"],
+            "description": "The schema of an object, the catalog of a schema; null for a catalog."
+          },
+          "parent_dropped": {
+            "type": "boolean",
+            "description": "That parent is in the trash itself: :undrop answers 409 not_ready until it is undropped."
+          },
           "within": {
             "type": ["string", "null"],
-            "description": "The id of the dropped schema or catalog this went with (CASCADE), so the page groups it under its parent."
+            "description": "The id of the root of the CASCADE this went with (the schema or catalog the drop named); null for a root, for a row dropped alone, and when its parent was dropped later (parent_dropped says that)."
           },
           "children": {
             "type": "integer",
@@ -12969,6 +16011,14 @@
           "name_taken": {
             "type": "boolean",
             "description": "A live object holds the name now; UNDROP needs as_name."
+          },
+          "purge_rows": {
+            "type": "integer",
+            "description": "What :purge would delete: every row in the trash under it, also those dropped before it on their own, and itself."
+          },
+          "purge_bytes": {
+            "type": "integer",
+            "description": "The stored bytes of the tables among them."
           }
         }
       },
@@ -12987,7 +16037,7 @@
           },
           "retention_days": {
             "type": "integer",
-            "description": "The workspace's period (7 in the open edition)."
+            "description": "The trash period in days a drop gets now (7 in the open edition), for the page's text only: each row counts down from its own purge_after."
           }
         }
       },
@@ -13012,7 +16062,7 @@
       },
       "UploadRequest": {
         "type": "object",
-        "description": "POST …/files:upload. Draft shapes of the files API: not yet in openapi.json.",
+        "description": "POST \u2026/files:upload. Draft shapes of the files API: not yet in openapi.json.",
         "required": ["path", "size", "parts"],
         "properties": {
           "path": {
@@ -13100,7 +16150,7 @@
       },
       "FileList": {
         "type": "object",
-        "description": "GET …/files. Draft shapes of the files API: not yet in openapi.json.",
+        "description": "GET \u2026/files. Draft shapes of the files API: not yet in openapi.json.",
         "required": ["files"],
         "properties": {
           "files": {
@@ -13281,6 +16331,19 @@
         },
         "required": ["name", "state", "size"],
         "type": "object"
+      },
+      "LineKind": {
+        "anyOf": [
+          {
+            "enum": ["same", "added", "removed"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What happened to a line.",
+        "x-krishiv-open": true
       },
       "RecentItem": {
         "description": "One recent item.",
@@ -13505,6 +16568,14 @@
           "version": {
             "type": "integer",
             "description": "The row's version (ETag, TA4.5)."
+          },
+          "connection": {
+            "type": ["string", "null"],
+            "description": "A foreign catalog's connection id."
+          },
+          "refreshed_at": {
+            "type": ["string", "null"],
+            "description": "When a foreign catalog's lists were last refreshed."
           }
         }
       },
@@ -13566,7 +16637,21 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["table", "view", "function", "volume", "registered_model", "metric_view"]
+                "enum": [
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
               },
               {
                 "type": "string"
@@ -13579,7 +16664,7 @@
           },
           "full_name": {
             "type": "string",
-            "description": "catalog.schema.name"
+            "description": "catalog.schema.name, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled)."
           },
           "owner": {
             "type": "string"
@@ -13605,33 +16690,20 @@
             "items": {
               "$ref": "#/components/schemas/CatalogColumn"
             },
-            "description": "Tables, views and metric views, in GET /objects/{id} only (absent from lists and other kinds). A draft; the tree and the object page's Columns tab read it."
+            "description": "Tables, views, metric views, materialized views and streaming tables, in GET /objects/{id} only (absent from lists and other kinds)."
           }
         }
       },
       "LookupAnswer": {
         "type": "object",
-        "description": "GET /lookup?name= answer. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": ["id", "kind", "full_name"],
+        "description": "GET /lookup?name=&kind= answer: every visible securable of that name, relations (tables and views) first, then by kind; a table and a function may share a name. No visible one is 404, never an empty list. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": ["items"],
         "properties": {
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Open value: an unknown kind is kept as text."
-          },
-          "full_name": {
-            "type": "string",
-            "description": "The dotted name it resolved to (an alias resolved to its target)."
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookupItem"
+            }
           }
         }
       },
@@ -13677,7 +16749,23 @@
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
+                "enum": [
+                  "catalog",
+                  "schema",
+                  "table",
+                  "view",
+                  "metric_view",
+                  "materialized_view",
+                  "streaming_table",
+                  "function",
+                  "volume",
+                  "registered_model",
+                  "index",
+                  "model",
+                  "mcp_service",
+                  "space",
+                  "secret"
+                ]
               },
               {
                 "type": "string"
@@ -14111,7 +17199,7 @@
             "type": "string"
           },
           "id": {
-            "description": "The caller's principal id (`usr_…` for a person, `sp_…` for a service principal).",
+            "description": "The caller's principal id (`usr_\u2026` for a person, `sp_\u2026` for a service principal).",
             "type": "string"
           },
           "max_token_lifetime_days": {
@@ -14246,6 +17334,33 @@
             "format": "date-time"
           }
         }
+      },
+      "DiffLine": {
+        "description": "One line of a text's diff. Lines far from a change are left out: the numbers show the gap.",
+        "properties": {
+          "after": {
+            "description": "Its number in the newer version, from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "before": {
+            "description": "Its number in the older version, from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LineKind",
+            "description": "What happened to it."
+          },
+          "text": {
+            "description": "The line.",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "text"],
+        "type": "object"
       },
       "WorkspaceList": {
         "type": "object",
@@ -14391,6 +17506,11 @@
       "ChainLink": {
         "description": "One link of a decision's chain: the grant, where it sits and how the principal holds it.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends by itself, if it has an end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "held_by": {
             "description": "How it is held: `direct`, `team`, `role`, `owner`; or `missing`.",
             "type": "string"
@@ -14557,6 +17677,11 @@
       "Grant": {
         "description": "One row of an object's grants.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends by itself; absent for one without an end. An inherited row shows its parent's end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "grantee": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The grantee."
@@ -14579,8 +17704,13 @@
       },
       "GrantChange": {
         "additionalProperties": false,
-        "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
+        "description": "The body of `POST` (adds) and `DELETE` (removes) of `\u2026/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
         "properties": {
+          "expires_at": {
+            "description": "For `POST`: when the grant ends, a time in the future. Absent leaves an existing row's end as it is (a new\nrow has none), `null` removes it. Not for `MANAGE`.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
           "grantee": {
             "description": "The grantee's id.",
             "type": "string"
@@ -14783,7 +17913,7 @@
         "type": "object"
       },
       "ObjectGrants": {
-        "description": "The grants of one object (`GET …/grants?object=<kind>/<id>`).",
+        "description": "The grants of one object (`GET \u2026/grants?object=<kind>/<id>`).",
         "properties": {
           "items": {
             "description": "The rows the caller may see.",
@@ -15452,7 +18582,7 @@
       },
       "Roles": {
         "additionalProperties": false,
-        "description": "The body of `PUT …/role-bindings/{principal}`.",
+        "description": "The body of `PUT \u2026/role-bindings/{principal}`.",
         "properties": {
           "roles": {
             "description": "Every role the principal holds here after the call.",
@@ -15596,7 +18726,7 @@
             "description": "Its id."
           },
           "member_count": {
-            "description": "How many people and service principals are its members (the rows of `GET …/teams/{team}/members`).",
+            "description": "How many people and service principals are its members (the rows of `GET \u2026/teams/{team}/members`).",
             "format": "int64",
             "type": "integer"
           },
@@ -15694,7 +18824,7 @@
       },
       "TotpConfirm": {
         "additionalProperties": false,
-        "description": "`…/totp:finish`: one code from the app.",
+        "description": "`\u2026/totp:finish`: one code from the app.",
         "properties": {
           "challenge_id": {
             "description": "The enrolment's id from its `:begin`.",
@@ -15875,7 +19005,7 @@
           },
           "size": {
             "type": "string",
-            "description": "A size name of GET …/compute-sizes."
+            "description": "A size name of GET \u2026/compute-sizes."
           },
           "backend": {
             "type": "string",
@@ -16221,7 +19351,7 @@
             "items": {
               "type": "string"
             },
-            "description": "computes section 10: the fields whose value was above 2^53 − 1 and is sent as 9007199254740991. Absent when none."
+            "description": "computes section 10: the fields whose value was above 2^53 \u2212 1 and is sent as 9007199254740991. Absent when none."
           }
         }
       },
@@ -17460,7 +20590,7 @@
             "type": ["string", "null"]
           },
           "run_as": {
-            "description": "The principal later runs execute as: only the caller (`usr_…` or `sp_…`), else `403`\n`KRISHIV_JOB_RUN_AS_NOT_ALLOWED`. A `definition` for a job that runs as someone else needs it. It makes no\nversion, and runs already made keep their principal.",
+            "description": "The principal later runs execute as: only the caller (`usr_\u2026` or `sp_\u2026`), else `403`\n`KRISHIV_JOB_RUN_AS_NOT_ALLOWED`. A `definition` for a job that runs as someone else needs it. It makes no\nversion, and runs already made keep their principal.",
             "type": ["string", "null"]
           }
         },
@@ -17479,7 +20609,7 @@
             "type": "string"
           },
           "run_as": {
-            "description": "The principal runs execute as (`usr_…` or `sp_…`); the creator when absent. *(Mine, this release:)* only\nthe creator; another is `403` `KRISHIV_JOB_RUN_AS_NOT_ALLOWED` until `USE` on a service principal is\nchecked (A2).",
+            "description": "The principal runs execute as (`usr_\u2026` or `sp_\u2026`); the creator when absent. *(Mine, this release:)* only\nthe creator; another is `403` `KRISHIV_JOB_RUN_AS_NOT_ALLOWED` until `USE` on a service principal is\nchecked (A2).",
             "type": ["string", "null"]
           }
         },
@@ -17539,7 +20669,7 @@
             "description": "The current version's definition."
           },
           "id": {
-            "description": "`job_…`.",
+            "description": "`job_\u2026`.",
             "type": "string"
           },
           "managed_by": {
@@ -17598,7 +20728,7 @@
         "description": "A principal as a job names it.",
         "properties": {
           "id": {
-            "description": "`usr_…`, or `sp_…` for a service principal.",
+            "description": "`usr_\u2026`, or `sp_\u2026` for a service principal.",
             "type": "string"
           },
           "kind": {
@@ -17673,7 +20803,7 @@
           {
             "properties": {
               "job_id": {
-                "description": "`job_…`.",
+                "description": "`job_\u2026`.",
                 "type": "string"
               },
               "job_name": {
@@ -17693,7 +20823,7 @@
                 "type": "string"
               },
               "trigger_id": {
-                "description": "`trg_…`.",
+                "description": "`trg_\u2026`.",
                 "type": "string"
               }
             },
@@ -17764,7 +20894,7 @@
           },
           "created_by": {
             "$ref": "#/components/schemas/JobPrincipal",
-            "description": "Who made it (`usr_…` or `sp_…`)."
+            "description": "Who made it (`usr_\u2026` or `sp_\u2026`)."
           },
           "definition": {
             "$ref": "#/components/schemas/JobDefinition",
@@ -17827,11 +20957,11 @@
             "type": ["string", "null"]
           },
           "id": {
-            "description": "`run_…`.",
+            "description": "`run_\u2026`.",
             "type": "string"
           },
           "job_id": {
-            "description": "`job_…`; the job may since be deleted.",
+            "description": "`job_\u2026`; the job may since be deleted.",
             "type": "string"
           },
           "job_name": {
@@ -17971,7 +21101,7 @@
         "description": "A person or service principal of a project.",
         "properties": {
           "id": {
-            "description": "`usr_…` or `sp_…`.",
+            "description": "`usr_\u2026` or `sp_\u2026`.",
             "type": "string"
           },
           "name": {
@@ -18109,7 +21239,7 @@
             "type": "string"
           },
           "previous": {
-            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
+            "description": "The version (`sha256:\u2026`) of the deployment before it, not its id. Null for the first.",
             "type": ["string", "null"]
           },
           "state": {
@@ -18189,7 +21319,7 @@
             "type": "string"
           },
           "previous": {
-            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
+            "description": "The version (`sha256:\u2026`) of the deployment before it, not its id. Null for the first.",
             "type": ["string", "null"]
           },
           "state": {
@@ -18277,7 +21407,7 @@
             "type": "string"
           },
           "object_id": {
-            "description": "The object it made or changed: `job_…` for a job, `tbl_…` for a table.",
+            "description": "The object it made or changed: `job_\u2026` for a job, `tbl_\u2026` for a table.",
             "type": ["string", "null"]
           },
           "state": {
@@ -18866,6 +21996,1150 @@
         },
         "required": ["platform", "release"],
         "type": "object"
+      },
+      "ObjectSummary": {
+        "description": "One object in a list, without its document.",
+        "properties": {
+          "created_at": {
+            "description": "When it was created (RFC 3339).",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who made it."
+          },
+          "id": {
+            "description": "The object's id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name, unique among the workspace's objects of the kind.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The document's title.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The current version, also the object's `ETag`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["id", "name", "title", "created_by", "created_at", "updated_at", "version", "privileges"],
+        "type": "object"
+      },
+      "ErrorEnvelope": {
+        "description": "The body of an error answer, `{\"error\": {...}}`.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorObject",
+            "description": "The error."
+          }
+        },
+        "required": ["error"],
+        "type": "object"
+      },
+      "DashboardObject": {
+        "properties": {
+          "created_at": {
+            "description": "When it was created (RFC 3339).",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who made it."
+          },
+          "document": {
+            "description": "The current document, in the form a create takes. A later release may hold kinds this one does not\nknow.",
+            "type": "object"
+          },
+          "id": {
+            "description": "The id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["id", "name", "document", "created_by", "created_at", "updated_at", "version", "privileges"],
+        "type": "object"
+      },
+      "RunDashboard": {
+        "additionalProperties": false,
+        "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
+        "properties": {
+          "panels": {
+            "description": "Only these panels, by `id`; every panel when absent.",
+            "items": {
+              "type": "string"
+            },
+            "type": ["array", "null"]
+          },
+          "time_range": {
+            "description": "The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a\n`/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not\nincluded; every panel of a run has the same two instants.",
+            "type": ["string", "null"]
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Values of the dashboard's variables by name, as text; one left out takes its default. A value is bound as a\ntyped parameter and is never part of a statement's text. A list or query variable with no value is \"all\": its\nparameter is `NULL`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "DashboardRun": {
+        "description": "The answer of a run: what each panel reads its rows from.",
+        "properties": {
+          "panels": {
+            "description": "One for each panel with a query, in document order.",
+            "items": {
+              "$ref": "#/components/schemas/PanelRun"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "The dashboard's version that ran.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["version", "panels"],
+        "type": "object"
+      },
+      "ObjectAuthor": {
+        "description": "Who made an object or saved a version.",
+        "properties": {
+          "id": {
+            "description": "`usr_\u2026`, or `sp_\u2026` for a service principal.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`person`, `service` or `agent`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The display name; the id again when the principal is gone.",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id", "name"],
+        "type": "object"
+      },
+      "ObjectDiff": {
+        "description": "What changed between two kept versions.",
+        "properties": {
+          "changes": {
+            "description": "The changes; empty when the documents are equal.",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "The older side's version number.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "description": "The newer side's version number.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["from", "to", "changes"],
+        "type": "object"
+      },
+      "PanelRun": {
+        "description": "One panel of a run. A panel that could not start leaves the others alone.",
+        "properties": {
+          "error_class": {
+            "description": "Why it did not start, as an error class.",
+            "type": ["string", "null"]
+          },
+          "error_message": {
+            "description": "The same in a sentence.",
+            "type": ["string", "null"]
+          },
+          "panel": {
+            "description": "The panel's `id`.",
+            "type": "string"
+          },
+          "statement_id": {
+            "description": "The statement to read the rows from (`stmt_\u2026`); absent when it did not start.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["panel"],
+        "type": "object"
+      },
+      "SavedQueryObject": {
+        "properties": {
+          "created_at": {
+            "description": "When it was created (RFC 3339).",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who made it."
+          },
+          "document": {
+            "description": "The current document, in the form a create takes. A later release may hold kinds this one does not\nknow.",
+            "type": "object"
+          },
+          "id": {
+            "description": "The id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["id", "name", "document", "created_by", "created_at", "updated_at", "version", "privileges"],
+        "type": "object"
+      },
+      "SavedQueryVersion": {
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who saved it."
+          },
+          "document": {
+            "additionalProperties": {},
+            "description": "The document of this version.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "description": "The number as text.",
+            "type": "string"
+          },
+          "note": {
+            "description": "The note given with the save.",
+            "type": ["string", "null"]
+          },
+          "number": {
+            "description": "From 1, without gaps.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saved_at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          }
+        },
+        "required": ["id", "number", "author", "saved_at", "document"],
+        "type": "object"
+      },
+      "RestoreVersion": {
+        "additionalProperties": false,
+        "description": "`POST \u2026:restore`.",
+        "properties": {
+          "note": {
+            "description": "A note for the new version, at most 500 characters.",
+            "type": ["string", "null"]
+          },
+          "number": {
+            "description": "The number of the kept version to go back to.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["number"],
+        "type": "object"
+      },
+      "ObjectVersion": {
+        "description": "One kept version. At most one is kept a minute for each person: a save within a minute of their last kept one\nreplaces it. So `number` counts the kept versions, not the saves, and is not the object's `version`.",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who saved it."
+          },
+          "id": {
+            "description": "The number as text: a version is named by it within its object.",
+            "type": "string"
+          },
+          "note": {
+            "description": "The note given with the save.",
+            "type": ["string", "null"]
+          },
+          "number": {
+            "description": "From 1, without gaps.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saved_at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          }
+        },
+        "required": ["id", "number", "author", "saved_at"],
+        "type": "object"
+      },
+      "UpdateDashboard": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/Dashboard",
+            "description": "The new document, whole."
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["document"],
+        "type": "object"
+      },
+      "Dashboard": {
+        "additionalProperties": false,
+        "description": "A dashboard definition.",
+        "properties": {
+          "compute": {
+            "description": "The compute the panels run on, by name; `None` means the workspace's default compute.",
+            "type": ["string", "null"]
+          },
+          "panels": {
+            "description": "The panels.",
+            "items": {
+              "$ref": "#/components/schemas/Panel"
+            },
+            "type": "array"
+          },
+          "refresh": {
+            "$ref": "#/components/schemas/Refresh",
+            "description": "How often an open dashboard re-runs its panels."
+          },
+          "time_range": {
+            "description": "The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range. A statement\nreads it as `:time_from` and `:time_to`.",
+            "type": ["string", "null"]
+          },
+          "title": {
+            "description": "The title shown at the top.",
+            "type": "string"
+          },
+          "variables": {
+            "description": "The dashboard variables, in the order the filter bar shows them.",
+            "items": {
+              "$ref": "#/components/schemas/Variable"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "The document version ([`DOCUMENT_VERSION`] when written by this crate).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["version", "title"],
+        "type": "object"
+      },
+      "Variable": {
+        "additionalProperties": false,
+        "description": "A dashboard variable: a named value the panels' queries take as a parameter.",
+        "properties": {
+          "default": {
+            "description": "The value a viewer sees first, as text; `None` means \"all\" for a list and empty otherwise.",
+            "type": ["string", "null"]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VariableKind",
+            "description": "What values it takes."
+          },
+          "label": {
+            "description": "The label in the filter bar.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The parameter name, `[a-z][a-z0-9_]*`; a query reads it as `:name`.",
+            "type": "string"
+          }
+        },
+        "required": ["name", "label", "kind"],
+        "type": "object"
+      },
+      "VariableKind": {
+        "description": "The values a variable takes. A variant without fields has braces here and in the enums below: serde ignores\nunknown fields of a unit variant, and a typo must be refused.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Free text.",
+            "properties": {
+              "type": {
+                "enum": ["text"],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": ["type"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One of a fixed list.",
+            "properties": {
+              "type": {
+                "enum": ["list"],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "values": {
+                "description": "The values, in order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": ["values", "type"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One of the values of the first column a saved query returns (run as the viewer).",
+            "properties": {
+              "saved_query": {
+                "description": "The saved query, by name.",
+                "type": "string"
+              },
+              "type": {
+                "enum": ["query"],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": ["saved_query", "type"],
+            "type": "object"
+          }
+        ]
+      },
+      "Refresh": {
+        "description": "How often an open dashboard re-runs its panels.",
+        "enum": ["off", "one_minute", "five_minutes", "fifteen_minutes", "one_hour"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "Panel": {
+        "additionalProperties": false,
+        "description": "One panel: one query and one visualisation, at a place on the grid.",
+        "properties": {
+          "grid": {
+            "$ref": "#/components/schemas/GridPos",
+            "description": "The place and size on the grid."
+          },
+          "id": {
+            "description": "Unique in the dashboard, `[a-z][a-z0-9_]*`; history diffs and alerts name a panel by it.",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PanelSource",
+            "description": "Where the rows come from."
+          },
+          "title": {
+            "description": "The panel title.",
+            "type": "string"
+          },
+          "viz": {
+            "$ref": "#/components/schemas/Viz",
+            "description": "How the rows are drawn."
+          }
+        },
+        "required": ["id", "title", "grid", "source", "viz"],
+        "type": "object"
+      },
+      "Viz": {
+        "description": "How a panel draws its rows.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "One number, with its change against the previous period when the query returns two rows.",
+            "properties": {
+              "type": {
+                "enum": ["number"],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "value": {
+                "description": "The column with the value.",
+                "type": "string"
+              }
+            },
+            "required": ["value", "type"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A time series.",
+            "properties": {
+              "type": {
+                "enum": ["line"],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "x": {
+                "description": "The time column.",
+                "type": "string"
+              },
+              "y": {
+                "description": "The value columns.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": ["x", "y", "type"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Bars, one per category.",
+            "properties": {
+              "type": {
+                "enum": ["bar"],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              "x": {
+                "description": "The category column.",
+                "type": "string"
+              },
+              "y": {
+                "description": "The value columns.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": ["x", "y", "type"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The rows as a table.",
+            "properties": {
+              "type": {
+                "enum": ["table"],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": ["type"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Text in Markdown (for a panel whose source is `none`).",
+            "properties": {
+              "markdown": {
+                "description": "The Markdown.",
+                "type": "string"
+              },
+              "type": {
+                "enum": ["text"],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": ["markdown", "type"],
+            "type": "object"
+          }
+        ]
+      },
+      "PanelSource": {
+        "description": "Where a panel's rows come from.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A saved query, by name (it has its own versions).",
+            "properties": {
+              "name": {
+                "description": "The saved query's name.",
+                "type": "string"
+              },
+              "type": {
+                "enum": ["saved_query"],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": ["name", "type"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "SQL kept in the dashboard itself.",
+            "properties": {
+              "sql": {
+                "description": "The statement; parameters are `:name`.",
+                "type": "string"
+              },
+              "type": {
+                "enum": ["sql"],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": ["sql", "type"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "No rows: a text panel.",
+            "properties": {
+              "type": {
+                "enum": ["none"],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": ["type"],
+            "type": "object"
+          }
+        ]
+      },
+      "GridPos": {
+        "additionalProperties": false,
+        "description": "A panel's place on the grid, in grid columns and rows.",
+        "properties": {
+          "h": {
+            "description": "Height in rows, at least 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "w": {
+            "description": "Width in columns, at least 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "x": {
+            "description": "Left column, from 0.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "y": {
+            "description": "Top row, from 0.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["x", "y", "w", "h"],
+        "type": "object"
+      },
+      "CreateDashboard": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/Dashboard",
+            "description": "The document of version 1."
+          },
+          "name": {
+            "description": "`[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's objects of the kind. It does\nnot change: other documents and `krishiv.yaml` name the object by it.",
+            "type": "string"
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["name", "document"],
+        "type": "object"
+      },
+      "AlertEvaluation": {
+        "description": "One evaluation of an alert.",
+        "properties": {
+          "alert_version": {
+            "description": "The version of the alert that was evaluated.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ended_at": {
+            "description": "When it ended.",
+            "type": "string"
+          },
+          "error_class": {
+            "description": "The class of a failed evaluation's error.",
+            "type": ["string", "null"]
+          },
+          "id": {
+            "description": "The evaluation's id, the list's last order field.",
+            "type": "string"
+          },
+          "observed": {
+            "description": "The number the threshold was compared with; absent for `any_rows`, no data and an error.",
+            "format": "double",
+            "type": ["number", "null"]
+          },
+          "started_at": {
+            "description": "When it started (RFC 3339).",
+            "type": "string"
+          },
+          "state": {
+            "description": "`ok`, `triggered`, `no_data` or `error`.",
+            "type": "string"
+          },
+          "statement_id": {
+            "description": "The statement it ran (`stmt_\u2026`).",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["id", "state", "alert_version", "started_at", "ended_at"],
+        "type": "object"
+      },
+      "AlertObject": {
+        "description": "An alert with its current document and state.",
+        "properties": {
+          "created_at": {
+            "description": "When it was created.",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "Who made it."
+          },
+          "document": {
+            "description": "The current document, in the form a create takes.",
+            "type": "object"
+          },
+          "enabled": {
+            "description": "Whether it is evaluated.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "`alert_\u2026`.",
+            "type": "string"
+          },
+          "last_evaluated_at": {
+            "description": "When it was last evaluated.",
+            "type": ["string", "null"]
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "query_changed": {
+            "description": "Whether the saved query changed or was deleted since: the alert still runs the statement its run-as\nprincipal saved it with.",
+            "type": "boolean"
+          },
+          "run_as": {
+            "$ref": "#/components/schemas/ObjectAuthor",
+            "description": "The principal its statement runs as: whoever last saved the document."
+          },
+          "saved_query_version": {
+            "description": "The saved query's version that the alert runs.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "description": "`pending` before the first evaluation, then `ok`, `triggered`, `no_data` or `error`.",
+            "type": "string"
+          },
+          "state_since": {
+            "description": "Since when it has that state (RFC 3339).",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, also the `ETag`. An evaluation does not change it.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "document",
+          "enabled",
+          "state",
+          "state_since",
+          "run_as",
+          "query_changed",
+          "saved_query_version",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "CreateAlert": {
+        "additionalProperties": false,
+        "description": "`POST /alerts`.",
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/Alert",
+            "description": "The document of version 1."
+          },
+          "name": {
+            "description": "`[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's alerts; it does not change.",
+            "type": "string"
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": ["string", "null"]
+          },
+          "saved_query_version": {
+            "description": "The `version` of the saved query whose statement the caller has seen, which the alert then runs as the caller.\nAnother version than the current one: `409`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["name", "document", "saved_query_version"],
+        "type": "object"
+      },
+      "UpdateAlert": {
+        "additionalProperties": false,
+        "description": "`PATCH /alerts/{alert}`.",
+        "properties": {
+          "document": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Alert",
+                "description": "The new document, whole. The caller becomes the alert's run-as principal, and the alert runs the saved\nquery's statement as it is now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "description": "Turns the evaluations on or off. The alert's `version` moves, and no version is kept, since the document is the\nsame. Only the run-as principal turns one on: anyone else who may change the alert saves its document, and it\nthen runs as them.",
+            "type": ["boolean", "null"]
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": ["string", "null"]
+          },
+          "saved_query_version": {
+            "description": "Needed with `document`: the `version` of the saved query whose statement the caller has seen. Another version\nthan the current one: `409`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          }
+        },
+        "type": "object"
+      },
+      "Alert": {
+        "additionalProperties": false,
+        "description": "An alert definition.",
+        "properties": {
+          "condition": {
+            "$ref": "#/components/schemas/Condition",
+            "description": "When the alert triggers."
+          },
+          "destinations": {
+            "description": "The notification destinations, by name.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "every_minutes": {
+            "description": "Minutes between two evaluations, 1 to 1440.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "for_seconds": {
+            "description": "How long the condition must hold before the alert triggers, in seconds, 0 to 86400.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "on_no_data": {
+            "$ref": "#/components/schemas/OnNoData",
+            "description": "The state when the query returns no row, or no number to compare."
+          },
+          "panel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PanelRef",
+                "description": "The dashboard panel the alert belongs to, if any: the panel shows its state."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Values of the query's parameters by name, as text; one left out takes its default.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "saved_query": {
+            "description": "The saved query, by name.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The title the list and a notification show.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The document version, `1`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["version", "title", "saved_query", "condition", "every_minutes"],
+        "type": "object"
+      },
+      "Condition": {
+        "description": "When an alert triggers.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The query returned at least one row.",
+            "properties": {
+              "type": {
+                "enum": ["any_rows"],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": ["type"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One number made of a column compares so with a threshold.",
+            "properties": {
+              "column": {
+                "description": "The column.",
+                "type": "string"
+              },
+              "operator": {
+                "$ref": "#/components/schemas/Operator",
+                "description": "The comparison."
+              },
+              "reduce": {
+                "$ref": "#/components/schemas/Reduce",
+                "description": "How the column's values become one number."
+              },
+              "threshold": {
+                "description": "The threshold.",
+                "format": "double",
+                "type": "number"
+              },
+              "type": {
+                "enum": ["threshold"],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": ["column", "reduce", "operator", "threshold", "type"],
+            "type": "object"
+          }
+        ]
+      },
+      "PanelRef": {
+        "additionalProperties": false,
+        "description": "A panel of a dashboard.",
+        "properties": {
+          "dashboard": {
+            "description": "The dashboard, by name.",
+            "type": "string"
+          },
+          "panel": {
+            "description": "The panel's `id` in it.",
+            "type": "string"
+          }
+        },
+        "required": ["dashboard", "panel"],
+        "type": "object"
+      },
+      "Reduce": {
+        "description": "How a column's values become the one number a threshold compares.",
+        "enum": ["first", "min", "max", "sum", "avg"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "OnNoData": {
+        "description": "The state of an evaluation that had nothing to compare.",
+        "enum": ["no_data", "ok", "triggered"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "Operator": {
+        "description": "A comparison with the threshold on the right.",
+        "enum": ["gt", "gte", "lt", "lte", "eq", "ne"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "ObjectPrivilege": {
+        "anyOf": [
+          {
+            "enum": ["READ", "WRITE", "MANAGE"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What the caller may do with an object.",
+        "x-krishiv-open": true
+      },
+      "CreateBranch": {
+        "type": "object",
+        "description": "A new branch; 14 days when `expires_at` is absent.",
+        "required": ["name", "scope"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["workspace", "table"]
+          },
+          "table": {
+            "type": "string",
+            "description": "The table's id or full name, for scope `table`."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BranchList": {
+        "type": "object",
+        "description": "A page of branches.",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Branch"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "Branch": {
+        "type": "object",
+        "description": "A copy-on-write view of the workspace's managed Iceberg tables, or of one table.",
+        "required": ["id", "name", "scope", "state", "created_by", "created_at", "expires_at", "warehouse"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["workspace", "table"]
+          },
+          "table_id": {
+            "type": ["string", "null"],
+            "description": "The one table, for scope `table`."
+          },
+          "table_name": {
+            "type": ["string", "null"],
+            "description": "That table's full name. Proposed, not yet served."
+          },
+          "state": {
+            "type": "string",
+            "enum": ["live", "discarding"]
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it is discarded by itself; at most 90 days after the create."
+          },
+          "warehouse": {
+            "type": "string",
+            "description": "The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`."
+          }
+        }
       }
     }
   }

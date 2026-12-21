@@ -14,6 +14,10 @@ export function menuLabel(id: string): string {
       return m.menuSql();
     case "files":
       return m.menuFiles();
+    case "dashboards":
+      return m.menuDashboards();
+    case "alerts":
+      return m.menuAlerts();
     case "jobs":
       return m.menuJobs();
     case "pipelines":

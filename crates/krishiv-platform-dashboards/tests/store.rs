@@ -116,7 +116,7 @@ async fn create_then_read_a_saved_query() -> TestResult {
         store::get::<Dashboard>(&mut tx, w.ids(), made.id).await?,
         None
     );
-    let versions = store::versions(&mut tx, w.ids(), made.id, 10).await?;
+    let versions = store::versions(&mut tx, w.ids(), made.id, None, 10).await?;
     assert_eq!(versions.len(), 1);
     assert_eq!((versions[0].n, versions[0].author), (1, person));
     assert_eq!(versions[0].note.as_deref(), Some("first"));
@@ -232,7 +232,9 @@ async fn a_live_name_is_unique_per_kind_and_free_after_delete() -> TestResult {
     assert_ne!(second.id, first.id);
     // The deleted object's versions stay.
     assert_eq!(
-        store::versions(&mut tx, w.ids(), first.id, 10).await?.len(),
+        store::versions(&mut tx, w.ids(), first.id, None, 10)
+            .await?
+            .len(),
         1
     );
     tx.commit().await?;
@@ -380,7 +382,7 @@ async fn one_kept_version_per_person_per_minute() -> TestResult {
     save("SELECT 5", ana, Some("later")).await?;
 
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let rows = store::versions(&mut tx, w.ids(), made.id, 10).await?;
+    let rows = store::versions(&mut tx, w.ids(), made.id, None, 10).await?;
     let got: Vec<_> = rows
         .iter()
         .map(|r| (r.n, r.author, r.note.as_deref()))
@@ -402,7 +404,9 @@ async fn one_kept_version_per_person_per_minute() -> TestResult {
     .await?;
     assert_eq!(docs, ["SELECT 2", "SELECT 3", "SELECT 4", "SELECT 5"]);
     assert_eq!(
-        store::versions(&mut tx, w.ids(), made.id, 2).await?.len(),
+        store::versions(&mut tx, w.ids(), made.id, None, 2)
+            .await?
+            .len(),
         2
     );
     let current = store::get::<SavedQuery>(&mut tx, w.ids(), made.id)
@@ -428,7 +432,7 @@ async fn row_security_keeps_workspaces_apart() -> TestResult {
         None
     );
     assert!(
-        store::versions(&mut tx, w.ids(), made.id, 10)
+        store::versions(&mut tx, w.ids(), made.id, None, 10)
             .await?
             .is_empty()
     );
@@ -686,7 +690,7 @@ async fn versions_are_stamped_in_lock_order() -> TestResult {
     .await?;
     tx.commit().await?;
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let mut rows = store::versions(&mut tx, w.ids(), made.id, 10).await?;
+    let mut rows = store::versions(&mut tx, w.ids(), made.id, None, 10).await?;
     rows.reverse();
     let got: Vec<_> = rows.iter().map(|r| (r.n, r.author)).collect();
     assert_eq!(got, [(1, cy), (2, ana), (3, ben), (4, ana)]);

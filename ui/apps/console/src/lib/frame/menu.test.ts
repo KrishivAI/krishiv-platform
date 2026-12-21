@@ -57,15 +57,20 @@ describe("entries without a page in this build", () => {
       "home",
       "catalog",
       "sql",
+      "dashboards",
+      "alerts",
       "computes",
       "queries",
       "monitoring",
       "access",
       "audit",
+      "usage",
       "settings",
     ]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
-    expect(created).toEqual(["/sql", "/computes/new"]);
+    expect(created).toEqual(["/sql", "/computes/new", "/catalog/__connect"]);
+    // Its page exists; the entry waits until the server can load a file into a table.
+    expect(NEW_PAGES.has("table")).toBe(false);
   });
 
   // The one entry that stays hidden although its pages are here: the server does not serve the job routes yet. Row

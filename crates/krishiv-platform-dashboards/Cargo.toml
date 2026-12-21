@@ -12,14 +12,22 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+axum = { workspace = true }
+jiff = { workspace = true }
+krishiv-platform-api = { workspace = true }
 krishiv-platform-http = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
+utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 http = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tower = { workspace = true, features = ["util"] }

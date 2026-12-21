@@ -19,7 +19,7 @@
 //! its principal is gone or not `active`, or its organization is `suspended`; the workspace is frozen
 //! (`offboarding`) when the organization is `deleting`; a schema is frozen when it is the personal schema of a
 //! principal who is not `active` (offboarding's freeze). `unpaid` is the cloud's (MS6) and never set here. A bearer
-//! caller's token ([`CallerToken`]) is rechecked in the same statement, its row locked `FOR KEY SHARE`, once,
+//! caller's token ([`CallerToken`](krishiv_platform_api::CallerToken)) is rechecked in the same statement, its row locked `FOR KEY SHARE`, once,
 //! before the commit writes: a token revoked or expired by then refuses the commit (`token_revoked`,
 //! `TokenRevoked`), so a revocation that commits first is never followed by a swap under the token. A token that
 //! expires after the check does not stop the commit.
@@ -33,14 +33,13 @@ use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use krishiv_platform_api::{Caller, CallerToken};
 use krishiv_platform_catalog::iceberg::commit::admission::{AdmissionFlags, FreezeReason};
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::hooks::{TableFacts, Writer};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_catalog::samples::bundle::ObjectWrites;
 use krishiv_platform_ext::storage::folder::FolderBackend;
@@ -214,17 +213,14 @@ impl ManagedCommits {
 }
 
 impl Commits for ManagedCommits {
-    fn recheck(&self, caller: &Caller, token: Option<CallerToken>) -> Arc<dyn Recheck> {
-        Arc::new(ManagedRecheck {
-            caller: *caller,
-            token,
-        })
+    fn recheck(&self, org_id: Uuid, by: &Committer) -> Arc<dyn Recheck> {
+        Arc::new(ManagedRecheck { org_id, by: *by })
     }
 
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async {
@@ -235,8 +231,8 @@ impl Commits for ManagedCommits {
         })
     }
 
-    fn files(&self, caller: &Caller, table: &TableRow) -> Arc<dyn TableFiles> {
-        Arc::new(TableFolder::new(Arc::clone(&self.root), caller, table))
+    fn files(&self, org_id: Uuid, by: &Committer, table: &TableRow) -> Arc<dyn TableFiles> {
+        Arc::new(TableFolder::new(Arc::clone(&self.root), org_id, by, table))
     }
 
     /// The one root of every workspace: the catalog's store appends `o/<org>/w/<ws>/c/<catalog>/t/<table>`.
@@ -245,12 +241,11 @@ impl Commits for ManagedCommits {
     }
 }
 
-/// The flags of one caller, read in the commit's transaction.
+/// The flags of one committer, read in the commit's transaction.
 #[derive(Debug, Clone, Copy)]
 struct ManagedRecheck {
-    caller: Caller,
-    /// The bearer token the request was sent with; `None` for a session.
-    token: Option<CallerToken>,
+    org_id: Uuid,
+    by: Committer,
 }
 
 /// One statement: the caller's principal and organization locked `FOR SHARE` (no row: the principal is gone), and
@@ -275,6 +270,16 @@ FROM principals p JOIN organizations o ON o.id = p.org_id \
 WHERE p.org_id = $1 AND p.id = $2 \
 FOR SHARE OF p, o";
 
+/// [`FLAGS`] for the platform's own work: no principal and no token, the same freezes.
+const WORK_FLAGS: &str = "\
+WITH owners AS MATERIALIZED (SELECT q.state FROM schemas s \
+       JOIN principals q ON q.org_id = s.org_id AND q.id = s.personal_of \
+       WHERE s.org_id = $1 AND s.id = ANY($2) ORDER BY q.id FOR SHARE OF q) \
+SELECT 'active' AS principal_state, o.state AS org_state, false AS token_revoked, \
+       (SELECT coalesce(bool_or(state <> 'active'), false) FROM owners) AS schema_frozen \
+FROM organizations o WHERE o.id = $1 \
+FOR SHARE OF o";
+
 impl Recheck for ManagedRecheck {
     fn flags<'a>(
         &'a self,
@@ -282,13 +287,15 @@ impl Recheck for ManagedRecheck {
         schemas: &'a [Uuid],
     ) -> TxFuture<'a, AdmissionFlags> {
         Box::pin(async move {
-            let row: Option<(String, String, bool, bool)> = sqlx::query_as(FLAGS)
-                .bind(self.caller.org_id)
-                .bind(self.caller.principal_id)
-                .bind(schemas)
-                .bind(self.token.map(|t| t.0.as_uuid()))
-                .fetch_optional(conn)
-                .await?;
+            let query = match self.by {
+                Committer::Caller { principal, token } => sqlx::query_as(FLAGS)
+                    .bind(self.org_id)
+                    .bind(principal)
+                    .bind(schemas)
+                    .bind(token.map(|t| t.0.as_uuid())),
+                Committer::Work(_) => sqlx::query_as(WORK_FLAGS).bind(self.org_id).bind(schemas),
+            };
+            let row: Option<(String, String, bool, bool)> = query.fetch_optional(conn).await?;
             let Some((principal, org, token_revoked, schema_frozen)) = row else {
                 return Ok(AdmissionFlags {
                     caller_suspended: true,
@@ -317,14 +324,15 @@ struct TableFolder {
     folder: Option<String>,
     org_id: Uuid,
     workspace_id: Option<Uuid>,
-    principal_id: Uuid,
+    /// The committer as a key's request names it: a principal's id, or `work.<name>`, which is no id.
+    writer: String,
     table_id: Uuid,
 }
 
 const NOT_MANAGED: &str = "the table's location is not under the managed storage root";
 
 impl TableFolder {
-    fn new(root: Arc<Managed>, caller: &Caller, table: &TableRow) -> Self {
+    fn new(root: Arc<Managed>, org_id: Uuid, by: &Committer, table: &TableRow) -> Self {
         let folder = table
             .location
             .strip_prefix(root.url.as_str())
@@ -336,15 +344,16 @@ impl TableFolder {
                 }
                 key
             });
-        let workspace_id = folder
-            .as_deref()
-            .and_then(|key| workspace_of(key, caller.org_id));
+        let workspace_id = folder.as_deref().and_then(|key| workspace_of(key, org_id));
         Self {
             root,
             folder,
-            org_id: caller.org_id,
+            org_id,
             workspace_id,
-            principal_id: caller.principal_id,
+            writer: match by {
+                Committer::Caller { principal, .. } => principal.to_string(),
+                Committer::Work(name) => format!("work.{name}"),
+            },
             table_id: table.id,
         }
     }
@@ -402,7 +411,7 @@ impl TableFiles for TableFolder {
             let request = KeyRequest {
                 org_id: self.org_id.to_string(),
                 workspace_id: workspace_id.to_string(),
-                principal_id: self.principal_id.to_string(),
+                principal_id: self.writer.clone(),
                 object_id: self.table_id.to_string(),
                 prefix,
                 mode: AccessMode::Commit,
@@ -500,6 +509,7 @@ impl ObjectWrites for ManagedWrites {
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_api::{Caller, CallerToken};
     use krishiv_platform_types::TokenId;
 
     use super::*;
@@ -653,7 +663,11 @@ mod tests {
         assert_eq!(commits.managed_root(caller.org_id, ws), root.url());
         let base = format!("{}o/{}/w/{ws}/", root.url(), caller.org_id);
         let location = format!("{base}c/main/t/x");
-        let files = commits.files(&caller, &table(&location));
+        let files = commits.files(
+            caller.org_id,
+            &Committer::caller(&caller, None),
+            &table(&location),
+        );
 
         let v1 = format!("{location}/metadata/v1.json");
         files
@@ -693,7 +707,11 @@ mod tests {
         ));
 
         // A table whose location is not under the root reads and writes nothing.
-        let elsewhere = commits.files(&caller, &table("s3://b/t"));
+        let elsewhere = commits.files(
+            caller.org_id,
+            &Committer::caller(&caller, None),
+            &table("s3://b/t"),
+        );
         assert!(matches!(
             elsewhere
                 .put_new("s3://b/t/metadata/v1.json", Vec::new())
@@ -702,7 +720,11 @@ mod tests {
         ));
         // Another organization's folder under the root: no workspace of the caller's, no write.
         let foreign = format!("{}o/{}/w/{ws}/c/main/t/x", root.url(), Uuid::new_v4());
-        let foreign_files = commits.files(&caller, &table(&foreign));
+        let foreign_files = commits.files(
+            caller.org_id,
+            &Committer::caller(&caller, None),
+            &table(&foreign),
+        );
         assert!(matches!(
             foreign_files
                 .put_new(&format!("{foreign}/metadata/v1.json"), Vec::new())
@@ -718,7 +740,11 @@ mod tests {
             .or_fail("made")?;
         std::os::unix::fs::symlink(&real, dir.join(&planted_key)).or_fail("a link")?;
         let planted = format!("{}{planted_key}", root.url());
-        let planted_files = commits.files(&caller, &table(&planted));
+        let planted_files = commits.files(
+            caller.org_id,
+            &Committer::caller(&caller, None),
+            &table(&planted),
+        );
         assert!(
             planted_files
                 .put_new(&format!("{planted}/metadata/v1.json"), b"{}".to_vec())
@@ -799,11 +825,11 @@ mod tests {
             let store = db.store.clone();
             async move {
                 let recheck = ManagedRecheck {
-                    caller: Caller {
-                        org_id: org,
-                        principal_id: principal,
+                    org_id: org,
+                    by: Committer::Caller {
+                        principal,
+                        token: token.map(|t| CallerToken(TokenId::from_uuid(t))),
                     },
-                    token: token.map(|t| CallerToken(TokenId::from_uuid(t))),
                 };
                 let mut tx = store.workspace(org, ws).await?;
                 let flags = recheck.flags(&mut tx, &schemas).await?;
@@ -832,13 +858,41 @@ mod tests {
             AdmissionFlags::default()
         );
 
+        // The platform's own work has no principal; every freeze holds it as it holds a caller.
+        let work = |schemas: Vec<Uuid>| {
+            let store = db.store.clone();
+            async move {
+                let recheck = ManagedRecheck {
+                    org_id: org,
+                    by: Committer::Work("catalog.branch_cleanup"),
+                };
+                let mut tx = store.workspace(org, ws).await?;
+                let flags = recheck.flags(&mut tx, &schemas).await?;
+                Ok::<_, Box<dyn std::error::Error>>(flags)
+            }
+        };
+        let both = vec![shared, personal];
+        assert_eq!(work(both.clone()).await?, AdmissionFlags::default());
+        set(PRINCIPAL, ben, "deactivated").await?;
+        assert!(work(both.clone()).await?.schema_frozen);
+        assert!(!work(vec![shared]).await?.schema_frozen);
+        set(PRINCIPAL, ben, "active").await?;
+        set(ORG, org, "suspended").await?;
+        assert!(work(both.clone()).await?.caller_suspended);
+        set(ORG, org, "deleting").await?;
+        assert_eq!(
+            work(both).await?.workspace_frozen,
+            Some(FreezeReason::Offboarding)
+        );
+        set(ORG, org, "active").await?;
+
         // An active owner is locked too: Ben's deactivation waits for a commit whose recheck named his schema.
         let recheck = ManagedRecheck {
-            caller: Caller {
-                org_id: org,
-                principal_id: person,
+            org_id: org,
+            by: Committer::Caller {
+                principal: person,
+                token: None,
             },
-            token: None,
         };
         let mut open = db.store.workspace(org, ws).await?;
         assert!(!recheck.flags(&mut open, &[personal]).await?.schema_frozen);
@@ -899,11 +953,11 @@ mod tests {
 
         // While a commit's recheck holds the live token, its revoke waits; the layer's `last_used_at` touch does not.
         let holder = ManagedRecheck {
-            caller: Caller {
-                org_id: org,
-                principal_id: person,
+            org_id: org,
+            by: Committer::Caller {
+                principal: person,
+                token: Some(CallerToken(TokenId::from_uuid(live))),
             },
-            token: Some(CallerToken(TokenId::from_uuid(live))),
         };
         let mut open = db.store.workspace(org, ws).await?;
         assert!(!holder.flags(&mut open, &[]).await?.token_revoked);
@@ -982,11 +1036,11 @@ mod tests {
         assert!(!deleting.caller_suspended && !deleting.token_revoked);
         let mut tx = db.store.workspace(org, ws).await?;
         let recheck = ManagedRecheck {
-            caller: Caller {
-                org_id: org,
-                principal_id: person,
+            org_id: org,
+            by: Committer::Caller {
+                principal: person,
+                token: None,
             },
-            token: None,
         };
         assert!(
             !recheck.tracking_lease(&mut tx, 1).await?,

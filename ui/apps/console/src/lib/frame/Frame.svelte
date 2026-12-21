@@ -45,7 +45,6 @@
     withPages,
     workspaceBase,
   } from "./menu";
-  import Palette from "./Palette.svelte";
 
   let { area, live, head, children }: { area: Area; live: Live; head?: Snippet; children: Snippet } = $props();
 
@@ -61,6 +60,10 @@
 
   let navOpen = $state(false);
   let paletteOpen = $state(false);
+  let paletteSeen = $state(false);
+  $effect(() => {
+    if (paletteOpen) paletteSeen = true;
+  });
   afterNavigate(() => (navOpen = false));
 
   // The menu's entries and the path they are under.
@@ -332,4 +335,9 @@
     {@render children()}
   </main>
 </div>
-{#if !head}<Palette {ws} {commands} bind:open={paletteOpen} />{/if}
+{#if !head && paletteSeen}
+  <!-- Loaded when first opened, so the frame does not carry it. -->
+  {#await import("./Palette.svelte") then { default: Palette }}
+    <Palette {ws} {commands} bind:open={paletteOpen} />
+  {/await}
+{/if}
