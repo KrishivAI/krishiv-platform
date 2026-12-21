@@ -387,7 +387,7 @@ pub(crate) struct SignerReaders {
     pub(crate) slot: SignerSlot,
 }
 
-/// Who waits for the install's signer.
+/// Who in this process waits for the install's signer, which the compute loop loads.
 pub(crate) struct SignerUsers {
     /// The compute-internal listener's verifier's key set: asked to reload, so a member's first token is known.
     pub(crate) keys: Option<PlatformKeys>,

@@ -341,6 +341,10 @@ const CLASSES: &[(&str, Class)] = &[
         Class::NotServed("organization read, TN1-1 part c"),
     ),
     (
+        "/api/v1/org/quotas",
+        Class::NotServed("organization quotas, the tenancy module"),
+    ),
+    (
         "/api/v1/org/workspaces",
         Class::NotServed("workspace list, TN1-1 part a"),
     ),
@@ -414,6 +418,10 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
     ("/api/v1/w/{ws}/dropped", Class::Workspace),
+    (
+        "/api/v1/w/{ws}/secrets",
+        Class::NotServed("secrets, CR1-T: the store and the handlers of the secrets' routes"),
+    ),
     ("/api/v1/w/{ws}/usage", Class::Workspace),
     ("/api/v1/w/{ws}/budgets", Class::Workspace),
     ("/api/v1/w/{ws}/budgets/{budget}", Class::Budget),
@@ -426,6 +434,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/objects/{id}", Class::Securable),
     ("/api/v1/w/{ws}/lookup", Class::Securable),
     ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
+    ("/api/v1/w/{ws}/tables/{id}/stats", Class::Securable),
     ("/api/v1/w/{ws}/branches", Class::Workspace),
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
 ];
@@ -669,6 +678,12 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         (
             "INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) \
              VALUES ($1, $2, $4, 1, 'm', $3)",
+            vec![table],
+        ),
+        (
+            "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                             operation) \
+             VALUES ($1, $2, $4, 1, 1, 2, $4::text)",
             vec![table],
         ),
         (
@@ -1223,7 +1238,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
                 .any(|(q, c)| p == q && *c == Class::Securable)
         })
         .collect();
-    assert_eq!(paths.len(), 8, "the securables' GETs served");
+    assert_eq!(paths.len(), 9, "the securables' GETs served");
     let uri = |path: &str, ws: &str, [catalog, schema, table, branch]: [Uuid; 4]| {
         let uri = path
             .replace("{ws}", ws)

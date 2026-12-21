@@ -312,7 +312,7 @@ def check_install(agent: Agent, result: Result) -> None:
         raise StepFailed(f"step 2: the install is not ready: {status}")
     if not isinstance(status.get("console"), str) or not status["console"]:
         raise StepFailed(f"step 2: the last line names no `console` address: {status}")
-    # `"mcp":null` is an install that serves no MCP (0.1: no MCP token issuer yet); the MCP steps then stop.
+    # `"mcp":null` is an install that serves no MCP (release 0.1); the MCP steps then stop.
     mcp = status.get("mcp", "")
     if mcp is not None and (not isinstance(mcp, str) or not mcp):
         raise StepFailed(f"step 2: the last line names no `mcp` address: {status}")

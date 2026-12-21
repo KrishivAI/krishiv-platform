@@ -71,61 +71,6 @@
       }
     },
     {
-      "name": "get_compute",
-      "group": "platform",
-      "class": "read",
-      "returns_data": "no",
-      "server": "platform",
-      "since": "0.2",
-      "stability": "preview",
-      "description": "One compute you may run queries on: its state, its size and your limits on it.",
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false
-      },
-      "input": {
-        "type": "object",
-        "properties": {
-          "compute": {
-            "type": "string",
-            "description": "The compute's id or name.",
-            "x-since": "0.2"
-          }
-        },
-        "required": [
-          "compute"
-        ],
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
-          },
-          "size": {
-            "type": "string"
-          },
-          "limits": {
-            "type": "object"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "state",
-          "size",
-          "limits"
-        ]
-      }
-    },
-    {
       "name": "get_job",
       "group": "platform",
       "class": "read",
@@ -396,72 +341,6 @@
           "columns",
           "relationships",
           "terms"
-        ]
-      }
-    },
-    {
-      "name": "list_computes",
-      "group": "platform",
-      "class": "read",
-      "returns_data": "no",
-      "server": "platform",
-      "since": "0.2",
-      "stability": "preview",
-      "description": "The computes you may run queries on.",
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false
-      },
-      "input": {
-        "type": "object",
-        "properties": {
-          "limit": {
-            "type": "integer",
-            "description": "Most items to return.",
-            "x-since": "0.2"
-          },
-          "page_token": {
-            "type": "string",
-            "description": "The next_page_token of the previous answer.",
-            "x-since": "0.2"
-          }
-        },
-        "required": [],
-        "additionalProperties": false
-      },
-      "result": {
-        "type": "object",
-        "properties": {
-          "computes": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "state": {
-                  "type": "string"
-                },
-                "size": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "next_page_token": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "computes",
-          "next_page_token"
         ]
       }
     },

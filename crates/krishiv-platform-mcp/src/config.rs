@@ -156,12 +156,56 @@ impl McpConfig {
         } else {
             rest.split(':').next().unwrap_or_default()
         };
-        host.eq_ignore_ascii_case("localhost")
-            || host == "::1"
-            || host
-                .parse::<std::net::Ipv4Addr>()
-                .is_ok_and(|ip| ip.is_loopback())
+        is_loopback(host)
     }
+
+    /// Whether a request sent to `host` (its `Host`, or `:authority` on HTTP/2) may be served: the host and port of
+    /// [`Self::public_base`], and at a loopback address the other names of this machine at the same port. A web page
+    /// whose own name was pointed at this install sends that name here, so it is refused before anything is read.
+    #[must_use]
+    pub fn host_allowed(&self, host: &str) -> bool {
+        let (scheme, rest) = self
+            .public_base
+            .split_once("://")
+            .unwrap_or(("", &self.public_base));
+        let own = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let default = if scheme.eq_ignore_ascii_case("https") {
+            "443"
+        } else {
+            "80"
+        };
+        let (own_name, own_port) = name_and_port(own);
+        let (name, port) = name_and_port(host);
+        port.unwrap_or(default) == own_port.unwrap_or(default)
+            && (name.eq_ignore_ascii_case(own_name) || (is_loopback(own_name) && is_loopback(name)))
+    }
+}
+
+/// The name (an IPv6 address without its brackets) and the port of an authority.
+fn name_and_port(authority: &str) -> (&str, Option<&str>) {
+    if let Some((name, after)) = authority
+        .strip_prefix('[')
+        .and_then(|v6| v6.split_once(']'))
+    {
+        return match after.strip_prefix(':') {
+            Some(port) => (name, Some(port)),
+            None if after.is_empty() => (name, None),
+            // Not an address: a port that equals no other.
+            None => (name, Some(after)),
+        };
+    }
+    authority
+        .split_once(':')
+        .map_or((authority, None), |(name, port)| (name, Some(port)))
+}
+
+/// Whether `host` names this machine.
+fn is_loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host == "::1"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// `origin` without its scheme's default port (`:443` on https, `:80` on http): a browser leaves it out, a
@@ -197,6 +241,43 @@ fn redacted(address: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_is_served_at_the_installs_own_host_only() -> Result<(), ConfigError> {
+        let public = McpConfig::new("https://krishiv.example.com", "https://krishiv.example.com")?;
+        for host in [
+            "krishiv.example.com",
+            "Krishiv.Example.com",
+            "krishiv.example.com:443",
+        ] {
+            assert!(public.host_allowed(host), "{host}");
+        }
+        for host in [
+            "",
+            "krishiv.example.com:8443",
+            "krishiv.example.com.attacker.test",
+            "attacker.test",
+            "localhost",
+            "127.0.0.1:443",
+            "krishiv.example.com:443:443",
+        ] {
+            assert!(!public.host_allowed(host), "{host}");
+        }
+        let local = McpConfig::new("http://localhost:8470", "http://localhost:8470")?;
+        for host in ["localhost:8470", "127.0.0.1:8470", "[::1]:8470"] {
+            assert!(local.host_allowed(host), "{host}");
+        }
+        for host in [
+            "localhost",
+            "localhost:8471",
+            "attacker.test:8470",
+            "[::1]x:8470",
+            "127.0.0.1.attacker.test:8470",
+        ] {
+            assert!(!local.host_allowed(host), "{host}");
+        }
+        Ok(())
+    }
 
     /// the public origin, loopback and configured origins pass; others do not.
     #[test]

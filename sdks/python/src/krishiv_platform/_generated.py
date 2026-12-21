@@ -1110,6 +1110,35 @@ class LookupItem(TypedDict):
     kind: Required["SecurableKind"]
 
 
+class McpToken(TypedDict):
+    """An MCP client's tokens (RFC 6749 section 5.1)."""
+
+    access_token: Required["Secret"]
+    expires_in: Required[int]
+    refresh_token: Required["Secret"]
+    token_type: Required[str]
+
+
+class McpTokenError(TypedDict):
+    """Why no token was issued (RFC 6749 section 5.2)."""
+
+    error: Required[str]
+    error_description: Required[str]
+
+
+class McpTokenRequest(TypedDict):
+    """`POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that
+    a missing one is answered as the RFC says; a field not named here is ignored."""
+
+    client_id: NotRequired[str]
+    code: NotRequired["Secret"]
+    code_verifier: NotRequired["Secret"]
+    grant_type: NotRequired[str]
+    redirect_uri: NotRequired[str]
+    refresh_token: NotRequired["Secret"]
+    resource: NotRequired[str]
+
+
 class Me(TypedDict):
     """The caller, as `GET /api/v1/me` answers."""
 
@@ -1139,6 +1168,13 @@ class Member(TypedDict):
     id: Required[str]
     name: Required[str]
     principal: Required["PrincipalRef"]
+
+
+class MuteAnswer(TypedDict):
+    """`PUT` and `DELETE /tables/{id}/stats/mute` answer: the table's mute after the call."""
+
+    id: Required[str]
+    muted_at: NotRequired[Union[str, None]]
 
 
 class Named(TypedDict):
@@ -1431,6 +1467,19 @@ class OrgNamed(TypedDict):
     organization name's rules in its schema."""
 
     name: Required[str]
+
+
+class OrgQuotaValues(TypedDict):
+    """The body that sets the organization's limits."""
+
+    compute_vcpus: Required[Union[int, None]]
+
+
+class OrgQuotas(TypedDict):
+    """The organization's limits; `null` is no limit."""
+
+    compute_vcpus: Required[Union[int, None]]
+    version: Required[int]
 
 
 class Organization(TypedDict):
@@ -1908,6 +1957,23 @@ class StatementsCapability(TypedDict):
     reason: NotRequired[Union["StatementsUnavailable", None]]
 
 
+class StatsItem(TypedDict):
+    """One commit of a [`TableStats`]: the numbers its snapshot's summary gave, each `null` when it gave none."""
+
+    added_records: NotRequired[Union[int, None]]
+    committed_at: Required[str]
+    deleted_records: NotRequired[Union[int, None]]
+    id: Required[int]
+    inconsistent: Required[bool]
+    moved: NotRequired[Union[str, None]]
+    operation: NotRequired[Union[str, None]]
+    snapshot_id: Required[str]
+    total_bytes: NotRequired[Union[int, None]]
+    total_equality_deletes: NotRequired[Union[int, None]]
+    total_position_deletes: NotRequired[Union[int, None]]
+    total_records: NotRequired[Union[int, None]]
+
+
 class SuspendAgent(TypedDict):
     """`POST /org/agents/{agent}:suspend`."""
 
@@ -1927,6 +1993,14 @@ class SystemHealthBody(TypedDict):
     parts: Required[list["PartReport"]]
     state: Required["HealthState"]
     version: Required["VersionFacts"]
+
+
+class TableStats(TypedDict):
+    """`GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted."""
+
+    items: Required[list["StatsItem"]]
+    muted_at: NotRequired[Union[str, None]]
+    next_page_token: NotRequired[Union["PageToken", None]]
 
 
 class Team(TypedDict):
@@ -2491,9 +2565,13 @@ __all__ = [
     "LookupAnswer",
     "LookupItem",
     "McpClientId",
+    "McpToken",
+    "McpTokenError",
+    "McpTokenRequest",
     "Me",
     "MePatch",
     "Member",
+    "MuteAnswer",
     "Named",
     "NewAlertRule",
     "NewCredential",
@@ -2530,6 +2608,8 @@ __all__ = [
     "OperationState",
     "OrgId",
     "OrgNamed",
+    "OrgQuotaValues",
+    "OrgQuotas",
     "Organization",
     "OwnedObject",
     "PageToken",
@@ -2603,10 +2683,12 @@ __all__ = [
     "StatementPosition",
     "StatementsCapability",
     "StatementsUnavailable",
+    "StatsItem",
     "SupportId",
     "SuspendAgent",
     "SwitchNotebookCompute",
     "SystemHealthBody",
+    "TableStats",
     "Team",
     "TeamId",
     "TeamRef",
@@ -2748,6 +2830,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
+    "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
@@ -2760,6 +2843,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_system_health": ("GET", "/api/v1/org/system/health"),
+    "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
@@ -2770,6 +2854,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
@@ -2812,6 +2897,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "mute_table_stats": ("PUT", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -2843,6 +2929,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "search_org_audit": ("GET", "/api/v1/org/audit"),
     "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
+    "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
@@ -2863,6 +2950,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
+    "unmute_table_stats": ("DELETE", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),

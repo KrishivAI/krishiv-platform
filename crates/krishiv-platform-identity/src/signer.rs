@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The `platform` issuer's token signer, key-file form, and the mints that use it: the compute-internal token of a
-//! compute's member (the internal-token row), the compute token and the two of a sandbox.
+//! compute's member (the internal-token row), the compute token and the two of a sandbox, a person's MCP access token
+//! ([`Signer::mcp_token`]) and the notebook ticket.
 //!
 //! **The key.** One P-256 key in [`SIGNER_FILE`] beside the install authority's keys (the authority directory,
 //! owner-only), written under a fresh name and put in place without replacing, as the authority's file is; a file
@@ -38,7 +39,7 @@ use krishiv_platform_api::internal::{
     Audience, COMPUTE_INTERNAL_AUDIENCE, InternalClaims, Profile,
 };
 use krishiv_platform_api::workspace_token::{KIND_SANDBOX, SandboxRun, Subject, WorkspaceClaims};
-use krishiv_platform_types::Secret;
+use krishiv_platform_types::{McpClientId, PlatformId as _, Secret, WorkspaceId};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
@@ -63,6 +64,8 @@ pub const SIGNER_VERSION: u32 = 2;
 pub const PLATFORM_ISSUER: &str = "platform";
 /// A compute-internal token's life (renewed at half).
 pub const COMPUTE_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
+/// An MCP access token's life.
+pub const MCP_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
 /// A compute token's life. It is neither renewed nor recalled: the holder asks for a new one, which is decided again,
 /// so this is also how long one outlives its holder's `RUN`.
 pub const WORKSPACE_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
@@ -72,6 +75,48 @@ pub const NOTEBOOK_RELAY_AUDIENCE: &str = "krishiv-notebook-relay";
 pub const KIND_COMPUTE: &str = "compute";
 
 const TEMP_PREFIX: &str = ".platform-signer.json.";
+
+/// For whom, where and to which client an MCP access token is issued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct McpSubject {
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace whose MCP address the token is good at.
+    pub workspace_id: WorkspaceId,
+    /// The principal it acts as.
+    pub principal_id: Uuid,
+    /// The client that holds it.
+    pub client_id: McpClientId,
+}
+
+/// The claims of an MCP access token (RFC 9068's, without its `typ`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpClaims {
+    /// [`PLATFORM_ISSUER`].
+    pub iss: String,
+    /// The workspace's MCP audience ([`mcp_audience`]).
+    pub aud: String,
+    /// The principal's id, bare UUID text as in the workspace tokens.
+    pub sub: Uuid,
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace.
+    pub workspace_id: Uuid,
+    /// The client.
+    pub client_id: McpClientId,
+    /// The token's id; the token is good while `mcp_token_ids` holds it.
+    pub jti: String,
+    /// When it was issued, unix seconds.
+    pub iat: u64,
+    /// When it ends, unix seconds.
+    pub exp: u64,
+}
+
+/// The audience of a workspace's MCP address. Not the workspace's own, so neither token is good at the other's door.
+#[must_use]
+pub fn mcp_audience(workspace: WorkspaceId) -> String {
+    format!("krishiv:ws:{workspace}:mcp")
+}
 
 /// What a notebook ticket says. The times are Unix seconds; [`Signer::notebook_ticket`] adds `iss`, `aud` and `jti`.
 #[derive(Debug, Clone, Serialize)]
@@ -545,6 +590,31 @@ impl Signer {
             "{input}.{}",
             URL_SAFE_NO_PAD.encode(signature.to_bytes())
         ))
+    }
+
+    /// The MCP access token `jti` of `subject`, issued at `now` for [`MCP_TOKEN_LIFE`]. The caller writes its live row.
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
+    pub fn mcp_token(
+        &self,
+        subject: &McpSubject,
+        jti: Uuid,
+        now: SystemTime,
+    ) -> Result<String, AuthorityError> {
+        let iat = unix_secs(now);
+        let claims = McpClaims {
+            iss: PLATFORM_ISSUER.to_owned(),
+            aud: mcp_audience(subject.workspace_id),
+            sub: subject.principal_id,
+            org_id: subject.org_id,
+            workspace_id: subject.workspace_id.as_uuid(),
+            client_id: subject.client_id,
+            jti: jti.to_string(),
+            iat,
+            exp: iat + MCP_TOKEN_LIFE.as_secs(),
+        };
+        self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
     }
 
     /// The compute-internal token of member `member` of a compute of workspace `workspace` in organisation `org`,
