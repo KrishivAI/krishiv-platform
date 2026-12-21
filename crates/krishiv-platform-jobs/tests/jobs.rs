@@ -1671,7 +1671,7 @@ async fn records(f: &Fixture) -> Result<Vec<Value>, Box<dyn Error>> {
         "SELECT jsonb_build_object('action', action, 'outcome', outcome, 'principal', principal_id, \
                 'object', jsonb_build_array(object_kind, object_id, object_name), 'changes', changes, \
                 'details', details, 'support', support_id)::text \
-         FROM audit_records WHERE workspace_id = $1 ORDER BY at",
+         FROM audit_records WHERE workspace_id = $1 ORDER BY at, insert_order",
     )
     .bind(f.workspace)
     .fetch_all(&mut conn)

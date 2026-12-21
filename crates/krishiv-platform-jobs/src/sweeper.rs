@@ -370,8 +370,12 @@ impl Sweeper<'_> {
         let mut tx = holder.begin(self.store).await?;
         // Locked first and judged by a second statement, which sees a resume or a new version that just ended.
         let locked: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM jobs WHERE id = $1 FOR UPDATE SKIP LOCKED")
+            sqlx::query_scalar(
+                "SELECT id FROM jobs WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR UPDATE SKIP LOCKED",
+            )
                 .bind(job)
+                .bind(holder.org_id)
+                .bind(holder.workspace_id)
                 .fetch_optional(&mut *tx)
                 .await?;
         if locked.is_none() {
@@ -381,10 +385,12 @@ impl Sweeper<'_> {
         let Some(row) = sqlx::query(concat!(
             "SELECT j.name, j.version, n.most ",
             failing!(),
-            " AND j.id = $2"
+            " AND j.id = $2 AND j.org_id = $3 AND j.workspace_id = $4"
         ))
         .bind(i64::from(PAUSE_AFTER_FAILURES))
         .bind(job)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
         .fetch_optional(&mut *tx)
         .await?
         else {
@@ -395,15 +401,21 @@ impl Sweeper<'_> {
         let version: i64 = row.try_get("version")?;
         let failures: i64 = row.try_get("most")?;
         sqlx::query(
-            "UPDATE jobs SET paused = true, version = version + 1, updated_at = now() WHERE id = $1",
+            "UPDATE jobs SET paused = true, version = version + 1, updated_at = now() \
+             WHERE id = $1 AND org_id = $2 AND workspace_id = $3",
         )
         .bind(job)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "UPDATE job_triggers SET enabled = false, next_fire_at = NULL, updated_at = now() WHERE job_id = $1",
+            "UPDATE job_triggers SET enabled = false, next_fire_at = NULL, updated_at = now() \
+             WHERE job_id = $1 AND org_id = $2 AND workspace_id = $3",
         )
         .bind(job)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
         .execute(&mut *tx)
         .await?;
         record::auto_paused(&mut tx, job, &name, &failures.to_string()).await?;

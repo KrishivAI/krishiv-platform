@@ -70,9 +70,14 @@ impl JobPlacement {
             None => (self.smallest(), OWN),
         };
         if !self.access.runs_in(&caller, run.workspace_id).await? {
-            return Ok(refused(
-                "the run-as identity may not run in this workspace".to_owned(),
-            ));
+            let no_run = "the run-as identity may not run in this workspace".to_owned();
+            // Recorded when the run starts to wait on it, not at each pass after.
+            if run.waiting_on.as_ref() != Some(&no_run) {
+                self.access
+                    .record_no_run_in(&caller, run.workspace_id)
+                    .await?;
+            }
+            return Ok(refused(no_run));
         }
         let outside = self.access.outside(&caller).await?;
         let made = self
@@ -476,6 +481,11 @@ mod tests {
         let w = World::new().await?;
         let no = wait("the run-as identity may not run in this workspace");
         assert_eq!(w.place(w.outsider, "auto").await?, no);
+        assert_eq!(w.denials().await?, 1);
+        let mut waiting = w.request(w.outsider, "auto");
+        waiting.waiting_on = Some("the run-as identity may not run in this workspace".to_owned());
+        assert_eq!(w.place_run(&waiting).await?, no);
+        assert_eq!(w.denials().await?, 1);
         let run = w.request(w.owner, "job:S");
         let on = w.place_run(&run).await?;
         assert!(matches!(on, Placement::On { .. }), "{on:?}");

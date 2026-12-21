@@ -171,6 +171,30 @@ impl DecisionStatements {
         ))
     }
 
+    /// Records that [`DecisionStatements::runs_in`] refused `caller`. No compute exists yet, so the record names the
+    /// workspace and carries no chain.
+    pub(crate) async fn record_no_run_in(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+    ) -> Result<(), ApiError> {
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, workspace_id)
+            .await
+            .map_err(|e| failure(&e))?;
+        record_denial(
+            &mut tx,
+            caller,
+            &Recorder::default(),
+            Refused::Workspace(workspace_id),
+            &serde_json::json!([]),
+            self.denial_minute(),
+        )
+        .await?;
+        tx.commit().await.map_err(|e| unrecorded(&e))
+    }
+
     /// The answer to `RUN` for `caller` on the compute `compute_id` of `workspace_id`; hidden when the compute
     /// is gone (deleted since the route found it). A denial's record is written and committed with the decision.
     async fn decide(
@@ -209,7 +233,7 @@ impl DecisionStatements {
                 &mut tx,
                 caller,
                 recorder,
-                compute_id,
+                Refused::Compute(compute_id),
                 chain,
                 self.denial_minute(),
             )
@@ -312,26 +336,37 @@ async fn may_write(
         .is_some_and(|d| d.outcome == Outcome::Allowed))
 }
 
+/// What a refused `RUN` was asked on.
+#[derive(Debug, Clone, Copy)]
+enum Refused {
+    Compute(Uuid),
+    /// No compute yet: the workspace's computes at large ([`DecisionStatements::runs_in`]).
+    Workspace(Uuid),
+}
+
 /// Counts the refusal and, unless its key's cap is reached this minute, writes its `denied` record, in `tx`
 /// (see the module documentation). Any failure is `unavailable`: the `403` is not sent unrecorded.
 async fn record_denial(
     tx: &mut TenantTx,
     caller: &Caller,
     recorder: &Recorder,
-    compute_id: Uuid,
+    object: Refused,
     chain: &serde_json::Value,
     minute: Timestamp,
 ) -> Result<(), ApiError> {
     let (principal, kind) = principal_party(tx, caller.principal_id)
         .await
         .map_err(|e| unrecorded_answer(&e))?;
-    let compute = ComputeId::from_uuid(compute_id).to_string();
+    let (object_kind, object_id) = match object {
+        Refused::Compute(id) => ("compute", ComputeId::from_uuid(id).to_string()),
+        Refused::Workspace(id) => ("workspace", WorkspaceId::from_uuid(id).to_string()),
+    };
     let reason = ErrorCode::PermissionDenied.as_str();
     let id = Uuid::now_v7();
     let denial = Denial::Data {
         principal_id: &principal,
         action: RUN_ACTION,
-        object_id: &compute,
+        object_id: &object_id,
         reason_class: reason,
     };
     if count_denial(tx, &denial, minute, id)
@@ -357,12 +392,14 @@ async fn record_denial(
         kind,
     });
     record.object = Some(audit::Object {
-        kind: "compute",
-        id: Some(&compute),
+        kind: object_kind,
+        id: Some(&object_id),
         name: None,
     });
     record.privilege = Some(RUN_PRIVILEGE);
-    record.compute_id = Some(&compute);
+    if let Refused::Compute(_) = object {
+        record.compute_id = Some(&object_id);
+    }
     recorder.fill(&mut record);
     audit::write_record(tx, &record)
         .await
@@ -693,7 +730,7 @@ mod tests {
             &mut tx,
             &caller,
             &Recorder::default(),
-            Uuid::new_v4(),
+            Refused::Compute(Uuid::new_v4()),
             &serde_json::json!([]),
             DecisionStatements::new(db.store.clone(), Arc::new(SystemClock)).denial_minute(),
         )
