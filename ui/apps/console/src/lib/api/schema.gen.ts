@@ -245,23 +245,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/me/recent": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The caller's recent objects. Not yet in api.md. */
-    get: operations["meRecent"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/me/client-consent": {
     parameters: {
       query?: never;
@@ -357,40 +340,6 @@ export interface paths {
     };
     /** What the caller may do in one workspace: the kinds they may create, the open pages and the closed ones with a reason. */
     get: operations["wsCapabilities"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/search": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Objects the caller may see whose name matches. Not yet in api.md. */
-    get: operations["wsSearch"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/events": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The workspace's event stream (TA4.9). */
-    get: operations["wsEvents"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1346,40 +1295,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/org/events": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The organization's event stream (organization pages). */
-    get: operations["orgEvents"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/me/events": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The caller's own event stream (`/me` pages). */
-    get: operations["meEvents"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/w/{ws}/computes": {
     parameters: {
       query?: never;
@@ -1553,23 +1468,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/w/{ws}/computes/{compute}/advice": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The compute's partition advice (MANAGE: the engine lists every principal's tables): admin.v1 revision 5 ListPartitionAdvice. Answers in order: 404 without MANAGE; 404 KRISHIV_COMPUTE_VIEW_UNAVAILABLE for a registered compute; 409 KRISHIV_COMPUTE_NOT_RUNNING (parameter: the page state word) while no member takes sessions; 404 KRISHIV_COMPUTE_VIEW_UNAVAILABLE when the engine lacks the view. */
-    get: operations["computeAdvice"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/w/{ws}/computes/{compute}/capabilities": {
     parameters: {
       query?: never;
@@ -1615,40 +1513,6 @@ export interface paths {
     put?: never;
     /** Run a statement on a compute (RUN, temporary', BP4, task HQ1-1). Idempotency-Key. wait_timeout 0 to 30 s, default 10 (HQ4); the console sends 0 and follows the state on its stream. */
     post: operations["runStatement"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/statements:complete": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Completion and the parse error for the text as typed (BP4, task HQ1-1). A control call: no rows, never starts a compute, not recorded. Proposed answer: the names that fit at `cursor` and the first parse error of the whole text; names that need the compute's catalog are absent while it is not running. */
-    post: operations["completeStatement"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/statements:estimate": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** The engine plan's bytes and files to scan for a statement (RUN on the compute, BP4, task HQ1-1). No rows, never starts a compute: on one that is not running it answers 200 {estimate: null, reason: compute_not_running}. Read, not recorded. */
-    post: operations["estimateStatement"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1967,60 +1831,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/v1/w/{ws}/onboarding": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * The caller's onboarding steps in the workspace, each computed on read from the install's records (AO1-2). No route sets a step. Not yet routed (AO1-2): the shape is section 3a's.
-     * @description Live: a change to a step (made in the agent, away from the page) is an event on the workspace stream (GET /api/v1/w/{ws}/events) with topic and type `onboarding.changed` and subject `{"type": "onboarding", "id": <member id>}`, its data this body. The console re-reads this route on it; an event without that subject moves nothing.
-     */
-    get: operations["wsOnboarding"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/onboarding:dismiss": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Hides the page for the caller (member preference onboarding.dismissed); sets no step. Not yet routed (AO1-2). */
-    post: operations["wsOnboardingDismiss"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/onboarding:restore": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Undoes :dismiss. Not yet routed (AO1-2). */
-    post: operations["wsOnboardingRestore"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/w/{ws}/operations/{op}": {
     parameters: {
       query?: never;
@@ -2082,23 +1892,6 @@ export interface paths {
     };
     /** The coming fires of the cron triggers of the jobs the caller may read, from `from` up to but not at `to` (RFC 3339, at most 31 days), oldest first, then by trigger. A `from` in the past counts as now; `from_used` says which was used. `job` keeps one job's. A paused job's fires are listed with `paused`. */
     get: operations["list_job_fires"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/runs/{run}/events": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** A run's timeline, oldest first: one row per move of the run or of a task attempt. */
-    get: operations["list_run_events"];
     put?: never;
     post?: never;
     delete?: never;
@@ -2237,23 +2030,6 @@ export interface paths {
     };
     /** One run. */
     get: operations["get_run"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/runs/{run}/comparison": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** Two runs side by side (READ on both): the parameters and the parts of the definition that differ, and for each task how long its last attempt took and what its queries read and wrote. */
-    get: operations["compare_runs"];
     put?: never;
     post?: never;
     delete?: never;
@@ -4186,24 +3962,6 @@ export interface components {
       credential: components["schemas"]["Credential"];
       recovery_codes: string[];
     };
-    RecentList: {
-      items: components["schemas"]["ObjectRef"][];
-    };
-    SearchList: {
-      items: components["schemas"]["ObjectRef"][];
-      next_page_token?: string;
-    };
-    ObjectRef: {
-      /** @description Open value (TA4a.3): the object's type. */
-      type: ("table" | "file" | "notebook" | "job" | "pipeline" | "compute" | "person" | "query") | string;
-      id: string;
-      name: string;
-      workspace?: string;
-      /** @description Where it lives, one line. */
-      context?: string;
-      /** @description The console path of its page. */
-      path?: string;
-    };
     /** @description What the consent page shows before the person answers. */
     ClientConsent: {
       /** @description The client's name, as it states it: nobody verified it. */
@@ -5342,29 +5100,6 @@ export interface components {
       items: components["schemas"]["ResourceGroup"][];
       next_page_token?: string | null;
     };
-    /** @description One partition-column suggestion for a table (the engine's `system.partition_advice` row). */
-    AdvisedColumn: {
-      /** @description 1 is the table's best suggestion. */
-      rank: number;
-      column_name: string;
-      /** @description How many of the table's queries filtered on the column by equality or IN. */
-      column_queries: number;
-      /** @description The column's distinct values: the partitions the table would have. */
-      partitions: number;
-      /** @description 0..1: the share of the bytes the table's queries read that partitioning by the column is expected to skip. */
-      pruned_fraction: number;
-    };
-    TableAdvice: {
-      table_name: string;
-      /** @description The finished queries in the history that read the table. */
-      table_queries: number;
-      columns: components["schemas"]["AdvisedColumn"][];
-    };
-    /** @description Not a TA4.3 page: the engine caps the list (truncated true when more tables have advice; system.partition_advice holds them all). Not yet in computes section 10: the console's proposal. */
-    PartitionAdvice: {
-      items: components["schemas"]["TableAdvice"][];
-      truncated: boolean;
-    };
     ComputeEvent: {
       seq: number;
       reason: string;
@@ -5480,11 +5215,6 @@ export interface components {
     };
     /** @enum {string} */
     StatementState: "pending" | "running" | "succeeded" | "failed" | "cancelled";
-    /** @description Where in the text the engine failed, 1-based (the engine's position). */
-    StatementPosition: {
-      line: number;
-      column?: number;
-    };
     /** @description Where in a statement's text its error is: 0-based offsets into the UTF-8 bytes of the text sent, `stop` included (platformd's StatementPosition). */
     StatementSpan: {
       start: number;
@@ -5546,28 +5276,6 @@ export interface components {
         rows?: number;
         bytes?: number;
       };
-    };
-    EstimateRequest: {
-      text: string;
-      compute: string;
-      catalog?: string;
-      schema?: string;
-    };
-    StatementEstimate: {
-      estimate: components["schemas"]["ScanEstimate"] | null;
-      /**
-       * @description Why there is no estimate.
-       * @enum {string}
-       */
-      reason?: "compute_not_running";
-      /** @description Proposed: the workspace's read threshold (UI8, default 10 GB); above it the editor shows the estimate and asks once. */
-      confirm_above_bytes?: number;
-    };
-    ScanEstimate: {
-      /** @description Bytes the plan scans. */
-      bytes: number;
-      /** @description Files the plan scans. */
-      files: number;
     };
     TicketRequest: {
       /** @enum {string} */
@@ -5719,35 +5427,6 @@ export interface components {
        */
       wall_ns?: number | null;
     };
-    CompleteRequest: {
-      text: string;
-      /** @description Offset of the cursor in `text`, in UTF-16 code units (the editor's own offsets). */
-      cursor: number;
-      compute?: string;
-      catalog?: string;
-      schema?: string;
-    };
-    CompletionItem: {
-      /** @description The text inserted. */
-      label: string;
-      /** @enum {string} */
-      kind: "keyword" | "function" | "catalog" | "schema" | "table" | "view" | "column";
-      /** @description A column's Spark SQL type, a function's signature. */
-      detail?: string;
-    };
-    ParseError: {
-      /** @description The engine's class, e.g. PARSE_SYNTAX_ERROR. */
-      error_class?: string;
-      message: string;
-      position: components["schemas"]["StatementPosition"];
-    };
-    StatementCompletion: {
-      /** @description Where the replaced word starts (UTF-16 offset in `text`); the items replace `from`..`cursor`. */
-      from: number;
-      items: components["schemas"]["CompletionItem"][];
-      /** @description Proposed: the first parse error of the whole text, null when it parses. */
-      parse_error?: components["schemas"]["ParseError"] | null;
-    };
     CatalogList: {
       items: components["schemas"]["CatalogItem"][];
       next_page_token?: string | null;
@@ -5790,31 +5469,6 @@ export interface components {
       share: number;
       rows?: number | null;
       peak_memory_bytes?: number | null;
-    };
-    OnboardingStep: {
-      /** @enum {string} */
-      step: "installed" | "organization" | "mcp_connected" | "data_connected" | "first_query";
-      done: boolean;
-      /**
-       * Format: date-time
-       * @description When the step was done; null while it is not.
-       */
-      at: string | null;
-      /** @description The record the step reads (for people, not parsed). */
-      from?: string;
-    };
-    Onboarding: {
-      workspace_id: string;
-      /** @description The five steps in the page's order. */
-      steps: components["schemas"]["OnboardingStep"][];
-      sample: {
-        /** @enum {string} */
-        state: "absent" | "installing" | "installed" | "failed";
-        /** @description The install's operation id while one runs or after it failed. */
-        operation: string | null;
-      };
-      /** @description The caller hid the page (:dismiss). */
-      dismissed: boolean;
     };
     /** @description One task of a job definition. */
     TaskDefinition: {
@@ -5940,22 +5594,6 @@ export interface components {
       kind: string;
       /** @description The principal's display name. Not yet in the jobs routes: the console's proposal. */
       name?: string;
-    };
-    /** @description One move in `GET /runs/{run}/events`, the run's timeline (section 2). */
-    RunEvent: {
-      /** @description When it happened. */
-      at: string;
-      /** @description Its detail: ids and states. */
-      detail: Record<string, never>;
-      /** @description `seq` as text: the list's last order field (TA4.3). */
-      id: string;
-      /** @description What happened (`run.state`, `task_attempt.state`). */
-      kind: string;
-      /**
-       * Format: int64
-       * @description Its number in the run, from 1.
-       */
-      seq: number;
     };
     /** @description When a schedule fires once. */
     FireTime: {
@@ -6235,76 +5873,6 @@ export interface components {
       error: string | null;
       /** @description The error's class. */
       error_class: string | null;
-    };
-    /** @description `GET /runs/{run}/comparison?with={run}`: two runs side by side. */
-    RunComparison: {
-      /** @description The run of the path. */
-      a: components["schemas"]["Run"];
-      /** @description The run of `with`. */
-      b: components["schemas"]["Run"];
-      /** @description The parameters whose values differ. */
-      parameters: components["schemas"]["Difference"][];
-      /** @description What differs between the definitions of the two runs' versions, such as `compute`, `parameters.day` or `tasks.load.statements`; a task that only one of them has is `tasks.load`, whole. `None` when the job of one of the runs was deleted, and its versions with it. */
-      definition?: components["schemas"]["Difference"][] | null;
-      /** @description The tasks that either run has an attempt of, by key. */
-      tasks: components["schemas"]["TaskComparison"][];
-    };
-    /** @description One field that differs. */
-    Difference: {
-      /** @description Its name. */
-      field: string;
-      /** @description Its value in `a`; `None` when it is not set there. */
-      a?: unknown;
-      /** @description Its value in `b`; `None` when it is not set there. */
-      b?: unknown;
-    };
-    /** @description One task in both runs. */
-    TaskComparison: {
-      /** @description The task. */
-      task_key: string;
-      /** @description Its last attempt in `a`; `None` when it has none there. */
-      a?: null | components["schemas"]["ComparedAttempt"];
-      /** @description Its last attempt in `b`; `None` when it has none there. */
-      b?: null | components["schemas"]["ComparedAttempt"];
-    };
-    /** @description A task's last attempt in a run, as a comparison shows it. The three sums are over the attempt's queries in the query history; each is `None` when it is not known whole. */
-    ComparedAttempt: {
-      /** @description The task's kind, such as `sql`. */
-      task_kind: string;
-      /** @description The state, as in `GET /runs/{run}/tasks`. */
-      state: string;
-      /**
-       * Format: int32
-       * @description The repair pass.
-       */
-      repair_pass: number;
-      /**
-       * Format: int32
-       * @description The attempt in the pass.
-       */
-      attempt: number;
-      /** @description Its result was taken from the run that this run replays: nothing ran here, so it has no duration and no sums. */
-      replayed: boolean;
-      /**
-       * Format: int64
-       * @description How long it ran, in milliseconds; `None` when it never started or is not over.
-       */
-      duration_ms?: number | null;
-      /**
-       * Format: int64
-       * @description The bytes its queries scanned.
-       */
-      bytes_scanned?: number | null;
-      /**
-       * Format: int64
-       * @description The rows its queries read.
-       */
-      rows_read?: number | null;
-      /**
-       * Format: int64
-       * @description The rows its queries wrote.
-       */
-      rows_written?: number | null;
     };
     /**
      * @description What a secret is for: `generic` (any value a job, a connection or the gateway uses) or `git_credential` (sent only to its host).
@@ -7435,6 +7003,11 @@ export interface components {
      * @enum {string}
      */
     ScopeState: "active" | "deleted" | "not_declared";
+    /** @description Where in the text the engine failed, 1-based (the engine's position). */
+    StatementPosition: {
+      line: number;
+      column?: number;
+    };
   };
   responses: never;
   parameters: never;
@@ -7925,35 +7498,6 @@ export interface operations {
       };
     };
   };
-  meRecent: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["RecentList"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
   meClientConsent: {
     parameters: {
       query?: {
@@ -8179,74 +7723,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Capabilities"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  wsSearch: {
-    parameters: {
-      query: {
-        q: string;
-      };
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SearchList"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  wsEvents: {
-    parameters: {
-      query?: {
-        topics?: string;
-      };
-      header?: {
-        "Last-Event-ID"?: string;
-      };
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Server-sent events. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "text/event-stream": string;
         };
       };
       /** @description The error object (TA4.6). */
@@ -11746,70 +11222,6 @@ export interface operations {
       };
     };
   };
-  orgEvents: {
-    parameters: {
-      query?: {
-        topics?: string;
-      };
-      header?: {
-        "Last-Event-ID"?: string;
-      };
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Server-sent events. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "text/event-stream": string;
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  meEvents: {
-    parameters: {
-      query?: never;
-      header?: {
-        "Last-Event-ID"?: string;
-      };
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Server-sent events. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "text/event-stream": string;
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
   computesList: {
     parameters: {
       query?: {
@@ -12249,38 +11661,6 @@ export interface operations {
       };
     };
   };
-  computeAdvice: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        ws: string;
-        compute: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["PartitionAdvice"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
   computeCapabilities: {
     parameters: {
       query?: never;
@@ -12375,76 +11755,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Statement"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  completeStatement: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["CompleteRequest"];
-      };
-    };
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["StatementCompletion"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  estimateStatement: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["EstimateRequest"];
-      };
-    };
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["StatementEstimate"];
         };
       };
       /** @description The error object (TA4.6). */
@@ -13356,95 +12666,6 @@ export interface operations {
       };
     };
   };
-  wsOnboarding: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Onboarding"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  wsOnboardingDismiss: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Done, no body. */
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  wsOnboardingRestore: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Done, no body. */
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
   get_operation: {
     parameters: {
       query?: {
@@ -13640,54 +12861,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["FiresPage"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  list_run_events: {
-    parameters: {
-      query?: {
-        /** @description Items on the page (default 50). */
-        page_size?: number;
-        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order seq, oldest first, id. */
-        page_token?: string;
-      };
-      header?: never;
-      path: {
-        /** @description The workspace's id or its name. */
-        ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-        run: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description One page of events. */
-      200: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": {
-            /** @description The items, in the list's stated total order. */
-            items: components["schemas"]["RunEvent"][];
-            /** @description The token for the next page; absent on the last. */
-            next_page_token?: components["schemas"]["PageToken"];
-          };
         };
       };
       /** @description An error: `code` is what a program branches on. */
@@ -14132,47 +13305,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Run"];
-        };
-      };
-      /** @description An error: `code` is what a program branches on. */
-      default: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  compare_runs: {
-    parameters: {
-      query: {
-        /** @description The run to compare it with: `run_…`. */
-        with: string;
-      };
-      header?: never;
-      path: {
-        /** @description The workspace's id or its name. */
-        ws: string;
-        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-        run: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description The comparison. */
-      200: {
-        headers: {
-          /** @description The request's support id. */
-          "X-Request-Id"?: string;
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["RunComparison"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

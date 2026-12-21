@@ -579,34 +579,6 @@
         ]
       }
     },
-    "/api/v1/me/recent": {
-      "get": {
-        "operationId": "meRecent",
-        "summary": "The caller's recent objects. Not yet in api.md.",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RecentList"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/me/client-consent": {
       "get": {
         "operationId": "meClientConsent",
@@ -938,105 +910,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Capabilities"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/search": {
-      "get": {
-        "operationId": "wsSearch",
-        "summary": "Objects the caller may see whose name matches. Not yet in api.md.",
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "q",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SearchList"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/events": {
-      "get": {
-        "operationId": "wsEvents",
-        "summary": "The workspace's event stream (TA4.9).",
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "topics",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Last-Event-ID",
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Server-sent events.",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
                 }
               }
             }
@@ -7787,88 +7660,6 @@
         }
       }
     },
-    "/api/v1/org/events": {
-      "get": {
-        "operationId": "orgEvents",
-        "summary": "The organization's event stream (organization pages).",
-        "parameters": [
-          {
-            "name": "topics",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Last-Event-ID",
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Server-sent events.",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/me/events": {
-      "get": {
-        "operationId": "meEvents",
-        "summary": "The caller's own event stream (`/me` pages).",
-        "parameters": [
-          {
-            "name": "Last-Event-ID",
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Server-sent events.",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/w/{ws}/computes": {
       "get": {
         "operationId": "computesList",
@@ -8555,52 +8346,6 @@
         }
       }
     },
-    "/api/v1/w/{ws}/computes/{compute}/advice": {
-      "get": {
-        "operationId": "computeAdvice",
-        "summary": "The compute's partition advice (MANAGE: the engine lists every principal's tables): admin.v1 revision 5 ListPartitionAdvice. Answers in order: 404 without MANAGE; 404 KRISHIV_COMPUTE_VIEW_UNAVAILABLE for a registered compute; 409 KRISHIV_COMPUTE_NOT_RUNNING (parameter: the page state word) while no member takes sessions; 404 KRISHIV_COMPUTE_VIEW_UNAVAILABLE when the engine lacks the view.",
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "compute",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PartitionAdvice"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/w/{ws}/computes/{compute}/capabilities": {
       "get": {
         "operationId": "computeCapabilities",
@@ -8753,102 +8498,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Statement"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/statements:complete": {
-      "post": {
-        "operationId": "completeStatement",
-        "summary": "Completion and the parse error for the text as typed (BP4, task HQ1-1). A control call: no rows, never starts a compute, not recorded. Proposed answer: the names that fit at `cursor` and the first parse error of the whole text; names that need the compute's catalog are absent while it is not running.",
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CompleteRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StatementCompletion"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/statements:estimate": {
-      "post": {
-        "operationId": "estimateStatement",
-        "summary": "The engine plan's bytes and files to scan for a statement (RUN on the compute, BP4, task HQ1-1). No rows, never starts a compute: on one that is not running it answers 200 {estimate: null, reason: compute_not_running}. Read, not recorded.",
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EstimateRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StatementEstimate"
                 }
               }
             }
@@ -10333,107 +9982,6 @@
         "summary": "Makes an earlier version of a file its current one, or brings back a deleted file. Not yet on main: the catalog's shape from its pending branch."
       }
     },
-    "/api/v1/w/{ws}/onboarding": {
-      "get": {
-        "operationId": "wsOnboarding",
-        "summary": "The caller's onboarding steps in the workspace, each computed on read from the install's records (AO1-2). No route sets a step. Not yet routed (AO1-2): the shape is section 3a's.",
-        "description": "Live: a change to a step (made in the agent, away from the page) is an event on the workspace stream (GET /api/v1/w/{ws}/events) with topic and type `onboarding.changed` and subject `{\"type\": \"onboarding\", \"id\": <member id>}`, its data this body. The console re-reads this route on it; an event without that subject moves nothing.",
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Onboarding"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/onboarding:dismiss": {
-      "post": {
-        "operationId": "wsOnboardingDismiss",
-        "summary": "Hides the page for the caller (member preference onboarding.dismissed); sets no step. Not yet routed (AO1-2).",
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Done, no body."
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/w/{ws}/onboarding:restore": {
-      "post": {
-        "operationId": "wsOnboardingRestore",
-        "summary": "Undoes :dismiss. Not yet routed (AO1-2).",
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Done, no body."
-          },
-          "default": {
-            "description": "The error object (TA4.6).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/w/{ws}/operations/{op}": {
       "get": {
         "operationId": "get_operation",
@@ -10841,111 +10389,6 @@
           }
         },
         "summary": "The coming fires of the cron triggers of the jobs the caller may read, from `from` up to but not at `to` (RFC 3339, at most 31 days), oldest first, then by trigger. A `from` in the past counts as now; `from_used` says which was used. `job` keeps one job's. A paused job's fires are listed with `paused`.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "use"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/runs/{run}/events": {
-      "get": {
-        "operationId": "list_run_events",
-        "parameters": [
-          {
-            "description": "The workspace's id or its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "run",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Items on the page (default 50).",
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "maximum": 1000,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order seq, oldest first, id.",
-            "in": "query",
-            "name": "page_token",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "description": "One page of a list answer.",
-                  "properties": {
-                    "items": {
-                      "description": "The items, in the list's stated total order.",
-                      "items": {
-                        "$ref": "#/components/schemas/RunEvent"
-                      },
-                      "type": "array"
-                    },
-                    "next_page_token": {
-                      "$ref": "#/components/schemas/PageToken",
-                      "description": "The token for the next page; absent on the last."
-                    }
-                  },
-                  "required": ["items"],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "One page of events.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "A run's timeline, oldest first: one row per move of the run or of a task attempt.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -11871,85 +11314,6 @@
           }
         },
         "summary": "One run.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "use"
-        }
-      }
-    },
-    "/api/v1/w/{ws}/runs/{run}/comparison": {
-      "get": {
-        "operationId": "compare_runs",
-        "parameters": [
-          {
-            "description": "The workspace's id or its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "run",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The run to compare it with: `run_\u2026`.",
-            "in": "query",
-            "name": "with",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RunComparison"
-                }
-              }
-            },
-            "description": "The comparison.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Two runs side by side (READ on both): the parameters and the parts of the definition that differ, and for each task how long its last attempt took and what its queries read and wrote.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -19508,68 +18872,6 @@
           }
         }
       },
-      "RecentList": {
-        "type": "object",
-        "required": ["items"],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ObjectRef"
-            }
-          }
-        }
-      },
-      "SearchList": {
-        "type": "object",
-        "required": ["items"],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ObjectRef"
-            }
-          },
-          "next_page_token": {
-            "type": "string"
-          }
-        }
-      },
-      "ObjectRef": {
-        "type": "object",
-        "required": ["type", "id", "name"],
-        "properties": {
-          "type": {
-            "description": "Open value (TA4a.3): the object's type.",
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["table", "file", "notebook", "job", "pipeline", "compute", "person", "query"]
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "workspace": {
-            "type": "string"
-          },
-          "context": {
-            "type": "string",
-            "description": "Where it lives, one line."
-          },
-          "path": {
-            "type": "string",
-            "description": "The console path of its page."
-          }
-        }
-      },
       "ClientConsent": {
         "description": "What the consent page shows before the person answers.",
         "properties": {
@@ -21713,67 +21015,6 @@
         },
         "description": "A TA4.3 page in the engine's order (a parent before its subgroups)."
       },
-      "AdvisedColumn": {
-        "type": "object",
-        "required": ["rank", "column_name", "column_queries", "partitions", "pruned_fraction"],
-        "description": "One partition-column suggestion for a table (the engine's `system.partition_advice` row).",
-        "properties": {
-          "rank": {
-            "type": "integer",
-            "description": "1 is the table's best suggestion."
-          },
-          "column_name": {
-            "type": "string"
-          },
-          "column_queries": {
-            "type": "integer",
-            "description": "How many of the table's queries filtered on the column by equality or IN."
-          },
-          "partitions": {
-            "type": "integer",
-            "description": "The column's distinct values: the partitions the table would have."
-          },
-          "pruned_fraction": {
-            "type": "number",
-            "description": "0..1: the share of the bytes the table's queries read that partitioning by the column is expected to skip."
-          }
-        }
-      },
-      "TableAdvice": {
-        "type": "object",
-        "required": ["table_name", "table_queries", "columns"],
-        "properties": {
-          "table_name": {
-            "type": "string"
-          },
-          "table_queries": {
-            "type": "integer",
-            "description": "The finished queries in the history that read the table."
-          },
-          "columns": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AdvisedColumn"
-            }
-          }
-        }
-      },
-      "PartitionAdvice": {
-        "type": "object",
-        "required": ["items", "truncated"],
-        "description": "Not a TA4.3 page: the engine caps the list (truncated true when more tables have advice; system.partition_advice holds them all). Not yet in computes section 10: the console's proposal.",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TableAdvice"
-            }
-          },
-          "truncated": {
-            "type": "boolean"
-          }
-        }
-      },
       "ComputeEvent": {
         "type": "object",
         "required": ["seq", "reason", "message", "at"],
@@ -22062,19 +21303,6 @@
         "type": "string",
         "enum": ["pending", "running", "succeeded", "failed", "cancelled"]
       },
-      "StatementPosition": {
-        "type": "object",
-        "description": "Where in the text the engine failed, 1-based (the engine's position).",
-        "required": ["line"],
-        "properties": {
-          "line": {
-            "type": "integer"
-          },
-          "column": {
-            "type": "integer"
-          }
-        }
-      },
       "StatementSpan": {
         "type": "object",
         "description": "Where in a statement's text its error is: 0-based offsets into the UTF-8 bytes of the text sent, `stop` included (platformd's StatementPosition).",
@@ -22228,63 +21456,6 @@
                 "type": "integer"
               }
             }
-          }
-        }
-      },
-      "EstimateRequest": {
-        "type": "object",
-        "required": ["text", "compute"],
-        "properties": {
-          "text": {
-            "type": "string"
-          },
-          "compute": {
-            "type": "string"
-          },
-          "catalog": {
-            "type": "string"
-          },
-          "schema": {
-            "type": "string"
-          }
-        }
-      },
-      "StatementEstimate": {
-        "type": "object",
-        "required": ["estimate"],
-        "properties": {
-          "estimate": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ScanEstimate"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reason": {
-            "type": "string",
-            "enum": ["compute_not_running"],
-            "description": "Why there is no estimate."
-          },
-          "confirm_above_bytes": {
-            "type": "integer",
-            "description": "Proposed: the workspace's read threshold (UI8, default 10 GB); above it the editor shows the estimate and asks once."
-          }
-        }
-      },
-      "ScanEstimate": {
-        "type": "object",
-        "required": ["bytes", "files"],
-        "properties": {
-          "bytes": {
-            "type": "integer",
-            "description": "Bytes the plan scans."
-          },
-          "files": {
-            "type": "integer",
-            "description": "Files the plan scans."
           }
         }
       },
@@ -22540,91 +21711,6 @@
         "required": ["id", "phase", "query_id", "compute_id", "session_id", "member_id", "state", "source"],
         "type": "object"
       },
-      "CompleteRequest": {
-        "type": "object",
-        "required": ["text", "cursor"],
-        "properties": {
-          "text": {
-            "type": "string"
-          },
-          "cursor": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Offset of the cursor in `text`, in UTF-16 code units (the editor's own offsets)."
-          },
-          "compute": {
-            "type": "string"
-          },
-          "catalog": {
-            "type": "string"
-          },
-          "schema": {
-            "type": "string"
-          }
-        }
-      },
-      "CompletionItem": {
-        "type": "object",
-        "required": ["label", "kind"],
-        "properties": {
-          "label": {
-            "type": "string",
-            "description": "The text inserted."
-          },
-          "kind": {
-            "type": "string",
-            "enum": ["keyword", "function", "catalog", "schema", "table", "view", "column"]
-          },
-          "detail": {
-            "type": "string",
-            "description": "A column's Spark SQL type, a function's signature."
-          }
-        }
-      },
-      "ParseError": {
-        "type": "object",
-        "required": ["message", "position"],
-        "properties": {
-          "error_class": {
-            "type": "string",
-            "description": "The engine's class, e.g. PARSE_SYNTAX_ERROR."
-          },
-          "message": {
-            "type": "string"
-          },
-          "position": {
-            "$ref": "#/components/schemas/StatementPosition"
-          }
-        }
-      },
-      "StatementCompletion": {
-        "type": "object",
-        "required": ["from", "items"],
-        "properties": {
-          "from": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Where the replaced word starts (UTF-16 offset in `text`); the items replace `from`..`cursor`."
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CompletionItem"
-            }
-          },
-          "parse_error": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ParseError"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Proposed: the first parse error of the whole text, null when it parses."
-          }
-        }
-      },
       "CatalogList": {
         "type": "object",
         "required": ["items"],
@@ -22751,62 +21837,6 @@
           },
           "peak_memory_bytes": {
             "type": ["integer", "null"]
-          }
-        }
-      },
-      "OnboardingStep": {
-        "type": "object",
-        "required": ["step", "done", "at"],
-        "properties": {
-          "step": {
-            "type": "string",
-            "enum": ["installed", "organization", "mcp_connected", "data_connected", "first_query"]
-          },
-          "done": {
-            "type": "boolean"
-          },
-          "at": {
-            "type": ["string", "null"],
-            "format": "date-time",
-            "description": "When the step was done; null while it is not."
-          },
-          "from": {
-            "type": "string",
-            "description": "The record the step reads (for people, not parsed)."
-          }
-        }
-      },
-      "Onboarding": {
-        "type": "object",
-        "required": ["workspace_id", "steps", "sample", "dismissed"],
-        "properties": {
-          "workspace_id": {
-            "type": "string"
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/OnboardingStep"
-            },
-            "description": "The five steps in the page's order."
-          },
-          "sample": {
-            "type": "object",
-            "required": ["state", "operation"],
-            "properties": {
-              "state": {
-                "type": "string",
-                "enum": ["absent", "installing", "installed", "failed"]
-              },
-              "operation": {
-                "type": ["string", "null"],
-                "description": "The install's operation id while one runs or after it failed."
-              }
-            }
-          },
-          "dismissed": {
-            "type": "boolean",
-            "description": "The caller hid the page (:dismiss)."
           }
         }
       },
@@ -23083,34 +22113,6 @@
           }
         },
         "required": ["kind", "id"],
-        "type": "object"
-      },
-      "RunEvent": {
-        "description": "One move in `GET /runs/{run}/events`, the run's timeline (section 2).",
-        "properties": {
-          "at": {
-            "description": "When it happened.",
-            "type": "string"
-          },
-          "detail": {
-            "description": "Its detail: ids and states.",
-            "type": "object"
-          },
-          "id": {
-            "description": "`seq` as text: the list's last order field (TA4.3).",
-            "type": "string"
-          },
-          "kind": {
-            "description": "What happened (`run.state`, `task_attempt.state`).",
-            "type": "string"
-          },
-          "seq": {
-            "description": "Its number in the run, from 1.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": ["id", "seq", "at", "kind", "detail"],
         "type": "object"
       },
       "FireTime": {
@@ -23767,143 +22769,6 @@
         },
         "required": ["address", "action", "object_id", "state", "error", "error_class"],
         "type": "object"
-      },
-      "RunComparison": {
-        "description": "`GET /runs/{run}/comparison?with={run}`: two runs side by side.",
-        "type": "object",
-        "required": ["a", "b", "parameters", "tasks"],
-        "properties": {
-          "a": {
-            "$ref": "#/components/schemas/Run",
-            "description": "The run of the path."
-          },
-          "b": {
-            "$ref": "#/components/schemas/Run",
-            "description": "The run of `with`."
-          },
-          "parameters": {
-            "description": "The parameters whose values differ.",
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Difference"
-            }
-          },
-          "definition": {
-            "description": "What differs between the definitions of the two runs' versions, such as `compute`, `parameters.day` or `tasks.load.statements`; a task that only one of them has is `tasks.load`, whole. `None` when the job of one of the runs was deleted, and its versions with it.",
-            "type": ["array", "null"],
-            "items": {
-              "$ref": "#/components/schemas/Difference"
-            }
-          },
-          "tasks": {
-            "description": "The tasks that either run has an attempt of, by key.",
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TaskComparison"
-            }
-          }
-        }
-      },
-      "Difference": {
-        "description": "One field that differs.",
-        "type": "object",
-        "required": ["field"],
-        "properties": {
-          "field": {
-            "description": "Its name.",
-            "type": "string"
-          },
-          "a": {
-            "description": "Its value in `a`; `None` when it is not set there."
-          },
-          "b": {
-            "description": "Its value in `b`; `None` when it is not set there."
-          }
-        }
-      },
-      "TaskComparison": {
-        "description": "One task in both runs.",
-        "type": "object",
-        "required": ["task_key"],
-        "properties": {
-          "task_key": {
-            "description": "The task.",
-            "type": "string"
-          },
-          "a": {
-            "description": "Its last attempt in `a`; `None` when it has none there.",
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ComparedAttempt"
-              }
-            ]
-          },
-          "b": {
-            "description": "Its last attempt in `b`; `None` when it has none there.",
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/ComparedAttempt"
-              }
-            ]
-          }
-        }
-      },
-      "ComparedAttempt": {
-        "description": "A task's last attempt in a run, as a comparison shows it. The three sums are over the attempt's queries in the query history; each is `None` when it is not known whole.",
-        "type": "object",
-        "required": ["task_kind", "state", "repair_pass", "attempt", "replayed"],
-        "properties": {
-          "task_kind": {
-            "description": "The task's kind, such as `sql`.",
-            "type": "string"
-          },
-          "state": {
-            "description": "The state, as in `GET /runs/{run}/tasks`.",
-            "type": "string"
-          },
-          "repair_pass": {
-            "description": "The repair pass.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "attempt": {
-            "description": "The attempt in the pass.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "replayed": {
-            "description": "Its result was taken from the run that this run replays: nothing ran here, so it has no duration and no sums.",
-            "type": "boolean"
-          },
-          "duration_ms": {
-            "description": "How long it ran, in milliseconds; `None` when it never started or is not over.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          },
-          "bytes_scanned": {
-            "description": "The bytes its queries scanned.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          },
-          "rows_read": {
-            "description": "The rows its queries read.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          },
-          "rows_written": {
-            "description": "The rows its queries wrote.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          }
-        }
       },
       "SecretKind": {
         "description": "What a secret is for: `generic` (any value a job, a connection or the gateway uses) or `git_credential` (sent only to its host).",
@@ -26231,6 +25096,19 @@
         "enum": ["active", "deleted", "not_declared"],
         "type": "string",
         "x-krishiv-open": true
+      },
+      "StatementPosition": {
+        "type": "object",
+        "description": "Where in the text the engine failed, 1-based (the engine's position).",
+        "required": ["line"],
+        "properties": {
+          "line": {
+            "type": "integer"
+          },
+          "column": {
+            "type": "integer"
+          }
+        }
       }
     }
   }

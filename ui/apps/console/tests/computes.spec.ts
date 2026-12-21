@@ -3,6 +3,7 @@
 // Computes: create XS with an idle stop, stop a running compute, a viewer sees no Stop; the list's states and
 // filters; the detail's Connect snippets, sessions (polled) and the edit form's merge patch with If-Match.
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { SERVED, type ServedPart } from "../src/lib/computes/served";
 import {
   CAPABILITIES_CREATE_COMPUTE,
   COMPUTES,
@@ -14,6 +15,9 @@ import {
   WORKLOAD,
   type Overrides,
 } from "./stubs";
+
+/** Skips a test of a part the server does not answer yet; RT2-j opens the part in `SERVED`, and its tests run again. */
+const notYet = (part: ServedPart) => test.skip(!SERVED[part], `RT2-j: the server does not answer ${part} yet`);
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -235,6 +239,7 @@ test("router off: a member's own address, only the clients it publishes, and why
 });
 
 test("install roots: a download and snippets that trust them for the one connection", async ({ page }) => {
+  notYet("roots");
   const off = {
     ...COMPUTES.items[0],
     wake: null,
@@ -275,7 +280,7 @@ test("a registered compute: its own address, its admin's certificate, no roots d
   await expect(page.getByRole("link", { name: "Download the install's roots" })).toHaveCount(0);
 });
 
-test("a registered compute out of reach: why, its registered address, no Workload or Advisor", async ({ page }) => {
+test("a registered compute out of reach: why, its registered address, no Workload", async ({ page }) => {
   const reg = {
     ...COMPUTES.items[0],
     backend: "registered",
@@ -295,22 +300,18 @@ test("a registered compute out of reach: why, its registered address, no Workloa
   await expect(page.getByText("registered no Flight SQL address", { exact: false })).toBeVisible();
   await expect(page.getByLabel("PySpark snippet")).toContainText("spark.corp.example:15002");
   await expect(page.getByRole("tab", { name: "Workload" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Advisor" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByText("does not read a registered server's Sessions", { exact: false })).toBeVisible();
-  expect(stubs.sent.some((s) => /\/(workload|advice|sessions)$/.test(s.path))).toBe(false);
-});
-
-test("Advisor needs MANAGE: without it the tab is absent and nothing is read", async ({ page }) => {
-  const stubs = await open(page, "/w/acme/computes/etl-m?tab=advisor", viewer);
-  await expect(page.getByRole("tab", { name: "Advisor" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-  expect(stubs.sent.some((s) => s.path.endsWith("/advice"))).toBe(false);
+  // Says why a tab is missing only for the tabs a managed compute has.
+  await expect(page.getByText("does not read a registered server's Sessions", { exact: false })).toHaveCount(
+    SERVED.sessions ? 1 : 0,
+  );
+  expect(stubs.sent.some((s) => /\/(workload|sessions)$/.test(s.path))).toBe(false);
 });
 
 test("workload: a starting compute reads nothing; a 409 from a compute that just stopped reads as stopped", async ({
   page,
 }) => {
+  notYet("workload");
   const starting = { ...COMPUTES.items[0], state: "starting" };
   const stubs = await open(page, "/w/acme/computes/etl-m?tab=workload", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: starting },
@@ -350,6 +351,7 @@ test("no client address: the panel says why and offers no snippet", async ({ pag
 });
 
 test("sessions poll every 10 s while visible, and End closes one", async ({ page }) => {
+  notYet("sessions");
   const stubs = await open(page, "/w/acme/computes/etl-m?tab=sessions");
   const grid = page.getByRole("region", { name: "Sessions" });
   await expect(grid.getByRole("row")).toHaveCount(4);
@@ -367,6 +369,7 @@ test("sessions poll every 10 s while visible, and End closes one", async ({ page
 });
 
 test("workload: groups under their parents, limits, a count at its limit, hidden counters", async ({ page }) => {
+  notYet("workload");
   const stubs = await open(page, "/w/acme/computes/etl-m?tab=workload");
   const grid = page.getByRole("region", { name: "Resource groups" });
   const rows = grid.getByRole("row");
@@ -389,6 +392,7 @@ test("workload: groups under their parents, limits, a count at its limit, hidden
 });
 
 test("workload: stopped says so without a read; an engine without the view names the version", async ({ page }) => {
+  notYet("workload");
   const stubs = await open(page, "/w/acme/computes/bi?tab=workload");
   await expect(page.getByText("It is stopped, so no queries are admitted.")).toBeVisible();
   expect(stubs.sent.some((s) => s.path.endsWith("/workload"))).toBe(false);
@@ -401,53 +405,15 @@ test("workload: stopped says so without a read; an engine without the view names
 });
 
 test("workload: no groups configured says every query is admitted as it arrives", async ({ page }) => {
+  notYet("workload");
   await open(page, "/w/acme/computes/etl-m?tab=workload", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/workload": { json: { items: [] } },
   });
   await expect(page.getByRole("heading", { name: "No resource groups" })).toBeVisible();
 });
 
-test("advisor: the best column per table, the other candidates, a filter, read again on request", async ({ page }) => {
-  const stubs = await open(page, "/w/acme/computes/etl-m?tab=advisor");
-  const rows = page.getByRole("region", { name: "Partition advice" }).getByRole("row");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.nth(1).getByRole("cell")).toHaveText([
-    "lake.sales.orders",
-    "order_date",
-    "96 of 120",
-    "365",
-    "78%",
-    "region 40 queries, 12 partitions, 31%",
-  ]);
-  await expect(rows.nth(2).getByRole("cell").nth(4)).toHaveText("<0.1%");
-  await expect(rows.nth(2).getByRole("cell").nth(5)).toHaveText("—");
-  const reads = () =>
-    stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/advice").length;
-  const first = reads();
-  await page.clock.runFor(60_000);
-  expect(reads()).toBe(first);
-  await page.getByRole("button", { name: "Read the history again" }).click();
-  await expect.poll(reads).toBeGreaterThan(first);
-  await page.getByRole("searchbox", { name: "Filter tables by name" }).fill("fleet");
-  await expect(rows).toHaveCount(2);
-  await expect(page.getByText("1 of 2 tables shown")).toBeVisible();
-  await page.getByRole("searchbox", { name: "Filter tables by name" }).fill("nope");
-  await expect(page.getByText("No table matches.")).toBeVisible();
-});
-
-test("advisor: an engine without the view says so; stopped reads nothing", async ({ page }) => {
-  await open(page, "/w/acme/computes/etl-m?tab=advisor", {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/capabilities": {
-      json: { views: { sessions: { available: true }, advisor: { available: false, since: null } } },
-    },
-  });
-  await expect(page.getByText("This compute's engine has no Advisor view.")).toBeVisible();
-  const stubs = await open(page, "/w/acme/computes/bi?tab=advisor");
-  await expect(page.getByText("It is stopped, so its query history cannot be read.")).toBeVisible();
-  expect(stubs.sent.some((s) => s.path.endsWith("/advice"))).toBe(false);
-});
-
 test("a stopped compute has no sessions to show and offers Start", async ({ page }) => {
+  notYet("sessions");
   const stubs = await open(page, "/w/acme/computes/bi?tab=sessions");
   await expect(page.getByText("It is stopped, so it has no sessions.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
@@ -455,6 +421,7 @@ test("a stopped compute has no sessions to show and offers Start", async ({ page
 });
 
 test("an engine too old for the sessions view says which version adds it", async ({ page }) => {
+  notYet("sessions");
   await open(page, "/w/acme/computes/etl-m?tab=sessions", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/capabilities": {
       json: { views: { sessions: { available: false, since: "0.5.0" } } },
@@ -464,6 +431,7 @@ test("an engine too old for the sessions view says which version adds it", async
 });
 
 test("events list what happened", async ({ page }) => {
+  notYet("events");
   await open(page, "/w/acme/computes/etl-m");
   await page.getByRole("tab", { name: "Events" }).click();
   await expect(page).toHaveURL(/\?tab=events$/);
@@ -472,15 +440,29 @@ test("events list what happened", async ({ page }) => {
   await expect(grid.getByRole("row").nth(1)).toContainText("Started");
 });
 
-test("tabs move with the arrow keys", async ({ page }) => {
+test("tabs move with the arrow keys, around the ends", async ({ page }) => {
   await open(page, "/w/acme/computes/etl-m");
-  await page.getByRole("tab", { name: "Overview" }).focus();
+  const tabs = page.getByRole("tab");
+  const last = (await tabs.count()) - 1;
+  await tabs.first().focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("tab", { name: /Sessions/ })).toBeFocused();
-  await expect(page.getByRole("tab", { name: /Sessions/ })).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.nth(1)).toBeFocused();
+  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
-  await expect(page.getByRole("tab", { name: "Settings" })).toBeFocused();
+  await expect(tabs.nth(last)).toBeFocused();
+});
+
+test("a part the server does not answer yet has no tab, and its address opens Overview without a read", async ({
+  page,
+}) => {
+  const closed = (["sessions", "workload", "events"] as const).filter((part) => !SERVED[part]);
+  for (const part of closed) {
+    const stubs = await open(page, `/w/acme/computes/etl-m?tab=${part}`);
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: new RegExp(`^${part}`, "i") })).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.path.endsWith(`/etl-m/${part}`))).toEqual([]);
+  }
 });
 
 test("edit sends only what changed, with If-Match", async ({ page }) => {
@@ -666,6 +648,7 @@ const STALE = {
 };
 
 test("sessions of two pages: every one is listed and counted", async ({ page }) => {
+  notYet("sessions");
   const late = { ...SESSIONS.items[0]!, id: "s-9" };
   const tokens = await paged(page, "sessions", {
     "": [{ json: { items: SESSIONS.items, next_page_token: "p2" } }],
@@ -680,6 +663,7 @@ test("sessions of two pages: every one is listed and counted", async ({ page }) 
 test("workload of two pages shows every group; a stale page token reads again from the first page", async ({
   page,
 }) => {
+  notYet("workload");
   const late = { ...WORKLOAD.items.at(-1)!, group_id: "root.late" };
   const tokens = await paged(page, "workload", {
     "": [
@@ -696,6 +680,7 @@ test("workload of two pages shows every group; a stale page token reads again fr
 });
 
 test("workload: a page token stale a second time is an error, not a third read", async ({ page }) => {
+  notYet("workload");
   const tokens = await paged(page, "workload", {
     "": [{ json: { items: WORKLOAD.items, next_page_token: "old" } }],
     old: [STALE],
@@ -827,6 +812,7 @@ test("the picker shows the price an hour on cloud sizes and is absent without a 
 });
 
 test("a tab whose code does not load says so without reloading the page, and offers a reload", async ({ page }) => {
+  notYet("workload");
   const isChunk = (url: URL) => url.pathname.startsWith("/_app/immutable/") && url.pathname.endsWith(".js");
   const loaded = new Set<string>();
   let failing = false;

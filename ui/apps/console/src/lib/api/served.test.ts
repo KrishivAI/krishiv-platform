@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// No page may call a route this server does not have: the person would see an error for something the release does
+// not do. Read from the source: every call the console makes, against the server's own list (`openapi.json`).
+// A part whose routes come later is hidden, or stands in WAITING with the row that brings its routes. An entry
+// that is served by now, or that nothing calls any more, fails too, so the list only says what is still missing.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { SERVED, type ServedPart } from "#lib/computes/served.ts";
+import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
+
+const SRC = join(import.meta.dirname, "../..");
+const DESCRIPTION = join(SRC, "../../../../openapi.json");
+
+/** `/api/v1/w/{ws}/jobs/{job}:run` and the same path in a template string are one route: names say nothing. */
+const route = (path: string) =>
+  path
+    .replace(/\?.*$/, "")
+    .replace(/\$?\{(?:[^{}]|\{[^{}]*\})*\}/g, "{}")
+    .replace(/^\/api\/v1/, "");
+
+/** Calls of the typed client, and addresses a link or a download opens (always a GET). */
+export function calls(source: string): string[] {
+  const typed = [...source.matchAll(/\.(GET|POST|PUT|PATCH|DELETE)\(\s*["'`]([^"'`]+)["'`]/g)];
+  const links = [...source.matchAll(/`(\/api\/v1\/[^`]*\$\{[^`]*)`/g)];
+  return [...typed.map((m) => `${m[1]} ${route(m[2] ?? "")}`), ...links.map((m) => `GET ${route(m[1] ?? "")}`)];
+}
+
+function sources(): { file: string; text: string }[] {
+  return readdirSync(SRC, { recursive: true, encoding: "utf8" })
+    .filter((f) => /\.(ts|svelte)$/.test(f) && !/\.test\.ts$/.test(f) && !/(^|\/)gen\/|\.gen\.ts$/.test(f))
+    .map((file) => ({ file, text: readFileSync(join(SRC, file), "utf8") }));
+}
+
+/** Called by pages the menu does not open yet, or by a part that has its own row. */
+const WAITING: Record<string, readonly string[]> = {
+  // Accepting an invitation by its code, and resetting a person's sign-in.
+  "ID1-k": ["POST /auth/invitations/{}:accept", "POST /org/people/{}:reset-credentials"],
+  // Passwords, passkeys and the organization's sign-in settings.
+  "ID1-m": [
+    "GET /me/credentials",
+    "DELETE /me/credentials/{}",
+    "POST /me/credentials/password:change",
+    "GET /org/settings/{}",
+    "PUT /org/settings/{}",
+  ],
+  // One-time codes: `auth/served.ts` keeps them off every page.
+  "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
+  "ID1-l": ["GET /w/{}/principals"],
+  // Closed in the menu (`WORKSPACE_PAGES`).
+  "JB1-5": [
+    "GET /w/{}/jobs",
+    "POST /w/{}/jobs",
+    "GET /w/{}/jobs/fires",
+    "GET /w/{}/jobs/fires/preview",
+    "GET /w/{}/jobs/{}",
+    "PATCH /w/{}/jobs/{}",
+    "POST /w/{}/jobs/{}:pause",
+    "POST /w/{}/jobs/{}:resume",
+    "POST /w/{}/jobs/{}:run",
+    "GET /w/{}/jobs/{}/versions",
+    "GET /w/{}/runs",
+    "GET /w/{}/runs/{}",
+    "POST /w/{}/runs/{}:cancel",
+    "GET /w/{}/runs/{}/tasks",
+  ],
+  "JB1-10": [
+    "GET /w/{}/projects",
+    "GET /w/{}/projects/{}/targets/{}",
+    "GET /w/{}/projects/{}/targets/{}/deployments",
+    "GET /w/{}/projects/{}/targets/{}/deployments/{}",
+    "GET /w/{}/projects/{}/targets/{}/deployments/{}/bundle",
+  ],
+  // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
+  "DI1-b1b": ["POST /w/{}/tickets"],
+  // Versions of a file, a part of the closed notebook page.
+  "DI1-b2": ["GET /w/{}/volumes/{}/files/{}/versions", "POST /w/{}/volumes/{}/files/{}:restore"],
+  // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
+  "DB-1": [
+    "GET /w/{}/alerts",
+    "POST /w/{}/alerts",
+    "GET /w/{}/alerts/{}",
+    "PATCH /w/{}/alerts/{}",
+    "DELETE /w/{}/alerts/{}",
+    "GET /w/{}/alerts/{}/evaluations",
+    "POST /w/{}/alerts/{}:evaluate",
+    "POST /w/{}/dashboards/{}:run",
+  ],
+  // Connections to outside databases and their foreign catalogs.
+  "PG-1 piece 12": [
+    "GET /w/{}/connections",
+    "POST /w/{}/connections",
+    "GET /w/{}/connections/{}",
+    "GET /w/{}/connections/{}/capabilities",
+    "GET /w/{}/connections/{}/sessions",
+    "POST /w/{}/connections/{}:test",
+    "GET /w/{}/catalogs/{}/schemas/{}/tables",
+    "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
+    "POST /w/{}/catalogs/{}:refresh",
+  ],
+  // The files of a volume: list, read and upload.
+  "volume files": [
+    "GET /w/{}/volumes/{}/files",
+    "GET /w/{}/volumes/{}/files/{}",
+    "POST /w/{}/volumes/{}/files:upload",
+    "GET /w/{}/volumes/{}/uploads/{}",
+    "POST /w/{}/volumes/{}/files:complete",
+    "POST /w/{}/volumes/{}/files:abort",
+  ],
+};
+
+/** The pages that are nothing without the routes of WAITING: the menu must not open them. */
+const CLOSED_PAGES = ["jobs", "projects", "notebooks", "files"];
+
+/** What each part of a compute's page calls. */
+const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {
+  sessions: [
+    "GET /w/{}/computes/{}/capabilities",
+    "GET /w/{}/computes/{}/sessions",
+    "POST /w/{}/computes/{}/sessions/{}:close",
+  ],
+  workload: ["GET /w/{}/computes/{}/capabilities", "GET /w/{}/computes/{}/workload"],
+  events: ["GET /w/{}/computes/{}/events"],
+  roots: ["GET /w/{}/trust-roots.pem"],
+};
+
+describe("the routes the console calls", () => {
+  const description = JSON.parse(readFileSync(DESCRIPTION, "utf8")) as { paths: Record<string, object> };
+  const served = new Set(
+    Object.entries(description.paths).flatMap(([path, verbs]) =>
+      Object.keys(verbs).map((verb) => `${verb.toUpperCase()} ${route(path)}`),
+    ),
+  );
+  const called = new Map<string, string[]>();
+  for (const { file, text } of sources()) for (const c of calls(text)) called.set(c, [...(called.get(c) ?? []), file]);
+  const waiting = new Set(Object.values(WAITING).flat());
+  const parts = Object.entries(COMPUTE_PARTS) as [ServedPart, readonly string[]][];
+  const closed = new Set(parts.filter(([part]) => !SERVED[part]).flatMap(([, routes]) => routes));
+
+  it("are served, or wait for the row that brings them", () => {
+    const missing = [...called]
+      .filter(([c]) => !served.has(c) && !waiting.has(c) && !closed.has(c))
+      .map(([c, files]) => `${c} (${files.join(", ")})`);
+    expect(missing.sort()).toEqual([]);
+  });
+
+  it("leave the waiting list once they are served or nothing calls them", () => {
+    expect([...waiting].filter((c) => served.has(c) || !called.has(c))).toEqual([]);
+  });
+
+  it("open a part of the compute page exactly when the server answers all of it", () => {
+    for (const [part, routes] of parts) {
+      expect(
+        routes.filter((c) => !called.has(c)),
+        part,
+      ).toEqual([]);
+      expect(SERVED[part], part).toBe(routes.every((c) => served.has(c)));
+    }
+  });
+
+  it("belong to no page the menu opens while they wait", () => {
+    expect(CLOSED_PAGES.filter((p) => WORKSPACE_PAGES.has(p))).toEqual([]);
+  });
+
+  it("are found in a typed call, a link and a path with a method", () => {
+    expect(
+      calls(
+        'api.GET("/api/v1/w/{ws}/jobs/{job}", {}); api.POST(\n "/api/v1/me/tokens"); const a = `/api/v1/w/${ws}/x?y=${z}`;',
+      ),
+    ).toEqual(["GET /w/{}/jobs/{}", "POST /me/tokens", "GET /w/{}/x"]);
+    expect(route("/api/v1/w/${encode({ ws })}/jobs/{job}:run")).toBe("/w/{}/jobs/{}:run");
+  });
+});

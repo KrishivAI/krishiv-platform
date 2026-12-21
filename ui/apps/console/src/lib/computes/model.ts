@@ -5,6 +5,7 @@
 // state and right is unit-tested without a page.
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/compute.ts";
+import { SERVED, type ServedPart } from "./served.ts";
 import type { Tone } from "./state.ts";
 
 export { price, stateView, type Tone } from "./state.ts";
@@ -48,25 +49,27 @@ export function healthText(reason: HealthReason): string {
 }
 
 /**
- * A member takes new sessions (the order of a view's answers): only then are sessions, workload and advice
+ * A member takes new sessions (the order of a view's answers): only then are sessions and workload
  * read; any other state answers `409 KRISHIV_COMPUTE_NOT_RUNNING` and starts nothing.
  */
 export function takesSessions(state: ComputeState): boolean {
   return state === "running" || state === "upgrading";
 }
 
-/** The tabs of the compute detail: Advisor needs `MANAGE` (the engine lists every principal's tables); a
- * `registered` compute has neither Workload nor Advisor (the platform reads none of its views). */
-export function detailTabs(c: Pick<Compute, "privileges" | "backend"> | undefined): readonly DetailTab[] {
-  const registered = c?.backend === "registered";
-  const manage = c?.privileges.includes("MANAGE") ?? false;
-  return DETAIL_TABS.filter(
-    (t) => !(registered && (t === "workload" || t === "advisor")) && !(t === "advisor" && !manage),
-  );
+/** The tabs of the compute detail: a view the server does not answer yet has none (`served.ts`), and a `registered`
+ * compute has no Workload (the platform reads none of its views). */
+export function detailTabs(
+  c: Pick<Compute, "backend"> | undefined,
+  served: Readonly<Record<ServedPart, boolean>> = SERVED,
+): readonly DetailTab[] {
+  return DETAIL_TABS.filter((t) => {
+    if (t === "overview" || t === "settings") return true;
+    return served[t] && !(t === "workload" && c?.backend === "registered");
+  });
 }
 
-export type DetailTab = "overview" | "sessions" | "workload" | "advisor" | "events" | "settings";
-export const DETAIL_TABS: readonly DetailTab[] = ["overview", "sessions", "workload", "advisor", "events", "settings"];
+export type DetailTab = "overview" | "sessions" | "workload" | "events" | "settings";
+export const DETAIL_TABS: readonly DetailTab[] = ["overview", "sessions", "workload", "events", "settings"];
 
 /** The badge's classes for a tone (`plain` is the bare badge). */
 export function badgeClass(tone: Tone): string {

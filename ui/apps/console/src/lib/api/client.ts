@@ -190,31 +190,6 @@ export async function toApiError(response: Response): Promise<ApiError> {
   );
 }
 
-/**
- * Opens a server-sent event stream of the API for the one stream module (`events.ts`). A browser `EventSource`
- * cannot send `Last-Event-ID` on a reconnect it did not make itself, so the stream is a `fetch`. Throws
- * `ApiError` on an error answer.
- */
-export async function openStream(
-  path: string,
-  options: { signal: AbortSignal; lastEventId?: string; fetch?: typeof globalThis.fetch; ids?: WorkspaceIds },
-): Promise<ReadableStream<Uint8Array>> {
-  const headers = new Headers({ Accept: "text/event-stream", "X-Krishiv-Csrf": "1" });
-  if (options.lastEventId) headers.set("Last-Event-ID", options.lastEventId);
-  const ids = options.ids ?? workspaceIds;
-  const request = new Request(new URL(await ids.inPath(path), globalThis.location?.origin), {
-    headers,
-    credentials: "same-origin",
-    signal: options.signal,
-  });
-  const response = await (options.fetch ?? globalThis.fetch)(request);
-  if (response.status === 401) ids.forget();
-  else if (response.status === 404) ids.notFound();
-  if (!response.ok) throw await toApiError(response);
-  if (!response.body) throw new ApiError(response.status, undefined);
-  return response.body;
-}
-
 // TODO(UI-C, first list page): a list helper that follows `next_page_token`.
 
 type ClientOptions = { baseUrl?: string; fetch?: typeof globalThis.fetch };
