@@ -2566,6 +2566,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/org/system/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read. */
+    get: operations["get_system_health"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/org/audit/{record}": {
     parameters: {
       query?: never;
@@ -2575,6 +2592,23 @@ export interface paths {
     };
     /** One of the organization's own audit records, for its admins. A read of another person's record leaves an audit record itself. */
     get: operations["get_org_audit_record"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether the workspace is healthy, part by part: computes, queries. A part that cannot be read is `unavailable`, never zero. */
+    get: operations["get_workspace_health"];
     put?: never;
     post?: never;
     delete?: never;
@@ -5686,6 +5720,10 @@ export interface components {
       comment?: string | null;
       /** @description Masked for the caller (X9). */
       masked?: boolean;
+      /** @description A metric view's column: the dimension or measure it is, by its name in the definition. */
+      field?: string;
+      /** @description A metric view's column is a measure. Left out of every other column. */
+      measure?: boolean;
     };
     ObjectList: {
       items: components["schemas"]["ObjectItem"][];
@@ -6298,6 +6336,106 @@ export interface components {
       kind?: string | null;
       /** @description Its name when the record was written, else its name now; null when it has none. */
       name?: string | null;
+    };
+    /** @description The answer of `GET /api/v1/w/{ws}/health`. */
+    HealthBody: {
+      /**
+       * Format: date-time
+       * @description When the parts were read (RFC 3339).
+       */
+      checked_at: string;
+      /** @description The parts, in the order `platformd` registers them. */
+      parts: components["schemas"]["PartReport"][];
+      /** @description The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is. */
+      state: components["schemas"]["HealthState"];
+    };
+    /** @description A part's or the page's state, from the best to the worst; `unavailable` is not on that scale. */
+    HealthState: ("ok" | "attention" | "failing" | "unavailable") | string;
+    /** @description One part of the page. */
+    PartReport: {
+      /** @description Its counts, by name; absent when it is `unavailable`. */
+      counts?: {
+        [key: string]: number;
+      };
+      /**
+       * @description What to do about it, when it is not `ok` (system health only): a setting, a command or a log word to look
+       *     for, never a value.
+       */
+      fix?: string | null;
+      /** @description The part's name (`computes`, `queries`). */
+      part: string;
+      /**
+       * Format: int64
+       * @description The 95th percentile of the queue wait in the window, in milliseconds (`queries`); absent without a query.
+       */
+      queue_wait_p95_ms?: number | null;
+      reason?: components["schemas"]["PartReason"] | null;
+      /** @description Its state. */
+      state: components["schemas"]["HealthState"];
+      /** @description The most frequent error classes of the window's failed queries, the most frequent first (`queries`). */
+      top_failures?: components["schemas"]["FailureCount"][];
+      /** @description The window its counts cover (ISO 8601, `PT24H`); absent for a count of now. */
+      window?: string | null;
+    };
+    /** @description Why a part is in its state (a closed list; adding one is an API change). */
+    PartReason:
+      | (
+          | "timeout"
+          | "error"
+          | "diagnosis_behind"
+          | "failures"
+          | "compute_failed"
+          | "pool_full"
+          | "slow"
+          | "migrations_behind"
+          | "binary_too_old"
+          | "not_configured"
+          | "not_writable"
+          | "not_a_folder"
+          | "replaced"
+          | "full"
+          | "not_installed"
+          | "renewal_due"
+          | "expired"
+          | "not_running"
+          | "low"
+          | "very_low"
+        )
+      | string;
+    /** @description An error class and how many failed queries had it. */
+    FailureCount: {
+      /**
+       * Format: int64
+       * @description How many failed queries in the window had it.
+       */
+      count: number;
+      /** @description The engine's error class. */
+      error_class: string;
+    };
+    /** @description The answer of `GET /api/v1/org/system/health`. */
+    SystemHealthBody: {
+      /**
+       * Format: date-time
+       * @description When the parts were read (RFC 3339).
+       */
+      checked_at: string;
+      /** @description The parts, in the order `platformd` registers them. */
+      parts: components["schemas"]["PartReport"][];
+      /** @description The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is. */
+      state: components["schemas"]["HealthState"];
+      /** @description The version. */
+      version: components["schemas"]["VersionFacts"];
+    };
+    /** @description The install's version: facts, no state (the open edition has no update check). */
+    VersionFacts: {
+      /** @description The oldest release the schema serves; absent when the database part did not read it. */
+      oldest_release?: string | null;
+      /** @description This `platformd`'s package version. */
+      platform: string;
+      /** @description This binary's release (`<major>.<minor>`). */
+      release: string;
+      /** @description The release whose migrations made the schema; absent when the database part did not read it. */
+      schema_release?: string | null;
     };
     /** @description `POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold. */
     AdmitAgent: {
@@ -15276,6 +15414,39 @@ export interface operations {
       };
     };
   };
+  get_system_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The install's health, at most 10 seconds old. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SystemHealthBody"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   get_org_audit_record: {
     parameters: {
       query?: never;
@@ -15308,6 +15479,42 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_workspace_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The workspace's health; the same for every member, at most 10 seconds old. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HealthBody"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

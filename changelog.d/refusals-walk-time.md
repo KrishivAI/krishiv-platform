@@ -1,0 +1,1 @@
+- Internal: the `refusals` test no longer waits for statements that cannot finish, and its three refused callers walk at the same time, so it stays clear of its 60 s limit.
