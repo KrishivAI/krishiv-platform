@@ -37,14 +37,6 @@ function sources(): { file: string; text: string }[] {
 const WAITING: Record<string, readonly string[]> = {
   // Accepting an invitation by its code, and resetting a person's sign-in.
   "ID1-k": ["POST /auth/invitations/{}:accept", "POST /org/people/{}:reset-credentials"],
-  // Passwords, passkeys and the organization's sign-in settings.
-  "ID1-m": [
-    "GET /me/credentials",
-    "DELETE /me/credentials/{}",
-    "POST /me/credentials/password:change",
-    "GET /org/settings/{}",
-    "PUT /org/settings/{}",
-  ],
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],

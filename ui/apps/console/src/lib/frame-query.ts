@@ -104,6 +104,8 @@ export const frameKeys = {
   workspaces: () => ["org", "workspaces"] as const,
   workspace: (ws: string) => ["w", ws] as const,
   capabilities: (ws: string) => ["w", ws, "capabilities"] as const,
+  /** The feature flags' values in a workspace. */
+  workspaceFlags: (ws: string) => ["w", ws, "flags"] as const,
   /** The workspace's id for its plain links: a rename (`workspace.renamed`) reads it again. */
   workspaceId: (ws: string) => ["w", ws, "workspace", "id"] as const,
   operation: (ws: string, op: string) => ["w", ws, "operation", op] as const,
