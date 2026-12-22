@@ -119,6 +119,7 @@
                 {ws}
                 vol={found.id}
                 name={parts.at(-1) ?? ""}
+                fullName={found.full_name}
                 versioned={keepsVersions(volume.data?.details)}
               />{/key}
           {:catch error}

@@ -3285,6 +3285,40 @@ export interface paths {
     patch: operations["update_compute_policy"];
     trace?: never;
   };
+  "/api/v1/w/{ws}/table-loads": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reads a volume's file for a preview, or loads it into a table. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    post: operations["load_table"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/table-loads/{operation}/preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A page of a preview's rows, for the person who asked for it. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    get: operations["get_table_load_preview"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7555,6 +7589,51 @@ export interface components {
       profiles_allowed?: string[] | null;
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
+    };
+    /** @description How the file is read. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    TableLoadFormat:
+      | {
+          /** @enum {string} */
+          type: "csv";
+          header?: boolean;
+          separator?: string;
+          /** @enum {string} */
+          encoding?: "utf8" | "latin1" | "utf16";
+          multi_line?: boolean;
+        }
+      | {
+          /** @enum {string} */
+          type: "json";
+          multi_line?: boolean;
+        }
+      | {
+          /** @enum {string} */
+          type: "parquet";
+        };
+    TableLoadColumn: {
+      name: string;
+      /** @description string, bigint, int, double, boolean, date, timestamp or decimal(p,s). */
+      type: string;
+      /** @enum {string} */
+      misfit?: "fail" | "empty";
+    };
+    TableLoadRequest: {
+      /** @description The compute's name. */
+      compute: string;
+      source: {
+        volume: string;
+        path: string;
+        version: string;
+      };
+      format: components["schemas"]["TableLoadFormat"];
+      /** @enum {string} */
+      mode: "preview" | "create" | "append";
+      target?: {
+        catalog: string;
+        schema: string;
+        table: string;
+      };
+      columns?: components["schemas"]["TableLoadColumn"][];
     };
   };
   responses: never;
@@ -17804,6 +17883,77 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  load_table: {
+    parameters: {
+      query?: never;
+      header: {
+        "Idempotency-Key": string;
+      };
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TableLoadRequest"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_table_load_preview: {
+    parameters: {
+      query?: {
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        operation: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ResultPage"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
         };
       };
     };

@@ -186,7 +186,7 @@
       {#await import("./FilesView.svelte")}
         <Loading />
       {:then { default: FilesView }}
-        <FilesView {ws} vol={o.id} name={o.name} versioned={keepsVersions(o.details)} />
+        <FilesView {ws} vol={o.id} name={o.name} fullName={o.full_name} versioned={keepsVersions(o.details)} />
       {/await}
     {:else if tab === "definition"}
       {#await import("./MetricView.svelte")}

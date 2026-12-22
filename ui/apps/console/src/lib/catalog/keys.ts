@@ -33,6 +33,9 @@ export const catalogKeys = {
   /** Every folder of a volume, for an upload that ends while another folder is open. */
   filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
   files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,
+  /** A load of a file into a table (or its preview), and the preview's rows. No event names them. */
+  tableLoad: (ws: string, op: string) => ["w", ws, "table-load", op] as const,
+  tableLoadPreview: (ws: string, op: string) => ["w", ws, "table-load", op, "preview"] as const,
   /** A file's versions, or the files deleted at its path: read again with the folders. No prefix has this shape. */
   fileVersions: (ws: string, vol: string, path: string, which: "live" | "deleted") =>
     ["w", ws, "volume", "files", vol, "versions", path, which] as const,
