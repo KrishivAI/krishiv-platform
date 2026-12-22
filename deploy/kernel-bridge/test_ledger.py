@@ -219,6 +219,7 @@ class BoundsTest(unittest.TestCase):
         ledger = Ledger(kernel_no=1, max_messages=2)
         self.run_cell(ledger, 4)
         self.assertEqual(ledger.replay({})["lost_messages"], 3)
+        self.assertEqual(ledger.replay({})["lost_messages"], 0)
 
     def test_an_ack_of_the_wrong_type_changes_nothing(self):
         ledger = Ledger(kernel_no=1)

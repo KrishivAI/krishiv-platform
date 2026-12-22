@@ -92,7 +92,3 @@ class Masker:
                     }
                 )
         return out
-
-    def flush_all(self):
-        """Sends every held tail: no execution of the kernel process goes on."""
-        return [m for parent in {k[0] for k in self._held} for m in self.flush(parent)]

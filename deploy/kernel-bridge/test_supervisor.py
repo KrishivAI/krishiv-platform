@@ -68,19 +68,26 @@ class SupervisorTest(unittest.TestCase):
         self.started[0].killed = True
         self.assertTrue(self.sup.exited())
 
-    def test_restart_sends_the_held_tail_and_keeps_it_for_storing(self):
-        self.bridge.register_secret("s3cr3t-value-123")
-        self.bridge.ledger.on_request(
-            {"header": {"msg_id": "r1"}, "metadata": {"cellId": "c"}, "content": {}}
-        )
-        self.bridge.on_kernel(
-            {"header": {"msg_type": "stream"}, "parent_header": {"msg_id": "r1"}, "content": {"name": "stdout", "text": "s3cr"}}
-        )
+    def test_a_secret_split_around_a_restart_stays_masked(self):
+        self.bridge.register_secret("supersecret")
+        sent = []
+        self.bridge.attach("relay", type("C", (), {"send": lambda _, m: sent.append(m)})(), "relay")
+
+        def stream(text):
+            self.bridge.on_kernel(
+                {
+                    "header": {"msg_type": "stream"},
+                    "parent_header": {"msg_id": "r1"},
+                    "content": {"name": "stdout", "text": text},
+                }
+            )
+
         self.sup.start()
+        stream("key=supers")
         self.sup.restart()
-        texts = [m["content"].get("text") for m in self.bridge.ledger.buffered()]
-        self.assertIn("s3cr", texts)
-        self.assertFalse(self.bridge.ledger.busy())
+        stream("ecret\n")  # queued by the old process before it was ended
+        text = "".join(m["content"]["text"] for m in sent if m["header"]["msg_type"] == "stream")
+        self.assertEqual(text, "key=[REDACTED]\n")
 
     def test_a_restart_or_stop_is_not_an_exit(self):
         self.sup.start()

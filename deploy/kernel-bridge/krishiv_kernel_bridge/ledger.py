@@ -47,7 +47,7 @@ class Ledger:
         self._bytes = 0
         self._connections = []
         self._storer = None
-        #: Unstored messages the cap dropped since the kernel's bridge started.
+        #: Unstored messages the cap dropped since the last replay answer.
         self.dropped = 0
 
     def on_request(self, request):
@@ -217,7 +217,8 @@ class Ledger:
             }
             for cell, parent in self._latest.items()
         ]
-        return {"messages": messages, "cells": cells, "lost_messages": self.dropped}
+        dropped, self.dropped = self.dropped, 0
+        return {"messages": messages, "cells": cells, "lost_messages": dropped}
 
     def attach(self, connection, state_only=False):
         """A connection attached; whether it stores and, if so, the acked number of each execution."""

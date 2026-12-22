@@ -110,20 +110,20 @@ class Bridge:
             # Only `idle` says that no more output follows: the held stream tail is sent before it.
             outgoing += self.masker.flush(msg.get("parent_header", {}).get("msg_id"))
         outgoing += self.masker.message(msg)
-        self._send(outgoing)
-        self._report()
-
-    def restarted(self):
-        """The kernel process was ended for a restart: held tails go out, then the old executions end."""
-        self._send(self.masker.flush_all())
-        self.ledger.restart()
-        self._report()
-
-    def _send(self, messages):
-        for item in messages:
+        for item in outgoing:
             for out in self.ledger.on_kernel_message(item):
                 for connection, _ in list(self._connections.values()):
                     connection.send(out)
+        self._report()
+
+    def restarted(self):
+        """The kernel process was ended for a restart: the old executions end.
+
+        Held stream tails stay held: output of the old process may still be queued, and it must join its tail to
+        be masked. A tail no `idle` follows is never sent.
+        """
+        self.ledger.restart()
+        self._report()
 
     def register_secret(self, value):
         """A value fetched through `krishiv.secrets`: masked from now on in everything the kernel sends."""
