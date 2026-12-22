@@ -1,0 +1,62 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- Monitoring, `/w/{ws}/monitoring` (served `GET …/health`): whether the workspace is healthy, one panel per part the
+     server reports. Read every 30 s while the page is visible. A check that fails later keeps the last figures and
+     says they may be old. -->
+<script lang="ts">
+  import "#lib/health/health.css";
+  import { page } from "$app/state";
+  import { createQuery } from "@tanstack/svelte-query";
+  import { badgeClass } from "#lib/computes/model.ts";
+  import PartPanel from "#lib/health/Part.svelte";
+  import { clock, overallText, stateView } from "#lib/health/model.ts";
+  import { healthQuery } from "#lib/health/queries.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as m from "#lib/i18n/gen/health.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+
+  const ws = $derived(page.params.ws ?? "");
+  const health = createQuery(() => healthQuery(ws));
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const everyone = $derived((caps.data?.monitor?.length ?? 0) > 0);
+  const data = $derived(health.data);
+  const view = $derived(stateView(data?.state ?? ""));
+</script>
+
+<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+
+<div class="k-page">
+  <div class="k-page-head">
+    <div>
+      <h1>{m.title()}</h1>
+      <p class="sub">{m.intro({ ws })}</p>
+    </div>
+  </div>
+
+  {#if data}
+    <div class="hl-overall" role="status">
+      <span class={badgeClass(view.tone)}>{view.word}</span>
+      <p>{overallText(data)}</p>
+    </div>
+    <p class="hl-checked">{m.checkedAt({ time: clock(data.checked_at, locale(), timeZone()) })}</p>
+    {#if health.error}
+      <div class="hl-stale">
+        <ErrorState read title={m.stale()} error={health.error} onRetry={() => void health.refetch()} />
+      </div>
+    {/if}
+    {#if data.parts.length === 0}
+      <p class="muted">{m.noParts()}</p>
+    {:else}
+      <div class="hl-parts">
+        {#each data.parts as part (part.part)}<PartPanel {part} {ws} {everyone} />{/each}
+      </div>
+    {/if}
+  {:else if health.error}
+    <ErrorState read error={health.error} onRetry={() => void health.refetch()} />
+  {:else}
+    <Loading stage={m.stage()} lines={4} />
+  {/if}
+</div>
