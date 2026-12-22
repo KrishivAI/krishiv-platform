@@ -13,7 +13,8 @@
 //! The admin service's `GetVersion`, `GetReadiness`, `ListQueries`, `GetResourceGroupConfig` and
 //! `ReplaceResourceGroupConfig` (the compute manager's calls) answer [`State::admin`], with `ListQueries` counting
 //! the running operations. `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
-//! a page.
+//! a page. `ListResourceGroups` answers [`State::resource_groups`], two a page too, and refuses a page token it did
+//! not give.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
@@ -32,11 +33,12 @@ use crate::proto::{
     GetReadinessRequest, GetReadinessResponse, GetResourceGroupConfigRequest,
     GetResourceGroupConfigResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
     GetVersionResponse, InterruptRequest, InterruptResponse, KillSessionRequest,
-    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListSessionsRequest,
-    ListSessionsResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
-    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext,
-    ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest,
-    ReleaseSessionResponse, ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse,
+    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListResourceGroupsRequest,
+    ListResourceGroupsResponse, ListSessionsRequest, ListSessionsResponse,
+    OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED, OPERATION_STATE_RUNNING,
+    OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext, ReattachExecuteRequest,
+    ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse,
+    ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse, ResourceGroup,
     ResultComplete, RpcStatus, SparkThrowable,
 };
 use prost::Message as _;
@@ -163,6 +165,8 @@ pub struct State {
     pub admin: Admin,
     /// The sessions `ListSessions` gives; `KillSession` makes an open one `killed`.
     pub admin_sessions: Vec<AdminSession>,
+    /// The groups `ListResourceGroups` lists, in this order.
+    pub resource_groups: Vec<ResourceGroup>,
     /// The admin service never answers `ListSessions`, as a stalled engine's.
     pub stalled_sessions: bool,
 }
@@ -855,6 +859,48 @@ impl UnaryService<ListSessionsRequest> for SessionsSvc {
     }
 }
 
+struct ListGroupsSvc(Fake);
+impl UnaryService<ListResourceGroupsRequest> for ListGroupsSvc {
+    type Response = ListResourceGroupsResponse;
+    type Future = BoxFuture<Result<Response<ListResourceGroupsResponse>, Status>>;
+    fn call(&mut self, request: Request<ListResourceGroupsRequest>) -> Self::Future {
+        let token = &request.get_ref().page_token;
+        let from = if token.is_empty() {
+            Some(0)
+        } else {
+            token.parse::<usize>().ok()
+        };
+        let state = self.0.lock();
+        let answer = match from.filter(|from| *from <= state.resource_groups.len()) {
+            None => Err(engine_error(
+                crate::admin::INVALID_REQUEST,
+                "22023",
+                "The page token is not valid.",
+            )),
+            Some(from) => {
+                let groups: Vec<ResourceGroup> = state
+                    .resource_groups
+                    .iter()
+                    .skip(from)
+                    .take(FAKE_SESSIONS_PAGE)
+                    .cloned()
+                    .collect();
+                let next = from + groups.len();
+                let next_page_token = if next < state.resource_groups.len() {
+                    next.to_string()
+                } else {
+                    String::new()
+                };
+                Ok(Response::new(ListResourceGroupsResponse {
+                    groups,
+                    next_page_token,
+                }))
+            }
+        };
+        Box::pin(async move { answer })
+    }
+}
+
 struct GroupsSvc(Fake);
 impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
     type Response = GetResourceGroupConfigResponse;
@@ -1047,6 +1093,11 @@ impl tower_service::Service<http::Request<Body>> for Fake {
                 "ListSessions" => {
                     Grpc::new(ProstCodec::default())
                         .unary(SessionsSvc(fake), req)
+                        .await
+                }
+                "ListResourceGroups" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(ListGroupsSvc(fake), req)
                         .await
                 }
                 "KillSession" => {

@@ -26,6 +26,7 @@ pub mod mcp_reads;
 pub mod mcp_statements;
 pub mod mcp_tokens;
 
+mod member_admin;
 pub mod migrate;
 mod mounts;
 mod notebooks_mount;

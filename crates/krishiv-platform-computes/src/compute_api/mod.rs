@@ -31,19 +31,33 @@
 //! **Setup's compute** (slice 1d, the `setup` module): [`ComputeApi::make_default`] makes the compute `default`
 //! in setup's redeem transaction.
 //!
+//! **What happened** (the `events` module): `GET …/events`, the compute's starts, stops and changes.
+//!
+//! **The engine's views** (the `capabilities`, `sessions` and `workload` modules): `GET …/capabilities` says which the
+//! compute has; `GET …/sessions`, `POST …/sessions/{session}:close` and `GET …/workload` ask the running engine
+//! through [`MemberAdmin`], with the refusals in one order (`engine_views`).
+//!
+//! **Trust roots** (the `trust_roots` module): `GET /trust-roots.pem`, what a client's one connection trusts.
+//!
 //! `platformd` mounts these routes once its [`ComputeAccess`] exists over the decision function (ID1-6).
 
 mod act;
 mod audit;
+mod capabilities;
 mod create;
 mod decisions;
 mod edit;
+mod engine_views;
 mod events;
 mod read;
+mod sessions;
 mod setup;
 mod sizes;
+mod trust_roots;
 mod wire;
+mod workload;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::extract::FromRef;
@@ -67,13 +81,18 @@ use crate::settings::{IdleRange, WorkspaceDefaults};
 use crate::sizes::SizeList;
 use crate::start::Outside;
 
+pub use capabilities::{ComputeCapabilities, ComputeView};
 pub use create::{
     ComputeCreate, KRISHIV_COMPUTE_BACKEND_UNAVAILABLE, KRISHIV_COMPUTE_ENGINE_SETTING_INVALID,
     KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE, KRISHIV_COMPUTE_NAME_RESERVED,
     KRISHIV_COMPUTE_NAME_TAKEN,
 };
 pub use decisions::{AutoDecision, AutoDecisionList};
+pub use engine_views::{
+    AdminMember, KRISHIV_COMPUTE_NOT_RUNNING, KRISHIV_COMPUTE_VIEW_UNAVAILABLE, MemberAdmin,
+};
 pub use events::{ComputeEvent, ComputeEventList};
+pub use sessions::{ComputeSession, ComputeSessionList, SessionPrincipal};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
@@ -81,6 +100,7 @@ pub use wire::{
     Effective, Endpoints, EndpointsNote, Enforcement, FloorReplace, LastFailure, LimitEnforcement,
     PinnedField, Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
+pub use workload::{ResourceGroup, ResourceGroupList};
 
 /// What the compute routes ask outside the compute manager: the decision function (identity's, a module crate
 /// this one never depends on), the catalog's name key, and principals' names. `platformd` implements it; the
@@ -124,6 +144,13 @@ pub trait ComputeAccess: Send + Sync {
         principal_id: Uuid,
     ) -> BoxFuture<'a, Result<ComputePrincipal, ApiError>>;
 
+    /// Which of `principals` are agents, a deleted one included.
+    fn agents<'a>(
+        &'a self,
+        org_id: Uuid,
+        principals: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashSet<Uuid>, ApiError>>;
+
     /// The start gate's outside causes for the caller's organization: the admin run state, the
     /// certificate, the operations workspace. Asked by `:start`, `:stop` and `:restart`.
     fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>>;
@@ -162,6 +189,8 @@ pub struct ComputeApi {
     pub rules: Arc<ComputeRules>,
     /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
     pub metrics: Arc<Metrics>,
+    /// The way to the running members; `None` (an install without its authority) answers `503` for what needs it.
+    pub engine: Option<Arc<dyn MemberAdmin>>,
 }
 
 impl std::fmt::Debug for ComputeApi {
@@ -181,6 +210,7 @@ impl ComputeApi {
             access,
             rules: Arc::new(rules),
             metrics: Arc::default(),
+            engine: None,
         }
     }
 }
@@ -399,12 +429,122 @@ pub static EVENTS: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `GET /api/v1/w/{ws}/computes/{compute}/capabilities`.
+pub static CAPABILITIES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}/capabilities",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.cost(1, 2)
+.doc(Doc {
+    operation_id: "get_compute_capabilities",
+    summary: "Which engine views the compute has now (USE; hidden means absent).",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The views.",
+        schema::<ComputeCapabilities>,
+    )],
+});
+
+/// `GET /api/v1/w/{ws}/computes/{compute}/sessions`.
+pub static SESSIONS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}/sessions",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.cost(1, 2)
+.lists(&["opened_at", "id"])
+.doc(Doc {
+    operation_id: "list_compute_sessions",
+    summary: "The engine sessions open on the compute, newest first (RUN: the caller's own; MANAGE: everybody's).",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of sessions.",
+        schema::<ComputeSessionList>,
+    )],
+});
+
+/// `POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}:close`.
+pub static CLOSE_SESSION: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close",
+    WORKSPACE_USE,
+    Audit::Action("compute.session_close"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "close_compute_session",
+    summary: "Closes a session and cancels what it runs (RUN: the caller's own; MANAGE: anybody's).",
+    request: None,
+    answers: &[Answer::json(
+        202,
+        "The close's operation.",
+        schema::<Operation>,
+    )],
+});
+
+/// `GET /api/v1/w/{ws}/computes/{compute}/workload`.
+pub static WORKLOAD: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}/workload",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.cost(1, 2)
+.lists(&["name"])
+.doc(Doc {
+    operation_id: "get_compute_workload",
+    summary: "The engine's resource groups (USE); what runs in them now with MANAGE only.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of resource groups.",
+        schema::<ResourceGroupList>,
+    )],
+});
+
+/// `GET /api/v1/w/{ws}/trust-roots.pem`.
+pub static TRUST_ROOTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/trust-roots.pem",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "get_trust_roots",
+    summary: "The roots a client of the workspace's computes trusts, the same for each of them.",
+    request: None,
+    answers: &[Answer::bytes(200, "The PEM bundle.", trust_roots::PEM)],
+});
+
 /// The routes' entries, for the route table `platformd` assembles.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
-        &LIST, &CREATE, &GET, &PATCH, &DELETE, &START, &STOP, &RESTART, &SIZES, &DECISIONS,
+        &LIST,
+        &CREATE,
+        &GET,
+        &PATCH,
+        &DELETE,
+        &START,
+        &STOP,
+        &RESTART,
+        &SIZES,
+        &DECISIONS,
         &EVENTS,
+        &CAPABILITIES,
+        &SESSIONS,
+        &CLOSE_SESSION,
+        &WORKLOAD,
+        &TRUST_ROOTS,
     ]
 }
 
@@ -428,7 +568,12 @@ where
         .mount(&RESTART, act::restart)?
         .mount(&SIZES, sizes::list)?
         .mount(&DECISIONS, decisions::list)?
-        .mount(&EVENTS, events::list)
+        .mount(&EVENTS, events::list)?
+        .mount(&CAPABILITIES, capabilities::get)?
+        .mount(&SESSIONS, sessions::list)?
+        .mount(&CLOSE_SESSION, sessions::close)?
+        .mount(&WORKLOAD, workload::get)?
+        .mount(&TRUST_ROOTS, trust_roots::get)
 }
 
 fn caller(caught: Option<axum::Extension<Caller>>) -> Result<Caller, HttpError> {

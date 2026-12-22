@@ -7,7 +7,7 @@
 //! `succeeded` where the compute is there already; a refusal writes nothing. The create (slice 1c): `201` with
 //! the compute and its `Location`, its defaults, each refusal's class.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
@@ -25,12 +25,14 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
 use krishiv_platform_computes::compute_api::{
-    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege, SetupCompute,
+    self, AdminMember, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, MemberAdmin,
+    Privilege, SetupCompute,
 };
 use krishiv_platform_computes::operations::{self, EndAnswer};
 use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
+use krishiv_platform_engine_client::{AdminClient, fake, proto};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
@@ -114,6 +116,15 @@ impl ComputeAccess for Access {
         })
     }
 
+    /// Every principal but the one of the sessions' test, [`AGENT`], is a person.
+    fn agents<'a>(
+        &'a self,
+        _org_id: Uuid,
+        principals: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashSet<Uuid>, ApiError>> {
+        Box::pin(async move { Ok(principals.iter().copied().filter(|p| *p == AGENT).collect()) })
+    }
+
     fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
         Box::pin(async move { Ok(self.outside_now()) })
     }
@@ -130,6 +141,42 @@ impl ComputeAccess for Access {
                 name: "Asha".to_owned(),
             })
         })
+    }
+}
+
+/// The one agent.
+const AGENT: Uuid = Uuid::from_u128(0xa9e7);
+
+/// The members' admin service, at one address; none until a test sets it.
+#[derive(Default)]
+struct Engine(Mutex<Option<String>>);
+
+impl Engine {
+    /// A fake engine that every member now answers with.
+    async fn serve(&self) -> Result<fake::Fake, Box<dyn Error>> {
+        let (fake, address) = fake::serve().await?;
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(address.to_string());
+        Ok(fake)
+    }
+
+    fn address(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl MemberAdmin for Engine {
+    fn client<'a>(&'a self, _member: &'a AdminMember) -> BoxFuture<'a, Option<AdminClient>> {
+        Box::pin(async move { AdminClient::connect_lazy(&self.address()?, None).ok() })
+    }
+
+    fn trust_roots(&self) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move { self.address().map(|_| "the roots".to_owned()) })
     }
 }
 
@@ -163,6 +210,7 @@ struct World {
     ws: Uuid,
     principal: Uuid,
     access: Arc<Access>,
+    engine: Arc<Engine>,
     app: Router,
     metrics: Arc<Metrics>,
 }
@@ -213,7 +261,9 @@ impl World {
         .await?;
         tx.commit().await?;
         let access = Arc::new(Access::default());
-        let api = ComputeApi::new(db.store.clone(), access.clone(), rules);
+        let engine = Arc::new(Engine::default());
+        let mut api = ComputeApi::new(db.store.clone(), access.clone(), rules);
+        api.engine = Some(Arc::clone(&engine) as Arc<dyn MemberAdmin>);
         let metrics = Arc::clone(&api.metrics);
         let table = RouteTable::new(compute_api::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
@@ -231,6 +281,7 @@ impl World {
             ws,
             principal: Uuid::new_v4(),
             access,
+            engine,
             app,
             metrics,
         })
@@ -510,6 +561,49 @@ async fn one_compute_by_name_with_its_generation_and_no_cache() -> TestResult {
     .await?;
     assert_eq!(w.read(&uri).await?.0, StatusCode::NOT_FOUND);
     // Without a caller: `401`.
+    assert_eq!(w.get(&uri, None, None).await?.0, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_capabilities_follow_the_serving_members_engine_and_need_use() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl/capabilities", w.base());
+    let views = |on: bool| {
+        serde_json::json!({
+            "advisor": {"available": false, "since": null},
+            "sessions": {"available": on, "since": "0.3.0"},
+            "workload": {"available": on, "since": "0.3.0"},
+        })
+    };
+
+    // Stopped: no member answers for an engine.
+    let (status, headers, body) = w
+        .get(&uri, Some(w.principal), Some(("if-none-match", "*")))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(body["views"], views(false), "{body}");
+
+    w.running_member(id, r#"{"spark_connect": "db.example:15002"}"#)
+        .await?;
+    let (_, _, body) = w.read(&uri).await?;
+    assert_eq!(body["views"], views(true), "{body}");
+
+    // An engine before 0.3 lists neither sessions nor resource groups.
+    w.exec(
+        "UPDATE compute_members SET engine_version = '0.2.1' \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, body) = w.read(&uri).await?;
+    assert_eq!(body["views"], views(false), "{body}");
+
+    // Without `USE` the compute is absent; without a caller `401`.
+    w.access.set(id, vec![Privilege::Run]);
+    assert_eq!(w.read(&uri).await?.0, StatusCode::NOT_FOUND);
     assert_eq!(w.get(&uri, None, None).await?.0, StatusCode::UNAUTHORIZED);
     Ok(())
 }
@@ -3439,6 +3533,242 @@ mod auto_loop {
                 .await?,
             ConcurrencyStep::Held(Hold::Oom)
         );
+        Ok(())
+    }
+}
+
+/// What the routes that ask a member's engine answer.
+mod engine_views {
+    use super::*;
+
+    const ENDPOINTS: &str = r#"{"spark_connect": "db.example:15002"}"#;
+
+    fn session(id: &str, principal: Uuid, opened_at: i64, running: i64) -> proto::AdminSession {
+        let at = |seconds| Some(proto::Timestamp { seconds, nanos: 0 });
+        proto::AdminSession {
+            session_id: id.to_owned(),
+            principal: principal.to_string(),
+            transport: "connect".to_owned(),
+            state: "open".to_owned(),
+            created: at(opened_at),
+            last_active: at(opened_at + 60),
+            queries_running: running,
+            ..Default::default()
+        }
+    }
+
+    fn ids<'a>(body: &'a Value, field: &str) -> Vec<&'a str> {
+        body["items"]
+            .as_array()
+            .map(|items| items.iter().filter_map(|i| i[field].as_str()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A running compute `etl` and the fake engine of its member.
+    async fn running(w: &World) -> Result<(Uuid, fake::Fake), Box<dyn Error>> {
+        let id = w.compute("etl", "shared", 'e').await?;
+        w.running_member(id, ENDPOINTS).await?;
+        Ok((id, w.engine.serve().await?))
+    }
+
+    #[tokio::test]
+    async fn every_view_refuses_in_the_same_order() -> TestResult {
+        let w = World::new().await?;
+        let id = w.compute("etl", "shared", 'e').await?;
+        for view in ["sessions", "workload"] {
+            let uri = format!("{}/etl/{view}", w.base());
+            let refused = async |status: StatusCode, of: &str| -> TestResult {
+                let (got, headers, body) = w.read(&uri).await?;
+                assert_eq!((got, class(&body)), (status, of), "{view}: {body}");
+                assert_eq!(headers[header::CACHE_CONTROL], "no-store", "{view}");
+                Ok(())
+            };
+            refused(StatusCode::CONFLICT, "KRISHIV_COMPUTE_NOT_RUNNING").await?;
+            w.exec(
+                "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/' \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+                id,
+            )
+            .await?;
+            refused(StatusCode::NOT_FOUND, "KRISHIV_COMPUTE_VIEW_UNAVAILABLE").await?;
+            // Without `USE` it is a compute that is not there, whatever its engine.
+            w.access.set(id, vec![Privilege::Run]);
+            let (status, _, body) = w.read(&uri).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{view}: {body}");
+            assert_ne!(class(&body), "KRISHIV_COMPUTE_VIEW_UNAVAILABLE", "{view}");
+            assert_eq!(w.get(&uri, None, None).await?.0, StatusCode::UNAUTHORIZED);
+            w.access
+                .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
+            w.exec(
+                "UPDATE computes SET backend = 'local', url = NULL \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+                id,
+            )
+            .await?;
+        }
+
+        w.running_member(id, ENDPOINTS).await?;
+        for view in ["sessions", "workload"] {
+            // The member runs and nothing answers for it.
+            let (status, _, body) = w.read(&format!("{}/etl/{view}", w.base())).await?;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{view}: {body}");
+        }
+        w.exec(
+            "UPDATE compute_members SET engine_version = '0.2.1' \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            id,
+        )
+        .await?;
+        for view in ["sessions", "workload"] {
+            let (status, _, body) = w.read(&format!("{}/etl/{view}", w.base())).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{view}: {body}");
+            assert_eq!(class(&body), "KRISHIV_COMPUTE_VIEW_UNAVAILABLE", "{view}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_sessions_are_the_callers_own_without_manage_and_page_by_age() -> TestResult {
+        let w = World::new().await?;
+        let (id, fake) = running(&w).await?;
+        let mut engines_own = session("engine", AGENT, 1, 0);
+        "krishiv-platform".clone_into(&mut engines_own.principal);
+        let mut closed = session("closed", w.principal, 2, 0);
+        "closed".clone_into(&mut closed.state);
+        fake.lock().admin_sessions = vec![
+            session("third", w.principal, 1_766_000_300, 0),
+            engines_own,
+            closed,
+            session("first", w.principal, 1_766_000_100, 1),
+            session("second", AGENT, 1_766_000_200, 0),
+        ];
+        let uri = format!("{}/etl/sessions", w.base());
+        let (status, headers, body) = w.read(&uri).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(ids(&body, "id"), ["first", "second", "third"], "{body}");
+        assert_eq!(
+            body["items"][0],
+            json!({
+                "id": "first",
+                "principal": {"kind": "person", "id": PersonId::from_uuid(w.principal).to_string(),
+                              "name": "Asha", "agent": false},
+                "client": "pyspark",
+                "opened_at": "2025-12-17T19:35:00Z",
+                "running": true,
+                "closable": true,
+            })
+        );
+        assert_eq!(body["items"][1]["principal"]["agent"], true, "{body}");
+        assert_eq!(body["items"][1]["idle_since"], "2025-12-17T19:37:40Z");
+
+        let (_, _, page) = w.read(&format!("{uri}?page_size=2")).await?;
+        assert_eq!(ids(&page, "id"), ["first", "second"]);
+        let token = page["next_page_token"].as_str().ok_or("a next page")?;
+        let (_, _, last) = w
+            .read(&format!("{uri}?page_size=2&page_token={token}"))
+            .await?;
+        assert_eq!(ids(&last, "id"), ["third"], "{last}");
+        assert_eq!(last["next_page_token"], Value::Null);
+
+        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        let (_, _, own) = w.read(&uri).await?;
+        assert_eq!(ids(&own, "id"), ["first", "third"], "{own}");
+        w.access.set(id, vec![Privilege::Use]);
+        assert_eq!(w.read(&uri).await?.0, StatusCode::FORBIDDEN);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_close_ends_the_session_and_answers_its_operation() -> TestResult {
+        let w = World::new().await?;
+        let (id, fake) = running(&w).await?;
+        fake.lock().admin_sessions = vec![
+            session("mine", w.principal, 1_766_000_100, 0),
+            session("theirs", AGENT, 1_766_000_200, 0),
+        ];
+        let state = |of: &str| {
+            fake.lock()
+                .admin_sessions
+                .iter()
+                .find(|s| s.session_id == of)
+                .map(|s| s.state.clone())
+        };
+        let close = |of: &str| format!("{}/etl/sessions/{of}:close", w.base());
+
+        // With `RUN` alone another's session is one that is not there, and stays open.
+        w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+        assert_eq!(w.post(&close("theirs")).await?.0, StatusCode::NOT_FOUND);
+        assert_eq!(state("theirs").as_deref(), Some("open"));
+        let (status, _, body) = w.post(&close("mine")).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(w.operation_state(&op_id(&body)?).await?, "succeeded");
+        assert_eq!(state("mine").as_deref(), Some("killed"));
+        // Closed, it is not listed, so a second close finds none.
+        assert_eq!(w.post(&close("mine")).await?.0, StatusCode::NOT_FOUND);
+
+        w.access
+            .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
+        let (status, _, body) = w.post(&close("theirs")).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(state("theirs").as_deref(), Some("killed"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_workload_shows_its_counters_with_manage_and_pages_by_the_engines_token()
+    -> TestResult {
+        let w = World::new().await?;
+        let (id, fake) = running(&w).await?;
+        fake.lock().resource_groups = ["root", "root.a", "root.b"]
+            .map(|group| proto::ResourceGroup {
+                group_id: group.to_owned(),
+                running: Some(0),
+                ..Default::default()
+            })
+            .into();
+        let uri = format!("{}/etl/workload", w.base());
+        let (status, headers, first) = w.read(&uri).await?;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(ids(&first, "group_id"), ["root", "root.a"]);
+        assert_eq!(first["items"][0]["running"], 0, "{first}");
+        let token = first["next_page_token"].as_str().ok_or("a next page")?;
+        let next = format!("{uri}?page_token={token}");
+        let (_, _, last) = w.read(&next).await?;
+        assert_eq!(ids(&last, "group_id"), ["root.b"], "{last}");
+        assert_eq!(last["next_page_token"], Value::Null);
+
+        // The counters are for `MANAGE`; the groups' settings for `USE`.
+        w.access.set(id, vec![Privilege::Use]);
+        let (_, _, settings) = w.read(&uri).await?;
+        assert_eq!(ids(&settings, "group_id"), ["root", "root.a"]);
+        assert_eq!(settings["items"][0]["running"], Value::Null, "{settings}");
+
+        // A token the engine no longer knows, and one of a member that is gone, are the caller's to drop.
+        fake.lock().resource_groups.clear();
+        assert_eq!(w.read(&next).await?.0, StatusCode::BAD_REQUEST);
+        w.exec(
+            "UPDATE compute_members SET id = gen_random_uuid() \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            id,
+        )
+        .await?;
+        assert_eq!(w.read(&next).await?.0, StatusCode::BAD_REQUEST);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_trust_roots_are_one_pem_answer() -> TestResult {
+        let w = World::new().await?;
+        let uri = format!("/api/v1/w/{}/trust-roots.pem", WorkspaceId::from_uuid(w.ws));
+        assert_eq!(w.read(&uri).await?.0, StatusCode::SERVICE_UNAVAILABLE);
+        w.engine.serve().await?;
+        let (status, headers, _) = w.read(&uri).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_TYPE], "application/x-pem-file");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(w.get(&uri, None, None).await?.0, StatusCode::UNAUTHORIZED);
         Ok(())
     }
 }

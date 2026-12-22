@@ -5,10 +5,12 @@
 
 use std::error::Error;
 
-use krishiv_platform_engine_client::admin::{GROUPS_READ_ONLY, PRECONDITION_FAILED};
+use krishiv_platform_engine_client::admin::{
+    GROUPS_READ_ONLY, INVALID_REQUEST, PRECONDITION_FAILED,
+};
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::load::{Format, LoadStep, Source, preview};
-use krishiv_platform_engine_client::proto::{AdminSession, ExecutePlanResponse};
+use krishiv_platform_engine_client::proto::{AdminSession, ExecutePlanResponse, ResourceGroup};
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
     Release, SessionMode, Version,
@@ -526,6 +528,41 @@ async fn the_admin_calls_list_every_open_session_and_end_one() -> TestResult {
     assert!(!admin.kill_session("s-9", "r-2").await?);
     Ok(())
 }
+
+/// The workload view's call: page by page in the engine's order, and a token the engine did not write keeps its class.
+#[tokio::test]
+async fn the_resource_groups_are_listed_a_page_at_a_time() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    fake.lock().resource_groups = ["root", "root.a", "root.b"]
+        .map(|id| ResourceGroup {
+            group_id: id.into(),
+            running: Some(0),
+            ..Default::default()
+        })
+        .into();
+    let first = admin.resource_groups_page(0, "").await?;
+    let ids = |groups: &[ResourceGroup]| -> Vec<String> {
+        groups.iter().map(|g| g.group_id.clone()).collect()
+    };
+    assert_eq!(ids(&first.groups), ["root", "root.a"]);
+    // A counter of 0 is not an absent one.
+    assert_eq!(
+        (first.groups[0].running, first.groups[0].queued),
+        (Some(0), None)
+    );
+    let last = admin
+        .resource_groups_page(0, &first.next_page_token)
+        .await?;
+    assert_eq!(ids(&last.groups), ["root.b"]);
+    assert_eq!(last.next_page_token, "");
+    match admin.resource_groups_page(0, "of another member").await {
+        Err(CallError::Engine(e)) => assert!(e.is(INVALID_REQUEST), "{e:?}"),
+        other => return Err(format!("expected the engine's refusal, got {other:?}").into()),
+    }
+    Ok(())
+}
+
 /// The group document is read and replaced; a refusal keeps its class, which the admin service sends in metadata.
 #[tokio::test]
 async fn resource_groups_are_replaced_under_the_etag_read() -> TestResult {

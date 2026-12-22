@@ -115,7 +115,7 @@ use krishiv_platform_catalog::iceberg::routes::{
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
-use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
@@ -189,6 +189,7 @@ use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
+use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
@@ -957,6 +958,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         rules,
     );
     computes.metrics = Arc::clone(&metrics);
+    computes.engine = authority
+        .clone()
+        .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
     // Setup's redeem also makes the compute `default` (I12).
     let auth = AuthApi::new(
         store.clone(),

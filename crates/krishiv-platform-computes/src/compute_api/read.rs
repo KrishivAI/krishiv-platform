@@ -452,7 +452,7 @@ async fn answer(
     Ok(items)
 }
 
-fn no_store(mut response: Response) -> Response {
+pub(super) fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, NO_STORE);
@@ -712,7 +712,7 @@ pub(super) async fn one(
 }
 
 /// The compute [`one`] answers, and its generation.
-async fn found(
+pub(super) async fn found(
     api: &ComputeApi,
     caller: &Caller,
     workspace_id: Uuid,
