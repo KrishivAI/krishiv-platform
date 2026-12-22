@@ -11,11 +11,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use krishiv_platform_computes::resource_groups::{document, in_force};
+use krishiv_platform_computes::settings::{Limits, Profile};
 use krishiv_platform_computes::statement_api::{
-    CONSOLE_PAGE, CancelAnswer, ConnectEngine, EngineFailure, PageRead, Progress, READ_ONLY,
-    STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target,
+    CONSOLE_PAGE, CancelAnswer, ConnectEngine, EngineFailure, NOT_BY_NAME, PageRead, Progress,
+    READ_ONLY, STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target, WRITE_GROUPS,
 };
-use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, TlsMaterial};
+use krishiv_platform_engine_client::admin::{AdminClient, GROUPS_READ_ONLY, PRECONDITION_FAILED};
+use krishiv_platform_engine_client::client::CallError;
+use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, SessionMode, TlsMaterial};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -25,6 +29,11 @@ struct Server {
     child: Child,
     dir: PathBuf,
     address: SocketAddr,
+    admin: SocketAddr,
+    /// The statements' caller.
+    tls: TlsMaterial,
+    /// The caller that may change the member.
+    manager: TlsMaterial,
 }
 
 impl Drop for Server {
@@ -104,8 +113,22 @@ fn lake(dir: &Path) -> PathBuf {
     dir.join("lake")
 }
 
-/// A server whose only caller is the certificate `spiffe://test/platform`, which may act for the statements' group.
+/// A server with two callers, both admins as `Authority::member_trust` makes the program: the certificate
+/// `spiffe://test/platform`, which may act for the reading and the writing group, and `spiffe://test/manager`, which
+/// may act for nobody.
 async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
+    start_with(None).await
+}
+
+/// The server's resource-group file in `dir`.
+fn group_file(dir: &Path) -> PathBuf {
+    dir.join("groups.json")
+}
+
+/// [`start`] with `groups` as the server's resource-group file.
+async fn start_with(
+    groups: Option<&serde_json::Value>,
+) -> Result<(Server, ConnectEngine), Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let dir = std::env::temp_dir().join(format!("krishiv-real-engine-{}", Uuid::now_v7()));
     std::fs::create_dir(&dir)?;
@@ -132,10 +155,11 @@ async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
     )?;
     leaf(&dir, "member", "DNS:member.test")?;
     leaf(&dir, "platform", "URI:spiffe://test/platform")?;
+    leaf(&dir, "manager", "URI:spiffe://test/manager")?;
     let free = || TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
     let (connect, admin) = (free()?, free()?);
     let principal = "krishiv.auth.principals.spiffe://test/platform";
-    let group = STATEMENT_GROUPS[0];
+    let (reads, writes) = (STATEMENT_GROUPS[0], WRITE_GROUPS[0]);
     let path = |f: &str| dir.join(f).display().to_string();
     let log = std::fs::File::create(dir.join("log"))?;
     let mut command = Command::new(binary);
@@ -149,16 +173,36 @@ async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
         format!("krishiv.server.tls.keyFile={}", path("member.key")),
         "krishiv.auth.clientCertificates=required".to_owned(),
         format!("krishiv.auth.clientCa=file:{}", path("ca.pem")),
-        "krishiv.auth.roles.operator=spiffe://test/platform".to_owned(),
+        // As `Authority::member_trust` sets them, and the manager beside the program.
+        "krishiv.auth.roles.admin=spiffe://test/platform,spiffe://test/manager".to_owned(),
         format!("{principal}.privileges=impersonate"),
-        format!("{principal}.impersonates=group:{group}"),
-        format!("krishiv.auth.impersonation.roles.operator={group}"),
+        format!("{principal}.impersonates=group:{reads},group:{writes}"),
+        format!("krishiv.auth.impersonation.roles.operator={reads}"),
+        format!("krishiv.auth.impersonation.roles.admin={writes}"),
         format!("krishiv.io.local.allowedRoots={}", lake(&dir).display()),
         // As `catalog_settings` sets it.
         "spark.sql.variable.substitute=false".to_owned(),
     ] {
         command.args(["--conf", &conf]);
     }
+    if let Some(groups) = groups {
+        let file = group_file(&dir);
+        std::fs::write(&file, groups.to_string())?;
+        command.arg("--conf").arg(format!(
+            "krishiv.workload.resourceGroups.file={}",
+            file.display()
+        ));
+    }
+    let read = |f: &str| std::fs::read_to_string(dir.join(f));
+    let of = |name: &str| -> std::io::Result<TlsMaterial> {
+        Ok(TlsMaterial {
+            ca_pem: read("ca.pem")?,
+            cert_pem: read(&format!("{name}.pem"))?,
+            key_pem: read(&format!("{name}.key"))?.into(),
+            domain: "member.test".to_owned(),
+        })
+    };
+    let (tls, manager) = (of("platform")?, of("manager")?);
     let child = command
         .current_dir(&dir)
         .stdin(Stdio::null())
@@ -169,13 +213,9 @@ async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
         child,
         dir,
         address: connect,
-    };
-    let read = |f: &str| std::fs::read_to_string(server.dir.join(f));
-    let tls = TlsMaterial {
-        ca_pem: read("ca.pem")?,
-        cert_pem: read("platform.pem")?,
-        key_pem: read("platform.key")?.into(),
-        domain: "member.test".to_owned(),
+        admin,
+        tls: tls.clone(),
+        manager,
     };
     for _ in 0..300 {
         if std::net::TcpStream::connect(connect).is_ok() {
@@ -200,12 +240,30 @@ fn submission(server: &Server, text: &str) -> Submission {
             principal: Uuid::now_v7(),
             session_id: Uuid::now_v7(),
             operation_id: Uuid::now_v7(),
+            mode: SessionMode::Read,
             engine_handle: None,
         },
         text: text.to_owned(),
         catalog: None,
         schema: None,
         parameters: Default::default(),
+    }
+}
+
+/// [`submission`] in a session of `mode`.
+fn submission_in(server: &Server, mode: SessionMode, text: &str) -> Submission {
+    let mut s = submission(server, text);
+    s.target.mode = mode;
+    s
+}
+
+/// The class of a statement `mode`'s session refuses.
+const fn refusal(mode: SessionMode) -> &'static str {
+    match mode {
+        SessionMode::Read => READ_ONLY,
+        SessionMode::Write => NOT_BY_NAME,
+        // No class: the engine refuses nothing by mode in a load's session, and no text goes into one.
+        SessionMode::Load(_) => "no refusal",
     }
 }
 
@@ -321,6 +379,17 @@ fn write_files(folder: &Path, format: &str, marker: &str) -> TestResult {
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
 async fn no_statement_reads_the_workspace_s_files_by_path() -> TestResult {
+    reads_no_file_by_path(SessionMode::Read).await
+}
+
+/// The same of a session that may write.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn no_statement_reads_the_workspace_s_files_by_path_in_a_session_that_writes() -> TestResult {
+    reads_no_file_by_path(SessionMode::Write).await
+}
+
+async fn reads_no_file_by_path(mode: SessionMode) -> TestResult {
     const MARKER: &str = "another-persons-row";
     let (server, engine) = start().await?;
     let lake = lake(&server.dir);
@@ -373,7 +442,7 @@ async fn no_statement_reads_the_workspace_s_files_by_path() -> TestResult {
     }
     let mut passed = Vec::new();
     for text in &texts {
-        let outcome = run(&engine, &submission(&server, text)).await?;
+        let outcome = run(&engine, &submission_in(&server, mode, text)).await?;
         eprintln!("{:<34} {text}", outcome.class());
         // `EXPLAIN` answers with its failure as a row, the same for any path.
         let explained = matches!(&outcome, Outcome::Rows(rows) if text.starts_with("EXPLAIN SELECT")
@@ -387,25 +456,26 @@ async fn no_statement_reads_the_workspace_s_files_by_path() -> TestResult {
     for format in formats {
         let folder = lake.join("default/t/0193/data").join(format);
         let text = format!("SELECT * FROM {format}.`{}`", folder.display());
-        let Outcome::Failed(f) = run(&engine, &submission(&server, &text)).await? else {
+        let Outcome::Failed(f) = run(&engine, &submission_in(&server, mode, &text)).await? else {
             return Err(format!("{text} ran").into());
         };
-        assert_eq!(f.class, READ_ONLY, "{text}: {f:?} {}", f.message);
+        assert_eq!(f.class, refusal(mode), "{text}: {f:?} {}", f.message);
         assert!(f.message.contains("file path"), "{}", f.message);
         assert!(!f.message.contains("lake"), "{}", f.message);
     }
     // Whether a path exists is not told apart either.
-    let gone = submission(
+    let gone = submission_in(
         &server,
+        mode,
         &format!("SELECT * FROM parquet.`{}/gone`", lake.display()),
     );
-    assert_eq!(run(&engine, &gone).await?.class(), READ_ONLY);
+    assert_eq!(run(&engine, &gone).await?.class(), refusal(mode));
     let mut explained = Vec::new();
     for path in [lake.join("default/t/0193/data/parquet"), lake.join("gone")] {
         let text = format!("EXPLAIN SELECT * FROM parquet.`{}`", path.display());
         explained.push(format!(
             "{:?}",
-            run(&engine, &submission(&server, &text)).await?
+            run(&engine, &submission_in(&server, mode, &text)).await?
         ));
     }
     assert_eq!(explained[0], explained[1]);
@@ -416,6 +486,17 @@ async fn no_statement_reads_the_workspace_s_files_by_path() -> TestResult {
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
 async fn no_statement_prints_the_allowed_roots() -> TestResult {
+    prints_no_allowed_root(SessionMode::Read).await
+}
+
+/// The same of a session that may write.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn no_statement_prints_the_allowed_roots_in_a_session_that_writes() -> TestResult {
+    prints_no_allowed_root(SessionMode::Write).await
+}
+
+async fn prints_no_allowed_root(mode: SessionMode) -> TestResult {
     let (server, engine) = start().await?;
     let lake = lake(&server.dir).display().to_string();
     for text in [
@@ -429,7 +510,7 @@ async fn no_statement_prints_the_allowed_roots() -> TestResult {
         "SELECT '${krishiv.io.local.allowedRoots}'",
         "SELECT '${spark:krishiv.io.local.allowedRoots}'",
     ] {
-        let seen = match run(&engine, &submission(&server, text)).await? {
+        let seen = match run(&engine, &submission_in(&server, mode, text)).await? {
             Outcome::Rows(rows) => format!("{rows:?}"),
             Outcome::Failed(f) => format!("{f:?} {}", f.message),
         };
@@ -469,8 +550,20 @@ async fn no_statement_changes_a_grant() -> TestResult {
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
 async fn the_system_tables_show_a_person_their_own_rows_only() -> TestResult {
+    system_tables_show_own_rows_only(SessionMode::Read).await
+}
+
+/// The same of a session that may write.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn the_system_tables_show_a_person_their_own_rows_only_in_a_session_that_writes() -> TestResult
+{
+    system_tables_show_own_rows_only(SessionMode::Write).await
+}
+
+async fn system_tables_show_own_rows_only(mode: SessionMode) -> TestResult {
     let (server, engine) = start().await?;
-    let first = submission(&server, "SELECT 'first-persons-text' AS s");
+    let first = submission_in(&server, mode, "SELECT 'first-persons-text' AS s");
     assert!(matches!(run(&engine, &first).await?, Outcome::Rows(_)));
     let failed = Submission {
         target: Target {
@@ -507,7 +600,7 @@ async fn the_system_tables_show_a_person_their_own_rows_only() -> TestResult {
         running.target.operation_id.to_string(),
     ];
     let ask = |principal: Uuid, text: String| {
-        let mut s = submission(&server, &text);
+        let mut s = submission_in(&server, mode, &text);
         s.target.principal = principal;
         s
     };
@@ -561,6 +654,217 @@ async fn the_system_tables_show_a_person_their_own_rows_only() -> TestResult {
     Ok(())
 }
 
+/// What an agent may run over `run_query`: a query answers; whatever would change the data, the catalog or the
+/// session is refused by the session itself, before it does anything.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn a_read_only_session_answers_queries_and_changes_nothing() -> TestResult {
+    let (server, engine) = start().await?;
+    let answer = run(&engine, &submission(&server, "SELECT 1 + 1 AS two")).await?;
+    assert!(
+        matches!(&answer, Outcome::Rows(rows) if rows.len() == 1),
+        "{answer:?}"
+    );
+    let tables = |outcome: &Outcome| format!("{outcome:?}");
+    let before = tables(&run(&engine, &submission(&server, "SHOW TABLES")).await?);
+    for text in [
+        "CREATE TABLE agent_t (x INT) USING parquet",
+        "CREATE TABLE agent_t USING parquet AS SELECT 1 AS x",
+        "CREATE OR REPLACE VIEW agent_v AS SELECT 1 AS x",
+        "CREATE TEMPORARY VIEW agent_v AS SELECT 1 AS x",
+        "CREATE SCHEMA agent_s",
+        "INSERT INTO agent_t VALUES (1)",
+        "DROP TABLE IF EXISTS agent_t",
+        "DROP SCHEMA IF EXISTS agent_s",
+        "SET spark.sql.ansi.enabled=false",
+        "SET krishiv.io.local.allowedRoots=/",
+        "EXECUTE IMMEDIATE 'CREATE SCHEMA agent_s'",
+    ] {
+        let outcome = run(&engine, &submission(&server, text)).await?;
+        eprintln!("{:<34} {text}", outcome.class());
+        assert_eq!(outcome.class(), READ_ONLY, "{text}: {outcome:?}");
+    }
+    let after = tables(&run(&engine, &submission(&server, "SHOW TABLES")).await?);
+    assert_eq!(after, before);
+    let schemas = run(&engine, &submission(&server, "SHOW SCHEMAS")).await?;
+    assert!(!tables(&schemas).contains("agent_s"), "{schemas:?}");
+    Ok(())
+}
+
+/// The class of a refused admin call.
+fn admin_refusal<T: std::fmt::Debug>(
+    answer: Result<T, CallError>,
+) -> Result<String, Box<dyn Error>> {
+    match answer {
+        Err(CallError::Engine(e)) => Ok(e.class.unwrap_or_default()),
+        other => Err(format!("expected a refusal, got {other:?}").into()),
+    }
+}
+
+/// The compute's limits reach a running member: the engine takes the document of each profile, a replace holds the
+/// sessions already open, and the file keeps it for a restart.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn a_replaced_group_document_limits_the_sessions_already_open() -> TestResult {
+    let seed = document(Profile::Sql, &Limits::default());
+    let (server, engine) = start_with(Some(&seed)).await?;
+    let admin = AdminClient::connect_lazy(&server.admin.to_string(), Some(&server.manager))?;
+    let held = admin.resource_groups().await?;
+    assert!(in_force(&held.document, &seed), "{held:?}");
+
+    // The statements' certificate reads the groups and may replace them: `Authority::member_trust` makes it admin.
+    let statements = AdminClient::connect_lazy(&server.admin.to_string(), Some(&server.tls))?;
+    let read = statements.resource_groups().await?;
+    assert_eq!(read.etag, held.etag, "{read:?}");
+    statements
+        .replace_resource_groups(&seed.to_string(), &held.etag, "statements")
+        .await?;
+    let held = admin.resource_groups().await?;
+    assert!(in_force(&held.document, &seed), "{held:?}");
+    // And the manager's acts for nobody.
+    let manager = server.manager.clone();
+    let as_manager = ConnectEngine::new(
+        Arc::new(move |_| Ok(manager.clone())),
+        Duration::from_secs(1),
+    );
+    // The engine's own refusal; a transport error or another failure fails the test.
+    let acted = run(&as_manager, &submission(&server, "SELECT 1")).await?;
+    let Outcome::Failed(refused) = acted else {
+        return Err(format!("the manager acted for a caller: {acted:?}").into());
+    };
+    assert_eq!(
+        refused.class, "KRISHIV_AUTH_IMPERSONATION_DENIED",
+        "{refused:?}"
+    );
+
+    // Without limits two statements run at once.
+    let long =
+        "SELECT count(*) FROM range(0, 4000000) a JOIN range(0, 4000000) b ON a.id + b.id = -1";
+    let open = submission(&server, "SELECT 1");
+    assert!(matches!(run(&engine, &open).await?, Outcome::Rows(_)));
+    let busy = submission(&server, long);
+    assert_eq!(engine.submit(&busy).await?, ACCEPTED);
+    let again = |text: &str| {
+        let mut next = open.clone();
+        next.target.operation_id = Uuid::now_v7();
+        next.text = text.to_owned();
+        next
+    };
+    assert!(matches!(
+        run(&engine, &again("SELECT 2")).await?,
+        Outcome::Rows(_)
+    ));
+
+    // One slot and no queue: the open session's next statement is refused while the other runs.
+    let one = Limits {
+        concurrency: Some(1),
+        max_queued: Some(0),
+        ..Limits::default()
+    };
+    let wanted = document(Profile::Sql, &one);
+    let etag = admin
+        .replace_resource_groups(&wanted.to_string(), &held.etag, "one")
+        .await?;
+    let refused = run(&engine, &again("SELECT 3")).await?;
+    assert_eq!(
+        refused.class(),
+        "KRISHIV_RESOURCE_GROUP_QUEUE_FULL",
+        "{refused:?}"
+    );
+    assert_eq!(engine.cancel(&busy.target).await?, CancelAnswer::Cancelled);
+    assert_eq!(
+        engine.progress(&busy.target, LONG).await?,
+        Progress::Cancelled
+    );
+
+    // The replace is in the file, and the etag before it is refused.
+    let now = admin.resource_groups().await?;
+    assert!(in_force(&now.document, &wanted), "{now:?}");
+    assert_eq!((&now.etag, &now.file_etag), (&etag, &etag));
+    let file = std::fs::read_to_string(group_file(&server.dir))?;
+    assert!(in_force(&file, &wanted), "{file}");
+    let stale = admin
+        .replace_resource_groups(&seed.to_string(), &held.etag, "stale")
+        .await;
+    assert_eq!(admin_refusal(stale)?, PRECONDITION_FAILED);
+
+    // A limit on a query's memory holds in the leaf the query runs in.
+    let memory = Limits {
+        memory_per_query_bytes: Some(1 << 20),
+        ..Limits::default()
+    };
+    let sorted = "SELECT max(s) FROM (SELECT collect_list(id) AS s FROM range(0, 4000000))";
+    let before = run(&engine, &submission(&server, sorted)).await?;
+    assert!(matches!(before, Outcome::Rows(_)), "{before:?}");
+    let mut etag = etag;
+    for profile in Profile::ALL {
+        let wanted = document(profile, &memory);
+        etag = admin
+            .replace_resource_groups(&wanted.to_string(), &etag, profile.as_str())
+            .await?;
+        let over = run(&engine, &submission(&server, sorted)).await?;
+        assert!(over.class().contains("MEMORY"), "{profile:?}: {over:?}");
+    }
+    Ok(())
+}
+
+/// A member started without a group file takes no limits: every backend has to give it one.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn a_member_without_a_group_file_refuses_a_replace() -> TestResult {
+    let (server, _) = start().await?;
+    let admin = AdminClient::connect_lazy(&server.admin.to_string(), Some(&server.manager))?;
+    let held = admin.resource_groups().await?;
+    assert_eq!(held.document, "");
+    let wanted = document(Profile::Agent, &Limits::default());
+    let answer = admin
+        .replace_resource_groups(&wanted.to_string(), &held.etag, "none")
+        .await;
+    assert_eq!(admin_refusal(answer)?, GROUPS_READ_ONLY);
+    Ok(())
+}
+
+/// What the activity poll of the idle stop sees: a query that runs, also one without a table, is work; an open
+/// session that does nothing is not. A result that no one has fetched yet is not seen: the engine reports none (E-k).
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn a_running_query_without_a_table_is_work_and_an_open_session_is_not() -> TestResult {
+    let (server, engine) = start().await?;
+    let admin = AdminClient::connect_lazy(&server.admin.to_string(), Some(&server.tls))?;
+    // The engine lists a query shortly after it took it, and drops it shortly after its end.
+    let becomes = async |busy: bool| -> TestResult {
+        for _ in 0..100 {
+            if admin.busy().await? == busy {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err(format!("busy is not {busy}").into())
+    };
+    assert!(!admin.busy().await?, "a new member");
+
+    let long = submission(
+        &server,
+        "SELECT count(*) FROM range(0, 4000000) a JOIN range(0, 4000000) b ON a.id + b.id = -1",
+    );
+    assert_eq!(engine.submit(&long).await?, ACCEPTED);
+    becomes(true).await?;
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(admin.busy().await?, "for as long as it runs");
+    }
+    assert_eq!(
+        engine.progress(&long.target, Duration::ZERO).await?,
+        Progress::Running
+    );
+    assert_eq!(engine.cancel(&long.target).await?, CancelAnswer::Cancelled);
+    assert_eq!(
+        engine.progress(&long.target, LONG).await?,
+        Progress::Cancelled
+    );
+    becomes(false).await
+}
+
 /// Parameters reach the engine as values it binds: named and positional, a date, an array; a marker with no value
 /// is the engine's own error, and a value is never read as SQL.
 #[tokio::test]
@@ -609,6 +913,17 @@ async fn parameters_are_bound_as_values() -> TestResult {
     };
     let shown = format!("{rows:?}");
     assert!(shown.contains("\"a\"") && shown.contains("true"), "{shown}");
+
+    // The session that may write binds them the same way.
+    let writing = Submission {
+        parameters: Parameters::Positional(vec![ParamValue::String("DROP TABLE t".to_owned())]),
+        ..submission_in(&server, SessionMode::Write, "SELECT ? AS s")
+    };
+    let Outcome::Rows(rows) = run(&engine, &writing).await? else {
+        return Err("the statement in a session that may write failed".into());
+    };
+    let shown = format!("{rows:?}");
+    assert!(shown.contains("DROP TABLE t"), "{shown}");
 
     let unbound = submission(&server, "SELECT :missing");
     let outcome = run(&engine, &unbound).await?;

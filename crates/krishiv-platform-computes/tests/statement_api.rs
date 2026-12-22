@@ -20,6 +20,12 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::statement_read::{
+    ReadAnswer, ReadOutcome, ReadStatement, StatementReads as _,
+};
+use krishiv_platform_api::statement_start::{
+    StartStatement, StartStatements, StatementStarts as _,
+};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
@@ -29,11 +35,14 @@ use krishiv_platform_computes::statement_api::{
     Submitted, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
-    MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, RESUBMIT_WINDOW, RESULT_LIFE, ROW_TOO_LARGE, Sqlstate,
+    self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
+    ROW_TOO_LARGE, Sqlstate, Submitting,
 };
-use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters};
+use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
+use krishiv_platform_types::clock::Clock as _;
 use krishiv_platform_types::{ApiError, ComputeId, PlatformId, StatementId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -62,6 +71,17 @@ struct Script {
     hold_first: Option<Arc<tokio::sync::Notify>>,
     /// Every submit gets no answer.
     silent_submits: bool,
+    /// Whether the member takes sessions that may write; the first `silent_modes` calls get no answer.
+    takes_writes: bool,
+    silent_modes: u32,
+    /// How often it was asked.
+    modes_asked: u32,
+    /// The question tells the first that it was asked, then waits for the second before it answers.
+    hold_mode: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+    /// The targets whose progress was asked.
+    followed: Vec<Target>,
+    /// As a read-only session must: an `INSERT` in a session that only reads is refused.
+    refuse_writes_that_only_read: bool,
     submitted: Vec<Submission>,
     cancelled: Vec<Target>,
     released: Vec<Target>,
@@ -82,6 +102,25 @@ impl Engine {
 }
 
 impl StatementEngine for Engine {
+    fn takes_writes<'a>(&'a self, _target: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>> {
+        Box::pin(async move {
+            let (answer, hold) = {
+                let mut script = self.script();
+                script.modes_asked += 1;
+                if script.silent_modes > 0 {
+                    script.silent_modes -= 1;
+                    return Err(NoAnswer("no answer".into()));
+                }
+                (script.takes_writes, script.hold_mode.clone())
+            };
+            if let Some((asked, answers)) = hold {
+                asked.notify_one();
+                answers.notified().await;
+            }
+            Ok(answer)
+        })
+    }
+
     fn submit<'a>(&'a self, s: &'a Submission) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         Box::pin(async move {
             let (answer, hold) = {
@@ -89,6 +128,16 @@ impl StatementEngine for Engine {
                 script.submitted.push(s.clone());
                 if script.silent_submits {
                     return Err(NoAnswer("no answer".into()));
+                }
+                if script.refuse_writes_that_only_read
+                    && s.target.mode == SessionMode::Read
+                    && s.text.starts_with("INSERT")
+                {
+                    // A class of this test's engine only: the platform passes the engine's refusal on as it is.
+                    return Ok(Submitted::Refused(failure(
+                        "TEST_WRITE_IN_READ_ONLY",
+                        "read only",
+                    )));
                 }
                 let hold = if script.submitted.len() == 1 {
                     script.hold_first.clone()
@@ -109,11 +158,13 @@ impl StatementEngine for Engine {
 
     fn progress<'a>(
         &'a self,
-        _target: &'a Target,
+        target: &'a Target,
         _wait: Duration,
     ) -> BoxFuture<'a, Result<Progress, NoAnswer>> {
         Box::pin(async move {
-            self.script()
+            let mut script = self.script();
+            script.followed.push(target.clone());
+            script
                 .progress
                 .clone()
                 .ok_or_else(|| NoAnswer("down".into()))
@@ -213,7 +264,7 @@ impl StatementAccess for Access {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&compute_id)
                 .cloned()
-                .unwrap_or(RunDecision::Allowed))
+                .unwrap_or(RunDecision::Allowed { may_write: false }))
         })
     }
 
@@ -234,6 +285,7 @@ struct World {
     access: Arc<Access>,
     gate: Arc<Gate>,
     app: Router,
+    metrics: Arc<Metrics>,
 }
 
 /// The caller from test headers (the authentication layer's stand-in).
@@ -310,6 +362,7 @@ impl World {
             engine.clone(),
             clock.clone(),
         );
+        let metrics = Arc::clone(&api.metrics);
         let denials = Denials::new(db.store.clone(), clock.clone());
         let app = replica(api, start_poll, gate.clone(), denials)?;
         let engine_refs = Arc::strong_count(&engine);
@@ -323,6 +376,7 @@ impl World {
             access,
             gate,
             app,
+            metrics,
         })
     }
 
@@ -512,6 +566,12 @@ async fn compute(db: &TestDb, label: &str) -> Result<ComputeKey, Box<dyn Error>>
 
 /// The compute asked to run, with a running member taking sessions.
 async fn serving(w: &World) -> Result<Uuid, Box<dyn Error>> {
+    starting(w).await?;
+    member(w, "running").await
+}
+
+/// The compute should run, with no member yet: its start got its slot.
+async fn starting(w: &World) -> TestResult {
     let mut tx =
         w.db.store
             .workspace(w.key.org_id, w.key.workspace_id)
@@ -521,7 +581,7 @@ async fn serving(w: &World) -> Result<Uuid, Box<dyn Error>> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    member(w, "running").await
+    Ok(())
 }
 
 async fn member(w: &World, state: &str) -> Result<Uuid, Box<dyn Error>> {
@@ -641,6 +701,153 @@ async fn run_submits_to_the_serving_member_and_follows_to_the_end() -> TestResul
     assert_eq!(
         (state.as_str(), member, class),
         ("succeeded", Some(member_id), None)
+    );
+    Ok(())
+}
+
+/// The session may write only for a caller whose statements may, on a member that takes such sessions; every other
+/// statement reads, and a caller who may not write is never asked about. A member that gives no answer is asked again
+/// before anything is recorded or sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_writes_only_where_its_caller_and_its_member_allow_it() -> TestResult {
+    for (n, (may_write, takes_writes, silent, mode, asked)) in [
+        (true, true, 0, SessionMode::Write, 1),
+        (true, true, 2, SessionMode::Write, 3),
+        (true, false, 0, SessionMode::Read, 1),
+        (false, true, 0, SessionMode::Read, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = World::new(&format!("stmtmode{n}")).await?;
+        serving(&w).await?;
+        w.access
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(w.key.compute_id, RunDecision::Allowed { may_write });
+        {
+            let mut script = w.engine.script();
+            script.progress = Some(Progress::Succeeded { row_count: None });
+            script.takes_writes = takes_writes;
+            script.silent_modes = silent;
+        }
+        let (status, body) = w
+            .run(
+                json!({"text": "INSERT INTO t VALUES (1)", "compute": "ETL", "wait_timeout": SETTLE_WAIT}),
+                None,
+            )
+            .await?;
+        assert_eq!(
+            (status, &body["state"]),
+            (StatusCode::OK, &json!("succeeded")),
+            "{n}: {body}"
+        );
+        let script = w.engine.script();
+        let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+        assert_eq!((modes, script.modes_asked), (vec![mode], asked), "{n}");
+    }
+    Ok(())
+}
+
+/// A write whose first answer was lost may have landed, also when the engine does not know it: a repeat with its key
+/// never sends it again, and an unknown one stays open, because the first send may still be on its way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeated_write_is_followed_and_never_sent_again() -> TestResult {
+    let w = World::new("stmtwriteonce").await?;
+    serving(&w).await?;
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    {
+        let mut script = w.engine.script();
+        script.takes_writes = true;
+        script.silent_submits = true;
+        script.progress = Some(Progress::Unknown);
+    }
+    let insert = || select("INSERT INTO t VALUES (1)");
+    let (_, body) = w.run(insert(), Some("k")).await?;
+    let id = id_of(&body)?;
+    w.tasks_ended().await?;
+    assert_eq!(w.engine.script().submitted.len(), 1);
+
+    w.engine.script().silent_submits = false;
+    let (_, body) = w.run(insert(), Some("k")).await?;
+    assert_eq!(id_of(&body)?, id);
+    w.tasks_ended().await?;
+    assert_eq!(
+        w.stored(&id).await?.0,
+        "pending",
+        "it may still be on its way"
+    );
+    assert_eq!(w.engine.script().submitted.len(), 1, "not sent again");
+
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: None });
+    w.run(insert(), Some("k")).await?;
+    w.tasks_ended().await?;
+    assert_eq!(w.stored(&id).await?.0, "succeeded");
+    let script = w.engine.script();
+    assert_eq!(script.submitted.len(), 1, "not sent again");
+    assert!(script.followed.iter().all(|t| t.mode == SessionMode::Write));
+    Ok(())
+}
+
+/// A repeat on another member recorded the row first: the submit sends nothing and follows the operation there, in
+/// the mode the row has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_submit_follows_a_row_that_another_member_took_first() -> TestResult {
+    let w = World::new("stmtmodeother").await?;
+    let first = serving(&w).await?;
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    let (asked, answers) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    {
+        let mut script = w.engine.script();
+        script.progress = Some(Progress::Running);
+        script.takes_writes = true;
+        script.hold_mode = Some((Arc::clone(&asked), Arc::clone(&answers)));
+    }
+    let (_, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+    let id = id_of(&body)?;
+    tokio::time::timeout(Duration::from_secs(5), asked.notified()).await?;
+    let other = member(&w, "running").await?;
+    let owner = Owner {
+        org_id: w.key.org_id,
+        workspace_id: w.key.workspace_id,
+        principal: w.principal,
+    };
+    let recorded = statements::submitting(
+        &w.db.store,
+        &owner,
+        id.parse::<StatementId>()?.as_uuid(),
+        other,
+        SessionMode::Read,
+        w.clock.now(),
+    )
+    .await?;
+    assert_eq!(recorded, Submitting::Recorded);
+    answers.notify_one();
+
+    w.state_until(&id, |b| b["state"] == "running").await?;
+    w.tasks_ended().await?;
+    let (_, member_id, ..) = w.stored(&id).await?;
+    assert_eq!(member_id, Some(other), "never moved to {first}");
+    let script = w.engine.script();
+    assert!(script.submitted.is_empty(), "its text was sent to nobody");
+    assert!(
+        !script.followed.is_empty()
+            && script
+                .followed
+                .iter()
+                .all(|t| (t.member_id, t.mode) == (other, SessionMode::Read))
     );
     Ok(())
 }
@@ -957,7 +1164,7 @@ async fn a_statement_on_a_stopped_compute_waits_for_the_start() -> TestResult {
     let (state, recorded, ..) = w.stored(&id).await?;
     assert_eq!((state.as_str(), recorded), ("pending", None));
 
-    let member_id = member(&w, "running").await?;
+    let member_id = serving(&w).await?;
     let body = w.state_until(&id, |b| b["state"] == "running").await?;
     assert!(body["started_at"].is_string(), "{body}");
     assert_eq!(w.engine.script().submitted[0].target.member_id, member_id);
@@ -969,15 +1176,189 @@ async fn a_start_that_outlasts_the_window_ends_not_run() -> TestResult {
     let w = World::new("stmtapinotrun").await?;
     let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
     let id = id_of(&body)?;
+    starting(&w).await?;
     w.clock.advance(RESUBMIT_WINDOW);
     let body = w.state_until(&id, |b| b["state"] == "failed").await?;
     assert_eq!(class_of(&body), Some(NOT_RUN), "{body}");
     assert!(w.engine.script().submitted.is_empty(), "never submitted");
 
     // A member that comes later never gets it.
-    member(&w, "running").await?;
+    serving(&w).await?;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_still_queued_at_the_windows_end_names_the_queue() -> TestResult {
+    let w = World::new("stmtapiqtime").await?;
+    let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+    let id = id_of(&body)?;
+    w.clock.advance(RESUBMIT_WINDOW);
+    let body = w.state_until(&id, |b| b["state"] == "failed").await?;
+    assert_eq!(
+        class_of(&body),
+        Some("KRISHIV_COMPUTE_START_QUEUE_TIMEOUT"),
+        "{body}"
+    );
+    assert!(body.to_string().contains("safe to run again"), "{body}");
+    assert!(w.engine.script().submitted.is_empty(), "never submitted");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_lost_its_place_ends_its_statement_with_the_queues_class() -> TestResult {
+    for (word, class) in [
+        ("timeout", "KRISHIV_COMPUTE_START_QUEUE_TIMEOUT"),
+        ("over_share", "KRISHIV_COMPUTE_START_QUEUE_FULL"),
+    ] {
+        let w = World::new("stmtapiqlost").await?;
+        let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+        let id = id_of(&body)?;
+        // As the compute's pass voids it.
+        let mut admin = w.db.connect_admin().await?;
+        sqlx::query(
+            "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL, start_ended_as = $2 \
+             WHERE compute_id = $1",
+        )
+        .bind(w.key.compute_id)
+        .bind(word)
+        .execute(&mut admin)
+        .await?;
+        let body = w.state_until(&id, |b| b["state"] == "failed").await?;
+        assert_eq!(class_of(&body), Some(class), "{body}");
+        assert!(w.engine.script().submitted.is_empty(), "never submitted");
+    }
+    Ok(())
+}
+
+/// 32 other computes of the workspace wait to start, so the queue takes no start of this one (`over_share`).
+async fn fill_start_queue(w: &World) -> TestResult {
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "WITH others AS ( \
+             INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+                                   backend, spark_version, owner_principal, created_by, desired_state) \
+             SELECT c.org_id, c.workspace_id, gen_random_uuid(), 'o' || n, 'o' || n, \
+                    repeat('a', 24) || chr(97 + n % 26) || chr(97 + n / 26), c.kind, c.size, \
+                    c.profile, c.backend, c.spark_version, c.owner_principal, c.created_by, 'stopped' \
+             FROM computes c, generate_series(1, 32) n WHERE c.id = $1 \
+             RETURNING org_id, workspace_id, id) \
+         INSERT INTO compute_start_queue (org_id, workspace_id, compute_id, class, deadline, org_served, \
+                                          workspace_served, queued_at) \
+         SELECT org_id, workspace_id, id, 2, now() + interval '1 hour', 0, 0, now() FROM others",
+    )
+    .bind(w.key.compute_id)
+    .execute(&mut admin)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_past_the_vcpu_quota_does_not_run() -> TestResult {
+    let w = World::new("stmtapiquota").await?;
+    let mut tx = w.db.store.organization(w.key.org_id).await?;
+    sqlx::query(
+        "INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+         VALUES ($1, $1, 'compute_vcpus', 0, 'vcpus')",
+    )
+    .bind(w.key.org_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query("UPDATE computes SET size = 'S'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+    assert_eq!(
+        body["error"]["class"], "KRISHIV_COMPUTE_QUOTA_EXCEEDED",
+        "{body}"
+    );
+    assert!(w.engine.script().submitted.is_empty(), "never submitted");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestResult {
+    let w = World::new("stmtapiqfull").await?;
+    fill_start_queue(&w).await?;
+    let (status, body) = w.run(select("SELECT 1"), Some("k")).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["error"]["class"], "KRISHIV_COMPUTE_START_QUEUE_FULL");
+    assert_eq!(body["error"]["details"]["reason"], "over_share", "{body}");
+    let message = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("did not run") && message.contains("new Idempotency-Key"),
+        "a repeat with this key answers the refusal: {message}"
+    );
+    assert!(w.metrics.render().contains(
+        "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 1\n"
+    ));
+
+    let (status, body) = w.run(select("SELECT 1"), Some("k")).await?;
+    assert_eq!(status, StatusCode::OK, "the stored statement: {body}");
+    assert_eq!(
+        class_of(&body),
+        Some("KRISHIV_COMPUTE_START_QUEUE_FULL"),
+        "{body}"
+    );
+    assert!(
+        body.to_string().contains("new Idempotency-Key"),
+        "the stored refusal names a new key: {body}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeat_whose_member_is_recorded_is_answered_as_it_is_when_the_queue_is_full()
+-> TestResult {
+    let w = World::new("stmtapiqmember").await?;
+    let serving_member = serving(&w).await?;
+    w.engine.script().silent_submits = true;
+    let (_, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+    let id = id_of(&body)?;
+    for _ in 0..250 {
+        if !w.engine.script().submitted.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (state, recorded, ..) = w.stored(&id).await?;
+    assert_eq!(state, "pending");
+    assert!(
+        recorded.is_some(),
+        "the member was recorded before the submit"
+    );
+
+    // The compute stopped since and its start finds the queue full.
+    set_member_state(&w, serving_member, "stopped").await?;
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query("UPDATE computes SET desired_state = 'stopped' WHERE id = $1")
+        .bind(w.key.compute_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    fill_start_queue(&w).await?;
+
+    let (status, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the row as it is, never 429: {body}"
+    );
+    assert_eq!(body["state"], "pending", "it may have run: {body}");
+    let (state, _, class, _) = w.stored(&id).await?;
+    assert_eq!((state.as_str(), class), ("pending", None));
     Ok(())
 }
 
@@ -1439,7 +1820,9 @@ async fn desired(w: &World) -> Result<String, Box<dyn Error>> {
         w.db.store
             .workspace(w.key.org_id, w.key.workspace_id)
             .await?;
-    let (d,): (String,) = sqlx::query_as("SELECT desired_state FROM computes WHERE id = $1")
+    let (d,): (String,) = sqlx::query_as("SELECT CASE WHEN c.desired_state = 'stopped' AND k.start_cause IS NOT NULL AND k.start_turn IS NOT NULL \
+             THEN 'queued' ELSE c.desired_state END \
+         FROM computes c JOIN compute_claims k ON k.compute_id = c.id WHERE c.id = $1")
         .bind(w.key.compute_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1495,17 +1878,20 @@ async fn a_repeat_past_the_edge_asks_no_start() -> TestResult {
     let id = id_of(&body)?;
     assert_eq!(
         desired(&w).await?,
-        "running",
+        "queued",
         "the first run asked the start"
     );
     let mut tx =
         w.db.store
             .workspace(w.key.org_id, w.key.workspace_id)
             .await?;
-    sqlx::query("UPDATE computes SET desired_state = 'stopped' WHERE id = $1")
-        .bind(w.key.compute_id)
-        .execute(&mut *tx)
-        .await?;
+    // The queued start is over.
+    sqlx::query(
+        "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL WHERE compute_id = $1",
+    )
+    .bind(w.key.compute_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     // Inside the window, past its edge (the window less one submit's bound).
@@ -1542,7 +1928,7 @@ async fn a_repeats_reattach_is_never_cancelled_by_the_first_submit() -> TestResu
     let (_, again) = w.run(select("SELECT 1"), Some("k")).await?;
     let id = id_of(&first)?;
     assert_eq!(id_of(&again)?, id);
-    member(&w, "running").await?;
+    serving(&w).await?;
 
     // The second submit answers `Known`; its reattach makes the row `running`; then the first answers.
     w.state_until(&id, |b| b["state"] == "running").await?;
@@ -1579,7 +1965,7 @@ async fn a_late_acceptance_never_releases_a_succeeded_rows_results() -> TestResu
     let (_, again) = w.run(select("SELECT 1"), Some("k")).await?;
     let id = id_of(&first)?;
     assert_eq!(id_of(&again)?, id);
-    member(&w, "running").await?;
+    serving(&w).await?;
 
     // One task's submit is accepted and a read settles the row; then the other's answers.
     w.state_until(&id, |b| b["state"] == "succeeded").await?;
@@ -1682,5 +2068,277 @@ async fn a_run_that_does_not_wait_leaves_the_refusals_message_to_the_state() -> 
         .state_until(&id_of(&body)?, |b| b["state"] == "failed")
         .await?;
     assert_eq!(body["error"]["message"], "at 'x'", "{body}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_module_starts_statements_as_the_caller() -> TestResult {
+    let w = World::new("stmtapistarts").await?;
+    serving(&w).await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = |compute| StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute,
+        recorder: &recorder,
+        statements: ["SELECT :a", "SELECT 2"]
+            .map(|text| StartStatement {
+                text: text.to_owned(),
+                parameters: Parameters::Named(vec![("a".to_owned(), ParamValue::BigInt(1))]),
+            })
+            .to_vec(),
+    };
+    let started = api.start(&caller, request(Some("etl"))).await?;
+    assert_eq!(started.len(), 2);
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: Some(1) });
+    for id in started {
+        // Its caller reads it as a statement of their own.
+        w.state_until(&id?.to_string(), |b| b["state"] == "succeeded")
+            .await?;
+    }
+    {
+        let script = w.engine.script();
+        let mut texts: Vec<_> = script.submitted.iter().map(|s| s.text.as_str()).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["SELECT 2", "SELECT :a"]);
+        assert!(
+            script.submitted.iter().all(|s| s.parameters
+                == Parameters::Named(vec![("a".to_owned(), ParamValue::BigInt(1))]))
+        );
+    }
+
+    // Absent, hidden and the default that is not there read alike; a denial keeps its chain. Nothing starts.
+    let class = |e: ApiError| (e.status(), e.class().map(str::to_owned));
+    let absent = (404, Some("KRISHIV_COMPUTE_NOT_FOUND".to_owned()));
+    for compute in [Some("nothing"), None] {
+        let refused = api.start(&caller, request(compute)).await.map_err(class);
+        assert_eq!(refused.err().as_ref(), Some(&absent), "{compute:?}");
+    }
+    for (decision, answer) in [
+        (RunDecision::Hidden, absent.clone()),
+        (RunDecision::Denied { chain: json!([]) }, (403, None)),
+    ] {
+        w.access
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(w.key.compute_id, decision);
+        let refused = api.start(&caller, request(Some("etl"))).await;
+        assert_eq!(refused.map_err(class).err(), Some(answer));
+    }
+    assert_eq!(w.engine.script().submitted.len(), 2);
+    // Started for another module, every statement only reads: a write reaches the engine marked so, and is refused.
+    assert!(
+        w.engine
+            .script()
+            .submitted
+            .iter()
+            .all(|s| s.target.mode == SessionMode::Read)
+    );
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    {
+        let mut script = w.engine.script();
+        script.refuse_writes_that_only_read = true;
+        // Neither the caller's right nor the member gives it a session that writes.
+        script.takes_writes = true;
+    }
+    let write = StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        recorder: &recorder,
+        statements: vec![StartStatement {
+            text: "INSERT INTO t VALUES (1)".to_owned(),
+            parameters: Parameters::default(),
+        }],
+    };
+    let started = api.start(&caller, write).await?;
+    let id = started.into_iter().next().ok_or("one statement")??;
+    let body = w
+        .state_until(&id.to_string(), |b| b["state"] == "failed")
+        .await?;
+    assert_eq!(body["error"]["class"], "TEST_WRITE_IN_READ_ONLY", "{body}");
+    assert!(
+        w.engine
+            .script()
+            .submitted
+            .last()
+            .is_some_and(|s| s.target.mode == SessionMode::Read)
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
+    let w = World::new("stmtapistartstop").await?;
+    ask_stop(&w.db.store, &w.key, &CLEAR).await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        recorder: &recorder,
+        statements: vec![StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::None,
+        }],
+    };
+    let started = api.start(&caller, request).await?;
+    let classes: Vec<_> = started
+        .iter()
+        .map(|s| s.as_ref().err().and_then(ApiError::class))
+        .collect();
+    assert_eq!(classes, [Some("KRISHIV_COMPUTE_STOPPED")]);
+    Ok(())
+}
+
+/// Reads `SELECT 1` on `etl` as the world's caller.
+async fn read(w: &World, within: Duration) -> Result<ReadAnswer, ApiError> {
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = ReadStatement {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        recorder: &recorder,
+        statement: StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::default(),
+        },
+        within,
+    };
+    api.read(&caller, request).await
+}
+
+/// Longer than any read here takes.
+const LONG: Duration = Duration::from_secs(60);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_module_reads_a_statements_rows() -> TestResult {
+    let w = World::new("stmtapiread").await?;
+    serving(&w).await?;
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    {
+        let mut script = w.engine.script();
+        script.takes_writes = true;
+        script.progress = Some(Progress::Succeeded { row_count: None });
+        // The first two pages end early, the second with nothing.
+        script.pages = [
+            page(2, Some("1")),
+            page(0, Some("2")),
+            page(1, None),
+            page(10_000, Some("more")),
+        ]
+        .into();
+    }
+    let rows = |answer: ReadAnswer| match answer.outcome {
+        ReadOutcome::Rows(rows) => Ok(rows),
+        other => Err(format!("{other:?}")),
+    };
+    let answer = read(&w, LONG).await?;
+    // Its caller reads it as a statement of their own.
+    let (_, body) = w.state(&answer.statement_id.to_string(), 0).await?;
+    assert_eq!(body["state"], "succeeded", "{body}");
+    let whole = rows(answer)?;
+    assert_eq!((whole.columns, whole.whole), (vec!["n".to_owned()], true));
+    assert_eq!(
+        whole.rows,
+        [vec![json!("0")], vec![json!("1")], vec![json!("0")]]
+    );
+    // A full page with more behind it is all that is read.
+    let cut = rows(read(&w, LONG).await?)?;
+    assert_eq!((cut.rows.len(), cut.whole), (10_000, false));
+    assert!(w.engine.script().pages.is_empty());
+
+    let script = w.engine.script();
+    assert_eq!(script.submitted.len(), 2);
+    assert!(
+        script
+            .submitted
+            .iter()
+            .all(|s| s.target.mode == SessionMode::Read)
+    );
+    assert_eq!(script.modes_asked, 0, "the member is not even asked");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_answers_an_engines_error_by_its_class() -> TestResult {
+    let w = World::new("stmtapireadfail").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Failed(failure("DIVIDE_BY_ZERO", "marker-7319")));
+    let answer = read(&w, LONG).await?;
+    assert!(!format!("{answer:?}").contains("marker-7319"));
+    let class = "DIVIDE_BY_ZERO".to_owned();
+    assert_eq!(answer.outcome, ReadOutcome::Failed { class });
+
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Hidden);
+    let hidden = read(&w, LONG).await.map_err(|e| e.status());
+    assert_eq!(hidden.err(), Some(404));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_past_its_time_is_cancelled() -> TestResult {
+    let w = World::new("stmtapireadlate").await?;
+    serving(&w).await?;
+    {
+        let mut script = w.engine.script();
+        script.progress = Some(Progress::Running);
+        script.cancel = Some(CancelAnswer::Cancelled);
+    }
+    let answer = read(&w, Duration::from_secs(2)).await?;
+    assert_eq!(answer.outcome, ReadOutcome::TimedOut);
+    w.state_until(&answer.statement_id.to_string(), |b| {
+        b["state"] == "cancelled"
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_on_a_stopped_compute_is_refused() -> TestResult {
+    let w = World::new("stmtapireadstop").await?;
+    ask_stop(&w.db.store, &w.key, &CLEAR).await?;
+    let refused = read(&w, LONG).await;
+    let class = refused.err().and_then(|e| e.class().map(str::to_owned));
+    assert_eq!(class.as_deref(), Some("KRISHIV_COMPUTE_STOPPED"));
     Ok(())
 }

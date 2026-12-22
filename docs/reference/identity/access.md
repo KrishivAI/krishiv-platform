@@ -39,6 +39,26 @@ An agent is never granted either verb.
 
 When you grant something that gives nothing, the answer warns you. `parent_not_visible` means that the grantee
 lacks `USE` on a parent. `already_inherited` means that the grantee already has the verb from higher up.
+
+A grant can have an end. Set `expires_at` to a time in the future when you make it, or choose the end in the
+console. At that time new requests are refused. What was already going on ends a little later, or not at all, as after
+a grant is removed:
+
+| What was already going on | When it ends |
+|---|---|
+| A compute that checked `RUN` for you just before | Up to 30 seconds later |
+| Sandboxes and kernels, when the grant gave the right to run them | About a minute later |
+| A storage key that was already handed out | Up to 15 minutes later |
+| A statement that is already running | It finishes |
+| A streaming query that is already running | It goes on. Stop it yourself |
+
+What someone made while the grant held stays theirs.
+
+To change the end, grant the same verb again with another `expires_at`; `null` removes the end, and leaving
+`expires_at` out keeps it. If the grant was removed in the meantime, the same call makes it again; the console looks
+first and tells you. What an object inherits from its parent ends when the parent's grant ends. A grant of `MANAGE`
+cannot have an end.
+
 In SQL on a compute, `GRANT` and `REVOKE` are refused in 0.1 ([what a statement may do](#what-a-statement-may-do)).
 
 ### A grant with an end
@@ -73,12 +93,12 @@ What the grantee made in the meantime stays theirs. An edit that sends the `ETag
 
 ## Roles
 
-A role is a named set of grants.
+A role is a named set of grants. A role has no end: it holds until someone changes or removes it.
 
 | Role | Where | What it is |
 |---|---|---|
-| `viewer`, `operator`, `admin` | One workspace | Set at `/api/v1/w/{ws}/role-bindings/{principal}`. The admin of a workspace does not need to be an organization admin. |
-| `org_admin` | The organization | Set at `/api/v1/org/role-bindings/{principal}`. Manages people, teams and workspaces. It gives no right to data. |
+| `viewer`, `operator`, `admin` | One workspace | Set at `/api/v1/w/{ws}/role-bindings/{principal}`. The admin of a workspace does not need to be an organization admin. An agent's role is not set there: it is a `viewer` of each workspace it is admitted to, until it is removed. |
+| `org_admin` | The organization | Set at `/api/v1/org/role-bindings/{principal}`. Manages people, teams and workspaces. It gives no right to data. An active person needs a credential that `sign_in.methods` accepts first; without one the call is `409 KRISHIV_ADMINS_WOULD_LOSE_ACCESS`. |
 
 ## Members of a workspace
 
@@ -132,16 +152,26 @@ else who is not a member gets `404`. A token that is limited to other workspaces
 
 ## What a statement may do
 
-In 0.1 a statement on a compute (from the console or `/statements`) only reads, and it reads tables by name.
+A statement on a compute (from the console or `/statements`) reads and writes tables by name, never a file path. Who may
+write:
 
-- Reading a file path (`` SELECT * FROM parquet.`/…` ``), writing, creating or dropping objects, `GRANT`, `REVOKE`, `SET` and temporary
-  views are refused with the class `KRISHIV_STATEMENT_READ_ONLY`. Each statement runs in a session of its own, so a
-  setting or a temporary view would not last to the next statement.
-- Leave out the request's `catalog` and `schema`: engine 0.3.2 refuses a statement that has one, also with
+| Caller | Its statements |
+|---|---|
+| Workspace `operator` or `admin`, person or service principal | read, and write what the caller's grants allow |
+| Everybody else: `viewer`, a member without a role, an organization admin without one, an agent | read only |
+
+- **A session that only reads** refuses writing, creating and dropping objects, `GRANT` and `REVOKE` with the class
+  `KRISHIV_STATEMENT_READ_ONLY`. An operator gets one too on a compute whose engine takes no writes: one before 0.4.0, or
+  one started before the platform was upgraded. Restart such a compute.
+- **Either session** refuses a file path (`` SELECT * FROM parquet.`/…` ``), `SET` and temporary views. Where writing is
+  allowed the class is `KRISHIV_STATEMENT_NOT_ALLOWED`, and client code (a Python function) is refused with it. Each
+  statement runs in a session of its own, so a setting or a temporary view would not last to the next statement.
+- Leave out the request's `catalog` and `schema`: engine 0.3.2 refuses a statement that has one with
   `KRISHIV_STATEMENT_READ_ONLY`. Name each table in full (`catalog.schema.table`).
 - The compute's `system.queries` and `system.sessions` show you your own statements only.
-- The compute's engine must support read-only sessions. On one that does not, every statement is refused with
-  `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent. Whoever runs the installation upgrades the engine.
+- The compute's engine must confirm the limits of each statement's session. On one that does not, the statement is
+  refused with `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent. Whoever runs the installation
+  upgrades the engine.
 
 ## "Why can't I?"
 

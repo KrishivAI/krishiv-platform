@@ -13,13 +13,12 @@ fn size_counts_tests_at_half_and_skips_generated_files() {
     assert_eq!(r.test_lines, 31);
     assert_eq!(r.excluded_lines, 5900);
     assert_eq!(r.binaries, vec!["docs/logo.png".to_owned()]);
-    assert!(r.within_cap());
 }
 
 #[test]
-fn size_over_the_cap_fails() {
-    assert!(!pr_size("10001\t0\tcrates/a/src/lib.rs\n").within_cap());
-    assert!(pr_size("10000\t0\tcrates/a/src/lib.rs\n").within_cap());
+fn size_is_a_report_of_any_size() {
+    let r = pr_size("250000\t0\tcrates/a/src/lib.rs\n");
+    assert_eq!(r.counted, 250_000);
 }
 
 #[test]
@@ -132,6 +131,112 @@ fn a_migration_on_the_base_branch_is_frozen() {
     assert!(frozen_migrations(&[]).is_ok());
 }
 
+const BASE: &[&str] = &[
+    "crates/krishiv-platform-store/migrations/20261219220000_flags_tables.sql",
+    "crates/krishiv-platform-store/migrations/20261220190000_records_alerts.sql",
+];
+const LOCKED: &str = "-- SPDX-License-Identifier: AGPL-3.0-only\n/* a block\ncomment */\n\nSET lock_timeout = '5s';\nCREATE TABLE t ();\n";
+const DIR: &str = "crates/krishiv-platform-store/migrations/";
+
+fn added(name: &str, text: &str) -> Vec<String> {
+    let path = format!("{DIR}{name}");
+    new_migrations(BASE, &[(path.as_str(), text)])
+        .err()
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_new_migration_is_later_unique_and_sets_its_lock_wait() {
+    assert_eq!(
+        added("20261221090000_new_table.sql", LOCKED),
+        Vec::<String>::new()
+    );
+    assert!(new_migrations(BASE, &[]).is_ok());
+    assert!(new_migrations(&[], &[("m/20261221090000_a.sql", LOCKED)]).is_ok());
+}
+
+#[test]
+fn a_migration_not_later_than_the_newest_on_the_base_is_refused() {
+    let older = added("20261220180000_old.sql", LOCKED);
+    assert!(
+        matches!(&older[..], [e] if e.contains("not later than the newest")),
+        "{older:?}"
+    );
+    let same = added("20261220190000_records_again.sql", LOCKED);
+    assert!(
+        matches!(&same[..], [a, b] if a.contains("not later") && b.contains("another migration has the version")),
+        "{same:?}"
+    );
+}
+
+#[test]
+fn two_added_migrations_may_not_share_a_version() {
+    let one = format!("{DIR}20261221090000_a.sql");
+    let two = format!("{DIR}20261221090000_b.sql");
+    let errors = new_migrations(BASE, &[(one.as_str(), LOCKED), (two.as_str(), LOCKED)])
+        .err()
+        .unwrap_or_default();
+    assert!(
+        matches!(&errors[..], [e] if e.starts_with(&two) && e.contains("another migration")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_migration_is_named_as_sqlx_reads_it() {
+    for name in [
+        "2026122109_short.sql",
+        "20261221090000_Upper.sql",
+        "20261221090000_.sql",
+        "20261221090000.sql",
+        "20261221090000_a.txt",
+        "2026122109000x_a.sql",
+    ] {
+        let errors = added(name, LOCKED);
+        assert!(
+            matches!(&errors[..], [e] if e.contains("is named <14-digit version>")),
+            "{name}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_migration_sets_a_finite_lock_wait_before_anything_else() {
+    for text in [
+        "CREATE TABLE t ();\n",
+        "CREATE TABLE t ();\nSET lock_timeout = '5s';\n",
+        "SET lock_timeout = 0;\n",
+        "SET lock_timeout = '0';\n",
+        "SET lock_timeout = '5weeks';\n",
+        "SET lock_timeout = '5';\n",
+        "SET statement_timeout = '5s';\n",
+        "",
+    ] {
+        let errors = added("20261221090000_x.sql", text);
+        assert!(
+            matches!(&errors[..], [e] if e.contains("first statement is not")),
+            "{text:?}: {errors:?}"
+        );
+    }
+    for text in [
+        "SET lock_timeout = '5s';",
+        "set LOCK_TIMEOUT='750ms';\nCREATE TABLE t ();",
+        "SET lock_timeout = '5s' ; SET x = 1;",
+        "SET lock_timeout = '1min';\n",
+    ] {
+        assert!(added("20261221090000_x.sql", text).is_empty(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_no_transaction_migration_needs_no_lock_wait() {
+    let build = "-- no-transaction\nCREATE INDEX CONCURRENTLY i ON t (a);\n";
+    assert!(added("20261221090000_i.sql", build).is_empty());
+    // The marker is only sqlx's when it is the first line.
+    let late = "-- SPDX\n-- no-transaction\nCREATE INDEX CONCURRENTLY i ON t (a);\n";
+    assert_eq!(added("20261221090000_i.sql", late).len(), 1);
+}
+
 const GOOD: &str = "\
 on:
   pull_request:
@@ -147,6 +252,26 @@ jobs:
 #[test]
 fn workflow_lint_accepts_pinned_actions_on_vps2() {
     assert_eq!(workflow_lint("ci.yml", GOOD), Vec::<String>::new());
+}
+
+#[test]
+fn workflow_lint_accepts_only_actions_of_this_repository_by_the_dollar_form() {
+    let with = |uses: &str| GOOD.replace("./.github/actions/local", uses);
+    assert_eq!(
+        workflow_lint("ci.yml", &with("$/.github/actions/local")),
+        Vec::<String>::new()
+    );
+    for refused in [
+        "$/.github/workflows/called.yml",
+        "$/.github/actions/",
+        "$/.github/actions/../workflows/called.yml",
+        "$/elsewhere",
+        "$owner/repo@v1",
+    ] {
+        let errors = workflow_lint("ci.yml", &with(refused));
+        assert_eq!(errors.len(), 1, "{refused}: {errors:?}");
+        assert!(errors[0].contains("is not pinned"), "{errors:?}");
+    }
 }
 
 #[test]
@@ -879,13 +1004,13 @@ fn the_celesto_guard_sends_forks_away_and_falls_back_to_the_same_repo_guard() {
         CELESTO_GUARD,
         format!("${{{{ {fork} || {trusted} || {same_repo} }}}}")
     );
-    // ci.yml uses it on exactly the 11 light jobs, and SAME_REPO_GUARD on the rest of its own runners.
+    // ci.yml uses it on exactly the 12 light jobs, and SAME_REPO_GUARD on the rest of its own runners.
     let ci = include_str!("../../.github/workflows/ci.yml");
     let guarded: Vec<&str> = ci
         .lines()
         .filter(|l| l.trim_start().strip_prefix("runs-on:").map(str::trim) == Some(CELESTO_GUARD))
         .collect();
-    assert_eq!(guarded.len(), 11);
+    assert_eq!(guarded.len(), 12);
     assert!(workflow_lint(".github/workflows/ci.yml", ci).is_empty());
 }
 
@@ -952,5 +1077,31 @@ fn only_a_push_passes_gates_ready_without_the_heavy_jobs() {
     );
     let queue = rest.split_once("\n          fi\n").unwrap_or_default().0;
     let jobs = r#"jobs="rust openapi generated semgrep private-terms osv machete""#;
-    assert!(queue.trim_end().ends_with(jobs), "{queue}");
+    let base_relative = r#"[ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue""#;
+    let expected = format!("{jobs}\n            {base_relative}");
+    assert!(queue.trim_end().ends_with(&expected), "{queue}");
+    // The queue's migration rules run against the queue's base, and the gate waits for them.
+    assert!(gates.contains("pr-policy, migrations-queue,"));
+    let job = ci
+        .split_once("\n  migrations-queue:\n")
+        .and_then(|(_, body)| body.split_once("\n  security-review:\n"))
+        .map(|(body, _)| body)
+        .unwrap_or_default();
+    for line in [
+        "if: github.event_name == 'merge_group'",
+        "fetch-depth: 0",
+        "BASE_SHA: ${{ github.event.merge_group.base_sha }}",
+        r#"xtask.sh migrations --base "$BASE_SHA""#,
+        r#"xtask.sh frozen-migrations --base "$BASE_SHA""#,
+    ] {
+        assert!(job.contains(line), "{line}");
+    }
+}
+
+#[test]
+fn a_nested_block_comment_does_not_hide_the_lock_wait() {
+    let nested = "/* outer /* inner */ CREATE TABLE u (); */\nSET lock_timeout = '5s';\n";
+    assert_eq!(added("20261221090000_a.sql", nested), Vec::<String>::new());
+    let commented_out = "/* /* */ SET lock_timeout = '5s'; */\nCREATE TABLE t ();\n";
+    assert_eq!(added("20261221090000_b.sql", commented_out).len(), 1);
 }

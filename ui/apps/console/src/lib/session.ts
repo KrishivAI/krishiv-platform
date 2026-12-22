@@ -4,7 +4,7 @@
 // `me/capabilities` once per workspace. Query options, so a `load` can prefetch the same entry a component reads.
 import { api, body, workspaceIds } from "./api/client";
 import type { components } from "./api/schema.gen";
-import { keys } from "./query";
+import { frameKeys as keys } from "./frame-query";
 
 export const meQuery = () => ({
   queryKey: keys.me(),
@@ -49,6 +49,13 @@ export const capabilitiesQuery = (ws: string) => ({
   queryFn: async () =>
     capabilitiesOf(body(await api.GET("/api/v1/w/{ws}/me/capabilities", { params: { path: { ws } } }))),
   staleTime: Infinity, // once per workspace; a sign-out or a workspace change drops it
+});
+
+/** The feature flags' values in the workspace, for `#lib/flags.ts`. */
+export const workspaceFlagsQuery = (ws: string) => ({
+  queryKey: keys.workspaceFlags(ws),
+  queryFn: async () => body(await api.GET("/api/v1/w/{ws}/flags", { params: { path: { ws } } })).flags,
+  staleTime: Infinity, // once per workspace, so a page does not change under its reader; a change made here drops it
 });
 
 /**

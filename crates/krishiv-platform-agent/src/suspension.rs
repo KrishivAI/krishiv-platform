@@ -6,13 +6,36 @@
 use serde::{Deserialize, Serialize};
 
 /// As whom somebody suspends or resumes an agent. An organization admin who also owns it acts as an admin.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    utoipa::ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Standing {
     /// Its owner, or the platform because the owner left.
     Owner,
     /// An organization admin.
     OrgAdmin,
+}
+
+impl Standing {
+    /// The word the API, the database and the audit record use.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::OrgAdmin => "org_admin",
+        }
+    }
 }
 
 /// Why an agent stays suspended.

@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+[package]
+name = "krishiv-platform-cost"
+description = "Krishiv Platform cost module: declared cost tag keys, budget evaluation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+axum = { workspace = true }
+jiff = { workspace = true }
+krishiv-platform-api = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+utoipa = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+krishiv-platform-testkit = { workspace = true }
+proptest = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+tower = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[lints]
+workspace = true

@@ -4,7 +4,8 @@
 //! ([`auth::SETUP_LINK`]), `POST /api/v1/auth/setup` ([`auth::SETUP`]) and `POST /api/v1/auth/password`
 //! ([`auth::PASSWORD`]); `GET /api/v1/auth/methods` ([`auth::METHODS`]) and `POST
 //! /api/v1/auth/oidc/{provider}:begin` ([`auth::OIDC_BEGIN`]) are [`crate::oidc_sign_in`]'s, `GET
-//! /api/v1/auth/oidc/{provider}/callback` ([`auth::OIDC_CALLBACK`]) [`crate::oidc_callback`]'s.
+//! /api/v1/auth/oidc/{provider}/callback` ([`auth::OIDC_CALLBACK`]) [`crate::oidc_callback`]'s. `GET
+//! /api/v1/auth/keys` ([`auth::KEYS`]) answers the `platform` key set to anyone: public keys, and no limit of its own.
 //!
 //! Each runs as the application role in the open edition's one organization (`tenancy.md` section 4 rule 7: the
 //! id `platformd init` wrote to `install_settings`). A redemption or a sign-in writes its audit record in its own
@@ -41,7 +42,8 @@ use krishiv_platform_types::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::auth::{self, PasswordSignIn, Setup, SetupLink, SignIn, SignInState};
+use crate::auth::{self, KeySet, PasswordSignIn, Setup, SetupLink, SignIn, SignInState};
+use crate::compute_token::{ComputeRun, SignerSlot};
 use crate::credential::passkey::Party as PasskeyParty;
 use crate::credential::password as pw;
 use crate::oidc_callback;
@@ -49,7 +51,9 @@ use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
 use crate::session::{self, Origin, Stage};
 use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
-use crate::throttle::{DeviceLimits, PickerLimits, SignInLimits};
+use crate::signer::{self, PLATFORM_ISSUER, Signer};
+use crate::statement_token::StatementCompute;
+use crate::throttle::{DeviceLimits, PickerLimits, SignInLimits, StatementLimits};
 
 /// The sentence of every failed password sign-in (section 2 item 5): an unknown address, a person with no
 /// password, a wrong password, and a right one that opens nothing (section 6a rule 1) answer it byte for byte.
@@ -57,6 +61,11 @@ pub const FAILED_SIGN_IN: &str = "The address or the password is not right.";
 
 /// The class of `403` when the organization signs in without a password (section 6a rule 3).
 pub const PASSWORD_SIGN_IN_OFF: &str = "KRISHIV_PASSWORD_SIGN_IN_OFF";
+
+/// Where the install's signer appears once it is loaded, which is after the listener is up: the local compute loop
+/// loads it and puts each rotated key in, and [`crate::mcp_token`] signs with the current one. It is the same slot as
+/// the compute tokens'.
+pub type McpSigner = SignerSlot;
 
 /// What the handlers need: the store, the host name and version `GET /auth/setup/{code}` shows, the routes'
 /// rate limits ([`crate::throttle`]) and the OIDC client ([`crate::oidc_sign_in::OidcClient`]), shared by every
@@ -69,11 +78,15 @@ pub struct AuthApi {
     version: Arc<str>,
     limits: Arc<SignInLimits>,
     device_limits: Arc<DeviceLimits>,
+    statement_limits: Arc<StatementLimits>,
     picker_limits: Arc<PickerLimits>,
     oidc: Arc<dyn OidcClient>,
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
+    mcp_signer: McpSigner,
+    compute_tokens: Option<(Arc<dyn ComputeRun>, SignerSlot)>,
+    statement_tokens: Option<(Arc<dyn StatementCompute>, SignerSlot)>,
     workspace_admin: Option<Arc<dyn WorkspaceAdmin>>,
     owned: Arc<Vec<OwnedKind>>,
 }
@@ -91,11 +104,15 @@ impl AuthApi {
             version: version.into(),
             limits: Arc::new(SignInLimits::default()),
             device_limits: Arc::new(DeviceLimits::default()),
+            statement_limits: Arc::new(StatementLimits::default()),
             picker_limits: Arc::new(PickerLimits::default()),
             oidc: Arc::new(NoOidcClient),
             clock: Arc::new(SystemClock),
             passkeys: None,
             setup_compute: None,
+            mcp_signer: McpSigner::default(),
+            compute_tokens: None,
+            statement_tokens: None,
             workspace_admin: None,
             owned: Arc::new(Vec::new()),
         }
@@ -106,6 +123,26 @@ impl AuthApi {
     #[must_use]
     pub fn with_setup_compute(mut self, maker: Arc<dyn SetupCompute>) -> Self {
         self.setup_compute = Some(maker);
+        self
+    }
+
+    /// The same state with what [`crate::compute_token`]'s route needs: who may run on a compute, and the place the
+    /// signer is put in; without them it answers `503`.
+    #[must_use]
+    pub fn with_compute_tokens(mut self, run: Arc<dyn ComputeRun>, signer: SignerSlot) -> Self {
+        self.compute_tokens = Some((run, signer));
+        self
+    }
+
+    /// The same state with what [`crate::statement_token`]'s route needs: the compute's `RUN` and statement
+    /// surface, and the place the signer is put in; without them it answers `503`.
+    #[must_use]
+    pub fn with_statement_tokens(
+        mut self,
+        compute: Arc<dyn StatementCompute>,
+        signer: SignerSlot,
+    ) -> Self {
+        self.statement_tokens = Some((compute, signer));
         self
     }
 
@@ -148,6 +185,14 @@ impl AuthApi {
         self
     }
 
+    /// The same state with the holder of the signer of MCP access tokens; while it is empty,
+    /// `POST /auth/mcp-token` answers `503`.
+    #[must_use]
+    pub fn with_mcp_signer(mut self, holder: McpSigner) -> Self {
+        self.mcp_signer = holder;
+        self
+    }
+
     /// The same state with another OIDC client.
     #[must_use]
     pub fn with_oidc(mut self, client: Arc<dyn OidcClient>) -> Self {
@@ -183,6 +228,25 @@ impl AuthApi {
         self
     }
 
+    /// The same state with other statement token mint limits.
+    #[must_use]
+    pub fn with_statement_limits(mut self, limits: StatementLimits) -> Self {
+        self.statement_limits = Arc::new(limits);
+        self
+    }
+
+    /// The clock's time.
+    pub(crate) fn now(&self) -> Timestamp {
+        self.clock.now()
+    }
+
+    /// What [`crate::compute_token`]'s route needs, when the install has it.
+    pub(crate) fn compute_tokens(&self) -> Option<(&dyn ComputeRun, &SignerSlot)> {
+        self.compute_tokens
+            .as_ref()
+            .map(|(run, signer)| (run.as_ref(), signer))
+    }
+
     /// The same state with another limit of the principal search.
     #[must_use]
     pub fn with_picker_limits(mut self, limits: PickerLimits) -> Self {
@@ -209,6 +273,16 @@ impl AuthApi {
         format!("{}/device", self.origin())
     }
 
+    /// The console's page where a person allows or denies an MCP client, at [`Self::origin`].
+    pub(crate) fn consent_page(&self) -> String {
+        format!("{}/authorize", self.origin())
+    }
+
+    /// The signer of MCP access tokens, when it is loaded.
+    pub(crate) fn mcp_signer(&self) -> Option<Arc<Signer>> {
+        self.mcp_signer.get()
+    }
+
     /// The registered owned kinds.
     pub(crate) fn owned_kinds(&self) -> &[OwnedKind] {
         &self.owned
@@ -222,6 +296,18 @@ impl AuthApi {
     /// The device page's lookup limits.
     pub(crate) fn device_limits(&self) -> &DeviceLimits {
         &self.device_limits
+    }
+
+    /// The statement token's mint limits.
+    pub(crate) fn statement_limits(&self) -> &StatementLimits {
+        &self.statement_limits
+    }
+
+    /// What [`crate::statement_token`]'s route needs, when the install has it.
+    pub(crate) fn statement_tokens(&self) -> Option<(&dyn StatementCompute, &SignerSlot)> {
+        self.statement_tokens
+            .as_ref()
+            .map(|(compute, signer)| (compute.as_ref(), signer))
     }
 
     /// The principal search's limit.
@@ -249,11 +335,15 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &auth::SETUP,
         &auth::PASSWORD,
         &auth::METHODS,
+        &auth::KEYS,
         &auth::OIDC_BEGIN,
         &auth::OIDC_CALLBACK,
         &auth::INVITATION,
         &auth::DEVICE,
         &auth::TOKEN,
+        &auth::CLIENTS,
+        &auth::AUTHORIZE,
+        &auth::MCP_TOKEN,
     ]
 }
 
@@ -271,10 +361,12 @@ where
         .mount(&auth::SETUP, setup)?
         .mount(&auth::PASSWORD, password)?
         .mount(&auth::METHODS, oidc_sign_in::methods)?
+        .mount(&auth::KEYS, keys)?
         .mount(&auth::OIDC_BEGIN, oidc_sign_in::begin)?
         .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)?
         .mount(&auth::INVITATION, crate::invitation::get)
         .and_then(crate::device_routes::mount_auth)
+        .and_then(crate::mcp_routes::mount_auth)
 }
 
 /// Where the request came from: the `User-Agent` and the peer's address when the listener gives one.
@@ -304,6 +396,24 @@ pub(crate) fn action(entry: &'static RouteEntry) -> &'static str {
         Audit::Action(action) => action,
         _ => "",
     }
+}
+
+/// `GET /api/v1/auth/keys`: the keys of the issuer `platform` that still verify (`next`, `current` and `previous`), by
+/// `kid`, and of no other issuer. Read from the database each time, so every `platformd` of an install answers the
+/// same set and a new key is in it at once. A row that is no P-256 key fails the read: a set without it would look as
+/// if that key had been retired.
+async fn keys(State(api): State<AuthApi>) -> Result<ApiJson<KeySet>, HttpError> {
+    let rows = api
+        .store()
+        .verification_keys(PLATFORM_ISSUER)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    let keys = rows
+        .iter()
+        .map(|(kid, public_key)| signer::jwk(kid, public_key))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| internal("a `platform` row of signing_keys is no P-256 public key"))?;
+    Ok(ApiJson(KeySet { keys }))
 }
 
 /// `GET /api/v1/auth/setup/{code}`.

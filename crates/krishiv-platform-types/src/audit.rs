@@ -11,6 +11,64 @@
 //! The registry is a public surface (`GET /api/v1/audit/actions`): actions are only added. A route that makes a
 //! record adds its action here, in order of the name, in the PR that adds the route.
 
+use std::fmt;
+use std::str::FromStr;
+
+use jiff::civil::Date;
+use uuid::Uuid;
+
+/// The public id of an audit record, `aud_<day>_<uuid>` (`aud_20261212_...`). The day is the record's, in UTC: the
+/// tables are partitioned by day, so the id alone finds the record in one partition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditRecordId {
+    /// The day the record was written, in UTC.
+    pub day: Date,
+    /// The record's id in its table.
+    pub id: Uuid,
+}
+
+impl fmt::Display for AuditRecordId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (year, month, day) = (self.day.year(), self.day.month(), self.day.day());
+        write!(f, "aud_{year:04}{month:02}{day:02}_{}", self.id)
+    }
+}
+
+/// A text that is no audit record's id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("is not an audit record's id (`aud_<day>_<uuid>`)")]
+pub struct NotAnAuditRecordId;
+
+impl FromStr for AuditRecordId {
+    type Err = NotAnAuditRecordId;
+
+    /// Takes the one spelling [`Display`](fmt::Display) writes.
+    fn from_str(text: &str) -> Result<Self, NotAnAuditRecordId> {
+        let parse = || {
+            let (day, id) = text.strip_prefix("aud_")?.split_once('_')?;
+            if day.len() != 8 || !day.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            // Year 0 is a valid civil date here but not a day the database takes: no record has it.
+            let year: i16 = day.get(..4)?.parse().ok()?;
+            if year < 1 {
+                return None;
+            }
+            let day = Date::new(
+                year,
+                day.get(4..6)?.parse().ok()?,
+                day.get(6..)?.parse().ok()?,
+            )
+            .ok()?;
+            let id = Uuid::try_parse(id).ok()?;
+            Some(Self { day, id })
+        };
+        parse()
+            .filter(|id| id.to_string() == text)
+            .ok_or(NotAnAuditRecordId)
+    }
+}
+
 /// The longest action name the record tables take.
 pub const AUDIT_ACTION_MAX: usize = 127;
 
@@ -24,7 +82,8 @@ pub struct AuditField {
 }
 
 /// How many records one allowed call of an action leaves. A refused call leaves one and a replay under an
-/// `Idempotency-Key` none; a call that is allowed and then fails leaves one, but for [`AuditRecords::DeniedOnly`].
+/// `Idempotency-Key` none; a call that is allowed and then fails leaves one, but for [`AuditRecords::DeniedOnly`] and
+/// [`AuditRecords::ReadOfOthers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuditRecords {
     /// One, in the transaction of the change; none when the call changed nothing (an empty `PATCH`, the name it has
@@ -34,6 +93,9 @@ pub enum AuditRecords {
     EachObject,
     /// None: an allowed call is an access to data, which the query history records (section 5.1 rule 4).
     DeniedOnly,
+    /// One, written before the answer, for a read of what others did. None for a read of the caller's own, which the
+    /// scope of the request decides and not what it found, and none for a read that fails: it answered nothing.
+    ReadOfOthers,
     /// Two, for a call that starts an operation: one at the accept, and one at the operation's end, tied by the
     /// operation's id. A cancel that ends the operation writes the second one, next to the cancel's own.
     AcceptAndEnd {
@@ -79,11 +141,32 @@ const STATE: &[AuditField] = &[AuditField {
     secret: false,
 }];
 
+/// The change of an organization's declared cost tag keys.
+const COST_TAG_KEYS: &[AuditField] = &[AuditField {
+    name: "keys",
+    secret: false,
+}];
+
+/// The fields of a budget. Its scope and unit change only by its create and its delete.
+const BUDGET: &[AuditField] = &[
+    plain("name"),
+    plain("scope"),
+    plain("unit"),
+    plain("amount"),
+    plain("thresholds"),
+    plain("forecast"),
+    plain("anomaly"),
+    plain("destination_ids"),
+];
+
 /// The change of a name.
 const NAME: &[AuditField] = &[AuditField {
     name: "name",
     secret: false,
 }];
+
+/// The change of a quota.
+const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
 
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
@@ -91,9 +174,64 @@ const COMPUTE: &[AuditField] = &[
     plain("engine_setting"),
     plain("profile"),
     plain("limits"),
+    plain("mode"),
+    plain("auto"),
+    plain("pinned"),
     plain("url"),
     plain("flight_sql_url"),
     plain("trusts_install_root"),
+];
+
+/// What a webhook's change may say. The address is `<changed>` only: its path or query may hold a credential.
+const WEBHOOK: &[AuditField] = &[
+    plain("name"),
+    AuditField {
+        name: "url",
+        secret: true,
+    },
+    plain("events"),
+    plain("state"),
+    plain("owner"),
+];
+
+/// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
+/// the text.
+const CONTEXT_ITEM: &[AuditField] = &[
+    plain("name"),
+    plain("source"),
+    plain("tables"),
+    plain("published"),
+];
+
+/// What a change of an alert rule may say: each field as JSON text.
+const ALERT_RULE: &[AuditField] = &[
+    plain("name"),
+    plain("kind"),
+    plain("params"),
+    plain("for_seconds"),
+    plain("enabled"),
+    plain("destinations"),
+];
+
+/// What a change of a feature flag may say.
+const FLAG: &[AuditField] = &[
+    plain("description"),
+    plain("default"),
+    plain("state"),
+    plain("scope"),
+    plain("value"),
+    plain("expires_at"),
+];
+
+/// What a compute policy allows.
+const COMPUTE_POLICY: &[AuditField] = &[
+    plain("sizes_allowed"),
+    plain("max_size"),
+    plain("idle_min"),
+    plain("idle_max"),
+    plain("never_allowed"),
+    plain("max_computes"),
+    plain("profiles_allowed"),
 ];
 
 /// A field that is no secret.
@@ -156,13 +294,56 @@ const fn starting(
     }
 }
 
-/// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself:
-/// a background task, a start-up step or a command on the machine.
+/// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself (a
+/// background task, a start-up step or a command on the machine) or by a route outside the API's route table: the
+/// Iceberg REST catalog's table creates and registers (`object.create`, `object.register`) and `table.*`. Its drops,
+/// renames and namespace writes share the actions of the REST API's routes (`object.drop`, `object.rename`,
+/// `schema.*`).
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("agent.create", &["create_agent"]),
+    action("agent.delete", &["delete_agent"]),
+    action("agent.resume", &["resume_agent"]),
+    action("agent.suspend", &["suspend_agent"]),
+    action("agent.transfer", &["transfer_agent"]),
+    action("agent.update", &["update_agent"]),
+    action("agent_credential.create", &["create_agent_credential"]),
+    action("agent_credential.delete", &["delete_agent_credential"]),
+    action("agent_membership.create", &["admit_agent"]),
+    action("agent_membership.delete", &["remove_agent"]),
+    action("alert.create", &["create_alert"]),
+    action("alert.delete", &["delete_alert"]),
+    action("alert.evaluate", &["evaluate_alert"]),
+    action("alert.update", &["update_alert"]),
+    changing("alert_rule.create", &["create_alert_rule"], ALERT_RULE),
+    action("alert_rule.delete", &["delete_alert_rule"]),
+    changing("alert_rule.update", &["update_alert_rule"], ALERT_RULE),
+    AuditAction {
+        audited_read: true,
+        records: AuditRecords::ReadOfOthers,
+        ..action(
+            "audit.search",
+            &[
+                "get_audit_record",
+                "get_org_audit_record",
+                "search_audit",
+                "search_org_audit",
+            ],
+        )
+    },
+    action("branch.create", &["create_branch"]),
+    action("branch.discard", &["discard_branch"]),
+    changing("budget.create", &["create_budget"], BUDGET),
+    changing("budget.delete", &["delete_budget"], BUDGET),
+    changing("budget.update", &["update_budget"], BUDGET),
+    action("catalog.create", &["create_catalog"]),
+    action("catalog.drop", &["drop_catalog"]),
     action("catalog.purge", &["purge_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
+    action("catalog.update", &["patch_catalog"]),
+    action("client.consent", &["decide_client_consent"]),
+    action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
@@ -173,6 +354,29 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
+    changing(
+        "compute_policy.create",
+        &["create_compute_policy"],
+        COMPUTE_POLICY,
+    ),
+    changing(
+        "compute_policy.delete",
+        &["delete_compute_policy"],
+        COMPUTE_POLICY,
+    ),
+    changing(
+        "compute_policy.update",
+        &["update_compute_policy"],
+        COMPUTE_POLICY,
+    ),
+    action("context_item.create", &["create_context_item"]),
+    action("context_item.delete", &["delete_context_item"]),
+    changing(
+        "context_item.update",
+        &["update_context_item"],
+        CONTEXT_ITEM,
+    ),
+    changing("cost_tag.declare", &["declare_cost_tags"], COST_TAG_KEYS),
     action("credential.delete", &["delete_my_credential"]),
     action(
         "credential.enrol",
@@ -188,15 +392,47 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "rename_my_credential",
         ],
     ),
+    action("dashboard.create", &["create_dashboard"]),
+    action("dashboard.delete", &["delete_dashboard"]),
+    action("dashboard.restore", &["restore_dashboard"]),
+    action("dashboard.run", &["run_dashboard"]),
+    action("dashboard.update", &["update_dashboard"]),
+    action("file.commit", &["complete_file_upload"]),
+    action("file.delete", &["delete_file"]),
+    AuditAction {
+        audited_read: true,
+        ..action("file.download", &["read_file"])
+    },
+    action("file.move", &["move_file"]),
+    action("file.restore", &["restore_file"]),
+    action("file.upload", &["start_file_upload"]),
+    action("file.upload_abort", &["abort_file_upload"]),
+    changing("flag.delete", &["delete_flag"], FLAG),
+    changing("flag.update", &["update_flag"], FLAG),
+    changing("flag_rule.delete", &["delete_flag_rule"], FLAG),
+    changing("flag_rule.set", &["set_flag_rule"], FLAG),
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
+    action("kernel.stop", &["stop_kernel"]),
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
     action("mcp_statement.run", &["mcp_run_statement"]),
+    action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
     action("network.connection.refused", &[]),
+    action("notebook_session.create", &["create_notebook_session"]),
+    action("notebook_session.delete", &["delete_notebook_session"]),
+    action("notebook_session.expire", &[]),
+    action(
+        "notebook_session.switch_compute",
+        &["switch_notebook_compute"],
+    ),
+    action("object.create", &[]),
+    action("object.drop", &["drop_object"]),
     action("object.purge", &["purge_object"]),
+    action("object.register", &[]),
+    action("object.rename", &["rename_object"]),
     action("object.undrop", &["undrop_object"]),
     action("object.update", &["patch_object"]),
     action("oidc_provider.create", &["create_oidc_provider"]),
@@ -212,6 +448,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("organization.recover", &[]),
     action("organization.setup", &["setup"]),
     changing("organization.update", &["update_organization"], NAME),
+    changing(
+        "organization_quota.set",
+        &["set_organization_quotas"],
+        QUOTA,
+    ),
     action("person.accept", &["accept_invitation"]),
     action("person.add", &["add_person"]),
     action("person.deactivate", &["deactivate_person"]),
@@ -233,8 +474,18 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    action("saved_query.create", &["create_saved_query"]),
+    action("saved_query.delete", &["delete_saved_query"]),
+    action("saved_query.restore", &["restore_saved_query"]),
+    action("saved_query.update", &["update_saved_query"]),
+    action("schema.create", &["create_schema"]),
+    action("schema.drop", &["drop_schema"]),
     action("schema.purge", &["purge_schema"]),
     action("schema.undrop", &["undrop_schema"]),
+    action("schema.update", &["patch_schema"]),
+    action("secret.create", &["create_secret"]),
+    action("secret.rotate", &["rotate_secret"]),
+    action("secret.update", &["patch_secret"]),
     action("service_principal.create", &["create_service_principal"]),
     action(
         "service_principal.deactivate",
@@ -264,6 +515,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         ],
     ),
     action("session.sign_out", &["sign_out"]),
+    action("table.commit", &[]),
+    AuditAction {
+        records: AuditRecords::DeniedOnly,
+        ..action("table.read", &[])
+    },
+    action("table.stats.mute", &["mute_table_stats"]),
+    action("table.stats.unmute", &["unmute_table_stats"]),
     action("team.create", &["create_team"]),
     action("team.delete", &["delete_team"]),
     action("team.member_add", &["add_team_member"]),
@@ -284,6 +542,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.device_deny", &["deny_device_request"]),
     action("token.issue", &["issue_cli_token"]),
     action("token.statement", &["create_statement_token"]),
+    changing("webhook.create", &["create_webhook"], WEBHOOK),
+    action("webhook.delete", &["delete_webhook"]),
+    changing("webhook.update", &["update_webhook"], WEBHOOK),
     starting(
         "workspace.create",
         &["create_workspace"],
@@ -319,6 +580,33 @@ mod tests {
             && word
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    }
+
+    #[test]
+    fn a_record_id_holds_its_day_and_has_one_spelling() {
+        let text = "aud_20261212_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f";
+        let id = text.parse::<AuditRecordId>();
+        assert_eq!(id.map(|id| id.to_string()), Ok(text.to_owned()));
+        assert_eq!(id.map(|id| id.day), Ok(jiff::civil::date(2026, 12, 12)));
+        for bad in [
+            "",
+            "aud_",
+            "aud_20261212",
+            "aud_20261212_",
+            "aud_20261332_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f",
+            "aud_00000101_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f",
+            "aud_2026121_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f",
+            "aud_+0261212_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f",
+            "aud_20261212_0B4F9C3E-1D2A-4C5B-8E6F-7A8B9C0D1E2F",
+            "aud_20261212_0b4f9c3e1d2a4c5b8e6f7a8b9c0d1e2f",
+            "usr_20261212_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f",
+        ] {
+            assert_eq!(
+                bad.parse::<AuditRecordId>(),
+                Err(NotAnAuditRecordId),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

@@ -6,14 +6,18 @@
 //! store's migration `catalog_store`. The sample data's tables and their first snapshot are [`samples`].
 
 pub mod api;
+pub mod branches;
+pub mod context;
 pub mod fold_version;
 pub mod iceberg;
 pub mod location;
 pub mod names;
 pub mod paths;
+pub mod quota;
 pub mod samples;
 pub mod trash;
 pub mod volumes;
+pub mod workspace_names;
 
 pub use fold_version::{FoldVersionError, check_fold_version};
 pub use names::{

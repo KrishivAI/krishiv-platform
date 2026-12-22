@@ -162,11 +162,12 @@ pub struct Team {
     pub created_at: String,
 }
 
-/// The body that makes or renames a team, a service principal or an organization (a merge patch for a rename).
+/// The body that makes or renames a team or a service principal (a merge patch for a rename).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Named {
     /// The name.
+    #[schema(schema_with = crate::field_schema::resource_name)]
     pub name: String,
 }
 
@@ -612,7 +613,8 @@ entry!(
     versioned
 );
 entry!(
-    /// `PUT /api/v1/org/settings/{key}`.
+    /// `PUT /api/v1/org/settings/{key}`. `cost_tags` must never be on its list of keys: that list is checked and
+    /// recorded by `PUT /api/v1/org/cost-tags`.
     SETTING_PUT, Put, "/api/v1/org/settings/{key}", Audit::Action("org_setting.set"),
     doc("set_org_setting",
         "Sets one organization setting; a `sign_in.methods` that leaves an admin no way in is `409`.",

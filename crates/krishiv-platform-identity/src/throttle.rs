@@ -76,6 +76,11 @@ pub enum Reason {
     /// Too many failed device code lookups from one peer address (its wire value is `peer_address`, as
     /// [`Self::PeerAddress`]'s; only the sentence differs).
     DevicePeerAddress,
+    /// Too many statement tokens for one compute by one principal (`compute`).
+    StatementCompute,
+    /// Too many statement tokens by one principal, all computes together (its wire value is `principal`, as
+    /// [`Self::Principal`]'s; only the sentence differs).
+    StatementPrincipal,
     /// Too many searches of principals by one principal (its wire value is `principal`, as [`Self::Principal`]'s;
     /// only the sentence differs).
     PickerPrincipal,
@@ -88,7 +93,8 @@ impl Reason {
         match self {
             Self::PeerAddress | Self::DevicePeerAddress => "peer_address",
             Self::AddressTried => "address_tried",
-            Self::Principal | Self::PickerPrincipal => "principal",
+            Self::Principal | Self::StatementPrincipal | Self::PickerPrincipal => "principal",
+            Self::StatementCompute => "compute",
         }
     }
 }
@@ -130,6 +136,11 @@ impl Refused {
             }
             Reason::PeerAddress | Reason::AddressTried => {
                 "Too many sign-in tries. Wait, then try again.".to_owned()
+            }
+            Reason::StatementCompute | Reason::StatementPrincipal => {
+                let seconds = self.retry_after_seconds();
+                let unit = if seconds == 1 { "second" } else { "seconds" };
+                format!("Too many statement tokens. Wait {seconds} {unit}, then try again.")
             }
             Reason::PickerPrincipal => "Too many searches. Wait, then try again.".to_owned(),
         }
@@ -449,11 +460,91 @@ impl DeviceLimits {
     }
 }
 
+/// The default per principal and compute: 10 statement tokens a minute (HQ14-1; a page mints one each 10
+/// minutes, and again after a `401`).
+pub const STATEMENT_PER_COMPUTE: Limit = Limit {
+    tries: 10,
+    window: Duration::from_secs(60),
+};
+
+/// The default per principal, all computes together: 120 statement tokens a minute (HQ14-1).
+pub const STATEMENT_PER_PRINCIPAL: Limit = Limit {
+    tries: 120,
+    window: Duration::from_secs(60),
+};
+
 /// The default of the principal search: 120 searches in a minute *(mine)*, more than a person typing sends.
 pub const PICKER_PER_PRINCIPAL: Limit = Limit {
     tries: 120,
     window: Duration::from_secs(60),
 };
+
+/// The statement token's mint limits (`POST .../computes/{compute}/statement-tokens`): tokens per principal and
+/// compute, and per principal. Every mint that passes the token's scope check is counted, before the compute is
+/// looked up, so a refused or hidden compute costs a try as a minted token does. In memory, per process, as
+/// [`SignInLimits`].
+#[derive(Debug)]
+pub struct StatementLimits {
+    computes: Mutex<Table<(uuid::Uuid, uuid::Uuid)>>,
+    principals: Mutex<Table<uuid::Uuid>>,
+}
+
+impl Default for StatementLimits {
+    fn default() -> Self {
+        Self::new(STATEMENT_PER_COMPUTE, STATEMENT_PER_PRINCIPAL)
+    }
+}
+
+impl StatementLimits {
+    /// Limits of `per_compute` tokens per principal and compute, and `per_principal` per principal.
+    #[must_use]
+    pub fn new(per_compute: Limit, per_principal: Limit) -> Self {
+        Self {
+            computes: Mutex::new(Table::new(per_compute)),
+            principals: Mutex::new(Table::new(per_principal)),
+        }
+    }
+
+    /// Counts a mint by `principal` for `compute`.
+    ///
+    /// # Errors
+    /// [`Refused`] ([`Reason::StatementCompute`] or [`Reason::StatementPrincipal`]) when either window is full;
+    /// nothing is counted then.
+    pub fn mint(&self, principal: uuid::Uuid, compute: uuid::Uuid) -> Result<(), Refused> {
+        self.mint_when(principal, compute, Instant::now)
+    }
+
+    /// Reads `clock` under the lock: both tables are written under it, so their tries stay in time order, and an
+    /// expired try is never kept behind a newer one.
+    fn mint_when(
+        &self,
+        principal: uuid::Uuid,
+        compute: uuid::Uuid,
+        clock: impl FnOnce() -> Instant,
+    ) -> Result<(), Refused> {
+        let mut computes = self.computes.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = clock();
+        computes
+            .take((principal, compute), now)
+            .map_err(|retry_after| Refused {
+                reason: Reason::StatementCompute,
+                retry_after,
+            })?;
+        let taken = self
+            .principals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(principal, now);
+        if let Err(retry_after) = taken {
+            computes.refund(&(principal, compute));
+            return Err(Refused {
+                reason: Reason::StatementPrincipal,
+                retry_after,
+            });
+        }
+        Ok(())
+    }
+}
 
 /// The limit of `GET /w/{ws}/principals`: searches per principal, over all of its workspaces and tokens. The route
 /// answers any member with at most a few names a request, so without a limit a member could read every name of a
@@ -533,6 +624,17 @@ mod tests {
 
     fn v4(last: u8) -> Option<IpAddr> {
         Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, last)))
+    }
+
+    impl StatementLimits {
+        fn mint_at(
+            &self,
+            principal: uuid::Uuid,
+            compute: uuid::Uuid,
+            now: Instant,
+        ) -> Result<(), Refused> {
+            self.mint_when(principal, compute, || now)
+        }
     }
 
     #[test]
@@ -751,6 +853,78 @@ mod tests {
             Ok(()),
             "the window passed"
         );
+    }
+
+    #[test]
+    fn statement_mints_count_per_compute_and_per_principal() {
+        let limits = StatementLimits::new(
+            Limit {
+                tries: 2,
+                window: MINUTE,
+            },
+            Limit {
+                tries: 3,
+                window: MINUTE,
+            },
+        );
+        let (me, other) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+        let (one, two, three) = (
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+            uuid::Uuid::now_v7(),
+        );
+        let now = Instant::now();
+        assert_eq!(limits.mint_at(me, one, now), Ok(()));
+        assert_eq!(limits.mint_at(me, one, now), Ok(()));
+        let refused = limits.mint_at(me, one, now);
+        assert_eq!(
+            refused.map_err(|r| r.reason),
+            Err(Reason::StatementCompute),
+            "the third token of one compute"
+        );
+        assert_eq!(limits.mint_at(me, two, now), Ok(()));
+        let refused = limits.mint_at(me, three, now);
+        assert_eq!(
+            refused.map_err(|r| r.reason),
+            Err(Reason::StatementPrincipal),
+            "the fourth token of one principal"
+        );
+        // The refused one was not counted at its compute: once the window passes, three takes two.
+        assert_eq!(
+            limits.mint_at(other, three, now),
+            Ok(()),
+            "another principal"
+        );
+        let later = now + MINUTE;
+        assert_eq!(limits.mint_at(me, three, later), Ok(()));
+        assert_eq!(limits.mint_at(me, three, later), Ok(()));
+    }
+
+    /// Two mints at once: read before the lock, the later time could be written first.
+    #[test]
+    fn a_statement_mint_reads_the_clock_under_the_lock() {
+        let limits = StatementLimits::default();
+        let mut held = false;
+        let taken = limits.mint_when(uuid::Uuid::now_v7(), uuid::Uuid::now_v7(), || {
+            held = limits.computes.try_lock().is_err();
+            Instant::now()
+        });
+        assert_eq!(taken, Ok(()));
+        assert!(held, "the clock was read without the lock");
+    }
+
+    #[test]
+    fn a_statement_limit_says_how_many_seconds_to_wait() {
+        let refused = Refused {
+            reason: Reason::StatementCompute,
+            retry_after: Duration::from_millis(41_200),
+        };
+        assert_eq!(
+            refused.message(),
+            "Too many statement tokens. Wait 42 seconds, then try again."
+        );
+        assert_eq!(refused.reason.as_str(), "compute");
+        assert_eq!(Reason::StatementPrincipal.as_str(), "principal");
     }
 
     #[test]

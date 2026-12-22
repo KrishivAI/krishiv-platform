@@ -132,14 +132,22 @@ jobs:
               export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
               for arch in x86_64 aarch64; do
                 cargo build --release --locked -p platformd --features console --target "$arch-unknown-linux-gnu"
-                .github/scripts/glibc-floor.sh "/rel/target/$arch-unknown-linux-gnu/release/platformd" 2.36
+                # The log writer of a local compute'"'"'s members (compose.yml KRISHIV_COMPUTES_LOCAL_LOG_WRITER).
+                cargo build --release --locked -p krishiv-platform-computes --bin krishiv-logwriter \
+                  --target "$arch-unknown-linux-gnu"
+                for bin in platformd krishiv-logwriter; do
+                  .github/scripts/glibc-floor.sh "/rel/target/$arch-unknown-linux-gnu/release/$bin" 2.36
+                done
               done'
           # x86_64 runs here; aarch64 cannot, so its ELF header names the machine (0xb7 = AArch64).
           "$RUNNER_TEMP/rel/target/x86_64-unknown-linux-gnu/release/platformd"
-          [ "$(od -An -tx1 -j18 -N1 "$RUNNER_TEMP/rel/target/aarch64-unknown-linux-gnu/release/platformd" | tr -d ' ')" = b7 ] \
-            || { echo "::error::the aarch64 platformd is not an AArch64 binary"; exit 1; }
+          for bin in platformd krishiv-logwriter; do
+            [ "$(od -An -tx1 -j18 -N1 "$RUNNER_TEMP/rel/target/aarch64-unknown-linux-gnu/release/$bin" | tr -d ' ')" = b7 ] \
+              || { echo "::error::the aarch64 $bin is not an AArch64 binary"; exit 1; }
+          done
       - name: package
         # install.sh unpacks an archive and runs `platformd` from its top level, so the files sit at the root.
+        # `krishiv-logwriter` rides along for the platformd image (`images` takes both binaries out of the archives).
         run: |
           mkdir -p dist
           for arch in x86_64 aarch64; do
@@ -147,9 +155,10 @@ jobs:
             mkdir "$RUNNER_TEMP/$name"
             # THIRD-PARTY-NOTICES.txt: the npm packages in the console compiled into platformd (B14), also served
             # at /THIRD-PARTY-NOTICES.txt.
-            cp "$RUNNER_TEMP/rel/target/$arch-unknown-linux-gnu/release/platformd" LICENSE LICENSE-APACHE NOTICE \
-              ui/apps/console/build/THIRD-PARTY-NOTICES.txt "$RUNNER_TEMP/$name/"
-            tar -C "$RUNNER_TEMP/$name" -czf "dist/$name.tar.gz" platformd LICENSE LICENSE-APACHE NOTICE THIRD-PARTY-NOTICES.txt
+            cp "$RUNNER_TEMP/rel/target/$arch-unknown-linux-gnu/release/"{platformd,krishiv-logwriter} \
+              LICENSE LICENSE-APACHE NOTICE ui/apps/console/build/THIRD-PARTY-NOTICES.txt "$RUNNER_TEMP/$name/"
+            tar -C "$RUNNER_TEMP/$name" -czf "dist/$name.tar.gz" \
+              platformd krishiv-logwriter LICENSE LICENSE-APACHE NOTICE THIRD-PARTY-NOTICES.txt
           done
           if [ -f openapi.json ]; then cp openapi.json dist/; fi
       - name: source SBOM (Syft, SPDX JSON)
@@ -290,8 +299,8 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - id: platformd
         name: the platformd image (linux/amd64 and linux/arm64)
-        # The same bytes as the archives: each archive's platformd, unpacked into the folder the script reads, and the
-        # sample bundle and the engine above.
+        # The same bytes as the archives: each archive's platformd and krishiv-logwriter, unpacked into the folder the
+        # script reads, and the sample bundle and the engine above.
         env:
           ENGINE_VERSION: ${{ steps.engine.outputs.version }}
           ENGINE_IMAGE: ${{ steps.engine.outputs.image }}
@@ -299,7 +308,8 @@ jobs:
           bin="$RUNNER_TEMP/bin"
           for pair in x86_64:amd64 aarch64:arm64; do
             mkdir -p "$bin/${pair#*:}"
-            tar -xzf "$RUNNER_TEMP/unsigned/platformd-${TAG#v}-${pair%%:*}-unknown-linux-gnu.tar.gz" -C "$bin/${pair#*:}" platformd THIRD-PARTY-NOTICES.txt
+            tar -xzf "$RUNNER_TEMP/unsigned/platformd-${TAG#v}-${pair%%:*}-unknown-linux-gnu.tar.gz" -C "$bin/${pair#*:}" \
+              platformd krishiv-logwriter THIRD-PARTY-NOTICES.txt
           done
           image=$(SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" deploy/images/platformd-image.sh \
             "$PLATFORMD_REPO" "${TAG#v}" "$GITHUB_SHA" "$bin" "$RUNNER_TEMP/samples" \

@@ -17,7 +17,7 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use crate::header::Header;
-use crate::{DropCounters, End, HEADER_LEN, RingKind, SEGMENT_CAP};
+use crate::{Closing, DropCounters, End, HEADER_LEN, NOTE_LEN, RingKind, SEGMENT_CAP};
 
 /// The two segment files of a ring, by index 0 and 1. A trait so tests can fail writes on purpose.
 pub trait SegmentIo {
@@ -131,6 +131,7 @@ impl<S: SegmentIo> RingWriter<S> {
         let header = Header {
             kind,
             end: None,
+            closing: None,
             writer,
             generation: 1,
             start_bytes: 0,
@@ -219,17 +220,29 @@ impl<S: SegmentIo> RingWriter<S> {
     ///
     /// # Errors
     /// The last header was not written: the writer is to be read as lost (no mark).
-    pub fn finish(mut self) -> io::Result<WriterStats> {
+    pub fn finish(self) -> io::Result<WriterStats> {
+        self.finish_with(None)
+    }
+
+    /// [`Self::finish`], with the note that came on the writer's second pipe.
+    ///
+    /// # Errors
+    /// As [`Self::finish`].
+    pub fn finish_with(mut self, note: Option<[u8; NOTE_LEN]>) -> io::Result<WriterStats> {
+        let closing = Closing {
+            at_ms: now_ms(),
+            note,
+        };
         if !self.partial.is_empty() {
             self.partial.push(b'\n');
             self.end_line();
         }
         self.flush();
-        let end = match self.kind {
-            RingKind::Log => Some(End::PipesClosed),
-            RingKind::Event => None,
+        let (end, closing) = match self.kind {
+            RingKind::Log => (Some(End::PipesClosed), Some(closing)),
+            RingKind::Event => (None, None),
         };
-        let header = self.header(end);
+        let header = self.header(end, closing);
         write_whole(&mut self.io, self.live, &header.encode(), 0)?;
         Ok(self.stats())
     }
@@ -243,10 +256,11 @@ impl<S: SegmentIo> RingWriter<S> {
         }
     }
 
-    fn header(&self, end: Option<End>) -> Header {
+    fn header(&self, end: Option<End>, closing: Option<Closing>) -> Header {
         Header {
             kind: self.kind,
             end,
+            closing,
             writer: self.writer,
             generation: self.generation,
             start_bytes: self.seg_start_bytes,
@@ -310,7 +324,7 @@ impl<S: SegmentIo> RingWriter<S> {
             self.batch.clear();
             self.batch_lines = 0;
             if self.header_owed {
-                let header = self.header(None);
+                let header = self.header(None, None);
                 if write_whole(&mut self.io, self.live, &header.encode(), 0).is_ok() {
                     self.header_owed = false;
                 }
@@ -347,6 +361,7 @@ impl<S: SegmentIo> RingWriter<S> {
         let header = Header {
             kind: self.kind,
             end: None,
+            closing: None,
             writer: self.writer,
             generation: self.generation + 1,
             start_bytes: self.total_bytes,
@@ -398,6 +413,15 @@ fn new_writer_id() -> io::Result<[u8; 16]> {
     let mut id = [0u8; 16];
     File::open("/dev/urandom")?.read_exact(&mut id)?;
     Ok(id)
+}
+
+/// Milliseconds since 1970-01-01 UTC; 0 on a clock before that.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

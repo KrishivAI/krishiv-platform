@@ -3,7 +3,7 @@
 // My tokens: the list with workspaces, last use and expiry; New token sends name, one workspace and a 90-day end
 // and shows the secret once; Revoke asks once, names the token and sends the DELETE.
 import { expect, test, type Page } from "@playwright/test";
-import { ME, NOW, stubApi, type Overrides } from "./stubs";
+import { ME, nextPoll, NOW, runningClock, stubApi, type Overrides } from "./stubs";
 
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -14,15 +14,7 @@ async function open(page: Page, overrides: Overrides = {}) {
 }
 
 test("the list shows each token's workspaces, last use and expiry, a near one as a warning", async ({ page }) => {
-  const stubs = await open(page);
-  // The person's stream, with the token events, so a token made or revoked elsewhere shows here.
-  await expect
-    .poll(() =>
-      stubs.sent
-        .filter((s) => s.method === "GET" && s.path === "/api/v1/me/events")
-        .map((s) => new URL(s.request.url()).searchParams.get("topics")),
-    )
-    .toEqual(["credential.update,session.revoke_all,token.create,token.delete"]);
+  await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("My tokens");
   await expect(
     page.getByRole("navigation", { name: "Your account" }).getByRole("link", { name: "My tokens" }),
@@ -161,4 +153,17 @@ test("no tokens: the empty state points to krishiv login for laptops", async ({ 
   await open(page, { "GET /api/v1/me/tokens": { json: { items: [] } } });
   await expect(page.getByRole("heading", { name: "No tokens" })).toBeVisible();
   await expect(page.getByText("Your laptop needs none: run krishiv login.")).toBeVisible();
+});
+
+test("a token revoked elsewhere leaves the open list at its next read", async ({ page }) => {
+  const overrides: Overrides = {};
+  await runningClock(page);
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/me/tokens");
+  await stubs.settled();
+  const rows = page.getByRole("region", { name: "My tokens" }).getByRole("row");
+  await expect(rows).toHaveCount(4);
+  overrides["GET /api/v1/me/tokens"] = { json: { items: [] } };
+  await nextPoll(page);
+  await expect(page.getByRole("region", { name: "My tokens" }).getByText("airflow-nightly")).toHaveCount(0);
 });

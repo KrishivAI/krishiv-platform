@@ -328,20 +328,35 @@ impl World {
         Ok(v)
     }
 
-    /// `(object_id, object_name)` of the organization's audit records with `action`, oldest first.
+    /// `(object_id, object_name)` of the organization's audit records of changes made with `action`,
+    /// oldest first.
     async fn records(
         &self,
         action: &str,
     ) -> Result<Vec<(Option<String>, Option<String>)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows = sqlx::query_as(
-            "SELECT object_id, object_name FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT object_id, object_name FROM org_audit_records \
+             WHERE action = $1 AND outcome = 'allowed' ORDER BY at, id",
         )
         .bind(action)
         .fetch_all(&mut *tx)
         .await?;
         tx.rollback().await?;
         Ok(rows)
+    }
+
+    /// How many records with `action` say that the change failed.
+    async fn failed(&self, action: &str) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let n = sqlx::query_scalar(
+            "SELECT count(*) FROM org_audit_records WHERE action = $1 AND outcome = 'failed'",
+        )
+        .bind(action)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(n)
     }
 }
 
@@ -398,7 +413,8 @@ impl World {
     async fn details(&self, action: &str) -> Result<Vec<Value>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows: Vec<(Option<String>,)> = sqlx::query_as(
-            "SELECT details::text FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT details::text FROM org_audit_records \
+             WHERE action = $1 AND outcome = 'allowed' ORDER BY at, id",
         )
         .bind(action)
         .fetch_all(&mut *tx)
@@ -441,6 +457,38 @@ fn names(body: &Value) -> Vec<&str> {
 }
 
 #[tokio::test]
+async fn a_team_keeps_a_name_older_than_the_rules() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let made = w
+        .call(&t, "POST", BASE, None, Some(json!({"name": "loader"})))
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let id = made.body["id"].as_str().ok_or("an id")?.to_owned();
+    w.exec(
+        None,
+        "UPDATE principals SET name = 'Nightly loader', name_key = 'nightly loader' \
+         WHERE org_id = $1 AND name_key = 'loader' AND id <> $2",
+        &[w.org, Uuid::nil()],
+    )
+    .await?;
+
+    // The same legacy name again writes nothing; another one of that form is refused.
+    let url = format!("{BASE}/{id}");
+    let legacy = json!({"name": "Nightly loader"});
+    let same = w
+        .call(&t, "PATCH", &url, Some("\"1\""), Some(legacy))
+        .await?;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.body);
+    assert_eq!(same.etag.as_deref(), Some("\"1\""));
+    let bad = json!({"name": "two words"});
+    let refused = w.call(&t, "PATCH", &url, Some("\"1\""), Some(bad)).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(w.records("team.update").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_admin_makes_reads_pages_renames_and_deletes_teams() -> TestResult {
     let w = World::new().await?;
     let t = w.token(TokenScope::Write).await?;
@@ -463,7 +511,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_teams() -> TestResult {
 
     // A name another team has, by its fold, is 409; a blank one 400.
     let taken = w
-        .call(&t, "POST", BASE, None, Some(json!({"name": "  DATA "})))
+        .call(&t, "POST", BASE, None, Some(json!({"name": "DATA"})))
         .await?;
     assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
     assert_eq!(class(&taken.body), Some(TEAM_NAME_TAKEN));
@@ -549,13 +597,14 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_teams() -> TestResult {
             "PATCH",
             &format!("{BASE}/{id}"),
             Some("\"1\""),
-            Some(json!({"name": "Data eng"})),
+            Some(json!({"name": "Data-eng"})),
         )
         .await?;
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
     assert_eq!(renamed.etag.as_deref(), Some("\"2\""));
-    assert_eq!(renamed.body["name"], json!("Data eng"));
+    assert_eq!(renamed.body["name"], json!("Data-eng"));
     assert_eq!(w.records("team.update").await?.len(), 1);
+    assert_eq!(w.failed("team.update").await?, 2);
 
     let gone = w
         .call(&t, "DELETE", &format!("{BASE}/{id}"), Some("\"2\""), None)
@@ -563,14 +612,14 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_teams() -> TestResult {
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
     assert_eq!(
         w.records("team.delete").await?,
-        [(Some(id.clone()), Some("Data eng".to_owned()))]
+        [(Some(id.clone()), Some("Data-eng".to_owned()))]
     );
     let after = w
         .call(&t, "GET", &format!("{BASE}/{id}"), None, None)
         .await?;
     assert_eq!(after.status, StatusCode::NOT_FOUND);
     // Its name is free again.
-    w.team(&t, "data eng").await?;
+    w.team(&t, "data-eng").await?;
     Ok(())
 }
 
@@ -655,6 +704,7 @@ async fn members_are_added_listed_and_removed_with_events_and_version_raises() -
         );
     }
     assert_eq!(w.records("team.member_add").await?.len(), 2);
+    assert_eq!(w.failed("team.member_add").await?, 5);
     assert_eq!(
         w.details("team.member_add").await?,
         [
@@ -972,6 +1022,7 @@ async fn a_team_bound_to_the_organization_admin_role_is_not_deleted() -> TestRes
     );
     assert!(w.events(team_id).await?.is_empty());
     assert!(w.records("team.delete").await?.is_empty());
+    assert_eq!(w.failed("team.delete").await?, 1);
     let still = w
         .call(&t, "GET", &format!("{BASE}/{team}"), None, None)
         .await?;

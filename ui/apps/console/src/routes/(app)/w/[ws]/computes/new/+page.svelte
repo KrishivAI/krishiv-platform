@@ -9,7 +9,7 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import ComputeForm from "#lib/computes/ComputeForm.svelte";
   import { createBody, emptyForm, type FormValues } from "#lib/computes/form.ts";
   import { computeSizesQuery } from "#lib/computes/queries.ts";

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The route entries of the catalog's platform API (0.2 bundle C1, draft): their paths, verbs,
-//! audit actions and documents. [`super::trash_routes`] mounts the trash's, [`super::browse`] the others.
+//! audit actions and documents. [`super::trash_routes`] mounts the trash's, [`super::branch_routes`] the branches'
+//! (bundle C2), [`super::browse`] the others.
 //!
 //! **Access.** The frame checks only workspace membership (`use` on the workspace); the handlers decide on the
 //! securable, as the Iceberg routes do through the gate: a list answers what `visible()` lets the caller see (hidden
@@ -18,11 +19,13 @@
 //!   non-admin purges only rows without files, and owns every row it deletes.
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::operation::Operation;
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
 
 use super::wire::{
-    CatalogItem, CommitItem, DroppedList, LookupAnswer, ObjectItem, ObjectPatch, PurgeAnswer,
-    SchemaItem, UndropAnswer, UndropRequest,
+    BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer, DroppedList,
+    LookupAnswer, MuteAnswer, ObjectItem, ObjectPatch, PurgeAnswer, RenameRequest, SchemaCreate,
+    SchemaItem, TableStats, UndropAnswer, UndropRequest,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -118,7 +121,34 @@ const DROPPED_QUERY: &[QueryParam] = &[
     ),
 ];
 
+const DROP_QUERY: &[QueryParam] = &[QueryParam::one_of(
+    "cascade",
+    "`true` drops what lies in it with it; without it a catalog or schema with a live child is refused.",
+    &["true", "false"],
+)];
+const SYSTEM_OR_DENIED: Answer = Answer::empty(
+    403,
+    "The caller sees the securable but may not change it, or it lies in the `system` catalog.",
+);
+const STALE: Answer = Answer::empty(
+    412,
+    "The securable changed since the version in `If-Match`.",
+);
+const BAD_COMMENT: Answer = Answer::empty(
+    400,
+    "The comment is longer than 4,000 characters or holds U+0000.",
+);
+const DROP_DONE: Answer = Answer::json(200, "What was dropped.", schema::<DropAnswer>);
+const NOT_EMPTY: Answer = Answer::empty(
+    409,
+    "It holds a live child and `cascade=true` was not sent.",
+);
+
 const NO_READ: Answer = Answer::empty(403, "The caller sees the table but has no `READ` on it.");
+const MUTE_403: Answer = Answer::empty(
+    403,
+    "The caller sees the table but neither owns it nor has `MANAGE` on it.",
+);
 const NOT_VISIBLE: Answer = Answer::empty(404, "No such securable, or the caller cannot see it.");
 const UNDROP_404: Answer = Answer::empty(
     404,
@@ -340,6 +370,67 @@ pub static TABLE_COMMITS: RouteEntry = RouteEntry::new(
     ],
 });
 
+/// `GET /api/v1/w/{ws}/tables/{id}/stats`.
+pub static TABLE_STATS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/tables/{id}/stats",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["id"])
+.doc(Doc {
+    operation_id: "get_table_stats",
+    summary: "The table's statistics trend: the numbers of each commit that moved the head of `main`, newest first, \
+              and its `muted_at`. Needs `READ` on the table, as its commits do.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of statistics.", schema::<TableStats>),
+        NO_READ,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `PUT /api/v1/w/{ws}/tables/{id}/stats/mute`.
+pub static TABLE_MUTE: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/tables/{id}/stats/mute",
+    WS_USE,
+    Audit::Action("table.stats.mute"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "mute_table_stats",
+    summary: "Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume \
+              checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The table's mute.", schema::<MuteAnswer>),
+        MUTE_403,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `DELETE /api/v1/w/{ws}/tables/{id}/stats/mute`.
+pub static TABLE_UNMUTE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/tables/{id}/stats/mute",
+    WS_USE,
+    Audit::Action("table.stats.unmute"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "unmute_table_stats",
+    summary: "Puts a muted table back under the freshness and volume checks. Unmuting a table that is not muted \
+              changes nothing. Needs ownership of the table or `MANAGE` on it.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The table's mute.", schema::<MuteAnswer>),
+        MUTE_403,
+        NOT_VISIBLE,
+    ],
+});
+
 /// `GET /api/v1/w/{ws}/dropped?kind=&within=&parent=&name=`.
 pub static DROPPED: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -481,5 +572,271 @@ pub static CATALOG_PURGE: RouteEntry = RouteEntry::new(
         PURGE_403,
         PURGE_404,
         PURGE_409,
+    ],
+});
+
+const BRANCHES_QUERY: &[QueryParam] = &[QueryParam::optional(
+    "table",
+    "Only the branches that hold this table, by its id or dotted name: its own and the workspace branches made while it \
+     was there.",
+)];
+const NO_BRANCH: Answer = Answer::empty(404, "No such branch, or the caller cannot see its table.");
+
+/// `POST /api/v1/w/{ws}/branches`.
+pub static BRANCH_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/branches",
+    WS_USE,
+    Audit::Action("branch.create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_branch",
+    summary: "Creates a zero-copy branch, metadata only. A workspace branch needs `CREATE BRANCH` on the workspace, a \
+              table branch `READ` on its table.",
+    request: Some(schema::<BranchCreate>),
+    answers: &[
+        Answer::json(201, "The branch.", schema::<BranchItem>),
+        Answer::empty(
+            400,
+            "A name that is not one (`KRISHIV_NAME_RESERVED`: a reserved one), a `table` that does not go with the \
+             scope or is not a managed Iceberg table, or an `expires_at` that is not in the next 90 days.",
+        ),
+        Answer::empty(
+            403,
+            "The caller has no `CREATE BRANCH` on the workspace, or sees the table but has no `READ` on it.",
+        ),
+        Answer::empty(404, "No such table, or the caller cannot see it."),
+        Answer::empty(
+            409,
+            "`KRISHIV_BRANCH_EXISTS`: a live branch has the name. `KRISHIV_TOO_MANY_BRANCHES`: the workspace has 50 \
+             live branches.",
+        ),
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/branches?table=`.
+pub static BRANCHES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/branches",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["id"])
+.query(BRANCHES_QUERY)
+.doc(Doc {
+    operation_id: "list_branches",
+    summary: "The live and the discarding branches, oldest first; a table branch only when the caller sees its table.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of branches.", page_of::<BranchItem>),
+        Answer::empty(404, "`table`: no such table, or the caller cannot see it."),
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/branches/{branch}`.
+pub static BRANCH: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/branches/{branch}",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_branch",
+    summary: "One branch, by id or by the name of a live one.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The branch.", schema::<BranchItem>),
+        NO_BRANCH,
+    ],
+});
+
+/// `DELETE /api/v1/w/{ws}/branches/{branch}`.
+pub static BRANCH_DISCARD: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/branches/{branch}",
+    WS_USE,
+    Audit::Action("branch.discard"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "discard_branch",
+    summary: "Discards a branch, by id or by the name of a live one. Its creator or a workspace admin.",
+    request: None,
+    answers: &[
+        Answer::json(
+            202,
+            "Refused for reads and writes at once; the operation ends when its refs are removed. Sent again by id: \
+             the same operation while it is open.",
+            schema::<Operation>,
+        ),
+        Answer::empty(
+            403,
+            "The caller sees the branch but neither created it nor is a workspace admin.",
+        ),
+        NO_BRANCH,
+    ],
+});
+
+/// `PATCH /api/v1/w/{ws}/catalogs/{cat}`.
+pub static CATALOG_PATCH: RouteEntry = RouteEntry::new(
+    Method::Patch,
+    "/api/v1/w/{ws}/catalogs/{cat}",
+    WS_USE,
+    Audit::Action("catalog.update"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "patch_catalog",
+    summary: "Changes a catalog's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership.",
+    request: Some(schema::<ObjectPatch>),
+    answers: &[
+        Answer::json(200, "The catalog after the change.", schema::<CatalogItem>),
+        BAD_COMMENT,
+        SYSTEM_OR_DENIED,
+        NOT_VISIBLE,
+        STALE,
+    ],
+});
+
+/// `DELETE /api/v1/w/{ws}/catalogs/{cat}`.
+pub static CATALOG_DELETE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/catalogs/{cat}",
+    WS_USE,
+    Audit::Action("catalog.drop"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.query(DROP_QUERY)
+.doc(Doc {
+    operation_id: "drop_catalog",
+    summary: "DROP CATALOG: to the trash with what lies in it (a foreign catalog is deleted). Needs `MANAGE` on it.",
+    request: None,
+    answers: &[DROP_DONE, SYSTEM_OR_DENIED, NOT_VISIBLE, NOT_EMPTY, STALE],
+});
+
+/// `POST /api/v1/w/{ws}/catalogs/{cat}/schemas`.
+pub static SCHEMA_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas",
+    WS_USE,
+    Audit::Action("schema.create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_schema",
+    summary: "CREATE SCHEMA in a catalog. Needs `CREATE SCHEMA` on the catalog, with `USE` on it.",
+    request: Some(schema::<SchemaCreate>),
+    answers: &[
+        Answer::json(201, "The new schema.", schema::<SchemaItem>),
+        Answer::empty(400, "The name or the comment is not one a schema takes."),
+        SYSTEM_OR_DENIED,
+        NOT_VISIBLE,
+        Answer::empty(409, "A live schema of the catalog has this name."),
+    ],
+});
+
+/// `PATCH /api/v1/w/{ws}/schemas/{sch}`.
+pub static SCHEMA_PATCH: RouteEntry = RouteEntry::new(
+    Method::Patch,
+    "/api/v1/w/{ws}/schemas/{sch}",
+    WS_USE,
+    Audit::Action("schema.update"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "patch_schema",
+    summary: "Changes a schema's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership.",
+    request: Some(schema::<ObjectPatch>),
+    answers: &[
+        Answer::json(200, "The schema after the change.", schema::<SchemaItem>),
+        BAD_COMMENT,
+        SYSTEM_OR_DENIED,
+        NOT_VISIBLE,
+        STALE,
+    ],
+});
+
+/// `DELETE /api/v1/w/{ws}/schemas/{sch}`.
+pub static SCHEMA_DELETE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/schemas/{sch}",
+    WS_USE,
+    Audit::Action("schema.drop"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.query(DROP_QUERY)
+.doc(Doc {
+    operation_id: "drop_schema",
+    summary: "DROP SCHEMA: to the trash, with `cascade=true` what lies in it too. Needs `MANAGE` on it.",
+    request: None,
+    answers: &[DROP_DONE, SYSTEM_OR_DENIED, NOT_VISIBLE, NOT_EMPTY, STALE],
+});
+
+/// `DELETE /api/v1/w/{ws}/objects/{id}`.
+pub static OBJECT_DELETE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/objects/{id}",
+    WS_USE,
+    Audit::Action("object.drop"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "drop_object",
+    summary: "DROP of an object: to the trash, or deleted for a kind the trash does not keep and an external table. \
+              Needs `MANAGE` on it.",
+    request: None,
+    answers: &[DROP_DONE, SYSTEM_OR_DENIED, NOT_VISIBLE, STALE],
+});
+
+/// `POST /api/v1/w/{ws}/objects/{id}:rename`.
+pub static OBJECT_RENAME: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/objects/{id}:rename",
+    WS_USE,
+    Audit::Action("object.rename"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "rename_object",
+    summary: "Renames an object, into another schema of its catalog too; its id, grants and edges stay. Needs \
+              `MANAGE` on it, and `CREATE` of its kind on the target schema when it moves.",
+    request: Some(schema::<RenameRequest>),
+    answers: &[
+        Answer::json(200, "The object after the rename.", schema::<ObjectItem>),
+        Answer::empty(400, "The name is not one an object takes, or the schema is of another catalog."),
+        SYSTEM_OR_DENIED,
+        NOT_VISIBLE,
+        Answer::empty(409, "A live object of the target schema has this name."),
+        STALE,
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/catalogs`.
+pub static CATALOG_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/catalogs",
+    WS_USE,
+    Audit::Action("catalog.create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_catalog",
+    summary: "CREATE CATALOG: a managed catalog, owned by the caller. Needs `CREATE CATALOG` on the workspace \
+              (a workspace admin has it).",
+    request: Some(schema::<CatalogCreate>),
+    answers: &[
+        Answer::json(201, "The new catalog.", schema::<CatalogItem>),
+        Answer::empty(400, "The name or the comment is not one a catalog takes."),
+        Answer::empty(403, "The caller may not create a catalog in the workspace."),
+        Answer::empty(409, "A live catalog of the workspace has this name."),
     ],
 });

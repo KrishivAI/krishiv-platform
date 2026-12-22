@@ -5,17 +5,11 @@
 //! data-plane tickets.
 
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
-use krishiv_platform_api::{Audit, Credential, Method, RouteEntry};
+use krishiv_platform_api::{Audit, Method, RouteEntry};
 use serde::{Deserialize, Serialize};
 
 use crate::common::{PrincipalKind, WS_ADMIN, WS_USE};
 use crate::org::{Member, NewMember};
-
-/// `RUN` on the compute named in the path (section 3a rule 4).
-const COMPUTE_RUN: Credential = Credential::Needs {
-    verb: "run",
-    resource_kind: "compute",
-};
 
 /// One principal the Share picker offers: nothing else of it (no state, credentials or bindings).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -49,6 +43,21 @@ pub struct ComputeToken {
     pub expires_at: String,
 }
 
+/// The page's statement token for one compute (HQ14-1): its audience is the compute's own, it lives 10 minutes and
+/// is held in memory only.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct StatementToken {
+    /// The token, for `Authorization: Bearer` on the compute's statement routes.
+    pub token: krishiv_platform_types::Secret,
+    /// When it ends (RFC 3339). The page mints again before then, and after a `401`.
+    #[schema(format = DateTime)]
+    pub expires_at: String,
+    /// The compute (`cmp_...`).
+    pub compute: String,
+    /// Where the statement routes answer: the compute's `endpoints.statements`.
+    pub endpoint: String,
+}
+
 /// `POST …/statement-tokens`: `{}` for the page's statement token (HQ2), or a handle-bound one (HQ2a): `statement`
 /// and `space` together. A body with one of the two only is refused (`400 invalid_request`), and the document says
 /// so: its schema is one of the two forms, each closed.
@@ -58,8 +67,8 @@ pub struct StatementTokenRequest {
     /// The statement handle the token is bound to (HQ2a); set with `space`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statement: Option<String>,
-    /// The space the statement runs in; the caller needs `USE` on it instead of `RUN` on the compute. Set with
-    /// `statement`.
+    /// The space the statement runs in; set with `statement`. Once this form is served, the caller needs `USE` on
+    /// the space instead of `RUN` on the compute.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
 }
@@ -109,7 +118,7 @@ impl utoipa::PartialSchema for StatementTokenRequest {
             .additional_properties(Some(closed()));
         let bound = ObjectBuilder::new()
             .schema_type(Type::Object)
-            .description(Some("A token bound to one statement handle (HQ2a)."))
+            .description(Some("A token bound to one statement handle (HQ2a). Not served yet: `400`."))
             .property(
                 "statement",
                 text("The statement handle the token is bound to."),
@@ -117,8 +126,8 @@ impl utoipa::PartialSchema for StatementTokenRequest {
             .property(
                 "space",
                 text(
-                    "The space the statement runs in; the caller needs `USE` on it instead of `RUN` on the \
-                     compute.",
+                    "The space the statement runs in. Once this form is served, the caller needs `USE` on the \
+                     space instead of `RUN` on the compute.",
                 ),
             )
             .required("statement")
@@ -126,8 +135,8 @@ impl utoipa::PartialSchema for StatementTokenRequest {
             .additional_properties(Some(closed()));
         OneOfBuilder::new()
             .description(Some(
-                "`POST …/statement-tokens`: `{}` for the page's statement token, or `statement` and `space` \
-                 together for a handle-bound one.",
+                "`POST …/statement-tokens`: no body or `{}` for the page's statement token. `statement` and \
+                 `space` together ask for a handle-bound one, which is not served yet (`400`).",
             ))
             .item(page)
             .item(bound)
@@ -269,13 +278,19 @@ pub static PRINCIPALS: RouteEntry = RouteEntry::new(
 });
 
 /// `POST /api/v1/w/{ws}/computes/{compute}/tokens`.
+///
+/// The route table asks `USE` on the workspace and the handler asks `RUN` on the compute (section 3a rule 4), as the
+/// statement routes do: the route's check knows workspace roles only, so it would refuse a member whose `RUN` is a
+/// grant on this one compute, and answer `403` where a hidden compute is `404`. A refusal of `RUN` is the decision's
+/// own record, `compute.run`, as a statement's is.
 pub static COMPUTE_TOKEN: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/computes/{compute}/tokens",
-    COMPUTE_RUN,
+    WS_USE,
     Audit::Action("token.compute"),
 )
 .phase(1)
+.records_own_denials()
 .doc(Doc {
     operation_id: "create_compute_token",
     summary: "A compute token for the caller; checks `RUN` on the compute.",
@@ -289,6 +304,7 @@ pub static COMPUTE_TOKEN: RouteEntry = RouteEntry::new(
 /// rule 4a's order. An empty body needs `RUN` on the compute; a body with `statement` and `space` needs `USE` on the
 /// space in place of `RUN`, and its three refusals (no `USE`, a space of another compute, another person's handle)
 /// answer one `404`. A `RUN` check here would refuse the second case before the handler, and before its one answer.
+/// A refusal of `RUN` is the decision's own record, `compute.run`, so the route writes none of its own.
 pub static STATEMENT_TOKEN: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/computes/{compute}/statement-tokens",
@@ -296,11 +312,13 @@ pub static STATEMENT_TOKEN: RouteEntry = RouteEntry::new(
     Audit::Action("token.statement"),
 )
 .phase(1)
+.records_own_denials()
+.optional_body()
 .doc(Doc {
     operation_id: "create_statement_token",
-    summary: "The page's statement token (`RUN` on the compute), or with `statement` and `space` a handle-bound one (`USE` on the space instead); the handler checks which.",
+    summary: "The page's statement token (`RUN` on the compute). A handle-bound one (`statement` and `space`) is not served yet: `400`.",
     request: Some(schema::<StatementTokenRequest>),
-    answers: &[Answer::json(201, "The token.", schema::<ComputeToken>)],
+    answers: &[Answer::json(201, "The token.", schema::<StatementToken>)],
 });
 
 /// `POST /api/v1/w/{ws}/tickets`.

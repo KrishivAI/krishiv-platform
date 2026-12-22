@@ -9,7 +9,7 @@ mod common;
 
 use std::io::Read as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -426,7 +426,10 @@ async fn a_real_container_has_the_limits_mount_and_no_restart() -> TestResult {
         let install = InstallId(fresh());
         let _cleanup = Cleanup(install);
         let b = DockerBackend::new(config(&scratch, rootless)?, install, engine, Probe).await?;
-        let s = spec(IMAGE);
+        let mut s = spec(IMAGE);
+        s.resource_groups = Some("{}".into());
+        s.engine_config
+            .push(("test.replaceGroups".into(), "true".into()));
         b.validate(&s).await?;
         let r = b.create(&s).await?;
         let id = container_of(&r)?;
@@ -442,9 +445,15 @@ async fn a_real_container_has_the_limits_mount_and_no_restart() -> TestResult {
             .await?,
             format!("{0} {0} 500000000", 128 << 20)
         );
+        let mounts = inspect(&id, "{{range .Mounts}}{{println .Destination .RW}}{{end}}").await?;
+        let mut mounts: Vec<&str> = mounts.lines().filter(|l| !l.is_empty()).collect();
+        mounts.sort_unstable();
         assert_eq!(
-            inspect(&id, "{{range .Mounts}}{{.Destination}} {{.RW}}{{end}}").await?,
-            "/var/run/krishiv/identity false"
+            mounts,
+            [
+                "/var/run/krishiv/groups true",
+                "/var/run/krishiv/identity false"
+            ]
         );
         assert_eq!(
             inspect(
@@ -476,6 +485,17 @@ async fn a_real_container_has_the_limits_mount_and_no_restart() -> TestResult {
         let seen = b.observe(&r).await?;
         assert_eq!(seen.state, ObservedState::Running);
         assert_eq!(seen.reported_member, Some(s.member_id));
+        // The member replaced its group file as the engine does (a file beside it, a rename), and locked its
+        // directory: the delete below removes it all the same.
+        let groups = b.dir(s.member_id).join("groups");
+        assert_eq!(
+            std::fs::metadata(&groups)?.permissions().mode() & 0o7777,
+            0o500
+        );
+        assert_eq!(
+            std::fs::read_to_string(groups.join("resource-groups.json"))?,
+            "{\"replaced\": true}"
+        );
         // The container's environment holds only what the image sets: nothing of `platformd`'s.
         let env = inspect(&id, "{{range .Config.Env}}{{println .}}{{end}}").await?;
         assert!(
@@ -484,6 +504,7 @@ async fn a_real_container_has_the_limits_mount_and_no_restart() -> TestResult {
             "{env}"
         );
         b.delete(&r).await?;
+        assert!(!b.dir(s.member_id).exists());
         assert_eq!(b.observe(&r).await?.state, ObservedState::Absent);
         Ok(())
     })

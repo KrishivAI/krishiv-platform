@@ -54,7 +54,7 @@ pub enum EmbeddedOutputs {
 }
 
 /// The answer to a read.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub struct NotebookView {
     /// The file's id.
     pub file_id: String,
@@ -81,6 +81,17 @@ pub struct NotebookView {
     pub written_at: Option<String>,
     /// The notebook, as nbformat JSON.
     pub notebook: Value,
+}
+
+impl std::fmt::Debug for NotebookView {
+    /// The notebook is left out: code never reaches a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NotebookView")
+            .field("file_id", &self.file_id)
+            .field("size", &self.size)
+            .field("read_only", &self.read_only)
+            .finish_non_exhaustive()
+    }
 }
 
 impl NotebookView {
@@ -198,6 +209,7 @@ mod tests {
             view.notebook["cells"][0]["outputs"][0]["text"],
             json!(MARKER)
         );
+        assert!(!format!("{view:?}").contains(MARKER));
         Ok(())
     }
 

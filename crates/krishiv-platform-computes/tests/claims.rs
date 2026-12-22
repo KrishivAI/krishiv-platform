@@ -9,11 +9,13 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_computes::backend::{BackendRef, ClientEndpoints};
 use krishiv_platform_computes::claims::{
     self, ComputeClaim, ComputeKey, FirstInterval, LEASE, NewMember, OpenInterval, StartCause,
+    Switch,
 };
 use krishiv_platform_computes::compute_state::{DesiredState, StopReason};
 use krishiv_platform_computes::member::MemberState;
 use krishiv_platform_computes::reconcile::{self, Action, Policy};
 use krishiv_platform_computes::refusal::StartRefusal;
+use krishiv_platform_store::StoreError;
 use krishiv_platform_testkit::TestDb;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -270,10 +272,11 @@ async fn a_pass_writes_its_member_interval_events_and_stop_under_the_fence() -> 
     assert_eq!(
         before,
         [
-            (3, "running".to_owned(), None, 1),
-            (4, "running".to_owned(), None, 1)
+            (4, "running".to_owned(), None, 1),
+            (5, "running".to_owned(), None, 1),
+            (6, "running".to_owned(), None, 1)
         ],
-        "the commit published both names, one version each, after the pending member's two"
+        "the commit published all three names, one version each, after the pending member's three"
     );
 
     let stop = later(5)?;
@@ -302,10 +305,11 @@ async fn a_pass_writes_its_member_interval_events_and_stop_under_the_fence() -> 
     assert_eq!(
         after,
         [
-            (5, "running".to_owned(), Some("crash_loop".to_owned()), 1),
-            (6, "running".to_owned(), Some("crash_loop".to_owned()), 1)
+            (7, "running".to_owned(), Some("crash_loop".to_owned()), 1),
+            (8, "running".to_owned(), Some("crash_loop".to_owned()), 1),
+            (9, "running".to_owned(), Some("crash_loop".to_owned()), 1)
         ],
-        "the member still serves; the refusal moved both rows"
+        "the member still serves; the refusal moved all three rows"
     );
 
     let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
@@ -644,5 +648,204 @@ async fn a_lease_from_a_clock_that_was_ahead_counts_as_lapsed() -> TestResult {
         claims::fence(&db.store, &far, now, LEASE).await?.is_none(),
         "the old holder writes nothing"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_switch_swaps_who_takes_sessions_and_cuts_the_bill_in_one_commit() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "kb1g").await?;
+    let now = later(1)?;
+    let c = claimed(&db, Uuid::new_v4(), now).await?.ok_or("claim")?;
+    let (old_id, new_id) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    for (id, accepts_new) in [(old_id, true), (new_id, false)] {
+        f.insert_member(
+            &NewMember {
+                id,
+                size: "small".to_owned(),
+                start_cause: StartCause::Start,
+                accepts_new,
+                created_at: now,
+            },
+            None,
+        )
+        .await?;
+    }
+    f.commit().await?;
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let snap = f.snapshot(now).await?.ok_or("snapshot")?;
+    let mut rows = Vec::new();
+    for mut m in snap.members {
+        m.state = MemberState::Running;
+        m.address = Some("127.0.0.1:15003".to_owned());
+        m.started_at = Some(now);
+        m.ready_at = Some(now);
+        assert!(f.update_member(&m, now).await?);
+        let (billable, reason) = if m.accepts_new {
+            (true, "normal")
+        } else {
+            (false, "replace_overlap")
+        };
+        f.open_interval(&OpenInterval {
+            member: &m,
+            compute_name: "etl",
+            started_at: now,
+            billable,
+            bill_reason: reason,
+            first: Some(FirstInterval {
+                start_kind: "person",
+                start_path: "cold",
+            }),
+        })
+        .await?;
+        rows.push(m);
+    }
+    f.commit().await?;
+    let old = rows.iter().find(|m| m.id == old_id).ok_or("old")?;
+    let new = rows.iter().find(|m| m.id == new_id).ok_or("new")?;
+
+    let at = later(30)?;
+    let mut f = claims::fence(&db.store, &c, at, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let switch = Switch {
+        new,
+        old,
+        compute_name: "etl",
+        at,
+    };
+    assert!(f.switch(&switch).await?);
+    f.commit().await?;
+
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let members: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT id, state, accepts_new FROM compute_members WHERE compute_id = $1 ORDER BY id",
+    )
+    .bind(key.compute_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    assert_eq!(
+        members,
+        [
+            (old_id, "draining".to_owned(), false),
+            (new_id, "running".to_owned(), true)
+        ]
+    );
+    let intervals: Vec<(Uuid, bool, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT member_id, billable, bill_reason, stopped_at IS NULL, stop_reason \
+         FROM compute_intervals WHERE compute_id = $1 ORDER BY started_at, stopped_at NULLS LAST, member_id",
+    )
+    .bind(key.compute_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut open: Vec<_> = intervals
+        .iter()
+        .filter(|i| i.3)
+        .map(|i| (i.0, i.1, i.2.as_str()))
+        .collect();
+    open.sort();
+    let mut want = [(new_id, true, "normal"), (old_id, false, "replace_overlap")];
+    want.sort();
+    assert_eq!(
+        open, want,
+        "after the switch: new billed, old's drain an overlap"
+    );
+    let mut closed: Vec<_> = intervals
+        .iter()
+        .filter(|i| !i.3)
+        .map(|i| (i.0, i.1, i.2.as_str(), i.4.as_deref()))
+        .collect();
+    closed.sort();
+    let mut want = [
+        (new_id, false, "replace_overlap", Some("Switched")),
+        (old_id, true, "normal", Some("Replaced")),
+    ];
+    want.sort();
+    assert_eq!(closed, want);
+    tx.commit().await?;
+
+    // The same switch again finds nothing as the decision saw it and writes nothing.
+    let mut f = claims::fence(&db.store, &c, at, LEASE)
+        .await?
+        .ok_or("fence")?;
+    assert!(!f.switch(&switch).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_switch_whose_old_member_no_longer_serves_is_refused_and_leaves_the_new_one_as_it_was()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "kb1g-refuse").await?;
+    let now = later(1)?;
+    let c = claimed(&db, Uuid::new_v4(), now).await?.ok_or("claim")?;
+    let (old_id, new_id) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    // Neither member takes sessions: the old one has already stopped serving.
+    for id in [old_id, new_id] {
+        f.insert_member(
+            &NewMember {
+                id,
+                size: "small".to_owned(),
+                start_cause: StartCause::Start,
+                accepts_new: false,
+                created_at: now,
+            },
+            None,
+        )
+        .await?;
+    }
+    f.commit().await?;
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let snap = f.snapshot(now).await?.ok_or("snapshot")?;
+    let mut rows = Vec::new();
+    for mut m in snap.members {
+        m.state = MemberState::Running;
+        m.address = Some("127.0.0.1:15003".to_owned());
+        m.started_at = Some(now);
+        m.ready_at = Some(now);
+        assert!(f.update_member(&m, now).await?);
+        rows.push(m);
+    }
+    f.commit().await?;
+    let old = rows.iter().find(|m| m.id == old_id).ok_or("old")?;
+    let new = rows.iter().find(|m| m.id == new_id).ok_or("new")?;
+
+    let at = later(30)?;
+    let mut f = claims::fence(&db.store, &c, at, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let refused = f
+        .switch(&Switch {
+            new,
+            old,
+            compute_name: "etl",
+            at,
+        })
+        .await;
+    assert!(
+        matches!(refused, Err(StoreError::Refused(_))),
+        "{refused:?}"
+    );
+    // The caller drops the fence: the first update rolls back with the transaction.
+    drop(f);
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let new_takes: bool = sqlx::query_scalar(
+        "SELECT accepts_new FROM compute_members WHERE compute_id = $1 AND id = $2",
+    )
+    .bind(key.compute_id)
+    .bind(new_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    assert!(!new_takes, "the new member was left as it was");
     Ok(())
 }
