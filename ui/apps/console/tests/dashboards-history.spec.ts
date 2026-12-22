@@ -96,7 +96,7 @@ test("another filter keeps the panel open", async ({ page }) => {
 test("a restore names the version and the object's own, then shows the new current one", async ({ page }) => {
   const { stubs } = await open(page, HISTORY_PAGE);
   await versions(page).nth(2).click();
-  const restored = historyPage({ title: "Sales, restored" })[`GET ${BASE}`]?.json as object;
+  const restored = [historyPage({ title: "Sales, restored" })[`GET ${BASE}`]].flat()[0]?.json as object;
   await page.route(`**${BASE}:restore`, async (route) => {
     const body = { ...restored, version: 4 };
     await page.route(`**${BASE}`, (r) => r.fulfill({ json: body }));
