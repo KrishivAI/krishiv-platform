@@ -213,6 +213,14 @@ pub struct CatalogColumn {
     pub comment: Option<String>,
     /// A column mask applies for the caller.
     pub masked: bool,
+    /// A metric view's column: the dimension or measure it is, by its name in the definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub field: Option<String>,
+    /// A metric view's column is a measure. Left out of every other column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub measure: Option<bool>,
 }
 
 /// A merge patch's field that may be `null`: absent is `None`, `null` is `Some(None)`.
