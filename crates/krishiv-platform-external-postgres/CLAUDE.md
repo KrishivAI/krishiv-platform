@@ -1,0 +1,18 @@
+# krishiv-platform-external-postgres
+
+Layer 1. The one client for a **customer's** Postgres. Our own database is `krishiv-platform-store` over `sqlx`:
+never mix the two.
+No other crate depends on `tokio-postgres` (`xtask/layers.toml`); take `Client`, `Row` and `types` from here.
+
+- `src/guard.rs` `Guard`: the stream the driver reads. Until the sign-in is over only SCRAM's messages in their order,
+  or an error, pass; the rest ends the connection before the driver sees it. After it, only message lengths are checked.
+  The server's password rounds are limited too.
+  **A new message or method is refused until somebody adds it here with a test.**
+- `tls.rs` `ServerTls`: `verify-full` or `verify-ca` over rustls (aws-lc-rs), the certificate's hash for channel binding.
+- `connect.rs` `connect`: a socket in, a `Client` and its `Driver` out. The caller resolves the name and applies the
+  egress rule; this crate opens no socket. `Transport::Loopback` checks the socket's peer, not a name.
+- `error.rs` `ConnectError`: no text from the server in any of them. A server's own `message`, if a later caller
+  needs it, is a field of its own and never part of `Display`.
+
+Tests: `tests/sign_in.rs` runs a scripted server with its own SCRAM (plain and TLS); no Postgres needed.
+`tests/real_servers.rs` runs against real servers.
