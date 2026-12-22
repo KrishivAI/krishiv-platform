@@ -1,3 +1,5 @@
 {
-  "catalog": "Catalog and files"
+  "index": "The console",
+  "catalog": "Catalog and files",
+  "admin": "Administration"
 }

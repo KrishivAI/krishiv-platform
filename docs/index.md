@@ -12,7 +12,9 @@ in review, or the design; its note says which, and values that are only design a
 - [Architecture](concepts/architecture.md): control plane, computes, storage and PostgreSQL, and what runs where.
 - [Workspaces and tenancy](concepts/workspaces-and-tenancy.md): organization, workspace and project, and what separates them.
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
+- [The console](console/index.md): Home, the menu, search and shortcuts, your profile and personal access tokens.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
+- [Administration](console/admin.md): people, teams, service principals, sign-in rules and workspaces for organization admins.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
 - [Connect an agent](agents/connect-an-agent.md): the platform MCP's address, signing in and the setup for each client.
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.
