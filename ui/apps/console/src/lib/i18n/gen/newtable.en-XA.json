@@ -96,7 +96,8 @@
   "creating": "[Çréátîñg thé táblé… ······]",
   "appending": "[Åddîñg thé röwš… ·····]",
   "writeFailed": "[Thé löád fáîléd. ·····]",
-  "outcomeUnknown": "[Ît îš ñöt kñöwñ whéthér thé röwš réáçhéd {table}. Löök át thé táblé'š Hîštörý béföré ýöü löád thé fîlé ágáîñ: á šéçöñd löád çöüld ádd thé röwš twîçé. ··························································]",
+  "outcomeUnknown": "[Ît îš ñöt kñöwñ whéthér thé röwš réáçhéd {table}. Löök át thé táblé'š Hîštörý: á šéçöñd löád çöüld ádd thé röwš twîçé. Îf thé röwš áré ñöt théré, štárt övér tö löád thé fîlé ágáîñ. ······································································]",
+  "startOver": "[Štárt övér ··]",
   "openTable": "[Öpéñ thé táblé ····]",
   "fileChanged": "[Thé fîlé çháñgéd áftér ýöü réád ît, šö ñöthîñg wáš löádéd. Réád ît ágáîñ áñd çhéçk îtš çölümñš. ····································]",
   "readChanged": "[Réád thé fîlé ágáîñ ······]"

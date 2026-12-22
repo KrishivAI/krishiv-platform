@@ -2079,15 +2079,41 @@ test.describe("Table from a file", () => {
   });
 
   test("an outcome nobody knows sends the person to the table, not to a second load", async ({ page }) => {
-    await openPage(page, failedWrite({ class: "KRISHIV_LOAD_OUTCOME_UNKNOWN", message: "The outcome is unknown." }));
+    const { runs } = await openPage(
+      page,
+      failedWrite({ class: "KRISHIV_LOAD_OUTCOME_UNKNOWN", message: "The outcome is unknown." }),
+    );
     await toTarget(page, EMPTY);
-    await page.getByRole("button", { name: "Create the table" }).click();
+    await page.getByLabel("Add the rows to an existing table", { exact: false }).check();
+    const add = page.getByRole("button", { name: "Add the rows" });
+    await add.click();
     const alert = page.getByRole("alert");
     await expect(alert).toContainText("It is not known whether the rows reached main.raw.orders.");
     await expect(alert.getByRole("link", { name: "Open the table" })).toHaveAttribute(
       "href",
       "/w/acme/catalog/main/raw/orders",
     );
+    await expect(add).toHaveCount(0);
+    // Neither the other mode nor another case of the name makes it another table.
+    await page.getByLabel("Create a new table").check();
+    const table = page.getByLabel("Table", { exact: true });
+    await table.fill("Orders");
+    await expect(alert).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create the table" })).toHaveCount(0);
+    // Another table is another load; coming back to the first one is not.
+    await table.fill("orders_2");
+    await expect(alert).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create the table" })).toBeEnabled();
+    await table.fill("orders");
+    await expect(page.getByRole("button", { name: "Create the table" })).toHaveCount(0);
+    expect(runs).toHaveLength(2);
+    // Starting over is the person's own decision.
+    await alert.getByRole("button", { name: "Start over" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: "File" }).first()).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+    expect(runs).toHaveLength(2);
   });
 
   test("a column of a type a load cannot write is shown, named as left out, and not sent", async ({ page }) => {

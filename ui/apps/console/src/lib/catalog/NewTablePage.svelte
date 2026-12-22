@@ -186,6 +186,10 @@
     step = 1;
     plans = [];
     readId = undefined;
+    // Starting over is the person's own choice to load again, also after a load whose outcome is unknown.
+    unknown = [];
+    writeId = undefined;
+    writeError = undefined;
   }
 
   // The compute, as the Sample tab picks it (the frame's choice).
@@ -303,16 +307,28 @@
   let written = $state<readonly [string, string, string]>();
   const writeRun = createQuery(() => loadQuery(ws, writeId));
 
+  /** What a load puts where: this version of the file, into this table (names compare without case). */
+  const placeOf = (of: string | undefined, to: readonly string[]) => JSON.stringify([of, ...to]).toLowerCase();
+  // The loads whose outcome nobody knows. The same rows into the same table are not offered again, whatever the
+  // columns, compute or mode: they could be there already. Another table, or starting over, is a new load.
+  let unknown = $state<string[]>([]);
+  let writtenPlace = "";
+  const held = $derived(unknown.includes(placeOf(version, target)));
+  $effect(() => {
+    if (writeFailure?.class === OUTCOME_UNKNOWN && !unknown.includes(writtenPlace)) unknown.push(writtenPlace);
+  });
+
   // The key of a load whose answer did not come: a retry of the same request sends it again, so a load the server
   // took is not run twice (a refused load frees its key). A load taken, or another request, starts a new key: a load
   // that failed cannot run again on its old one.
   let writeKey: { of: string; key: string } | undefined;
   async function write() {
-    if (!compute || busyWriting || !named || volId === undefined || version === undefined) return;
+    if (!compute || busyWriting || held || !named || volId === undefined || version === undefined) return;
     writing = true;
     writeError = undefined;
     writeId = undefined;
     const to = target;
+    const place = placeOf(version, to);
     const load: LoadRequest = {
       compute: compute.name,
       source: { volume: volId, path, version },
@@ -324,9 +340,11 @@
     const of = JSON.stringify(load);
     if (writeKey?.of !== of) writeKey = { of, key: crypto.randomUUID() };
     try {
-      writeId = (await startLoad(ws, load, writeKey.key)).id;
+      const { id } = await startLoad(ws, load, writeKey.key);
       writeKey = undefined;
       written = to;
+      writtenPlace = place;
+      writeId = id;
     } catch (e) {
       writeError = e;
     } finally {
@@ -668,7 +686,14 @@
       </ul>
     </section>
     {#if !named}<p role="status">{m.nameNeeded()}</p>{/if}
-    {#if fileChanged}
+    {#if held}
+      <div class="n-err" role="alert">
+        <p>{m.outcomeUnknown({ table: target.join(".") })}</p>
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf -->
+        <a href={addressOf(ws, ...target)}>{m.openTable()}</a>
+        <button class="k-btn k-btn--sm" type="button" onclick={another}>{m.startOver()}</button>
+      </div>
+    {:else if fileChanged}
       <div class="n-err" role="alert">
         <p>{m.fileChanged()}</p>
         <button class="k-btn k-btn--sm" type="button" onclick={previewAgain}>{m.readChanged()}</button>
@@ -678,13 +703,7 @@
     {:else if writeRun.isError}
       <!-- The write was sent; only its status read failed, so the retry asks again and never resends it. -->
       <ErrorState read error={writeRun.error} onRetry={() => writeRun.refetch()} />
-    {:else if writeFailure?.class === OUTCOME_UNKNOWN && written}
-      <div class="n-err" role="alert">
-        <p>{m.outcomeUnknown({ table: written.join(".") })}</p>
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf -->
-        <a href={addressOf(ws, ...written)}>{m.openTable()}</a>
-      </div>
-    {:else if ended(writeRun.data) && writeRun.data?.state !== "succeeded"}
+    {:else if ended(writeRun.data) && writeRun.data?.state !== "succeeded" && writeFailure?.class !== OUTCOME_UNKNOWN}
       <p class="n-err" role="alert">{writeFailure?.message ?? m.writeFailed()}</p>
     {/if}
     <div class="n-nav">
@@ -692,7 +711,7 @@
       <span class="n-grow"></span>
       {#if busyWriting}
         <span role="status">{progress}</span>
-      {:else}
+      {:else if !held}
         <button
           class="k-btn k-btn--primary"
           type="button"

@@ -96,7 +96,8 @@
   "creating": "Creating the table…",
   "appending": "Adding the rows…",
   "writeFailed": "The load failed.",
-  "outcomeUnknown": "It is not known whether the rows reached {table}. Look at the table's History before you load the file again: a second load could add the rows twice.",
+  "outcomeUnknown": "It is not known whether the rows reached {table}. Look at the table's History: a second load could add the rows twice. If the rows are not there, start over to load the file again.",
+  "startOver": "Start over",
   "openTable": "Open the table",
   "fileChanged": "The file changed after you read it, so nothing was loaded. Read it again and check its columns.",
   "readChanged": "Read the file again"

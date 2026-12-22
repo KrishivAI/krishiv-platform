@@ -91,7 +91,8 @@ export const copying = (): string => msg("newtable", "copying", "Copying the fil
 export const creating = (): string => msg("newtable", "creating", "Creating the table…");
 export const appending = (): string => msg("newtable", "appending", "Adding the rows…");
 export const writeFailed = (): string => msg("newtable", "writeFailed", "The load failed.");
-export const outcomeUnknown = (values: { table: string | number }): string => msg("newtable", "outcomeUnknown", "It is not known whether the rows reached {table}. Look at the table's History before you load the file again: a second load could add the rows twice.", values);
+export const outcomeUnknown = (values: { table: string | number }): string => msg("newtable", "outcomeUnknown", "It is not known whether the rows reached {table}. Look at the table's History: a second load could add the rows twice. If the rows are not there, start over to load the file again.", values);
+export const startOver = (): string => msg("newtable", "startOver", "Start over");
 export const openTable = (): string => msg("newtable", "openTable", "Open the table");
 export const fileChanged = (): string => msg("newtable", "fileChanged", "The file changed after you read it, so nothing was loaded. Read it again and check its columns.");
 export const readChanged = (): string => msg("newtable", "readChanged", "Read the file again");
