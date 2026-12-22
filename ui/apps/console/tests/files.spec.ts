@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The Files page: the volumes a person may read, the files of the open one, and files dropped onto them.
 import { expect, test, type Page } from "@playwright/test";
-import { FILES_PAGE, NO_VOLUMES, NOW, stubApi, type Overrides } from "./stubs";
+import { FILES_PAGE, MY_FILES_LOOKUP, MY_FILES_PAGE, NO_VOLUMES, NOW, refusal, stubApi, type Overrides } from "./stubs";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const LANDING = "/w/acme/files/main/raw/landing";
@@ -36,6 +36,50 @@ test("lists the volumes of every schema, and opens one beside them", async ({ pa
     "href",
     "/w/acme/catalog/main/raw/landing",
   );
+});
+
+test("the person's own volume comes first as My files, once, and another person's keeps its name", async ({ page }) => {
+  await open(page, "/w/acme/files", MY_FILES_PAGE);
+  await expect(places(page).getByRole("link")).toHaveText([
+    /^\s*My files\s*users\.asha\.files\s*$/,
+    /landing\s*main\.raw/,
+    /invoices\s*main\.sales/,
+    /^\s*files\s*users\.ben\s*$/,
+  ]);
+  await places(page)
+    .getByRole("link", { name: /My files/ })
+    .click();
+  await expect(page).toHaveURL(/\/w\/acme\/files\/users\/asha\/files$/);
+  await expect(places(page).locator("[aria-current=page]")).toContainText("My files");
+  await expect(page.getByText("Your own files live here.")).toBeVisible();
+});
+
+test("My files is there in a workspace with no other volume, and while the others fail", async ({ page }) => {
+  const mine = { [MY_FILES_LOOKUP]: MY_FILES_PAGE[MY_FILES_LOOKUP] ?? [] };
+  await open(page, "/w/acme/files", { ...NO_VOLUMES, ...mine });
+  await expect(places(page).getByRole("link")).toHaveText([/My files/]);
+  await expect(page.getByRole("heading", { name: "No volumes yet" })).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
+  await stubApi(page, { ...NO_VOLUMES, ...mine, [`GET ${W}/catalogs`]: refusal(403, "forbidden") });
+  await page.reload();
+  await expect(places(page).getByRole("alert")).toBeVisible();
+  await expect(places(page).getByRole("link", { name: /My files/ })).toBeVisible();
+});
+
+test("a failed read of My files costs none of the others", async ({ page }) => {
+  await open(page, "/w/acme/files", { ...FILES_PAGE, [MY_FILES_LOOKUP]: refusal(503, "unavailable") });
+  await expect(places(page).getByRole("link")).toHaveText([/landing/, /invoices/]);
+  await expect(places(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("on a phone My files opens from the list, and says it is the person's own", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "/w/acme/files", MY_FILES_PAGE);
+  await places(page)
+    .getByRole("link", { name: /My files/ })
+    .click();
+  await expect(page.getByText("Your own files live here.")).toBeVisible();
+  await expect(places(page)).toHaveCount(0);
 });
 
 test("the open volume's own entry leads back to its root", async ({ page }) => {

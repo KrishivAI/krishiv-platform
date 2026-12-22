@@ -7,6 +7,8 @@ import { msg, plural, register } from "../runtime.svelte";
 register("filespage", { "en-XA": () => import("./filespage.en-XA.json") });
 
 export const filesPlaces = (): string => msg("filespage", "filesPlaces", "Volumes");
+export const filesMine = (): string => msg("filespage", "filesMine", "My files");
+export const filesMineEmptyBody = (): string => msg("filespage", "filesMineEmptyBody", "Your own files live here. Upload files, or copy them in with krishiv fs cp.");
 export const filesPick = (): string => msg("filespage", "filesPick", "Choose a volume");
 export const filesPickBody = (): string => msg("filespage", "filesPickBody", "Its files and folders show here.");
 export const filesNoVolumes = (): string => msg("filespage", "filesNoVolumes", "No volumes yet");

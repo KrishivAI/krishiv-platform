@@ -37,12 +37,15 @@
     vol,
     name,
     versioned,
+    emptyBody,
   }: {
     ws: string;
     vol: string;
     name: string;
     /** Whether the volume keeps versions of its files. */
     versioned: boolean;
+    /** What a folder without files says, in place of the usual hint. */
+    emptyBody?: string;
   } = $props();
 
   const client = useQueryClient();
@@ -273,7 +276,7 @@
   {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if level.folders.length === 0 && level.files.length === 0 && !list.hasNextPage}
-    <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
+    <Empty title={m.filesEmptyTitle()} body={emptyBody ?? m.filesEmptyBody()} icon="db" />
   {:else}
     <div class="k-grid-wrap">
       <table class="k-grid k-grid--cards" aria-label={tabFiles()}>
