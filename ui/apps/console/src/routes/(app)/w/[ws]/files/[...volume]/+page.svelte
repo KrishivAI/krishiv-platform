@@ -13,7 +13,9 @@
   import { placesOf, placesQuery } from "#lib/files/places.ts";
   import * as m from "#lib/i18n/gen/filespage.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import * as sh from "#lib/i18n/gen/share.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import ShareActions from "#lib/share/ShareActions.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
@@ -57,6 +59,10 @@
   <div class="fp" class:fp-two={!narrow.current && (chosen || volumes.length > 0)}>
     {#if listed}
       <nav class="fp-places" aria-label={m.filesPlaces()}>
+        <ul>
+          <li><a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })}>{sh.withMe()}</a></li>
+          <li><a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })}>{sh.byMe()}</a></li>
+        </ul>
         {#if places.isPending}
           <Loading stage={m.filesReading()} />
         {:else if places.isError && !places.isFetchNextPageError}
@@ -98,6 +104,7 @@
           <h2 id="fp-volume">{found?.full_name ?? parts.join(".")}</h2>
           {#if found}
             <a href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: pathOf(parts) })}>{m.filesInCatalog()}</a>
+            {#key found.id}<ShareActions {ws} object={`volume/${found.id}`} name={found.full_name} />{/key}
           {/if}
         </div>
         {#if name === undefined}

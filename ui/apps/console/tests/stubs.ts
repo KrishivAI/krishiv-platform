@@ -938,10 +938,11 @@ export const WS_MEMBERS = {
 
 /** A service principal that is not a member of acme. */
 export const NIGHTLY = { id: "sp_01jde6x3rgf8xsrbaebxn7q3ad", kind: "service_principal", name: "nightly-load" };
+/** An agent of acme: only the search of the workspace, which the Share dialog uses, answers agents. */
+const FORECASTER = { id: "agt_01jde6x3rgf8xsrbaebxn7q3ae", kind: "agent", name: "forecaster" };
 /** The principal picker over the organization (`GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals`): the active people, the teams with an
  * active person and the service principals whose name or address starts with `q`, at most 20. */
 function found(query: URLSearchParams): { items: { id: string; kind: string; name: string; email?: string }[] } {
-  if (query.get("scope") !== "organization") return { items: [] };
   const q = (query.get("q") ?? "").toLowerCase();
   const all: { id: string; kind: string; name: string; email?: string }[] = [
     ...PEOPLE.items
@@ -949,7 +950,7 @@ function found(query: URLSearchParams): { items: { id: string; kind: string; nam
       .map((p) => ({ id: p.id, kind: "person", name: p.name, email: p.email })),
     ...TEAMS.items.filter((t) => t.member_count > 0).map((t) => ({ id: t.id, kind: "team", name: t.name })),
     { id: "sp_01jde6x3rgf8xsrbaebxn7q3aa", kind: "service_principal", name: "ci-deploy" },
-    NIGHTLY,
+    query.get("scope") === "organization" ? NIGHTLY : FORECASTER,
   ];
   const starts = (text: string | undefined) => text?.toLowerCase().startsWith(q) ?? false;
   return { items: all.filter((p) => starts(p.name) || starts(p.email)).slice(0, 20) };
@@ -2267,6 +2268,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
       ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")

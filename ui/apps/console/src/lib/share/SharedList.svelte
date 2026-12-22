@@ -1,0 +1,143 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- Shared with me and Shared by me: the workspace's shares in one direction, a row for an object and a person, with a
+     kind filter kept in the address. The server reads them a page at a time and may stop early, which is said. -->
+<script lang="ts">
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createInfiniteQuery } from "@tanstack/svelte-query";
+  import { endText } from "#lib/access/ends.ts";
+  import { nameOf } from "#lib/access/model.ts";
+  import { api, body } from "#lib/api/client.ts";
+  import * as f from "#lib/i18n/gen/frame.ts";
+  import * as m from "#lib/i18n/gen/share.ts";
+  import { keys } from "#lib/query.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import { kindOf } from "./levels.ts";
+  import { shares } from "./people.ts";
+  import { kindName, levelWord, pageOf, SHARED_KINDS } from "./words.ts";
+
+  let { direction }: { direction: "with_me" | "by_me" } = $props();
+  const id = $props.id();
+  const ws = $derived(page.params.ws ?? "");
+  const mine = $derived(direction === "by_me");
+  const title = $derived(mine ? m.byMe() : m.withMe());
+  const kind = $derived(SHARED_KINDS.find((k) => k === page.url.searchParams.get("kind")) ?? "");
+
+  const list = createInfiniteQuery(() => ({
+    queryKey: keys.shared(ws, direction, kind),
+    queryFn: async ({ pageParam }) =>
+      body(
+        await api.GET("/api/v1/w/{ws}/shared", {
+          params: {
+            path: { ws },
+            query: { direction, ...(kind && { kind }), ...(pageParam && { page_token: pageParam }) },
+          },
+        }),
+      ),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next_page_token,
+  }));
+  const rows = $derived(
+    shares(
+      (list.data?.pages ?? []).flatMap((p) => p.items),
+      list.dataUpdatedAt,
+    ),
+  );
+  const truncated = $derived(list.data?.pages.at(-1)?.truncated === true);
+
+  function choose(to: string) {
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
+    void goto(page.url.pathname + (to ? `?kind=${encodeURIComponent(to)}` : ""), { replace: true, reset: false });
+  }
+</script>
+
+<svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
+<div class="k-page">
+  <div class="k-page-head">
+    <div>
+      <h1>{title}</h1>
+      <p class="muted">{mine ? m.byMeIntro({ ws }) : m.withMeIntro({ ws })}</p>
+    </div>
+  </div>
+  <nav class="row" aria-label={m.listPlaces()}>
+    <a href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: "" })}>{m.listFiles()}</a>
+    <a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })} aria-current={mine ? undefined : "page"}>
+      {m.withMe()}
+    </a>
+    <a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })} aria-current={mine ? "page" : undefined}>
+      {m.byMe()}
+    </a>
+  </nav>
+  <div class="row">
+    <label for="{id}-k">{m.listKind()}</label>
+    <span class="k-select-wrap">
+      <select id="{id}-k" class="k-select" value={kind} onchange={(e) => choose(e.currentTarget.value)}>
+        <option value="">{m.listAll()}</option>
+        {#each SHARED_KINDS as k (k)}<option value={k}>{kindName(k)}</option>{/each}
+      </select><Icon name="cd" small />
+    </span>
+  </div>
+  {#if list.isPending}
+    <Loading lines={4} />
+  {:else if list.isError && !list.isFetchNextPageError}
+    <ErrorState read error={list.error} onRetry={() => list.refetch()} />
+  {:else}
+    {#if rows.length > 0}
+      <div class="k-table-wrap">
+        <table class="k-table k-table--cards">
+          <thead>
+            <tr>
+              <th scope="col">{m.listName()}</th>
+              <th scope="col">{m.listKind()}</th>
+              <th scope="col">{mine ? m.listTo() : m.listFrom()}</th>
+              <th scope="col">{m.level()}</th>
+              <th scope="col">{m.listAt()}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each rows as s (s.id)}
+              {@const href = pageOf(ws, kindOf(s.object), s.name)}
+              <tr>
+                <th scope="row">
+                  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built by addressOf -->
+                  {#if href}<a {href}>{s.name}</a>{:else}{s.name}{/if}
+                </th>
+                <td data-label={m.listKind()}>{kindName(kindOf(s.object))}</td>
+                <td data-label={mine ? m.listTo() : m.listFrom()}>{nameOf(mine ? s.who : s.by)}</td>
+                <td data-label={m.level()}>
+                  {s.level ? levelWord(s.level) : s.verbs.join(", ")}
+                  {#if s.creates.length > 0}{m.creates({ kinds: s.creates.map(kindName).join(", ") })}{/if}
+                  {#if s.until}<span class="muted">{m.until({ when: endText(s.until) })}</span>{/if}
+                </td>
+                <td data-label={m.listAt()}><time datetime={s.at}>{endText(s.at)}</time></td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {:else if list.hasNextPage || truncated}
+      <Empty title={m.listNoneSoFar()} body={m.listNoneSoFarBody()} icon="users" />
+    {:else if kind}
+      <Empty title={m.listNoneOfKind()} body={m.listNoneOfKindBody()} icon="users" />
+    {:else}
+      <Empty
+        title={mine ? m.byMeNone() : m.withMeNone()}
+        body={mine ? m.byMeNoneBody() : m.withMeNoneBody()}
+        icon="users"
+      />
+    {/if}
+    {#if truncated}
+      <div class="k-callout k-callout--plain" role="status">
+        <Icon name="info" />
+        <p>{m.listTruncated()}</p>
+      </div>
+    {/if}
+    <More {list} label={m.listMore()} />
+  {/if}
+</div>
