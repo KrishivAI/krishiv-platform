@@ -373,3 +373,42 @@ async fn the_list_pages_live_sessions_and_marks_the_current() -> TestResult {
     tx.commit().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn the_organizations_idle_minutes_end_a_session_sooner() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, _asha, opened) = person(&db).await?;
+    let text = opened.text.expose();
+    set(
+        &db,
+        org,
+        "INSERT INTO org_settings (org_id, key, value) \
+         VALUES (current_setting('krishiv.org_id')::uuid, 'session.idle_minutes', '30')",
+    )
+    .await?;
+    set(
+        &db,
+        org,
+        "UPDATE sessions SET expires_at = clock_timestamp() + interval '1 day'",
+    )
+    .await?;
+
+    // Idle 29 minutes: still live.
+    set(
+        &db,
+        org,
+        "UPDATE sessions SET last_seen_at = clock_timestamp() - interval '29 minutes'",
+    )
+    .await?;
+    assert!(find(&db, text).await?.is_some());
+
+    // Idle 31 minutes, well inside the 12 hours of the default: ended under the organization's 30.
+    set(
+        &db,
+        org,
+        "UPDATE sessions SET last_seen_at = clock_timestamp() - interval '31 minutes'",
+    )
+    .await?;
+    assert_eq!(find(&db, text).await?, None);
+    Ok(())
+}

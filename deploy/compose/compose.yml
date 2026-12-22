@@ -26,7 +26,6 @@ services:
     environment:
       # Lets the public and ops listeners bind the container's address; only this file sets it (A7, I9).
       KRISHIV_PLATFORMD_CONTAINER_PUBLISHED_ON_LOOPBACK: "1"
-      KRISHIV_TELEMETRY: "off"
       # Inside the container; the ports below publish them on the host's loopback only.
       KRISHIV_LISTEN_PUBLIC: 0.0.0.0:8470
       KRISHIV_LISTEN_OPS: 0.0.0.0:8471
@@ -108,7 +107,6 @@ services:
     command: ["migrate"]
     profiles: ["migrate"]
     environment:
-      KRISHIV_TELEMETRY: "off"
       KRISHIV_DATABASE_OWNER_URL_FILE: /run/secrets/database_owner_url
     secrets:
       - database_owner_url
