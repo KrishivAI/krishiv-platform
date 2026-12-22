@@ -20,6 +20,10 @@ pub const MAX_TASKS: usize = 100;
 pub const MAX_RETRIES: u32 = 10;
 /// Most triggers of one job.
 pub const MAX_TRIGGERS: usize = 10;
+/// Failed scheduled runs in a row that pause a job whose definition names no number.
+pub const PAUSE_AFTER_FAILURES: u32 = 5;
+/// Most failed runs in a row a definition may name: the Sweeper reads that many runs on every pass.
+pub const MAX_PAUSE_AFTER_FAILURES: u32 = 100;
 
 /// One job version's definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +43,10 @@ pub struct JobDefinition {
     /// `auto` (the default), `shared:<name>` or `job:<size>`.
     #[serde(default = "auto")]
     pub compute: String,
+    /// The job pauses itself after this many failed scheduled runs in a row: [`PAUSE_AFTER_FAILURES`] when absent,
+    /// never when 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_after_failures: Option<u32>,
 }
 
 fn auto() -> String {
@@ -264,6 +272,15 @@ impl JobDefinition {
                 problems.push(Problem::at(format!("/triggers/{i}/{field}"), e.to_string()));
             }
         }
+        if self
+            .pause_after_failures
+            .is_some_and(|n| n > MAX_PAUSE_AFTER_FAILURES)
+        {
+            problems.push(Problem::at(
+                String::from("/pause_after_failures"),
+                format!("at most {MAX_PAUSE_AFTER_FAILURES}; 0 turns the pause off"),
+            ));
+        }
         // The cycle search assumes unique, known keys: it runs only on an otherwise valid graph.
         if problems.is_empty()
             && let Some(i) = self.first_in_cycle()
@@ -369,6 +386,7 @@ mod tests {
             parameters: BTreeMap::new(),
             timeout_seconds: None,
             compute: auto(),
+            pause_after_failures: None,
         }
     }
 
@@ -447,6 +465,12 @@ mod tests {
             .map(|i| sql(&format!("t{i}"), &[]))
             .collect();
         assert_eq!(pointers(job(many)), ["/tasks"]);
+
+        let mut pausing = job(vec![sql("a", &[])]);
+        pausing.pause_after_failures = Some(MAX_PAUSE_AFTER_FAILURES);
+        assert!(pointers(pausing.clone()).is_empty());
+        pausing.pause_after_failures = Some(MAX_PAUSE_AFTER_FAILURES + 1);
+        assert_eq!(pointers(pausing), ["/pause_after_failures"]);
 
         let mut bounds = sql("a", &[]);
         bounds.timeout_seconds = Some(0);

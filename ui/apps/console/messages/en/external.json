@@ -1,6 +1,7 @@
 {
   "connectTitle": "Register a database",
   "connectIntro1": "Step 1 of 2: how Krishiv signs in to your Postgres database.",
+  "connectIntroAlone": "How Krishiv signs in to your Postgres database.",
   "connectIntro2": "Step 2 of 2: test the connection, then choose the name the database has in the catalog.",
   "connectIntro2NoTest": "Step 2 of 2: choose the name the database has in the catalog.",
   "connectPick": "Connection",

@@ -189,6 +189,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-computes/src/stored_limits.rs",
         ".cross_organization()",
     ),
+    // The job computes not removed yet, of every organization: ids only, no content; each is then removed in its
+    // own workspace's transaction (computes.md section 6.4).
+    (
+        "crates/krishiv-platform-computes/src/compute_api/job.rs",
+        ".cross_organization()",
+    ),
     // The query event collectors find a local member's organization and workspace from its id, install-wide, before
     // they write its events under that holder (OP1-e).
     (
@@ -480,6 +486,8 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-computes/src/statement_api/run.rs",
             // The groups that go with the mode.
             "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // A job's SQL task: the grants of its run-as principal decide what it writes.
+            "crates/krishiv-platform-computes/src/statement_api/task_sessions.rs",
             // The mode of a stored row.
             "crates/krishiv-platform-computes/src/statements.rs",
         ],

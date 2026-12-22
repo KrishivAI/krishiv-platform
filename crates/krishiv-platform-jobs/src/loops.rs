@@ -109,6 +109,10 @@ pub enum Report<'a> {
     Panicked(&'a AttemptKey, &'a JoinError),
     /// The Sweeper's pass over the runs past their timeout.
     Sweeper(&'a sweeper::Pass),
+    /// The Sweeper's pass over the failing schedules.
+    Paused(&'a sweeper::Pauses),
+    /// The Sweeper's pass over the job computes.
+    Released(&'a sweeper::Releases),
     /// The Sweeper's pass over the queries no engine event told of.
     Queries(&'a sweeper::Queries),
     /// The closes still owed were not read; the next pass reads them again.
@@ -429,12 +433,22 @@ impl Loops {
                 _ = tick.tick() => {}
             }
             (self.observe)(Report::Sweeper(&sweeper.time_out().await));
+            (self.observe)(Report::Paused(&sweeper.pause_failing().await));
+            (self.observe)(Report::Paused(&sweeper.pause_disabled().await));
             (self.observe)(Report::Queries(&sweeper.end_queries().await));
             // After the timeouts, so the sessions of the runs it ended are closed in the same pass.
             tokio::select! {
                 biased;
                 () = &mut stop => return,
                 () = self.close_owed(&sweeper) => {}
+            }
+            // After the closes: a compute takes its sessions with it.
+            tokio::select! {
+                biased;
+                () = &mut stop => return,
+                releases = sweeper.release_computes(&*self.placement) => {
+                    (self.observe)(Report::Released(&releases));
+                }
             }
         }
     }
