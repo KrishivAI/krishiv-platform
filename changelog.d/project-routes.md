@@ -1,0 +1,2 @@
+- Added: the project routes are served (targets, bundle upload, deployment plans and their reads), with their audit entries and OpenAPI description.
+- Fixed: the console no longer lists the project routes as waiting to be served.

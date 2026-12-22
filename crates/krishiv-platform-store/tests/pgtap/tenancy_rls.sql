@@ -395,6 +395,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('api_tokens', 'org_id', 'organization',
          'INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', ''cli'', ''00000000-0000-4000-8000-0000000000c1'', ''x'', now())',
          'name = ''renamed''', false, NULL, false, NULL),
+        ('trust_rules', 'org_id', 'organization',
+         'INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''github'', ''https://x'', ''{}'', gen_random_uuid())',
+         'token_minutes = 30', false, NULL, false, NULL),
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
@@ -496,6 +499,13 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'value = ''renamed''', false, NULL, false, NULL),
         ('workspace_settings', 'org_id', 'workspace',
          'INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, ''other'', ''x'')',
+         'value = ''renamed''', false, NULL, false, NULL),
+        ('tags', 'org_id', 'workspace',
+         'INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''k'', gen_random_uuid()::text, gen_random_uuid(), gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        ('tag_assignments', 'org_id', 'workspace',
+         -- The parent goes in the session's own workspace, so another's assignment reaches `tag_assignments`' own policy.
+         'WITH t AS (INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) VALUES (coalesce(nullif(current_setting(''krishiv.org_id'', true), '''')::uuid, {org}), coalesce(nullif(current_setting(''krishiv.workspace_id'', true), '''')::uuid, {ws}), gen_random_uuid(), ''k'', gen_random_uuid()::text, gen_random_uuid(), gen_random_uuid()) RETURNING org_id, workspace_id, id) INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) SELECT {org}, {ws}, gen_random_uuid(), id, ''catalog'', ''y'', gen_random_uuid() FROM t',
          'value = ''renamed''', false, NULL, false, NULL),
         ('mcp_token_ids', 'org_id', 'workspace',
          'INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) VALUES ({org}, {ws}, gen_random_uuid()::text, ''00000000-0000-4000-8000-0000000000c1'', ''x'', now())',
@@ -945,6 +955,10 @@ BEGIN
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('t' || o, 'UTF8')), 'kp_', 'personal',
            tap_tests.id('p' || o), o, now() + interval '1 day'
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by)
+    SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'github',
+           'https://token.actions.githubusercontent.com', '{}', tap_tests.id('p' || o)
+    FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at)
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('d' || o, 'UTF8')), sha256(convert_to('u' || o, 'UTF8')),
            'krishiv', now() + interval '10 minutes'
@@ -1065,6 +1079,12 @@ BEGIN
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'pii', 'pii', tap_tests.id('p' || o),
+           tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'catalog', 'x', owner_id FROM tags;
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at)
     SELECT tap_tests.id(o), tap_tests.id(w), w, tap_tests.id('p' || o), 'c', now() + interval '5 minutes'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);

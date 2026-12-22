@@ -29,6 +29,9 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+/// The console's address in an install without an object store.
+pub(crate) const CONSOLE_URL: &str = "https://console.krishiv.test";
+
 /// The result of a journey test.
 pub(crate) type Step = Result<(), Box<dyn Error>>;
 
@@ -57,10 +60,11 @@ impl Answer {
 
 /// An install with one organization, one workspace and its admin, and a running `serve`.
 pub(crate) struct Install {
-    db: TestDb,
-    org: Uuid,
-    workspace: Uuid,
-    person: Uuid,
+    pub(crate) db: TestDb,
+    pub(crate) org: Uuid,
+    pub(crate) workspace: Uuid,
+    /// The admin.
+    pub(crate) person: Uuid,
     /// The console's address: the `Origin` of the console session's requests.
     origin: &'static str,
     /// The admin's console session cookie, `name=value`.
@@ -88,7 +92,7 @@ impl Install {
         let origin = if object_store.is_some() {
             "http://localhost:8470"
         } else {
-            "https://console.krishiv.test"
+            CONSOLE_URL
         };
         let db = TestDb::new().await?;
         let mut tx = db.store.cross_organization().await?;

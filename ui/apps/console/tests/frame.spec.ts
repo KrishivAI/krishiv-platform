@@ -5,6 +5,7 @@
 // reloading the page once.
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
 
 test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
@@ -64,6 +65,7 @@ test.describe("the Admin area", () => {
       "Settings",
       "Feature flags",
       "Audit",
+      "System health",
     ]);
     await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
@@ -121,6 +123,7 @@ test.describe("the Admin area", () => {
     "/org/settings",
     "/org/flags",
     "/org/audit",
+    "/org/system",
   ]) {
     test(`${path} is not found for anyone else, and nothing of the organization is read`, async ({ page }) => {
       const stubs = await stubApi(page, NOT_ADMIN);
@@ -211,6 +214,49 @@ test.describe("palette", () => {
       await new Promise((done) => setTimeout(done, 50));
     });
     await expect(palette).toBeVisible();
+  });
+
+  test("its code does not load: the page says so, stays, and offers a reload", async ({ page }) => {
+    const chunks = await refuseNewChunks(page);
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    chunks.failing = true;
+    // On a page scrolled down, the message still comes into view, clear of the top bar.
+    await page.getByRole("main").evaluate((main) => (main.style.minHeight = "3000px"));
+    await page.evaluate(() => scrollTo(0, 2000));
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(1000);
+    await page.keyboard.press("Control+k");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", NOT_LOADED)).toBeInViewport({ ratio: 1 });
+    const top = await page.getByRole("banner").boundingBox();
+    const said = await main.getByRole("heading", NOT_LOADED).boundingBox();
+    expect(said?.y ?? 0).toBeGreaterThanOrEqual((top?.y ?? 0) + (top?.height ?? Infinity));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    expect(chunks.refused).toBeGreaterThan(0);
+    chunks.failing = false;
+    await main.getByRole("button", { name: "Reload" }).click();
+    await expect(main.getByRole("heading", NOT_LOADED)).toHaveCount(0);
+    // The page is back: before that, nothing listens for the key.
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await expect(palette.getByRole("combobox")).toBeFocused();
+  });
+
+  test("its code does not load: the message goes with the next page", async ({ page }) => {
+    const chunks = await refuseNewChunks(page);
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme/computes");
+    await stubs.settled();
+    await page.goto("/w/acme");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    chunks.failing = true;
+    await page.keyboard.press("Control+k");
+    await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
+    await page.getByRole("navigation").getByRole("link", { name: "Computes" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
+    await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
   });
 
   test("typed, it filters the commands", async ({ page }) => {
@@ -482,6 +528,7 @@ test("organization and /me reads the server does not serve say coming in a later
     "GET /api/v1/org/workspaces": NOT_SERVED,
     "GET /api/v1/org/flags": NOT_SERVED,
     "GET /api/v1/org/audit": NOT_SERVED,
+    "GET /api/v1/org/system/health": NOT_SERVED,
     "GET /api/v1/org": NOT_SERVED,
     "GET /api/v1/me/credentials": NOT_SERVED,
     "GET /api/v1/me/sessions": NOT_SERVED,
@@ -497,6 +544,7 @@ test("organization and /me reads the server does not serve say coming in a later
     "/org/settings",
     "/org/flags",
     "/org/audit",
+    "/org/system",
     "/me",
   ]) {
     await page.goto(path);

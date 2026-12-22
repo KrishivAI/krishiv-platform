@@ -226,6 +226,17 @@ pub struct Minted {
     pub expires_at: Timestamp,
 }
 
+/// `life`, shortened so that a token issued at `now` (in whole seconds, as its `iat`) ends no later than `ends_by`.
+fn capped_life(life: Duration, now: SystemTime, ends_by: Option<Timestamp>) -> Duration {
+    let Some(end) = ends_by else {
+        return life;
+    };
+    let left = end
+        .as_second()
+        .saturating_sub(i64::try_from(unix_secs(now)).unwrap_or(i64::MAX));
+    life.min(Duration::from_secs(u64::try_from(left).unwrap_or(0)))
+}
+
 /// A private key with its id.
 #[derive(Clone)]
 struct HeldKey {
@@ -685,7 +696,9 @@ impl Signer {
     }
 
     /// The compute token of `subject` (section 3a rule 4): good at every compute of its workspace, issued at `now` for
-    /// [`WORKSPACE_TOKEN_LIFE`].
+    /// [`WORKSPACE_TOKEN_LIFE`], and never past `ends_by`, the end of the credential that asked for it (token exchange
+    /// note [R 6]: a token made with a 15-minute exchange token does not outlive it). An `ends_by` at or before `now`
+    /// gives a token that ends as it is issued.
     ///
     /// # Errors
     /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
@@ -693,16 +706,18 @@ impl Signer {
         &self,
         subject: Subject,
         now: SystemTime,
+        ends_by: Option<Timestamp>,
     ) -> Result<Minted, AuthorityError> {
         self.workspace_token(
             &WorkspaceClaims::compute(subject),
-            WORKSPACE_TOKEN_LIFE,
+            capped_life(WORKSPACE_TOKEN_LIFE, now, ends_by),
             now,
         )
     }
 
     /// The page's statement token of `subject` for `compute` (HQ2): that compute's own audience, issued at `now` for
-    /// [`STATEMENT_TOKEN_LIFE`], role `user`, no `kind`, `profile` or `workload`.
+    /// [`STATEMENT_TOKEN_LIFE`] and never past `ends_by`, as [`Signer::compute_token`]; role `user`, no `kind`,
+    /// `profile` or `workload`.
     ///
     /// # Errors
     /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
@@ -711,10 +726,11 @@ impl Signer {
         subject: Subject,
         compute: ComputeId,
         now: SystemTime,
+        ends_by: Option<Timestamp>,
     ) -> Result<Minted, AuthorityError> {
         self.workspace_token(
             &WorkspaceClaims::statement(subject, compute),
-            STATEMENT_TOKEN_LIFE,
+            capped_life(STATEMENT_TOKEN_LIFE, now, ends_by),
             now,
         )
     }
