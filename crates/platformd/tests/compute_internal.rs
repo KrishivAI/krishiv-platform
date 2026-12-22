@@ -224,6 +224,48 @@ async fn a_verified_compute_token_reaches_the_catalog_as_the_statements_owner() 
     Ok(())
 }
 
+/// Records ingest is on the listener, for a collector's token only: the member is the token's, and a compute
+/// token is refused.
+#[tokio::test]
+async fn records_ingest_takes_a_collectors_batch_and_no_compute_token() -> TestResult {
+    let w = world(&[("running", Uuid::new_v4())]).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+                                      accepts_new, address) \
+         SELECT org_id, workspace_id, $1, id, 'small', 'running', 'start', true, '127.0.0.1:15003' FROM computes",
+    )
+    .bind(w.member)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let batch = json!({
+        "records": [], "through": {"generation": 1, "line": 0}, "final": false,
+    });
+    for (kind, expected) in [
+        ("collector", StatusCode::OK),
+        ("compute", StatusCode::FORBIDDEN),
+    ] {
+        let app = router(&w.db.store, fixed(&w, kind), FrameConfig::default())?;
+        let request = HttpRequest::builder()
+            .method("POST")
+            .uri("/internal/compute/v1/records:ingest")
+            .header(header::AUTHORIZATION, "Bearer good")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(batch.to_string()))?;
+        let response = app.oneshot(request).await?;
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 1 << 16).await?;
+        assert_eq!(
+            status,
+            expected,
+            "{kind}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+    Ok(())
+}
+
 /// Only the root is served: another path of the listener is `404`, and a path that only starts like the root
 /// is not the catalog's.
 #[tokio::test]

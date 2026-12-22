@@ -164,6 +164,9 @@ pub struct ComputeApi {
     pub rules: Arc<ComputeRules>,
     /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
     pub metrics: Arc<Metrics>,
+    /// Whether clients reach members through the router, as the pass's
+    /// [`crate::reconcile::Policy::router_on`]: a resize's `progress.mode` says so.
+    pub router_on: bool,
 }
 
 impl std::fmt::Debug for ComputeApi {
@@ -183,6 +186,7 @@ impl ComputeApi {
             access,
             rules: Arc::new(rules),
             metrics: Arc::default(),
+            router_on: false,
         }
     }
 }
@@ -359,6 +363,27 @@ pub static RESTART: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `POST /api/v1/w/{ws}/computes/{compute}:resize`.
+pub static RESIZE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}:resize",
+    WORKSPACE_USE,
+    Audit::Action("compute.resize"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "resize_compute",
+    summary: "Changes the compute's size (MANAGE): `202` with the operation, whose `progress.mode` is `replace` \
+              (the new member starts beside the old one) or `stop_start` (clients are dropped); `succeeded` at \
+              once on a stopped compute. `400` when the owner's compute policy does not allow the size.",
+    request: Some(schema::<act::ComputeResize>),
+    answers: &[Answer::json(
+        202,
+        "The resize's operation.",
+        schema::<Operation>,
+    )],
+});
+
 /// `GET /api/v1/w/{ws}/computes/{compute}/decisions`.
 pub static DECISIONS: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -500,6 +525,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &START,
         &STOP,
         &RESTART,
+        &RESIZE,
         &SIZES,
         &DECISIONS,
         &POLICY_LIST,
@@ -529,6 +555,7 @@ where
         .mount(&START, act::start)?
         .mount(&STOP, act::stop)?
         .mount(&RESTART, act::restart)?
+        .mount(&RESIZE, act::resize)?
         .mount(&SIZES, sizes::list)?
         .mount(&DECISIONS, decisions::list)?
         .mount(&POLICY_LIST, policies::list)?
