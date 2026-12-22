@@ -306,7 +306,8 @@ pub async fn deactivate(
     Ok(Ok((sp, true)))
 }
 
-/// Makes a deactivated service principal active again; its deleted tokens stay deleted. An active one is answered
+/// Makes a deactivated service principal active again and records when (`reactivated_at`); its deleted tokens stay
+/// deleted, its trust rules are in force again. An active one is answered
 /// as it is; the second value is whether a row was written. `actor` is who did it, for the event.
 ///
 /// # Errors
@@ -325,6 +326,12 @@ pub async fn reactivate(
         return Ok(Ok((current, false)));
     }
     let sp = set_state(conn, org_id, id, "active").await?;
+    // A subject token issued before this is never exchanged: a token stolen before the deactivation stays out.
+    sqlx::query("UPDATE principals SET reactivated_at = now() WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(id.as_uuid())
+        .execute(&mut **conn)
+        .await?;
     principal_state::announce(conn, org_id, id.as_uuid(), actor, Change::Reactivated).await?;
     Ok(Ok((sp, true)))
 }
@@ -361,7 +368,7 @@ const HOLDINGS_WORKSPACE: &[(&str, &str)] = &[
     ),
 ];
 
-/// Deletes a service principal at the `If-Match` version, with its API tokens, MCP token ids and the organization
+/// Deletes a service principal at the `If-Match` version, with its API tokens, trust rules, MCP token ids and the organization
 /// grants on it. One that still holds grants, role bindings or memberships, or owns a live object of `kinds`, is
 /// [`Refused::InUse`] and nothing is written. The answer is the row as
 /// it was, for the handler's record. `actor` is who did it, for the `principal.state_changed` event.
@@ -407,11 +414,17 @@ pub async fn delete(
     if !held.is_empty() {
         return Ok(Err(Refused::InUse(held)));
     }
-    sqlx::query("DELETE FROM api_tokens WHERE org_id = $1 AND principal_id = $2")
-        .bind(org_id)
-        .bind(id.as_uuid())
-        .execute(&mut **conn)
-        .await?;
+    // Its trust rules go with it, and their exchange tokens with them (`ON DELETE CASCADE`).
+    for statement in [
+        "DELETE FROM api_tokens WHERE org_id = $1 AND principal_id = $2",
+        "DELETE FROM trust_rules WHERE org_id = $1 AND principal_id = $2",
+    ] {
+        sqlx::query(statement)
+            .bind(org_id)
+            .bind(id.as_uuid())
+            .execute(&mut **conn)
+            .await?;
+    }
     sqlx::query(
         "DELETE FROM org_grants WHERE org_id = $1 \
          AND object_type = 'service_principal' AND object_id = $2::text",

@@ -16,12 +16,14 @@ import {
   EXTERNAL,
   FILES_PAGE,
   lookedUp,
+  MONITORING_OVERRIDES,
   NO_VOLUMES,
   SCHEMA_PAGE,
   NOW,
   setupLink,
   stubApi,
   type Overrides,
+  METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
 
@@ -120,6 +122,7 @@ const PAGES: Screen[] = [
     ? [{ name: "compute-policies", path: "/w/acme/settings/compute-policies", ready: "Compute policies", at: NOW }]
     : []),
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
+  { name: "monitoring", path: "/w/acme/monitoring", ready: "Monitoring", at: NOW, overrides: MONITORING_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -142,6 +145,7 @@ const PAGES: Screen[] = [
   { name: "flags", path: "/org/flags", ready: "Feature flags", at: NOW },
   { name: "flag", path: "/org/flags/new_editor", ready: "new_editor", at: NOW },
   { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
+  { name: "org-system", path: "/org/system", ready: "System health", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
   {
@@ -158,6 +162,14 @@ const PAGES: Screen[] = [
     ready: "main.sales.order",
     at: NOW,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    name: "catalog-metric-view",
+    path: "/w/acme/catalog/main/sales/sales_metrics",
+    ready: "main.sales.sales_metrics",
+    at: NOW,
+    part: "table[aria-labelledby=mv-measures]",
+    overrides: METRIC_VIEW_PAGE,
   },
   {
     name: "catalog-files",

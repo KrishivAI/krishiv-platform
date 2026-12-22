@@ -212,7 +212,7 @@ fn the_compute_token_carries_its_claims_and_no_other() -> TestResult {
     let key = VerifyingKey::from_sec1_bytes(&signer.public_key())?;
     let mut ids = Vec::new();
     for _ in 0..2 {
-        let minted = signer.compute_token(subject, now)?;
+        let minted = signer.compute_token(subject, now, None)?;
         let parts: Vec<&str> = minted.token.expose().split('.').collect();
         let [header, claims, signature] = parts.as_slice() else {
             return Err(format!("not a compact JWS: {} parts", parts.len()).into());
@@ -262,7 +262,7 @@ fn the_statement_token_has_its_computes_audience_and_ten_minutes() -> TestResult
         principal_id: person,
     };
     let compute_id = ComputeId::from_uuid(compute);
-    let minted = signer.statement_token(subject, compute_id, now)?;
+    let minted = signer.statement_token(subject, compute_id, now, None)?;
     let claims = checked(&signer, minted.token.expose())?;
     let iat = claims["iat"].as_u64().ok_or("iat")?;
     let exp = iat + 10 * 60;
