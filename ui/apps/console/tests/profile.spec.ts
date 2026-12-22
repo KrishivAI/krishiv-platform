@@ -186,7 +186,7 @@ test("a password change checks the new one twice, says a wrong current one, then
   await dialog.getByLabel("New password", { exact: true }).fill("short");
   await dialog.getByLabel("New password again").fill("short");
   await dialog.getByRole("button", { name: "Change password" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("At least 12 characters.");
+  await expect(dialog.getByRole("alert")).toHaveText("At least 8 characters.");
   await dialog.getByLabel("New password", { exact: true }).fill("a long new password");
   await dialog.getByRole("button", { name: "Change password" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("The two new passwords differ.");

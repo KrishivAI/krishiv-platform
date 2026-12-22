@@ -9,7 +9,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
-import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED } from "../src/lib/catalog/served";
+import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -17,18 +17,21 @@ import {
   AUDIT_OVERRIDES,
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
+  COMPARE_PAGE,
   CRM,
-  ME,
   DROPPED_PAGE,
   EXTERNAL,
   GRANTS,
   FILES_PAGE,
   lookedUp,
+  ME,
+  MONITORING_OVERRIDES,
   SCHEMA_PAGE,
   NOW,
   setupLink,
   stubApi,
   type Overrides,
+  METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
 
@@ -89,28 +92,30 @@ const PAGES: {
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 25 }]
     : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/monitoring", ready: "Monitoring", controls: 18, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
-  { path: "/org/people", ready: "People", controls: 29 },
-  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 23 },
-  { path: "/org/teams", ready: "Teams", controls: 21 },
-  { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 25 },
-  { path: "/org/service-principals", ready: "Service principals", controls: 20 },
+  { path: "/org/people", ready: "People", controls: 30 },
+  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 24 },
+  { path: "/org/teams", ready: "Teams", controls: 22 },
+  { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 26 },
+  { path: "/org/service-principals", ready: "Service principals", controls: 21 },
   {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 21,
+    controls: 22,
   },
-  { path: "/org/agents", ready: "Agents", controls: 23 },
-  { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 23 },
-  { path: "/org/sign-in", ready: "Sign-in", controls: 27 },
-  { path: "/org/workspaces", ready: "Workspaces", controls: 17 },
-  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 17 },
-  { path: "/org/settings", ready: "Settings", controls: 15 },
-  { path: "/org/flags", ready: "Feature flags", controls: 24 },
-  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 24 },
-  { path: "/org/audit", ready: "Audit", controls: 27 },
+  { path: "/org/agents", ready: "Agents", controls: 24 },
+  { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 24 },
+  { path: "/org/sign-in", ready: "Sign-in", controls: 28 },
+  { path: "/org/workspaces", ready: "Workspaces", controls: 18 },
+  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 18 },
+  { path: "/org/settings", ready: "Settings", controls: 16 },
+  { path: "/org/flags", ready: "Feature flags", controls: 25 },
+  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 25 },
+  { path: "/org/audit", ready: "Audit", controls: 28 },
+  { path: "/org/system", ready: "System health", controls: 16 },
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {
     path: "/org",
@@ -135,6 +140,14 @@ const PAGES: {
     longReady: "main.sales.order",
     controls: 17,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    path: "/w/acme/catalog/main/sales/sales_metrics",
+    ready: "main.sales.sales_metrics",
+    longReady: "main.sales.sales_metrics",
+    controls: 19,
+    part: "table[aria-labelledby=mv-measures]",
+    overrides: METRIC_VIEW_PAGE,
   },
   {
     path: "/w/acme/catalog/main/raw/landing",
@@ -192,7 +205,7 @@ const PAGES: {
   // External databases (J15.3): a new connection's form, the second step, and a connection's page.
   {
     path: "/w/acme/catalog/__connect",
-    ready: "Register a database",
+    ready: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
     controls: 22,
     part: "[id$='-secret']",
     overrides: {
@@ -213,7 +226,7 @@ const PAGES: {
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: CONNECTION_TEST_SERVED ? 17 : 16,
+    controls: 15 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
@@ -243,7 +256,14 @@ const PAGES: {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 22,
+    controls: 24,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    longReady: /./,
+    controls: 27,
+    overrides: COMPARE_PAGE,
   },
   { path: "/w/acme/jobs/new", ready: "New job", controls: 31 },
   { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 20 },

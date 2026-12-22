@@ -39,6 +39,7 @@ mod create;
 mod decisions;
 mod edit;
 mod enforce;
+mod job;
 mod policies;
 mod read;
 mod setup;
@@ -75,6 +76,7 @@ pub use create::{
 };
 pub use decisions::{AutoDecision, AutoDecisionList};
 pub use enforce::{ComputeComplianceList, ComputeNonCompliance};
+pub use job::{JobCompute, JobRefused, MOST_JOB_COMPUTES, NewJobCompute, Started};
 pub use policies::{ComputePolicy, ComputePolicyCreate, ComputePolicyList, ComputePolicyPatch};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};

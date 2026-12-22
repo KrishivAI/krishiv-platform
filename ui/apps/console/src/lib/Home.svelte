@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Home's content: the default compute, the caller's last work and what to start with. Home loads it on demand: the
-     first page stays within the frame's script budget. Get started stays when the rest cannot be read. -->
+     frame around it stays within its script budget. Get started stays when the rest cannot be read. -->
 <script lang="ts">
   import "#lib/queries/queries.css";
   import { resolve } from "$app/paths";
@@ -9,7 +9,7 @@
   import type { ComputeState } from "#lib/computes/model.ts";
   import { badgeClass, minutesText, stateView } from "#lib/computes/model.ts";
   import { homeQuery, ownQueriesQuery, RECENT_SHOWN, recentRow, stepDone, type RecentItem } from "#lib/home.ts";
-  import * as c from "#lib/i18n/gen/computes.ts";
+  import * as c from "#lib/i18n/gen/compute.ts";
   import * as m from "#lib/i18n/gen/onboarding.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { consolePath } from "#lib/nav.ts";

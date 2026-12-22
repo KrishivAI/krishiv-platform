@@ -71,9 +71,6 @@ export const runningSince = (): string => msg("computes", "runningSince", "Runni
 export const runningSinceValue = (values: { time: string | number; duration: string | number }): string => msg("computes", "runningSinceValue", "{time}, {duration}", values);
 export const queries = (): string => msg("computes", "queries", "Queries");
 export const queriesValue = (values: { running: string | number; queued: string | number }): string => msg("computes", "queriesValue", "{running} running, {queued} queued", values);
-export const stopsWhenIdle = (): string => msg("computes", "stopsWhenIdle", "Stops when idle");
-export const idleAfterLong = (values: { duration: string | number }): string => msg("computes", "idleAfterLong", "after {duration} without a query", values);
-export const idleNeverLong = (): string => msg("computes", "idleNeverLong", "Never: it runs, and costs, until someone stops it");
 export const kind = (): string => msg("computes", "kind", "Kind");
 export const backend = (): string => msg("computes", "backend", "Runs as");
 export const backendLocal = (): string => msg("computes", "backendLocal", "A local process on this server");

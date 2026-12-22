@@ -147,7 +147,8 @@ pub(super) async fn check(
             .map_err(internal)?;
         let owned: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM computes \
-             WHERE workspace_id = $1 AND owner_principal = $2 AND deleted_at IS NULL",
+             WHERE workspace_id = $1 AND owner_principal = $2 AND deleted_at IS NULL \
+             AND job_run_id IS NULL",
         )
         .bind(workspace_id)
         .bind(owner)
