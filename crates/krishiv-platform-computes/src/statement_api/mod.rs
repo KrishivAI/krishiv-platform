@@ -36,6 +36,7 @@
 //! `platformd` mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
 
 mod connect;
+mod definite;
 mod engine;
 mod housekeeping;
 mod load;
@@ -48,6 +49,7 @@ mod run;
 mod session_mode;
 mod start_row;
 mod starts;
+mod task_sessions;
 mod wire;
 
 use std::sync::Arc;
@@ -94,6 +96,7 @@ pub use session_mode::{
     STATEMENT_GROUPS, WRITE_GROUPS, groups,
 };
 pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
+pub use task_sessions::{ConnectSessions, RUN_AS_NOT_ALLOWED, TASK_COMPUTE_GONE};
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
     StatementFailure, StatementPosition, WireState,
@@ -151,7 +154,7 @@ pub trait StatementAccess: Send + Sync {
     /// The caller's `RUN` on the compute. A [`RunDecision::Denied`] answer has been recorded (the `compute.run`
     /// `denied` audit record, with what `recorder` holds of the request); when it cannot
     /// be, the answer is an `unavailable` error. A [`RunDecision::Hidden`] one has not: the route's access check
-    /// records it.
+    /// records it, and a caller with no route records it with [`Self::record_hidden`].
     fn run<'a>(
         &'a self,
         caller: &'a Caller,
@@ -159,6 +162,16 @@ pub trait StatementAccess: Send + Sync {
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
+
+    /// Records the refusal of a [`RunDecision::Hidden`] answer that no route's access check records, as a `denied`
+    /// one is; when it cannot be, the answer is an `unavailable` error.
+    fn record_hidden<'a>(
+        &'a self,
+        caller: &'a Caller,
+        recorder: &'a Recorder,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>>;
 
     /// The start gate's outside causes for the caller's organization: the admin run state, the
     /// certificate, the operations workspace.

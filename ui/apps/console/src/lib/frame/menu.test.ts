@@ -72,8 +72,8 @@ describe("entries without a page in this build", () => {
     expect(NEW_PAGES.has("table")).toBe(false);
   });
 
-  // The entries that stay hidden although their pages are here. Jobs: the server does not serve the job routes yet; row
-  // JB1-5, which mounts them, removes it. Files: no server route makes a volume yet, so the page would be empty.
+  // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
+  // row CN-E1, which moves the pin, removes it. Files: no server route makes a volume yet, so the page would be empty.
   const HIDDEN_UNTIL_SERVED = ["jobs", "files"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {

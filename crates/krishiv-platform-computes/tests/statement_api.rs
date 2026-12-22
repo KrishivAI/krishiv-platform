@@ -277,6 +277,16 @@ impl StatementAccess for Access {
         })
     }
 
+    fn record_hidden<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _recorder: &'a Recorder,
+        _workspace_id: Uuid,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
         Box::pin(async { Ok(CLEAR) })
     }
