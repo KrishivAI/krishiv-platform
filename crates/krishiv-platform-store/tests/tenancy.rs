@@ -352,6 +352,8 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ({org}, {ws}, {p}, {p}); \
     INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value) \
     VALUES ({org}, {ws}, {p}, 'onboarding.dismissed', 'true'); \
+    INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, 'person'); \
     INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'workspace', 'x', 'CREATE', 'compute', {p}, {p}); \
     INSERT INTO grant_versions (org_id, workspace_id, object_type, object_id) VALUES ({org}, {ws}, 'workspace', 'x'); \
@@ -660,6 +662,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),
+    ("compute_policies", "org_id", "never_allowed = true"),
     ("credentials", "org_id", "name = 'renamed'"),
     ("oidc_providers", "org_id", "name = 'renamed'"),
     ("oidc_subjects", "org_id", "bound_at = now()"),
