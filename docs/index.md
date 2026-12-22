@@ -11,6 +11,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Quickstart](quickstart.md): install, first sign-in, first compute, sample data, a query and PySpark.
 - [Architecture](concepts/architecture.md): control plane, computes, storage and PostgreSQL, and what runs where.
 - [Workspaces and tenancy](concepts/workspaces-and-tenancy.md): organization, workspace and project, and what separates them.
+- [Access](concepts/access.md): who can hold access, grants and roles, and how each request is decided.
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
 - [Jobs](console/jobs.md): create a job, put it on a schedule, follow its runs, and repair a run that failed.
