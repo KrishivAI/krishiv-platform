@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { ALERTS, alertPages, DOCUMENT, held, LATE, LATE_PAGE, QUERY, query, text, WS } from "./alerts-stubs";
 import { MEERA } from "./dashboards-stubs";
 import { NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/alerts/${LATE}`;
 const refusal = (status: number, code: string, more: object = {}) => ({
@@ -183,6 +184,7 @@ test("deleting asks first and goes back to the list", async ({ page }) => {
   const { sent } = await open(page, LATE_PAGE, { ...alertPages(), [`DELETE ${ONE}`]: { status: 204 } });
   await page.getByRole("button", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete Late orders?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("The saved query stays.");
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page).toHaveURL("/w/acme/alerts");

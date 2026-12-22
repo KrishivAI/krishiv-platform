@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { CAPABILITIES, ME, NIGHTLY, NOW, PEOPLE, stubApi, TEAMS, WS_MEMBERS, type Overrides, GRANTS } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const OBJECT = "table/main.ops.readings";
 const PRIYA = PEOPLE.items[3];
@@ -151,6 +152,7 @@ test("a role is changed at once, one's own only after asking", async ({ page }) 
   const own = page.getByRole("combobox", { name: "Role of Asha Rao" });
   await own.selectOption("viewer");
   const dialog = page.getByRole("dialog", { name: "Change your own role?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toBeVisible();
   await expect(own).toHaveValue("admin");
   await page.keyboard.press("Escape");
