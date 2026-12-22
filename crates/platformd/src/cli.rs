@@ -95,7 +95,7 @@ async fn doctor(words: &[String]) -> ExitCode {
         }
     };
     let store = crate::status::store(|name| std::env::var(name).ok());
-    let report = crate::doctor::run(store).await;
+    let report = crate::doctor::run(store, |name| std::env::var(name).ok()).await;
     let text = if json {
         match report.to_json() {
             Ok(line) => line + "\n",

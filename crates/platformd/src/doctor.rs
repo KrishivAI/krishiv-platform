@@ -9,11 +9,13 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use krishiv_platform_computes::local::{SubtreeFault, inspect_subtree};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::doctor::{DatabaseRoles, DatabaseSchema};
 use krishiv_platform_types::doctor::{Check, CheckFuture, CheckStatus, Finding};
 use serde::Serialize;
 
+use crate::compute_loop::Computes;
 use crate::serve::{RELEASE, ServeError};
 use crate::status::TELEMETRY;
 
@@ -150,6 +152,61 @@ impl Check for NoDatabaseSettings {
     }
 }
 
+/// The compute settings `serve` would read, and what a `local` backend needs of its delegated cgroup.
+struct ComputeSettings(Finding);
+
+impl ComputeSettings {
+    fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Self {
+        Self(match Computes::from_vars(var) {
+            Err(_) => Finding::failure(
+                "a compute setting is missing or malformed, or two backends are set",
+                "run it with the environment `platformd serve` has; `serve` names the variable",
+            ),
+            Ok(None) => Finding::ok("no compute backend is configured"),
+            Ok(Some(Computes::Kubernetes(_))) => {
+                Finding::ok("the kubernetes settings are complete")
+            }
+            Ok(Some(Computes::Local(computes))) => match computes.local.cgroup {
+                None => Finding::warning(
+                    "no delegated cgroup: members' memory and CPU limits are not enforced",
+                    "set KRISHIV_COMPUTES_LOCAL_CGROUP to a cgroup delegated to platformd (`Delegate=yes`)",
+                ),
+                Some(root) => delegated(inspect_subtree(&root)),
+            },
+        })
+    }
+}
+
+fn delegated(subtree: Result<bool, SubtreeFault>) -> Finding {
+    const FIX: &str =
+        "delegate a cgroup v2 subtree to platformd (`Delegate=yes`), Linux 5.14 or later";
+    match subtree {
+        Ok(true) => Finding::ok("the delegated cgroup has the controllers members need"),
+        Ok(false) => Finding::warning(
+            "the cpu controller is not delegated: members' CPU limits are not enforced",
+            FIX,
+        ),
+        Err(SubtreeFault::NotCgroup2(_)) => Finding::failure(
+            "the delegated cgroup is not a readable cgroup v2 directory",
+            FIX,
+        ),
+        Err(SubtreeFault::NoKill) => Finding::failure("the kernel has no cgroup.kill", FIX),
+        Err(SubtreeFault::Missing { .. }) => {
+            Finding::failure("the memory or pids controller is not delegated", FIX)
+        }
+    }
+}
+
+impl Check for ComputeSettings {
+    fn name(&self) -> &'static str {
+        "computes"
+    }
+
+    fn run(&self) -> CheckFuture<'_> {
+        Box::pin(async { self.0.clone() })
+    }
+}
+
 /// [`TELEMETRY`].
 struct Telemetry;
 
@@ -164,8 +221,10 @@ impl Check for Telemetry {
     }
 }
 
-/// This installation's checks, run. `store` is [`crate::status::store`]'s answer.
-pub async fn run(store: Result<Store, ServeError>) -> Report {
+/// This installation's checks, run. `store` is [`crate::status::store`]'s answer; `var` reads the environment
+/// `serve` would have.
+pub async fn run(store: Result<Store, ServeError>, var: impl Fn(&str) -> Option<String>) -> Report {
+    let computes = ComputeSettings::from_vars(&var);
     match store {
         Ok(store) => {
             let roles = DatabaseRoles(&store);
@@ -173,9 +232,9 @@ pub async fn run(store: Result<Store, ServeError>) -> Report {
                 store: &store,
                 release: RELEASE,
             };
-            collect(&[&roles, &schema, &Telemetry], CHECK_TIMEOUT).await
+            collect(&[&roles, &schema, &computes, &Telemetry], CHECK_TIMEOUT).await
         }
-        Err(_) => collect(&[&NoDatabaseSettings, &Telemetry], CHECK_TIMEOUT).await,
+        Err(_) => collect(&[&NoDatabaseSettings, &computes, &Telemetry], CHECK_TIMEOUT).await,
     }
 }
 

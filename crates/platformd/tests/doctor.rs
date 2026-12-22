@@ -11,8 +11,14 @@ use krishiv_platform_store::doctor::DatabaseSchema;
 use krishiv_platform_store::migrate::Release;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::doctor::{Check, CheckFuture, CheckStatus, Finding};
+use platformd::compute_loop::{
+    LOCAL_CGROUP, LOCAL_ENGINE, LOCAL_ENGINE_MEMBER_ID, LOCAL_ENGINE_VERSION, LOCAL_PORTS,
+    LOCAL_ROOT,
+};
 use platformd::doctor::{Line, Report, collect, run};
-use platformd::serve::{APP_URL_FILE, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, XORG_URL_FILE};
+use platformd::serve::{
+    APP_URL_FILE, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, ServeError, XORG_URL_FILE,
+};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -28,12 +34,13 @@ fn statuses(report: &Report) -> Vec<(&'static str, CheckStatus)> {
 #[tokio::test]
 async fn a_migrated_database_passes_every_check() -> TestResult {
     let db = TestDb::new().await?;
-    let report = run(Ok(db.store.clone())).await;
+    let report = run(Ok(db.store.clone()), |_| None).await;
     assert_eq!(
         statuses(&report),
         [
             ("database-roles", CheckStatus::Ok),
             ("database-schema", CheckStatus::Ok),
+            ("computes", CheckStatus::Ok),
             ("telemetry", CheckStatus::Ok),
         ],
         "{}",
@@ -95,6 +102,51 @@ fn the_worst_status_is_the_exit_code_and_the_words_say_it() -> TestResult {
         parsed["checks"][2],
         json!({"name": "a", "status": "ok", "reason": "fine"})
     );
+    Ok(())
+}
+
+/// The `computes` line of a `local` backend whose delegated cgroup is `cgroup`.
+async fn computes(cgroup: Option<&str>) -> Result<Finding, Box<dyn Error>> {
+    let var = |name: &str| match name {
+        n if n == LOCAL_ENGINE => Some("/srv/someone/engine".to_owned()),
+        n if n == LOCAL_ENGINE_VERSION => Some("1".to_owned()),
+        n if n == LOCAL_ENGINE_MEMBER_ID => Some("true".to_owned()),
+        n if n == LOCAL_PORTS => Some("20000-20001".to_owned()),
+        n if n == LOCAL_ROOT => Some("/srv/someone/computes".to_owned()),
+        n if n == LOCAL_CGROUP => cgroup.map(str::to_owned),
+        _ => None,
+    };
+    let report = run(Err(ServeError::Config(String::new())), var).await;
+    assert!(
+        !report.to_text().contains("someone"),
+        "{}",
+        report.to_text()
+    );
+    let line = report.0.into_iter().find(|l| l.name == "computes");
+    Ok(line.ok_or("no computes line")?.finding)
+}
+
+#[tokio::test]
+async fn the_computes_check_reads_the_backend_and_its_cgroup() -> TestResult {
+    let report = run(Err(ServeError::Config(String::new())), |_| None).await;
+    assert_eq!(
+        statuses(&report),
+        [
+            ("database-settings", CheckStatus::Failure),
+            ("computes", CheckStatus::Ok),
+            ("telemetry", CheckStatus::Ok),
+        ]
+    );
+    let report = run(Err(ServeError::Config(String::new())), |name| {
+        (name == LOCAL_ENGINE).then(|| "engine".to_owned())
+    })
+    .await;
+    assert_eq!(statuses(&report)[1], ("computes", CheckStatus::Failure));
+
+    assert_eq!(computes(None).await?.status, CheckStatus::Warning);
+    // Not a cgroup: a directory that does not exist.
+    let finding = computes(Some("/srv/someone/no-cgroup")).await?;
+    assert_eq!(finding.status, CheckStatus::Failure);
     Ok(())
 }
 
