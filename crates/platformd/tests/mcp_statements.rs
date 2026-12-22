@@ -621,9 +621,15 @@ async fn an_agent_runs_on_its_own_default_compute() -> TestResult {
     let c1 = ComputeId::from_uuid(f.compute).to_string();
     f.default_is_c1().await?;
 
-    // Not admitted: it learns nothing of the default.
-    let refused = computes.resolve(&request).await.err();
-    assert!(refused.is_some(), "an agent outside the workspace");
+    // Not admitted: it may not run there, and the refusal does not name the compute.
+    let chosen = computes.resolve(&request).await?;
+    let refused = computes
+        .may_run(&request, &chosen)
+        .await
+        .err()
+        .ok_or("an agent outside the workspace may run")?;
+    assert_eq!(refused.code(), ErrorCode::NotFound);
+    assert!(!refused.message().contains(&c1), "{refused:?}");
 
     f.admit(agent).await?;
     let chosen = computes.resolve(&request).await?;
