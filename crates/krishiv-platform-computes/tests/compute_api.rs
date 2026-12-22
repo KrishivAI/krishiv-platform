@@ -3678,6 +3678,18 @@ fn job<'a>(w: &World, size: &'a str) -> NewJobCompute<'a> {
 }
 
 #[tokio::test]
+async fn a_job_compute_does_not_count_toward_max_computes() -> TestResult {
+    let w = World::new().await?;
+    a_person_under_a_policy(&w, 1).await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    started(api.make_job_compute(&job(&w, "XS")).await)?;
+    let body = serde_json::json!({ "name": "one", "size": "XS" });
+    let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_job_compute_the_gate_refuses_is_an_answer_not_a_failure() -> TestResult {
     let w = World::new().await?;
     let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);

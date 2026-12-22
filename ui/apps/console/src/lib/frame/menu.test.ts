@@ -59,7 +59,6 @@ describe("entries without a page in this build", () => {
       "sql",
       "dashboards",
       "alerts",
-      "jobs",
       "computes",
       "queries",
       "access",
@@ -68,16 +67,22 @@ describe("entries without a page in this build", () => {
       "settings",
     ]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
-    expect(created).toEqual(["/sql", "/jobs/new", "/computes/new", "/catalog/__connect"]);
+    expect(created).toEqual(["/sql", "/computes/new", "/catalog/__connect"]);
     // Its page exists; the entry waits until the server can load a file into a table.
     expect(NEW_PAGES.has("table")).toBe(false);
   });
 
-  it("are exactly the ones whose route is here", () => {
+  // The one entry that stays hidden although its pages are here: the pinned engine cannot run a job's SQL task. Row
+  // CN-E1, which moves the pin, removes this exception.
+  const HIDDEN_UNTIL_SERVED = "jobs";
+
+  it("are exactly the ones whose route is missing, and jobs until the server serves its routes", () => {
     for (const e of WORKSPACE_MENU) {
       const page = e.path === "" || pages.has(e.path.slice(1));
-      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page);
+      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && e.id !== HIDDEN_UNTIL_SERVED);
     }
+    expect(pages.has(HIDDEN_UNTIL_SERVED)).toBe(true);
+    expect(NEW_PAGES.has("job")).toBe(false);
   });
 });
 

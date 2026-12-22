@@ -75,7 +75,7 @@ const WAITING: Record<string, readonly string[]> = {
 };
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
-const CLOSED_PAGES = ["notebooks", "files"];
+const CLOSED_PAGES = ["jobs", "notebooks", "files"];
 
 /** What each part of a compute's page calls. */
 const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {

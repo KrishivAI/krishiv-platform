@@ -4,7 +4,11 @@ description: "How a job's SQL task runs its statements: one session, at most one
 
 # SQL tasks
 
-`platformd` runs jobs when computes are configured; without them a run stays `queued`.
+`platformd` runs jobs when computes are configured; without them a run stays `queued`. SQL tasks need engine 0.4.0 or
+later. With an earlier engine every SQL task run fails, and the console does not offer Jobs.
+
+Compute policies do not limit job computes yet: a job can name a size that its run-as principal's policy does not allow.
+Job computes do not count toward the policy's number of computes.
 
 A SQL task runs its statements in order, in one engine session on the task's compute. The session acts as the job's
 run-as principal, so the statements read and write what that principal's grants allow.
