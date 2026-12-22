@@ -1222,6 +1222,25 @@ async fn read_on_a_value_reads_the_tables_with_that_value_and_keeps_the_value() 
     Ok(())
 }
 
+/// A value is stored composed; a grant may name it decomposed.
+#[tokio::test]
+async fn a_grant_on_a_value_finds_it_composed() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("place", &["caf\u{e9}"]).await?;
+    let sp = ServicePrincipalId::from_uuid(w.sp).to_string();
+    let (status, answer) = w
+        .put(w.admin, 0, &tag, json!({"value": "caf\u{e9}"}))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let decomposed = format!("tag/{tag}=cafe\u{301}");
+    w.grant_on(&decomposed, &sp, &["READ"]).await?;
+    assert!(w.reads(0).await?);
+    let (status, answer) = w.try_grant("DELETE", &decomposed, &sp, &["READ"]).await?;
+    assert!(status.is_success(), "{answer}");
+    assert!(!w.reads(0).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn deleting_a_tag_takes_the_grants_on_its_values() -> TestResult {
     let w = world().await?;
@@ -1346,6 +1365,38 @@ async fn an_assignment_waits_for_a_purge_of_its_table_and_is_then_404() -> TestR
         )
         .await?;
     assert_eq!(rows, 0);
+    Ok(())
+}
+
+/// A purge deletes a table's tags without the tag's lock, so it can deadlock with the tag's `DELETE`: the `DELETE` then
+/// changes nothing and says to send it again.
+#[tokio::test]
+async fn deleting_a_tag_in_a_deadlock_with_a_purge_is_503_and_can_be_sent_again() -> TestResult {
+    let w = world().await?;
+    let tag = w.made("pii", &[]).await?;
+    let (status, _) = w.put(w.admin, 0, &tag, json!({})).await?;
+    assert_eq!(status, StatusCode::OK);
+    let id = uuid_of(&tag)?;
+    let mut purging = w.db.store.workspace(w.org, w.ws).await?;
+    purge_grants(&mut purging, w.org, w.ws, w.tables[0]).await?;
+    let purge = async {
+        blocked_writer(&w).await?;
+        // The tag's `DELETE` waits for the assignment above and holds the tag: this closes the circle.
+        sqlx::query("SELECT id FROM tags WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .execute(&mut *purging)
+            .await?;
+        purging.commit().await?;
+        TestResult::Ok(())
+    };
+    let (deleted, purged) = tokio::join!(w.delete(w.admin, &tag), purge);
+    purged?;
+    let (status, answer) = deleted?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    let (status, answer) = w.one(w.admin, &tag).await?;
+    assert_eq!(status, StatusCode::OK, "nothing was changed: {answer}");
+    let (status, answer) = w.delete(w.admin, &tag).await?;
+    assert!(status.is_success(), "{answer}");
     Ok(())
 }
 

@@ -409,8 +409,19 @@ fn role_holds(role: WsRole, verb: &str, kind: &str) -> bool {
     }
 }
 
-/// A store failure: `unavailable` when the database cannot be reached (retry), `internal` otherwise.
+/// A store failure: `unavailable` when the database cannot be reached, or when a lock was waited for too long or in a
+/// deadlock, which rolls the caller's transaction back (retry); `internal` otherwise.
 pub(crate) fn failure(error: &StoreError) -> ApiError {
+    if let StoreError::Database(sqlx::Error::Database(db)) = error
+        && matches!(db.code().as_deref(), Some("55P03" | "40P01"))
+    {
+        return ApiError::new(
+            ErrorCode::Unavailable,
+            "Another change of the same objects is running. Nothing was changed.",
+        )
+        .with_hint("Send the request again.")
+        .with_cause(krishiv_platform_api::store_cause(error));
+    }
     let unreachable = matches!(
         error,
         StoreError::Database(

@@ -167,10 +167,10 @@ pub(crate) fn tag_nodes(workspace: Uuid, tag: Uuid, owner: Uuid) -> [Node; 2] {
     ]
 }
 
-/// The tag a wire id names and, for `tag_…=<value>`, the value.
-fn tag_and_value(wire: &str) -> Option<(Uuid, Option<&str>)> {
+/// The tag a wire id names and, for `tag_…=<value>`, the value in NFC, as a tag's values are stored.
+fn tag_and_value(wire: &str) -> Option<(Uuid, Option<String>)> {
     match wire.split_once('=') {
-        Some((tag, value)) => Some((tag_of(tag)?, Some(value))),
+        Some((tag, value)) => Some((tag_of(tag)?, Some(nfc(value)))),
         None => Some((tag_of(wire)?, None)),
     }
 }
@@ -940,6 +940,7 @@ async fn resolve(
     let Some((tag, value)) = tag_and_value(wire) else {
         return Ok(None);
     };
+    let value = value.as_deref();
     // A text column takes no U+0000, and no value has a control character.
     if value.is_some_and(|v| v.is_empty() || has_control(v)) {
         return Ok(None);
