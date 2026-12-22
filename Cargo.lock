@@ -3806,6 +3806,7 @@ dependencies = [
  "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-catalog",
+ "krishiv-platform-collector",
  "krishiv-platform-compute-kubernetes",
  "krishiv-platform-computes",
  "krishiv-platform-cost",

@@ -435,7 +435,17 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
         }
         // The person's operation ends on the pass that sees its end, so a pass soon after.
         next_due = next_due.min(in_motion);
-        if let Some(end) = operation_end(s, op, now, run, &live, takes_new) {
+        // A replace of this size was tried and failed: the old member serves on at its own size.
+        let held = matches!(replace.step, Step::Hold(_))
+            .then(|| {
+                s.members
+                    .iter()
+                    .rev()
+                    .find(|m| m.start_cause == StartCause::Upgrade && m.size == s.compute.size)
+            })
+            .flatten()
+            .map(|m| m.id);
+        if let Some(end) = operation_end(s, op, now, run, &live, takes_new, held) {
             ended = Some(Action::EndOperation {
                 operation: op.id,
                 end,
@@ -564,8 +574,8 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     }
 }
 
-/// How the person's operation of `kind` ends on this snapshot, if it ends now (see [`crate::operations`]). A start
-/// or restart waits while its cause is asked: the pass that takes it inserts the member (or clears it when one
+/// How the person's operation of `kind` ends on this snapshot, if it ends now (see [`crate::operations`]). A start,
+/// resize or restart waits while its cause is asked: the pass that takes it inserts the member (or clears it when one
 /// already serves); then a running member that takes new sessions ends it `succeeded`, and no live member with
 /// the newest one `failed` ends it `failed` (the first failure: a crash restart after it is the loop's, not the
 /// person's). A stop ends `succeeded` once no member is live.
@@ -576,6 +586,7 @@ fn operation_end(
     run: bool,
     live: &[&MemberRow],
     takes_new: impl Fn(&MemberRow) -> bool,
+    held: Option<Uuid>,
 ) -> Option<OperationEnd> {
     let Some(kind) = op.kind else {
         return Some(OperationEnd::Cancelled);
@@ -589,10 +600,18 @@ fn operation_end(
             .is_some_and(|at| at <= now)
             .then_some(OperationEnd::QueueTimeout),
         OperationKind::Start | OperationKind::Restart if !run => Some(OperationEnd::Cancelled),
+        // A stopped compute has its new size already: its next start takes it.
+        OperationKind::Resize if !run => Some(OperationEnd::Succeeded),
+        OperationKind::Resize if held.is_some() => {
+            held.map(|member| OperationEnd::Failed { member })
+        }
         _ if s.asked.is_some() => None,
-        _ if live
-            .iter()
-            .any(|m| m.state == MemberState::Running && takes_new(m)) =>
+        // Under a replace the old member still takes new sessions, so a resize waits for one of its size.
+        _ if live.iter().any(|m| {
+            m.state == MemberState::Running
+                && takes_new(m)
+                && (kind != OperationKind::Resize || m.size == s.compute.size)
+        }) =>
         {
             Some(OperationEnd::Succeeded)
         }
@@ -1846,6 +1865,49 @@ mod tests {
             let stopped = with_op(snap(DesiredState::Stopped, vec![], None), kind);
             assert_eq!(op_end(&stopped), Some(OperationEnd::Cancelled), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_resize_operation_ends_when_a_member_of_the_new_size_serves() {
+        let resized = |mut s: Snapshot| {
+            s.compute.size = "medium".to_owned();
+            with_op(s, OperationKind::Resize)
+        };
+        let old = member(1, MemberState::Running, StartCause::Start, 0);
+        let mut new = member(2, MemberState::Running, StartCause::Upgrade, 0);
+        new.size = "medium".to_owned();
+        new.created_at = at(1);
+        // Under a replace the old member still takes new sessions: it does not end the resize.
+        let router = Policy {
+            router_on: true,
+            ..Policy::default()
+        };
+        let ends = |s: &Snapshot| {
+            plan(s, at(1), &router)
+                .actions
+                .iter()
+                .find_map(|a| match a {
+                    Action::EndOperation { end, .. } => Some(*end),
+                    _ => None,
+                })
+        };
+        assert_eq!(ends(&resized(snap(RUN, vec![old.clone()], None))), None);
+        assert_eq!(
+            ends(&resized(snap(RUN, vec![old.clone(), new.clone()], None))),
+            Some(OperationEnd::Succeeded)
+        );
+        // The replacement failed to start: the old member serves on, and the resize failed with that member.
+        let mut failed = new.clone();
+        failed.state = MemberState::Failed;
+        assert_eq!(
+            ends(&resized(snap(RUN, vec![old, failed], None))),
+            Some(OperationEnd::Failed {
+                member: Uuid::from_u128(2)
+            })
+        );
+        // Stopped meanwhile: the size is stored, so it is done.
+        let stopped = resized(snap(DesiredState::Stopped, vec![], None));
+        assert_eq!(op_end(&stopped), Some(OperationEnd::Succeeded));
     }
 
     #[test]

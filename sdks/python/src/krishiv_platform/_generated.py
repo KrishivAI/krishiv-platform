@@ -634,6 +634,12 @@ class ComputePrincipal(TypedDict):
     name: Required[str]
 
 
+class ComputeResize(TypedDict):
+    """The body of `:resize`."""
+
+    size: Required[str]
+
+
 class ComputeSession(TypedDict):
     """A session open on a compute's engine."""
 
@@ -2833,6 +2839,7 @@ __all__ = [
     "ComputePolicyList",
     "ComputePolicyPatch",
     "ComputePrincipal",
+    "ComputeResize",
     "ComputeSession",
     "ComputeSessionList",
     "ComputeSize",
@@ -3325,6 +3332,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "rename_my_credential": ("POST", "/api/v1/me/credentials/{credential}:rename"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
+    "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
     "restore_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore"),

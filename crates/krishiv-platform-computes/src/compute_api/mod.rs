@@ -195,6 +195,9 @@ pub struct ComputeApi {
     pub metrics: Arc<Metrics>,
     /// The way to the running members; `None` (an install without its authority) answers `503` for what needs it.
     pub engine: Option<Arc<dyn MemberAdmin>>,
+    /// Whether clients reach members through the router, as the pass's
+    /// [`crate::reconcile::Policy::router_on`]: a resize's `progress.mode` says so.
+    pub router_on: bool,
 }
 
 impl std::fmt::Debug for ComputeApi {
@@ -215,6 +218,7 @@ impl ComputeApi {
             rules: Arc::new(rules),
             metrics: Arc::default(),
             engine: None,
+            router_on: false,
         }
     }
 }
@@ -387,6 +391,27 @@ pub static RESTART: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(
         202,
         "The restart's operation.",
+        schema::<Operation>,
+    )],
+});
+
+/// `POST /api/v1/w/{ws}/computes/{compute}:resize`.
+pub static RESIZE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}:resize",
+    WORKSPACE_USE,
+    Audit::Action("compute.resize"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "resize_compute",
+    summary: "Changes the compute's size (MANAGE): `202` with the operation, whose `progress.mode` is `replace` \
+              (the new member starts beside the old one) or `stop_start` (clients are dropped); `succeeded` at \
+              once on a stopped compute. `400` when the owner's compute policy does not allow the size.",
+    request: Some(schema::<act::ComputeResize>),
+    answers: &[Answer::json(
+        202,
+        "The resize's operation.",
         schema::<Operation>,
     )],
 });
@@ -649,6 +674,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &START,
         &STOP,
         &RESTART,
+        &RESIZE,
         &SIZES,
         &DECISIONS,
         &EVENTS,
@@ -684,6 +710,7 @@ where
         .mount(&START, act::start)?
         .mount(&STOP, act::stop)?
         .mount(&RESTART, act::restart)?
+        .mount(&RESIZE, act::resize)?
         .mount(&SIZES, sizes::list)?
         .mount(&DECISIONS, decisions::list)?
         .mount(&EVENTS, events::list)?

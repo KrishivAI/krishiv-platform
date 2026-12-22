@@ -28,6 +28,7 @@ krishiv-platform-access = { workspace = true }
 krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
+krishiv-platform-collector = { workspace = true }
 krishiv-platform-compute-kubernetes = { workspace = true }
 krishiv-platform-computes = { workspace = true }
 krishiv-platform-cost = { workspace = true }
