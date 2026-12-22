@@ -147,6 +147,25 @@ pub async fn create_workspace_volumes(
     Ok(made)
 }
 
+/// Makes the `files` volume (versions on) of the personal schema `schema_id`, which the caller has just made in the
+/// same transaction; `writer` is its person.
+///
+/// # Errors
+/// The database failed.
+pub(crate) async fn create_personal_files(
+    conn: &mut PgConnection,
+    writer: Writer,
+    schema_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let id = Uuid::now_v7();
+    let location = format!(
+        "o/{}/w/{}/users/{}/v/{id}/",
+        writer.org_id, writer.workspace_id, writer.principal
+    );
+    insert_object(conn, writer, schema_id, id, "files", "files").await?;
+    insert_volume(conn, writer, id, &location, true).await
+}
+
 async fn lock(conn: &mut PgConnection, schema: &SchemaRow) -> Result<(), CreateVolumeError> {
     lock_live_schema(conn, schema).await.map_err(|e| match e {
         IcebergError::Store(e) => CreateVolumeError::Store(e),

@@ -980,6 +980,10 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     .with_workspace_admin(Arc::new(
         krishiv_platform_access::workspace_admin::LockedManage,
     ))
+    // A member added gets their personal schema in the add's transaction (catalog.md section 4.2).
+    .with_member_step(Arc::new(
+        krishiv_platform_catalog::personal::PersonalSchemas,
+    ))
     .with_origin(config.console_url.as_str())
     // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
     .with_owned_kinds(
@@ -1602,10 +1606,20 @@ impl Started {
         // The loop's shutdown is the stage, never the caller's future: a pass has no bound, and the listeners must
         // not wait for it.
         // The volumes' copy worker shares the task, so a panic of either ends the process and none stops unseen.
+        // Its backfill makes what the member step could not: a team's members, a workspace's creator, and those added
+        // before the workspace had its `users` catalog.
+        let personal = krishiv_platform_catalog::personal::Backfill::new(self.store.clone());
         let mut housekeeping = tokio::spawn({
             let stop = at(staged.clone(), 1);
             let stop_copies = at(staged.clone(), 1);
+            let stop_personal = at(staged.clone(), 1);
             async move {
+                let filling = async {
+                    tokio::select! {
+                        () = stop_personal => {}
+                        () = personal.run(|e| log_error("personal_schemas_failed", None, e)) => {}
+                    }
+                };
                 let copying = async {
                     if let Some(copies) = &mut copies {
                         copies.run(stop_copies).await;
@@ -1619,7 +1633,7 @@ impl Started {
                         }
                     }
                 });
-                tokio::join!(passes, copying);
+                tokio::join!(passes, copying, filling);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.

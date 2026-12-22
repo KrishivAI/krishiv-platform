@@ -164,6 +164,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/volumes/copy_loop.rs",
         ".cross_organization()",
     ),
+    // The personal-schema backfill (catalog.md section 4.2) lists the people of every organization who lack their
+    // schema or its `files` volume: three ids a row, no content; each is then made in its own workspace's
+    // transaction.
+    (
+        "crates/krishiv-platform-catalog/src/personal.rs",
+        ".cross_organization()",
+    ),
     // The volumes' two sweeps claim their queue rows here. In the claim's transaction the upload sweep (catalog.md
     // section 5.4.3) lists the workspaces with an upload open past its handle, two ids a row, and the staging sweep
     // the live volumes, three ids a row: no content; each is then swept in its own transactions.

@@ -26,6 +26,7 @@ use axum::http::header::{SET_COOKIE, USER_AGENT};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
+use krishiv_platform_api::member_step::MemberStep;
 use krishiv_platform_api::workspace_admin::WorkspaceAdmin;
 use krishiv_platform_api::{ApiJson, ApiRouter, Audit, HttpError, MountError, RouteEntry};
 use krishiv_platform_store::clock::{Clock, SystemClock};
@@ -87,6 +88,7 @@ pub struct AuthApi {
     compute_tokens: Option<(Arc<dyn ComputeRun>, SignerSlot)>,
     statement_tokens: Option<(Arc<dyn StatementCompute>, SignerSlot)>,
     workspace_admin: Option<Arc<dyn WorkspaceAdmin>>,
+    member_step: Option<Arc<dyn MemberStep>>,
     owned: Arc<Vec<OwnedKind>>,
 }
 
@@ -112,6 +114,7 @@ impl AuthApi {
             compute_tokens: None,
             statement_tokens: None,
             workspace_admin: None,
+            member_step: None,
             owned: Arc::new(Vec::new()),
         }
     }
@@ -155,6 +158,19 @@ impl AuthApi {
     /// The decision of [`Self::with_workspace_admin`].
     pub(crate) fn workspace_admin(&self) -> Option<&Arc<dyn WorkspaceAdmin>> {
         self.workspace_admin.as_ref()
+    }
+
+    /// The same state with what a workspace member gets in the transaction that adds them ([`MemberStep`]); without
+    /// one, an add makes the membership alone.
+    #[must_use]
+    pub fn with_member_step(mut self, step: Arc<dyn MemberStep>) -> Self {
+        self.member_step = Some(step);
+        self
+    }
+
+    /// The step of [`Self::with_member_step`].
+    pub(crate) fn member_step(&self) -> Option<&Arc<dyn MemberStep>> {
+        self.member_step.as_ref()
     }
 
     /// The same state with the kinds of object a principal owns, as the modules register them

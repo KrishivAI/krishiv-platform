@@ -8,8 +8,8 @@
 //! `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 
 use std::error::Error;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
@@ -18,6 +18,7 @@ use jiff::Timestamp;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Idempotency};
+use krishiv_platform_api::member_step::{Joined, MemberStep};
 use krishiv_platform_api::workspace_admin::{MayManage, WorkspaceAdmin};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_identity::authn::authenticate;
@@ -78,7 +79,29 @@ impl WorkspaceAdmin for Decides {
     }
 }
 
+/// Keeps who the member step ran for.
+#[derive(Debug, Default)]
+struct Steps(Mutex<Vec<(Uuid, Uuid)>>);
+
+impl MemberStep for Steps {
+    fn joined<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _org: Uuid,
+        workspace: Uuid,
+        principal: Uuid,
+    ) -> Joined<'a> {
+        Box::pin(async move {
+            if let Ok(mut steps) = self.0.lock() {
+                steps.push((workspace, principal));
+            }
+            Ok(())
+        })
+    }
+}
+
 struct World {
+    steps: Arc<Steps>,
     db: TestDb,
     still_admin: Arc<AtomicBool>,
     app: Router,
@@ -115,7 +138,9 @@ impl World {
         made.tx.commit().await?;
 
         let still_admin = Arc::new(AtomicBool::new(true));
+        let steps = Arc::new(Steps::default());
         let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
+            .with_member_step(Arc::<Steps>::clone(&steps))
             .with_workspace_admin(Arc::new(Decides(Arc::clone(&still_admin))));
         let table = RouteTable::new(workspace_member_routes::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
@@ -136,6 +161,7 @@ impl World {
             },
         )?;
         Ok(Self {
+            steps,
             db,
             still_admin,
             app,
@@ -403,6 +429,9 @@ async fn an_admin_adds_lists_and_filters_members_of_every_kind() -> TestResult {
         assert_eq!(made.body["email"].is_string(), kind == "person");
     }
     assert_eq!(w.version(ws).await?, before + 4);
+    let stepped = w.steps.0.lock().map_err(|e| e.to_string())?.clone();
+    assert_eq!(stepped.len(), 4, "once for each add");
+    assert!(stepped.iter().all(|(at, _)| *at == ws));
     let again = w.add(&token, ws, &data).await?;
     assert_eq!(again.status, StatusCode::CONFLICT);
     assert_eq!(class(&again.body), Some(WORKSPACE_MEMBER_EXISTS));
