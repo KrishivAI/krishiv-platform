@@ -8,5 +8,6 @@
   "signIn": "Sign-in",
   "workspaces": "Workspaces",
   "settings": "Settings",
+  "flags": "Feature flags",
   "audit": "Audit"
 }

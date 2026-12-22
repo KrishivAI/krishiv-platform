@@ -3,13 +3,15 @@
 //! Compute policies at the doors: a create and a change of profile or idle stop ask [`crate::policy`] whether the
 //! owner's policies allow the compute, and say why not. The decisions are `policy`'s; this reads the rows.
 
+use std::collections::HashMap;
+
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{ApiJson, Caller, HttpError};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId as _};
 use serde::Serialize;
 use sqlx::Row as _;
 use utoipa::ToSchema;
@@ -17,7 +19,7 @@ use uuid::Uuid;
 
 use super::create::refused_field;
 use super::read::workspace;
-use super::{ComputeApi, caller, internal, invalid};
+use super::{ComputeApi, ComputePrincipal, caller, internal, invalid};
 use crate::policy::{self, Facts, Idle, Policy, Subject, Violation};
 use crate::settings::{IdleRule, Profile};
 
@@ -198,8 +200,8 @@ pub struct ComputeNonCompliance {
     pub compute_id: String,
     /// Its name.
     pub name: String,
-    /// Its owner's principal id.
-    pub owner_principal: String,
+    /// Its owner.
+    pub owner_principal: ComputePrincipal,
     /// What it breaks: `size`, `profile`, `idle_too_short`, `idle_too_long` or `never_stops`.
     pub violations: Vec<String>,
 }
@@ -227,7 +229,7 @@ pub(super) async fn compliance(
         .await
         .map_err(internal)?;
     let policies = load(&mut tx, ws).await?;
-    let mut items = Vec::new();
+    let mut found_items = Vec::new();
     if !policies.is_empty() {
         let sizes: Vec<&str> = api
             .rules
@@ -270,14 +272,35 @@ pub(super) async fn compliance(
                 &sizes,
             );
             if !found.is_empty() {
-                items.push(ComputeNonCompliance {
-                    compute_id: r.try_get::<Uuid, _>("id").map_err(internal)?.to_string(),
-                    name: r.try_get("name").map_err(internal)?,
-                    owner_principal: owner.to_string(),
-                    violations: found.iter().map(|v| v.word().to_owned()).collect(),
-                });
+                let id: Uuid = r.try_get("id").map_err(internal)?;
+                let name: String = r.try_get("name").map_err(internal)?;
+                let words: Vec<String> = found.iter().map(|v| v.word().to_owned()).collect();
+                found_items.push((id, name, owner, words));
             }
         }
+    }
+    drop(tx);
+    let mut owners: HashMap<Uuid, ComputePrincipal> = HashMap::new();
+    let mut items = Vec::with_capacity(found_items.len());
+    for (id, name, owner, violations) in found_items {
+        let owner_principal = match owners.get(&owner) {
+            Some(p) => p.clone(),
+            None => {
+                let p = api
+                    .access
+                    .principal(caller.org_id, owner)
+                    .await
+                    .map_err(HttpError)?;
+                owners.insert(owner, p.clone());
+                p
+            }
+        };
+        items.push(ComputeNonCompliance {
+            compute_id: ComputeId::from_uuid(id).to_string(),
+            name,
+            owner_principal,
+            violations,
+        });
     }
     Ok(ApiJson(ComputeComplianceList { items }).into_response())
 }

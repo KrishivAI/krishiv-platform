@@ -3420,6 +3420,16 @@ async fn a_policy_refuses_a_create_past_it_and_the_compliance_list_names_what_br
     let (status, _, listed) = w.read(&uri).await?;
     assert_eq!(status, StatusCode::OK, "{listed}");
     assert_eq!(listed["items"][0]["name"], "one");
+    // Ids in the answer are the public forms, so a client can open the compute and name its owner.
+    assert_eq!(listed["items"][0]["compute_id"], made["id"]);
+    assert_eq!(
+        listed["items"][0]["owner_principal"],
+        serde_json::json!({
+            "kind": "person",
+            "id": PersonId::from_uuid(w.principal).to_string(),
+            "name": "Asha",
+        })
+    );
     assert_eq!(
         listed["items"][0]["violations"],
         serde_json::json!(["size"])

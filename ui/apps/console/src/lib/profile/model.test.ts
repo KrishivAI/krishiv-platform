@@ -72,4 +72,13 @@ describe("isLastSecondStep", () => {
     expect(isLastSecondStep(apiError(409, "conflict"))).toBe(false);
     expect(isLastSecondStep(new Error("last_second_step"))).toBe(false);
   });
+  it("reads the class the server sends with the code conflict", () => {
+    const sent = new ApiError(409, {
+      code: "conflict",
+      class: "KRISHIV_LAST_SECOND_STEP",
+      message: "m",
+      support_id: "s",
+    });
+    expect(isLastSecondStep(sent)).toBe(true);
+  });
 });
