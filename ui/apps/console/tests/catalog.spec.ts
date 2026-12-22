@@ -572,8 +572,8 @@ test.describe("Catalog explorer and object pages", () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "RESTORE TABLE main.sales.order TO VERSION AS OF 9223372036854775001",
     );
-    // The console runs nothing itself.
-    expect(stubs.sent.filter((s) => s.method !== "GET")).toEqual([]);
+    // The console runs nothing itself (whether the caller may share is a question asked with a POST).
+    expect(stubs.sent.filter((s) => s.method !== "GET" && !s.path.endsWith("/access:explain"))).toEqual([]);
   });
 
   test("comment: PATCH with If-Match on the version shown", async ({ page }) => {

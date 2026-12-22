@@ -91,6 +91,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/invitations/{code}:accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accepts an invitation or a reset as the organization's sign-in setting allows. */
+        post: operations["accept_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/keys": {
         parameters: {
             query?: never;
@@ -1073,6 +1090,23 @@ export interface paths {
         put?: never;
         /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`. */
         post: operations["reinvite_person"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/people/{person}:reset-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`. */
+        post: operations["reset_person_credentials"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3683,6 +3717,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description `POST /api/v1/auth/invitations/{code}:accept`. Under `password_and_second_step` it sets the password; under
+         *     `passkey_only` and `oidc_only` the body is `{}`.
+         */
+        AcceptInvitation: {
+            /** @description The new password, under `password_and_second_step`. */
+            password?: components["schemas"]["Secret"];
+        };
+        /** @description The answer of `:accept`: a sign-in state, or under `oidc_only` the provider's address (as `:begin`). */
+        Accepted: {
+            /** @description The provider's authorization address, under `oidc_only` only. */
+            authorization_url?: string;
+            /** @description Where the sign-in stands; absent under `oidc_only`. */
+            state?: components["schemas"]["SignInState"];
+        };
         /** @description The answer of an add: the person and the invitation's code. */
         AddedPerson: {
             /** @description The invitation. */
@@ -3837,7 +3886,9 @@ export interface components {
             /** @description Who made it. */
             created_by: components["schemas"]["ObjectAuthor"];
             /** @description The current document, in the form a create takes. */
-            document: Record<string, never>;
+            document: {
+                [key: string]: unknown;
+            };
             /** @description Whether it is evaluated. */
             enabled: boolean;
             /** @description `alert_…`. */
@@ -9129,6 +9180,46 @@ export interface operations {
             };
         };
     };
+    accept_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptInvitation"];
+            };
+        };
+        responses: {
+            /** @description Where the sign-in stands, or the provider's address. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_platform_keys: {
         parameters: {
             query?: never;
@@ -12159,6 +12250,47 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The invitation. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OneUseCode"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reset_person_credentials: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reset code. */
             200: {
                 headers: {
                     /** @description The request's support id. */

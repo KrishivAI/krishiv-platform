@@ -58,6 +58,7 @@
   import Icon from "#lib/ui/Icon.svelte";
 
   // This tab's code is loaded when it is opened: the page stays inside its size budget (U5).
+  const shareActions = () => import("#lib/share/ShareActions.svelte");
   const workloadPanel = () => import("#lib/computes/WorkloadPanel.svelte");
 
   type Tab = DetailTab;
@@ -280,6 +281,11 @@
         {:else if action === "stop"}
           <button class="k-btn" disabled={lifecycle.isPending} onclick={() => (stopOpen = true)}>{m.stop()}</button>
         {/if}
+        <Lazy load={shareActions}>
+          {#snippet children(ShareActions)}
+            <ShareActions {ws} object={`compute/${c.id}`} name={c.name} />
+          {/snippet}
+        </Lazy>
       </div>
     </div>
     {#if c.start_refusal && (c.state === "stopped" || c.state === "failed")}
