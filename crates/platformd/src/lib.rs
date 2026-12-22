@@ -5,6 +5,7 @@
 //! adding its `entries()` here. `init` and `config` are `platformd init`; `setup` is the single-binary form's
 //! `krishiv setup`.
 
+mod access_mount;
 mod act_as;
 pub mod agent_sessions;
 mod capability_lists;

@@ -9,5 +9,6 @@
   "workspaces": "Workspaces",
   "settings": "Settings",
   "flags": "Feature flags",
-  "audit": "Audit"
+  "audit": "Audit",
+  "system": "System health"
 }

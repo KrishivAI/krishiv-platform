@@ -796,6 +796,99 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
     running.stop().await
 }
 
+/// Over serve, grants and tags take a table: a member without a role reads the table while it carries a tag they hold
+/// `READ` on, `access:explain` names that tag, and the table is absent for them again once the tag is off.
+#[tokio::test]
+async fn a_tag_on_a_table_opens_it_through_serve() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let own = bearer(&db, acme.org, acme.ravi).await?;
+    let [catalog, schema, table] = std::array::from_fn(|_| Uuid::now_v7());
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    for (sql, ids) in [
+        (
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $4, $3)",
+            vec![acme.ravi],
+        ),
+        (
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, $4, 'main', 'main', 'managed', $3, $3)",
+            vec![catalog],
+        ),
+        (
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $4, $5, 'sales', 'sales', $3, $3)",
+            vec![schema, catalog],
+        ),
+        (
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, $4, $5, 'table', 'relation', 'orders', 'orders', $3, $3)",
+            vec![table, schema],
+        ),
+        (
+            "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
+             VALUES ($1, $2, $4, 'iceberg', 's3://b/orders', true, $3)",
+            vec![table],
+        ),
+    ] {
+        let mut query = sqlx::query(sql)
+            .bind(acme.org)
+            .bind(acme.ws.as_uuid())
+            .bind(acme.admin);
+        for id in ids {
+            query = query.bind(id);
+        }
+        query.execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let public = running.public;
+    let base = format!("/api/v1/w/{}", acme.ws);
+    let ravi = PersonId::from_uuid(acme.ravi);
+
+    let tags = format!("{base}/tags");
+    let (status, _, body) = call(public, "POST", &tags, &admin, r#"{"key":"pii"}"#).await?;
+    assert_eq!(status, 201, "{body}");
+    let made: serde_json::Value = serde_json::from_str(&body)?;
+    let tag = made["id"].as_str().ok_or("a tag without an id")?.to_owned();
+    let grants = format!("{base}/grants");
+    // The tag gives nothing above the table: `USE` on the catalog, which flows to the schema, is its own grant.
+    for (object, verb) in [
+        (format!("tag/{tag}"), "READ"),
+        (format!("catalog/{catalog}"), "USE"),
+    ] {
+        let grant = format!(r#"{{"object":"{object}","grantee":"{ravi}","verbs":["{verb}"]}}"#);
+        let (status, _, body) = call(public, "POST", &grants, &admin, &grant).await?;
+        assert_eq!(status, 200, "{object}: {body}");
+    }
+
+    let object = format!("{base}/objects/{table}");
+    let on = format!("{base}/objects/table/{table}/tags/{tag}");
+    let explain = format!("{base}/access:explain");
+    let ask = format!(r#"{{"principal":"{ravi}","verb":"READ","object":"table/{table}"}}"#);
+    for (step, method, answer, seen) in [
+        ("before the tag", None, 0, false),
+        ("with the tag", Some("PUT"), 200, true),
+        ("after the tag", Some("DELETE"), 204, false),
+    ] {
+        if let Some(method) = method {
+            let sent = if method == "PUT" { "{}" } else { "" };
+            let (status, _, body) = call(public, method, &on, &admin, sent).await?;
+            assert_eq!(status, answer, "{step}: {body}");
+        }
+        let (status, _, body) = call(public, "POST", &explain, &admin, &ask).await?;
+        assert_eq!(status, 200, "{step}: {body}");
+        let said: serde_json::Value = serde_json::from_str(&body)?;
+        assert_eq!(said["allowed"], seen, "{step}: {body}");
+        assert_eq!(body.contains(&tag), seen, "{step}: {body}");
+        let (status, _, body) = call(public, "GET", &object, &own, "").await?;
+        assert_eq!(status, if seen { 200 } else { 404 }, "{step}: {body}");
+    }
+    running.stop().await
+}
+
 /// **Today's gap, pinned so that closing it has to change this test:** serve's gate reads memberships and the roles
 /// bound to the caller itself, the routes write and explain by the full decision. So a role bound to a team, and
 /// `USE` granted to a person who is no member, are stored and `access:explain` says they hold, and the person still
