@@ -77,11 +77,8 @@ const WAITING: Record<string, readonly string[]> = {
     "POST /w/{}/alerts/{}:evaluate",
     "POST /w/{}/dashboards/{}:run",
   ],
-  // Connections to outside databases and their foreign catalogs.
+  // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
   "PG-1 piece 12": [
-    "GET /w/{}/connections",
-    "POST /w/{}/connections",
-    "GET /w/{}/connections/{}",
     "GET /w/{}/connections/{}/capabilities",
     "GET /w/{}/connections/{}/sessions",
     "POST /w/{}/connections/{}:test",
