@@ -111,6 +111,69 @@ export const AUDIT_OVERRIDES = {
   },
 };
 
+/** The Monitoring page's answer (`GET …/health`): one compute failed beside running ones, queries in order. */
+export const HEALTH = {
+  state: "attention",
+  checked_at: "2026-11-28T17:40:56Z",
+  parts: [
+    {
+      part: "computes",
+      state: "attention",
+      reason: "compute_failed",
+      counts: { failed: 1, running: 2, stopped: 1 },
+    },
+    {
+      part: "queries",
+      state: "ok",
+      window: "PT24H",
+      counts: { cancelled: 6, failed: 31, finished: 1842, not_own: 4, undiagnosed: 0 },
+      queue_wait_p95_ms: 840,
+      top_failures: [
+        { error_class: "TABLE_OR_VIEW_NOT_FOUND", count: 14 },
+        { error_class: "UNRESOLVED_COLUMN.WITH_SUGGESTION", count: 9 },
+        { error_class: "KRISHIV_RESOURCE_EXHAUSTED", count: 4 },
+      ],
+    },
+  ],
+};
+
+/** `GET /api/v1/org/system/health`: one part that needs attention, one that has failed, one that was not read. */
+export const SYSTEM_HEALTH = {
+  state: "failing",
+  checked_at: "2026-11-28T17:40:56Z",
+  version: { platform: "0.2.0", release: "0.2", schema_release: "0.2", oldest_release: "0.1" },
+  parts: [
+    { part: "database", state: "ok", counts: { answer_ms: 3, app_pool_idle: 4, app_pool_max: 20, app_pool_size: 6 } },
+    {
+      part: "storage",
+      state: "failing",
+      reason: "not_writable",
+      fix: "the folder `KRISHIV_STORAGE_ROOT` names must be a folder `platformd` can write, on the disk the install chose; see the install guide's storage section",
+    },
+    {
+      part: "signing_key",
+      state: "attention",
+      reason: "renewal_due",
+      counts: { seconds_left: 1_036_800 },
+      fix: "see `platformd`'s log for `install_authority_*`",
+    },
+    {
+      part: "collector",
+      state: "unavailable",
+      reason: "not_running",
+      fix: "nothing to do: this release's `platformd` starts no records collector",
+    },
+    { part: "disk", state: "ok", counts: { free_bytes: 214_748_364_800, free_percent: 43 } },
+  ],
+};
+
+/** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
+export const MONITORING_OVERRIDES = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "monitoring"], monitor: ["etl-m"] },
+  },
+};
+
 export const VERSION = { platform: "0.1.0", api: "1" };
 
 /** `GET /api/v1/auth/methods` (`SignInMethods`): no person's name or host on a public route. */
@@ -1753,6 +1816,62 @@ export const JOB_RUNS = {
   items: [fullRun(212, "failed"), fullRun(211, "succeeded", { trigger_kind: "manual" })],
 };
 
+const COMPARED = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const compared = (task_key: string, seconds: number, extra: Record<string, unknown> = {}) => ({
+  id: `att_${task_key}`,
+  task_key,
+  task_kind: "sql",
+  repair_pass: 0,
+  attempt: 1,
+  state: "succeeded",
+  query_ids: [],
+  error_class: null,
+  started_at: "2026-11-27T02:01:00Z",
+  ended_at: new Date(Date.UTC(2026, 10, 27, 2, 1, seconds)).toISOString().replace(".000Z", "Z"),
+  ...extra,
+});
+const AGGREGATE = compared("aggregate", 20, { task_kind: "python" });
+const version = (number: number, average: string) => ({
+  id: `jv_${number}`,
+  number,
+  source: "ui",
+  created_by: "usr_ada",
+  created_at: "2026-11-26T09:00:00Z",
+  definition: {
+    tasks: [
+      { key: "prepare", kind: "sql", statements: ["SELECT 1"] },
+      {
+        key: "extract",
+        kind: "sql",
+        after: ["prepare"],
+        statements: [`SELECT region,\n  ${average} AS avg_temp\nFROM main.ops.readings_daily`],
+      },
+      { key: "aggregate", kind: "python", file: "jobs/aggregate.py", after: ["extract"] },
+    ],
+  },
+});
+/** Compare runs, 211 with 212: version 3 divides by zero in `extract`, so `aggregate` has no attempt in 212. */
+export const COMPARE_PAGE = {
+  [`GET ${COMPARED}/runs/run_211`]: {
+    json: fullRun(211, "succeeded", { job_version: 2, trigger_kind: "manual", parameters: { day: "2026-11-26" } }),
+  },
+  [`GET ${COMPARED}/runs/run_212`]: { json: fullRun(212, "failed", { parameters: { day: "2026-11-27" } }) },
+  [`GET ${COMPARED}/runs/run_211/tasks`]: {
+    json: { items: [compared("prepare", 42), compared("extract", 40), AGGREGATE] },
+  },
+  [`GET ${COMPARED}/runs/run_212/tasks`]: {
+    json: {
+      items: [
+        compared("prepare", 43),
+        compared("extract", 41, { attempt: 2, state: "failed", error_class: "DIVIDE_BY_ZERO" }),
+      ],
+    },
+  },
+  [`GET ${COMPARED}/jobs/job_daily_device_stats/versions`]: {
+    json: { items: [version(3, "sum(temp_c) / count(*)"), version(2, "try_divide(sum(temp_c), count(*))")] },
+  },
+} satisfies Overrides;
+
 const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
 /** The Admin area's frame also reads the organization, for its name. */
 const ADMIN_READ = "/api/v1/org";
@@ -1990,6 +2109,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CREDENTIALS;
       case "/api/v1/me/sessions":
         return MY_SESSIONS;
+      case "/api/v1/org/system/health":
+        return SYSTEM_HEALTH;
       case "/api/v1/org/people":
         return PEOPLE;
       case "/api/v1/org/teams":
@@ -2008,6 +2129,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":
         return OBJECT_ORDER;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
+        return HEALTH;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":

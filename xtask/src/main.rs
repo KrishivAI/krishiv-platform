@@ -7,6 +7,7 @@ use std::process::{Command, ExitCode};
 
 mod files;
 mod generated;
+mod idempotency;
 mod install_bundle;
 mod layering;
 mod licensing;
@@ -28,8 +29,9 @@ mod source_hash;
 mod test_scope;
 
 const USAGE: &str = "usage: cargo xtask <layering | workspace-lints | file-size | licence-headers | closed-guard | \
-                     log-calls | outbound-calls | metrics-reference [--check] | sdks [--check] | precheck | \
-                     generated | compat [--check] | release-check [VERSION] | \
+                     log-calls | outbound-calls | metrics-reference [--check] | sdks [--check] | \
+                     idempotency [--check] | precheck | generated | compat [--check] | \
+                     release-check [VERSION] | \
                      changelog-fold --version V --date YYYY-MM-DD --out FILE | workflow-lint | deny-ignores | \
                      pr-size --base REF | changes --base REF | changelog --base REF | \
                      frozen-migrations --base REF | migrations --base REF | \
@@ -72,6 +74,7 @@ fn main() -> ExitCode {
         "outbound-calls" => outbound_calls::outbound_calls(&root),
         "metrics-reference" => metrics_reference::command(&root, rest),
         "sdks" => sdks::command(&root, rest),
+        "idempotency" => idempotency::command(&root, rest),
         "precheck" => metadata(&root)
             .and_then(|md| run_layering(&root, &md).and_then(|()| lints::check(&root, &md)))
             .and_then(|()| policy_cmd::deny_ignores(&root))

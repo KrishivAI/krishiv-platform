@@ -7,12 +7,16 @@
 //! - `direct`: the object's own `grants` rows;
 //! - `inherited_from`: the rows of a node above whose verb flows down to the object's kind ([`Kind::takes`]:
 //!   `CREATE` and `RUN CODE` never flow), so a parent grant that does not reach the object is not shown;
+//!   A `READ` on a governed tag that the object or a node above carries is shown so too, as `tag/<tag_…>` or
+//!   `tag/<tag_…>=<value>`: it gives `READ` as a row on the carrier would, and nothing for a tag on a column. The
+//!   `READ` on a tag is shown on each of its values;
 //! - `role`: what a workspace role bound to a principal or team gives on the object's kind ([`Role::gives`]; the
 //!   admin's is `MANAGE`).
 //!
 //! **Warnings**, about the grantees of direct rows: `already_inherited` when an inherited row of the same grantee
 //! gives the verb (the same verb, or `MANAGE` but for `WRITE` under a foreign catalog, rule 3's first exception);
-//! `parent_not_visible` when the grantee lacks `USE` on the node above the object (rule 5: the grant gives nothing).
+//! `parent_not_visible` when the grantee lacks `USE` on the node above the object (rule 5: the grant gives nothing);
+//! for a tag and its values that node is the workspace.
 //!
 //! **Who sees what** ([`Viewer`]): a caller with `MANAGE` on the object sees every row and warning; any other
 //! caller who sees the object only the rows and warnings whose grantee is the caller or one of its teams, and the
@@ -23,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{
-    PersonId, PlatformId, PrincipalKind, PrincipalRef, ServicePrincipalId, TeamId,
+    PersonId, PlatformId, PrincipalKind, PrincipalRef, ServicePrincipalId, TagId, TeamId,
 };
 use uuid::Uuid;
 
@@ -122,6 +126,50 @@ async fn rows(tx: &mut TenantTx, workspace: Uuid, path: &[Named]) -> Result<Vec<
                 grantee,
                 ends,
             })
+        })
+        .collect()
+}
+
+/// The `READ` rows on the tags that the nodes of `path` carry, each at its carrier, with the tag's name as a source.
+async fn tag_rows(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    path: &[Named],
+) -> Result<Vec<(Row, String)>, StoreError> {
+    let types: Vec<&str> = path.iter().map(|n| n.node.kind.word()).collect();
+    let ids: Vec<&str> = path.iter().map(|n| n.node.id.as_str()).collect();
+    let read: Vec<(String, String, Uuid, String, Uuid, Option<i64>)> = sqlx::query_as(
+        "SELECT a.object_type, a.object_id, a.tag_id, g.object_id, g.grantee_id, \
+         (extract(epoch FROM g.expires_at) * 1000000)::bigint \
+         FROM tag_assignments a JOIN grants g ON g.workspace_id = a.workspace_id AND g.object_type = 'tag' \
+           AND g.verb = 'READ' AND g.object_id IN (a.tag_id::text, a.tag_id::text || '=' || a.value) \
+         WHERE a.workspace_id = $1 AND a.column_name = '' \
+           AND (a.object_type, a.object_id) IN (SELECT * FROM unnest($2::text[], $3::text[])) \
+         ORDER BY g.grantee_id, g.object_id",
+    )
+    .bind(workspace)
+    .bind(&types)
+    .bind(&ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    read.into_iter()
+        .map(|(object_type, object_id, tag, on, grantee, ends)| {
+            let at = path
+                .iter()
+                .position(|n| n.node.kind.word() == object_type && n.node.id == object_id)
+                .ok_or_else(|| {
+                    StoreError::Schema(format!("a tag assignment off the path: {object_type}"))
+                })?;
+            let value = on.split_once('=').map_or("", |(_, value)| value);
+            let sep = if value.is_empty() { "" } else { "=" };
+            let row = Row {
+                at,
+                verb: Verb::Read,
+                grantee,
+                ends,
+            };
+            let source = format!("{}/{}{sep}{value}", Kind::Tag.word(), TagId::from_uuid(tag));
+            Ok((row, source))
         })
         .collect()
 }
@@ -233,6 +281,7 @@ pub async fn object_grants(
     let last = path.len() - 1;
     let kind = object.node.kind;
     let rows = rows(tx, workspace, path).await?;
+    let tagged = tag_rows(tx, workspace, path).await?;
     let bindings = bindings(tx, workspace).await?;
 
     let filter = match grantee {
@@ -254,11 +303,20 @@ pub async fn object_grants(
     }
     let mut inherited: Vec<&Row> = Vec::new();
     let nodes: Vec<Node> = path.iter().map(|n| n.node.clone()).collect();
-    for at in (0..last).rev() {
-        for row in rows.iter().filter(|r| r.at == at) {
-            if a_row_reaches(&nodes, at, last, row.verb) {
+    for at in (0..=last).rev() {
+        for row in rows.iter().filter(|r| r.at == at && at < last) {
+            // `READ` does not flow to the kind tag, but one on a tag covers each of its values.
+            let of_value = path[at].node.kind == Kind::Tag && row.verb == Verb::Read;
+            if of_value || a_row_reaches(&nodes, at, last, row.verb) {
                 inherited.push(row);
                 let source = GrantSource::InheritedFrom(path[at].object());
+                items.push((row.grantee, row.verb, source, row.ends));
+            }
+        }
+        for (row, tag) in tagged.iter().filter(|(r, _)| r.at == at) {
+            if a_row_reaches(&nodes, at, last, row.verb) {
+                inherited.push(row);
+                let source = GrantSource::InheritedFrom(tag.clone());
                 items.push((row.grantee, row.verb, source, row.ends));
             }
         }
@@ -284,7 +342,9 @@ pub async fn object_grants(
         }
     }
     if last > 0 {
-        let parent: Vec<Node> = path[..last].iter().map(|n| n.node.clone()).collect();
+        // The grant on a value gives the same without a right on the tag above it.
+        let above = if kind == Kind::Tag { 1 } else { last };
+        let parent: Vec<Node> = path[..above].iter().map(|n| n.node.clone()).collect();
         let grantees: BTreeSet<Uuid> = direct
             .iter()
             .map(|row| row.grantee)
