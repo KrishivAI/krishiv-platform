@@ -145,6 +145,7 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
+use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
@@ -765,6 +766,7 @@ pub(crate) async fn step<T>(
 
 /// A process past its checks, with both addresses bound.
 pub struct Started {
+    ingest: IngestService,
     store: Store,
     ops: TcpListener,
     public: TcpListener,
@@ -1264,9 +1266,12 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         None => public_router,
     };
 
+    // One records ingest for the members that post over HTTP and the collectors this process runs.
+    let ingest = IngestService::new(store.clone(), Arc::default());
     let compute_internal_router = match config.compute_internal {
         Some(_) => Some(compute_internal::router_over(
             iceberg_state,
+            &ingest,
             keys.clone(),
             FrameConfig::default(),
         )?),
@@ -1317,6 +1322,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
+        ingest,
         admission: config.admission,
     })
 }
@@ -1642,6 +1648,7 @@ impl Started {
                 keys: Some(self.keys),
             };
             let admission = self.admission;
+            let ingest = self.ingest;
             let metrics = Arc::clone(&self.ready.metrics);
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
@@ -1669,6 +1676,7 @@ impl Started {
                         readers,
                         admission,
                         metrics,
+                        ingest,
                         stop,
                     )
                     .await;
