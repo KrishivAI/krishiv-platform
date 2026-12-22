@@ -4444,6 +4444,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "current": {
+            "description": "Whether it is the live file's current version, which a restore of it leaves as it is. A deleted file has none.",
+            "type": "boolean"
+          },
           "kind": {
             "$ref": "#/components/schemas/VersionKind",
             "description": "What made it."
@@ -4466,6 +4470,7 @@
         "required": [
           "version",
           "kind",
+          "current",
           "committed_at"
         ],
         "type": "object"
