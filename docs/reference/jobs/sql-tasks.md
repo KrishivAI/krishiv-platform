@@ -30,7 +30,8 @@ The platform sends each statement of an attempt at most once. When a statement e
 | Failed | It failed, and it certainly wrote nothing | The task's retries, if it has any |
 | Not known | It may or may not have taken effect | The task fails and is **not** retried |
 
-Every error of a query is a certain one, because a query writes nothing. An error of a write is certain only when it
+Once the platform starts a query, every error of that query is certain, because a query writes nothing. If the engine's
+answer that starts a query cannot be confirmed, the outcome is unknown. An error of a write is certain only when it
 comes before the commit, such as a syntax error or a missing column. For any other error of a write the platform does not guess.
 
 ## When the outcome is not known

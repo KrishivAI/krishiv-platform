@@ -811,6 +811,11 @@ unary_svc!(ConfigSvc, ConfigRequest, ConfigResponse, |fake, r| {
         &r.session_id,
         r.client_observed_server_side_session_id.as_ref(),
     )?;
+    if !st.sessions.contains(&r.session_id)
+        && st.session_limit.is_some_and(|n| st.sessions.len() >= n)
+    {
+        return Err(engine_error("KRISHIV_SESSION_LIMIT", "53000", "too many"));
+    }
     st.sessions.insert(r.session_id.clone());
     let server_side_session_id = st.server_id(&r.session_id);
     Ok(ConfigResponse {

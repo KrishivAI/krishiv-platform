@@ -578,7 +578,7 @@ async fn the_timeout_counts_from_the_attempts_start_and_a_running_statement_gets
     exec(
         &db,
         w,
-        "UPDATE task_attempts SET started_at = clock_timestamp() - interval '59 s'",
+        "UPDATE task_attempts SET started_at = clock_timestamp() - interval '55 s'",
     )
     .await?;
     assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);

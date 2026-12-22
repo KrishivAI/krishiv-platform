@@ -984,6 +984,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         krishiv_platform_catalog::OWNED_KINDS
             .iter()
             .chain(krishiv_platform_computes::OWNED_KINDS)
+            .chain(krishiv_platform_jobs::OWNED_KINDS)
             .copied(),
     );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console

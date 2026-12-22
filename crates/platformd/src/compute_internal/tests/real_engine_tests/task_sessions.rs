@@ -184,7 +184,13 @@ impl Task {
     /// Kills the engine and starts it again as the same member, with `extra` settings.
     async fn restart(&mut self, extra: &[(&str, &str)]) -> TestResult {
         self.lab.server.child.kill()?;
-        self.lab.server.child.wait()?;
+        tokio::time::timeout(LONG, async {
+            while self.lab.server.child.try_wait()?.is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Ok::<_, std::io::Error>(())
+        })
+        .await??;
         let dir = self.lab.base.0.join(format!("engine-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir)?;
         let settings = self
@@ -396,11 +402,8 @@ async fn a_copy_that_stops_leaves_at_most_one_insert() -> TestResult {
         matches!(answer, EngineAnswer::OutcomeUnknown { .. }),
         "{answer:?}"
     );
-    holds(&task.lab, task.lab.asha, &[5])
+    task.done("SELECT assert_true(count_if(a = 5) = 0) FROM lab.n.t")
         .await
-        .err()
-        .ok_or("a followed statement ran")?;
-    Ok(())
 }
 
 /// Test 5: every connection to the member is cut while the commit is under way.

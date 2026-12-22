@@ -5,8 +5,8 @@
 //! - **One session, never another.** `open` answers the engine's own id of the session. Every later call names it, so it
 //!   reaches that session or none: after a close or a restart the engine refuses the call and runs nothing.
 //! - **The run-as identity is asked at each open.** One that was deactivated, or lost `RUN` on the compute, since the
-//!   run was placed gets no session ([`RUN_AS_NOT_ALLOWED`]). A denial is in the audit trail. An identity that no longer
-//!   sees the compute at all leaves no audit record, only the class on its attempt: no route's access check records it.
+//!   run was placed gets no session ([`RUN_AS_NOT_ALLOWED`]). The refusal is in the audit trail, also for an identity
+//!   that no longer sees the compute at all; one that cannot be recorded is no answer.
 //! - **A statement is sent once.** `run` sends it only when the caller does not say [`TaskStatement::follow`], and only
 //!   after the member answered a call that carries no statement. From then on it only reattaches, however often the
 //!   connection breaks.
@@ -198,6 +198,14 @@ fn key(session: &TaskSession) -> ComputeKey {
         org_id: session.org_id,
         workspace_id: session.workspace_id,
         compute_id: session.compute_id,
+    }
+}
+
+/// The answer to a run-as identity without `RUN`.
+fn not_allowed() -> OpenAnswer {
+    OpenAnswer::Failed {
+        class: RUN_AS_NOT_ALLOWED.to_owned(),
+        message: RUN_AS_NOT_ALLOWED_MESSAGE.to_owned(),
     }
 }
 
@@ -487,10 +495,15 @@ impl ConnectSessions {
             // `may_write` is for a person's console, which is read-only by default. A job's session writes, and the
             // grants of its identity decide each commit.
             Ok(RunDecision::Allowed { .. }) => {}
-            Ok(RunDecision::Hidden | RunDecision::Denied { .. }) => {
-                return OpenAnswer::Failed {
-                    class: RUN_AS_NOT_ALLOWED.to_owned(),
-                    message: RUN_AS_NOT_ALLOWED_MESSAGE.to_owned(),
+            Ok(RunDecision::Denied { .. }) => return not_allowed(),
+            Ok(RunDecision::Hidden) => {
+                let recorded = self
+                    .access
+                    .record_hidden(&caller, &Recorder::default(), workspace, compute)
+                    .await;
+                return match recorded {
+                    Ok(()) => not_allowed(),
+                    Err(_) => OpenAnswer::NoAnswer,
                 };
             }
             // No decision is no permission.

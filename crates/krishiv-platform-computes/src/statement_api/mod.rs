@@ -149,7 +149,7 @@ pub trait StatementAccess: Send + Sync {
     /// The caller's `RUN` on the compute. A [`RunDecision::Denied`] answer has been recorded (the `compute.run`
     /// `denied` audit record, with what `recorder` holds of the request); when it cannot
     /// be, the answer is an `unavailable` error. A [`RunDecision::Hidden`] one has not: the route's access check
-    /// records it.
+    /// records it, and a caller with no route records it with [`Self::record_hidden`].
     fn run<'a>(
         &'a self,
         caller: &'a Caller,
@@ -157,6 +157,16 @@ pub trait StatementAccess: Send + Sync {
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
+
+    /// Records the refusal of a [`RunDecision::Hidden`] answer that no route's access check records, as a `denied`
+    /// one is; when it cannot be, the answer is an `unavailable` error.
+    fn record_hidden<'a>(
+        &'a self,
+        caller: &'a Caller,
+        recorder: &'a Recorder,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>>;
 
     /// The start gate's outside causes for the caller's organization: the admin run state, the
     /// certificate, the operations workspace.

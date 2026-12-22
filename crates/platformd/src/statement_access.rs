@@ -490,6 +490,32 @@ impl StatementAccess for DecisionStatements {
         Box::pin(self.decide(caller, recorder, workspace_id, compute_id))
     }
 
+    fn record_hidden<'a>(
+        &'a self,
+        caller: &'a Caller,
+        recorder: &'a Recorder,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut tx = self
+                .store
+                .workspace(caller.org_id, workspace_id)
+                .await
+                .map_err(|e| failure(&e))?;
+            record_denial(
+                &mut tx,
+                caller,
+                recorder,
+                Refused::Compute(compute_id),
+                &serde_json::json!([]),
+                self.denial_minute(),
+            )
+            .await?;
+            tx.commit().await.map_err(|e| unrecorded(&e))
+        })
+    }
+
     fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
         Box::pin(self.outside_of(caller.org_id))
     }

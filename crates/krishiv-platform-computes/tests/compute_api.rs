@@ -3413,6 +3413,31 @@ async fn a_job_compute_is_made_once_per_run_and_removed() -> TestResult {
     // A repaired run gets a new compute.
     let next = started(api.make_job_compute(&asked).await)?;
     assert_ne!(next, made);
+
+    // A run repaired under another run-as identity does not take over the first one's compute.
+    let other = NewJobCompute {
+        run_as: Uuid::now_v7(),
+        outside: asked.outside,
+        ..asked
+    };
+    let theirs = started(api.make_job_compute(&other).await)?;
+    assert_ne!(theirs, next);
+    let held = api.job_computes().await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(
+        held.iter().map(|c| c.key.compute_id).collect::<Vec<_>>(),
+        vec![theirs]
+    );
+    let gone = api
+        .start_made_job_compute(w.org, w.ws, run_id, asked.run_as, &asked.outside)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(gone.is_none());
+    assert!(
+        api.job_computes()
+            .await
+            .map_err(|e| format!("{e:?}"))?
+            .is_empty()
+    );
     Ok(())
 }
 

@@ -35,6 +35,8 @@ struct Access(Mutex<AccessState>);
 struct AccessState {
     answer: Result<RunDecision, ApiError>,
     asked: Vec<(Uuid, Uuid, Uuid, Uuid)>,
+    hidden: Vec<(Uuid, Uuid, Uuid, Uuid)>,
+    recording: Result<(), ApiError>,
 }
 
 impl Access {
@@ -45,6 +47,18 @@ impl Access {
     fn asked(&self) -> Vec<(Uuid, Uuid, Uuid, Uuid)> {
         let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         state.asked.clone()
+    }
+
+    fn hidden(&self) -> Vec<(Uuid, Uuid, Uuid, Uuid)> {
+        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.hidden.clone()
+    }
+
+    fn recording(&self, recording: Result<(), ApiError>) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recording = recording;
     }
 }
 
@@ -66,6 +80,21 @@ impl StatementAccess for Access {
             .push((caller.org_id, caller.principal_id, workspace_id, compute_id));
         let answer = state.answer.clone();
         Box::pin(async move { answer })
+    }
+
+    fn record_hidden<'a>(
+        &'a self,
+        caller: &'a Caller,
+        _recorder: &'a Recorder,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .hidden
+            .push((caller.org_id, caller.principal_id, workspace_id, compute_id));
+        let recording = state.recording.clone();
+        Box::pin(async move { recording })
     }
 
     fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
@@ -138,6 +167,8 @@ impl Lab {
         let access = Arc::new(Access(Mutex::new(AccessState {
             answer: Ok(RunDecision::Allowed { may_write: true }),
             asked: Vec::new(),
+            hidden: Vec::new(),
+            recording: Ok(()),
         })));
         Ok(Self {
             sessions: ConnectSessions::new(
@@ -449,10 +480,16 @@ async fn an_open_asks_for_the_run_as_identity_each_time() -> TestResult {
             other => return Err(format!("{other:?}").into()),
         }
     }
+    // A denial is recorded by the decision; a hidden compute by the open, which answers nothing without its record.
+    assert_eq!(lab.access.hidden(), [question]);
+    lab.access.answer(Ok(RunDecision::Hidden));
+    lab.access
+        .recording(Err(ApiError::new(ErrorCode::Unavailable, "down")));
+    assert_eq!(lab.sessions.open(s).await, OpenAnswer::NoAnswer);
     lab.access
         .answer(Err(ApiError::new(ErrorCode::Unavailable, "down")));
     assert_eq!(lab.sessions.open(s).await, OpenAnswer::NoAnswer);
-    assert_eq!(lab.access.asked(), [question; 4]);
+    assert_eq!(lab.access.asked(), [question; 5]);
     assert!(lab.sent().is_empty());
     Ok(())
 }
@@ -539,8 +576,12 @@ async fn a_cancel_reaches_both_operations_and_a_query_on_an_ended_member_is_defi
             }
         }
     }
+    let attached = lab.fake.lock().reattaches.len();
     let (answer, ended) = tokio::join!(lab.run("q1", "SELECT 1", true), async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Only once the follower is attached do the cancel and the member's end reach it.
+        while lab.fake.lock().reattaches.len() == attached {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         lab.sessions.cancel(&lab.session, "q1").await;
         {
             let st = lab.fake.lock();

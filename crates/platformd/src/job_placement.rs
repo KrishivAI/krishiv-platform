@@ -82,7 +82,13 @@ impl JobPlacement {
         let outside = self.access.outside(&caller).await?;
         let made = self
             .computes
-            .start_made_job_compute(run.org_id, run.workspace_id, run.run_id, &outside)
+            .start_made_job_compute(
+                run.org_id,
+                run.workspace_id,
+                run.run_id,
+                run.run_as,
+                &outside,
+            )
             .await?;
         if let Some(started) = made {
             return Ok(placement(started, rule, "the run's job compute"));
