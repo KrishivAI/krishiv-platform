@@ -1560,6 +1560,10 @@ code {
     background-position: -200% 0;
   }
 }
+/* Scrolled into view (Lazy.svelte): clear of the top bar. */
+.k-not-loaded {
+  scroll-margin-block: 72px;
+}
 .k-error {
   display: grid;
   gap: 10px;
