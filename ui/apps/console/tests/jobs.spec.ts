@@ -267,12 +267,12 @@ test("Repair of a job changed since: either version, each with its own tasks; a 
       },
     },
     [`POST ${API}/runs/run_212:repair`]: {
-      status: 409,
+      status: 403,
       json: {
         error: {
-          code: "conflict",
+          code: "quota_exceeded",
           message: "This run was repaired 20 times.",
-          error_class: "KRISHIV_JOB_LIMIT_EXCEEDED",
+          class: "KRISHIV_JOB_LIMIT_EXCEEDED",
           support_id: "s-2",
         },
       },
@@ -290,12 +290,45 @@ test("Repair of a job changed since: either version, each with its own tasks; a 
   expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
 });
 
-test("Repair again after an answer that did not come sends the same key", async ({ page }) => {
+test("Repair of a run already repaired with a newer version still offers the version it started with", async ({
+  page,
+}) => {
+  const tasks = [...DAILY.definition.tasks, { key: "report", kind: "sql", statements: ["SELECT 3"] }];
+  const changed = { ...DAILY, current_version: 4, definition: { ...DAILY.definition, tasks } };
+  const made = { created_at: "2026-11-20T02:00:00Z", created_by: ASHA };
+  const repaired = fullRun(212, "failed", { job_version: 4, first_job_version: 3, repair_pass: 1 });
   const stubs = await open(page, RUN_PAGE, {
-    [`POST ${API}/runs/run_212:repair`]: {
-      status: 503,
-      json: { error: { code: "unavailable", message: "Try again." } },
+    [`GET ${API}/runs/run_212`]: { json: repaired },
+    [`GET ${API}/jobs/job_daily_device_stats`]: { json: changed },
+    [`GET ${API}/jobs/job_daily_device_stats/versions`]: {
+      json: {
+        items: [
+          { number: 4, definition: changed.definition, ...made },
+          { number: 3, definition: DAILY.definition, ...made },
+        ],
+      },
     },
+    [`POST ${API}/runs/run_212:repair`]: { json: { ...repaired, job_version: 3, state: "queued", repair_pass: 2 } },
+  });
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const items = dialog.getByRole("region", { name: "Tasks that will run" }).getByRole("listitem");
+  await expect(items).toHaveCount(3);
+  await dialog.getByRole("radio", { name: "Version 3, the one this run started with" }).check();
+  await expect(items).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Run 2 tasks" }).click();
+  await expect(dialog).toBeHidden();
+  expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
+});
+
+test("Repair again after an answer that did not come sends the same key until it is done", async ({ page }) => {
+  // No answer, then the first try still runs, then the server answers what that try did.
+  const stubs = await open(page, RUN_PAGE, {
+    [`POST ${API}/runs/run_212:repair`]: [
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { status: 409, json: { error: { code: "conflict", message: "The first request still runs." } } },
+      { json: fullRun(212, "queued", { repair_pass: 1 }) },
+    ],
   });
   const keys = () =>
     stubs.sent
@@ -308,9 +341,12 @@ test("Repair again after an answer that did not come sends the same key", async 
   await expect(dialog).toContainText("The run was not repaired");
   await expect.poll(() => keys().length).toBe(1);
   await go.click();
-  await expect.poll(() => keys().length).toBe(2);
+  await expect(dialog).toContainText("The first request still runs.");
+  await go.click();
+  await expect(dialog).toBeHidden();
+  expect(keys()).toHaveLength(3);
   expect(keys()[0]).toBeTruthy();
-  expect(keys()[1]).toBe(keys()[0]);
+  expect(new Set(keys()).size).toBe(1);
 });
 
 const SESSION_OPEN = {
@@ -547,7 +583,7 @@ test("Backfill: a refused range says why under the dates; wrong fields ask nothi
     ...DETAIL,
     [BACKFILL]: {
       status: 400,
-      json: { error: { code: "invalid_argument", message, error_class: "KRISHIV_JOB_BACKFILL_TOO_LARGE" } },
+      json: { error: { code: "invalid_argument", message, class: "KRISHIV_JOB_BACKFILL_TOO_LARGE" } },
     },
     [BACKFILLS]: { json: { items: [] } },
   };

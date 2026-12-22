@@ -45,11 +45,13 @@
     enabled: open !== undefined || ended === "succeeded",
   }));
   const current = $derived(job.data);
-  const choice = $derived(current !== undefined && current.current_version !== run.job_version);
+  // A repair with another version changes the run's version; `original` still runs the one it started with.
+  const first = $derived(run.first_job_version ?? run.job_version);
+  const choice = $derived(current !== undefined && current.current_version !== first);
 
   let version = $state<"current" | "original">("current");
   const wantsOriginal = $derived(open === "repair" && choice && version === "original");
-  const original = createQuery(() => jobVersionQuery(ws, run.job_id, run.job_version ?? 0, wantsOriginal));
+  const original = createQuery(() => jobVersionQuery(ws, run.job_id, first ?? 0, wantsOriginal));
   const repairDefinition = $derived(wantsOriginal ? original.data?.definition : current?.definition);
   const repairs = $derived(repairDefinition && attempts ? repairTasks(repairDefinition.tasks, attempts) : undefined);
   const repairable = $derived.by(() => {
@@ -92,7 +94,7 @@
         }),
       ),
     onSuccess: (done: Run, s: Sent<RepairBody>) => {
-      repairKey.settle();
+      repairKey.done();
       client.setQueryData(jobKeys.run(s.ws, s.run), done);
       stale(done, s);
       if (!here(s)) return;
@@ -100,7 +102,6 @@
       onrepaired(done);
     },
     onError: (error: Error, s: Sent<RepairBody>) => {
-      repairKey.settle(error);
       if (here(s) && error instanceof ApiError && error.errorClass === "KRISHIV_JOB_SESSION_OPEN") unfinished = true;
     },
   }));
@@ -114,13 +115,12 @@
         }),
       ),
     onSuccess: (done: Run, s: Sent<{ from_task: string }>) => {
-      replayKey.settle();
+      replayKey.done();
       stale(done, s);
       if (!here(s)) return;
       open = undefined;
       onreplayed(done);
     },
-    onError: (error: Error) => replayKey.settle(error),
   }));
 
   function show(which: "repair" | "replay") {
@@ -174,7 +174,7 @@
             </label>
             <label class="k-check">
               <input type="radio" name="{id}-version" value="original" bind:group={version} />
-              {m.repairVersionOriginal({ n: run.job_version ?? 0 })}
+              {m.repairVersionOriginal({ n: first ?? 0 })}
             </label>
           </div>
         </fieldset>
@@ -182,7 +182,7 @@
       {#if wantsOriginal && original.isError}
         <ErrorState error={original.error} onRetry={() => original.refetch()} />
       {:else if wantsOriginal && original.data === null}
-        <p>{m.repairVersionGone({ n: run.job_version ?? 0 })}</p>
+        <p>{m.repairVersionGone({ n: first ?? 0 })}</p>
       {:else if !repairs}
         <Loading lines={2} />
       {:else if repairs.length === 0}
