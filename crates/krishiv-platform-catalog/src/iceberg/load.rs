@@ -25,7 +25,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
 
 use crate::branches::through::Through;
-use crate::iceberg::address::namespace_from_path;
+use crate::iceberg::address::namespace_of_table;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::route::{defect, stored};
 use crate::iceberg::commit::swap::Committer;
@@ -130,7 +130,9 @@ async fn load(
         .map_err(|r| IcebergError::BadRequest(r.body_text()))?;
     let snapshots = Snapshots::parse(query.get("snapshots").map(String::as_str))?;
     let mut scope = open_any(state, caller, &cap, &prefix).await?;
-    let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+    let schema = scope
+        .schema(&namespace_of_table(&namespace, &name)?)
+        .await?;
     let table = scope.table(&schema, &name).await?;
     if let Err(no) = scope.require(
         Verb::Read,

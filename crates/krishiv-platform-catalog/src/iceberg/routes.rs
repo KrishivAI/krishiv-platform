@@ -61,7 +61,8 @@ use serde::Serialize;
 use crate::branches::store::BranchKey;
 use crate::branches::{self, Branch, BranchScope, BranchState, BranchTable};
 use crate::iceberg::address::{
-    PageToken, Prefix, Warehouse, namespace_from_levels, namespace_from_path, page_size,
+    PageToken, Prefix, Warehouse, existing_namespace, namespace_from_levels, namespace_of_table,
+    page_size,
 };
 use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::route::{
@@ -848,7 +849,7 @@ async fn list_namespaces(
         let query = params(raw)?;
         if let Some(parent) = query.get("parent").filter(|p| !p.is_empty()) {
             // One level: a namespace has no children, but an absent parent is still absent.
-            let name = namespace_from_path(parent)?;
+            let name = existing_namespace(parent)?;
             scope.schema(&name).await?;
             return Ok(json(ListNamespacesResponse {
                 next_page_token: None,
@@ -938,7 +939,7 @@ async fn load_namespace(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
         let mut scope = open_any(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let schema = scope.schema(&existing_namespace(&namespace)?).await?;
         Ok(json(NamespaceResponse {
             namespace: vec![schema.name],
             properties: schema.properties,
@@ -958,7 +959,7 @@ async fn namespace_exists(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
         let mut scope = open_any(&state, caller, &cap, &prefix).await?;
-        scope.schema(&namespace_from_path(&namespace)?).await?;
+        scope.schema(&existing_namespace(&namespace)?).await?;
         Ok(no_content())
     }
     .await;
@@ -976,7 +977,7 @@ async fn drop_namespace(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
         let mut scope = open(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let schema = scope.schema(&existing_namespace(&namespace)?).await?;
         if let Err(no) = scope.require(
             Verb::Manage,
             Object::Schema {
@@ -1029,7 +1030,7 @@ async fn update_properties(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
         let mut scope = open(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let schema = scope.schema(&existing_namespace(&namespace)?).await?;
         let request = body(request)?;
         if let Err(no) = scope.require(
             Verb::Manage,
@@ -1087,7 +1088,7 @@ async fn list_tables(
         let (prefix, namespace) = path(segments)?;
         let query = params(raw)?;
         let mut scope = open_any(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let schema = scope.schema(&existing_namespace(&namespace)?).await?;
         let (after, size) = paging(&query, schema.id)?;
         let branch = scope.branch.as_ref().map(|b| b.id);
         let catalog = &scope.catalog;
@@ -1136,7 +1137,9 @@ async fn table_exists(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace, table) = path(segments)?;
         let mut scope = open_any(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let schema = scope
+            .schema(&namespace_of_table(&namespace, &table)?)
+            .await?;
         scope.table(&schema, &table).await?;
         Ok(no_content())
     }
@@ -1157,7 +1160,9 @@ async fn drop_table(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace, name) = path(segments)?;
         let mut scope = open(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let schema = scope
+            .schema(&namespace_of_table(&namespace, &name)?)
+            .await?;
         let table = scope.table(&schema, &name).await?;
         if let Err(no) = scope.require(
             Verb::Manage,

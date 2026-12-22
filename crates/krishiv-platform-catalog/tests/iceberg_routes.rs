@@ -1216,10 +1216,27 @@ async fn a_namespace_lives_through_the_routes() -> TestResult {
     assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
     let (status, _) = call(&app, Method::HEAD, &format!("{base}/nope"), None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, body) = call(&app, Method::GET, &format!("{base}/a%1Fb"), None).await?;
+    // A nested namespace cannot be made (above), so none exists: every request that names one says so.
+    for (method, path) in [
+        (Method::GET, "sales%1Fb"),
+        (Method::DELETE, "sales%1Fb"),
+        (Method::GET, "sales%1Fb/tables"),
+        (Method::POST, "sales%1Fb/properties"),
+    ] {
+        let sent = (method == Method::POST).then(|| json!({"updates": {"x": "1"}}));
+        let (status, body) = call(&app, method.clone(), &format!("{base}/{path}"), sent).await?;
+        assert_eq!(
+            (status, kind(&body)),
+            (StatusCode::NOT_FOUND, "NoSuchNamespaceException"),
+            "{method} {path}"
+        );
+    }
+    let (status, _) = call(&app, Method::HEAD, &format!("{base}/sales%1Fb"), None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call(&app, Method::GET, &format!("{base}?parent=sales%1Fb"), None).await?;
     assert_eq!(
         (status, kind(&body)),
-        (StatusCode::BAD_REQUEST, "BadRequestException")
+        (StatusCode::NOT_FOUND, "NoSuchNamespaceException")
     );
 
     let (status, body) = call(
@@ -1324,6 +1341,51 @@ async fn a_taken_name_is_told_only_to_a_caller_with_the_right() -> TestResult {
     let without = w.app(Fixed::default());
     let (status, body) = call(&without, Method::DELETE, &format!("{base}/taken"), None).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    Ok(())
+}
+
+/// Spark asks for the metadata table `a.t1.snapshots` as the table `snapshots` of the namespace `a.t1` first, and
+/// reads the table `a.t1` only after an absence. The answer is the same for a table that is there, hidden or absent.
+#[tokio::test]
+async fn a_table_under_a_nested_namespace_is_absent() -> TestResult {
+    let w = Ws::new().await?;
+    let app = w.app(Fixed {
+        verbs: all_verbs(),
+        hidden: BTreeSet::from(["secret".to_owned()]),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    call(&app, Method::POST, &base, Some(json!({"namespace": ["a"]}))).await?;
+    for t in ["t1", "secret"] {
+        w.table("a", t).await?;
+    }
+    for table in ["t1", "secret", "nope"] {
+        let path = format!("{base}/a%1F{table}/tables/snapshots");
+        for method in [Method::GET, Method::DELETE] {
+            let (status, body) = call(&app, method.clone(), &path, None).await?;
+            assert_eq!(
+                (status, kind(&body)),
+                (StatusCode::NOT_FOUND, "NoSuchTableException"),
+                "{method} {table}"
+            );
+            let said = body["error"]["message"].as_str().ok_or("no message")?;
+            assert!(said.contains(&format!("a.{table}.snapshots")), "{said}");
+        }
+        let (status, _) = call(&app, Method::HEAD, &path, None).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{table}");
+    }
+    // A table to make there is still a bad request, as the namespace is.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/a%1Ft1/tables"),
+        Some(new_table("snapshots")),
+    )
+    .await?;
+    assert_eq!(
+        (status, kind(&body)),
+        (StatusCode::BAD_REQUEST, "BadRequestException")
+    );
     Ok(())
 }
 

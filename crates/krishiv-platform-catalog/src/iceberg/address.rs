@@ -149,6 +149,30 @@ pub fn namespace_from_path(segment: &str) -> Result<String, IcebergError> {
     namespace_from_levels(&levels)
 }
 
+/// The one level of a namespace a path names as one that exists. Namespaces have one level, so a nested one is absent,
+/// and the answer reads nothing of the catalog. Spark asks for the metadata table `ns.t.snapshots` as the table
+/// `snapshots` of the namespace `ns.t`, and falls back to the table `ns.t` only on an absence.
+///
+/// # Errors
+/// [`IcebergError::NoSuchNamespace`] for more than one level; [`IcebergError::BadRequest`] for an empty one.
+pub fn existing_namespace(segment: &str) -> Result<String, IcebergError> {
+    namespace_from_path(segment).map_err(|e| match e {
+        IcebergError::NestedNamespace(name) => IcebergError::NoSuchNamespace(name),
+        e => e,
+    })
+}
+
+/// [`existing_namespace`] of the table `table`: under a nested namespace it is the table that is absent.
+///
+/// # Errors
+/// [`IcebergError::NoSuchTable`] for more than one level; [`IcebergError::BadRequest`] for an empty one.
+pub fn namespace_of_table(segment: &str, table: &str) -> Result<String, IcebergError> {
+    namespace_from_path(segment).map_err(|e| match e {
+        IcebergError::NestedNamespace(name) => IcebergError::NoSuchTable(format!("{name}.{table}")),
+        e => e,
+    })
+}
+
 /// The one level of a namespace given as its levels (a request body, the `parent` of a list).
 ///
 /// # Errors
@@ -364,6 +388,20 @@ mod tests {
             namespace_from_path("a\u{1f}b"),
             Err(IcebergError::NestedNamespace(n)) if n == "a.b"
         ));
+        // Named as something that exists, it is absent; an empty one is still no name.
+        assert!(matches!(
+            existing_namespace("a\u{1f}b"),
+            Err(IcebergError::NoSuchNamespace(n)) if n == "a.b"
+        ));
+        assert!(matches!(
+            namespace_of_table("a\u{1f}b", "t"),
+            Err(IcebergError::NoSuchTable(t)) if t == "a.b.t"
+        ));
+        assert_eq!(existing_namespace("sales")?, "sales");
+        assert_eq!(namespace_of_table("sales", "t")?, "sales");
+        for empty in [existing_namespace(""), namespace_of_table("", "t")] {
+            assert!(matches!(empty, Err(IcebergError::BadRequest(_))));
+        }
         assert!(matches!(
             namespace_from_path(""),
             Err(IcebergError::BadRequest(_))
