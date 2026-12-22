@@ -28,6 +28,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
 use krishiv_platform_api::{ApiForm, ApiJson, HttpError};
+use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable,
     write_record,
@@ -369,7 +370,7 @@ pub(crate) async fn issue(
 /// The access token an agent's credential `(id, secret)` buys in `workspace`, with its live row and its record
 /// written; `None` for every reason it buys nothing. The caller commits, and drops the transaction on a refusal.
 async fn agent_token(
-    conn: &mut PgConnection,
+    tx: &mut TenantTx,
     signer: &Signer,
     org_id: Uuid,
     workspace: WorkspaceId,
@@ -378,7 +379,7 @@ async fn agent_token(
     support: Option<&str>,
 ) -> Result<Option<McpToken>, HttpError> {
     let client_id = credential.to_string();
-    let Some((agent, ends_by)) = use_credential(conn, org_id, workspace, &client_id, secret)
+    let Some((agent, ends_by)) = use_credential(tx, org_id, workspace, &client_id, secret)
         .await
         .map_err(database)?
     else {
@@ -413,7 +414,7 @@ async fn agent_token(
     .bind(agent)
     .bind(&client_id)
     .bind(minted.expires_at.to_string())
-    .execute(&mut *conn)
+    .execute(&mut **tx)
     .await
     .map_err(database)?;
 
@@ -430,11 +431,11 @@ async fn agent_token(
         id: Some(&jti),
         name: None,
     });
-    write_record(conn, &record)
+    write_record(tx, &record)
         .await
         .map_err(|e| store_failure(&e))?;
     let left =
-        minted.expires_at.as_second() - Timestamp::try_from(now).map_or(0, |t| t.as_second());
+        minted.expires_at.as_second() - Timestamp::try_from(now).map_or(0, Timestamp::as_second);
     Ok(Some(McpToken {
         access_token: minted.token,
         token_type: "Bearer".to_owned(),
