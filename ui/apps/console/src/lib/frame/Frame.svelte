@@ -22,6 +22,7 @@
   import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import Dropdown from "./Dropdown.svelte";
@@ -57,10 +58,20 @@
   let navOpen = $state(false);
   let paletteOpen = $state(false);
   let paletteSeen = $state(false);
+  let paletteFailed = $state(false);
+  const palette = () =>
+    import("./Palette.svelte").catch((error: unknown) => {
+      paletteFailed = true;
+      throw error;
+    });
   $effect(() => {
     if (paletteOpen) paletteSeen = true;
   });
-  afterNavigate(() => (navOpen = false));
+  afterNavigate(() => {
+    navOpen = false;
+    // Its message is about the page it was asked for on; the next page is whole.
+    if (paletteFailed) paletteSeen = paletteOpen = paletteFailed = false;
+  });
 
   // The menu's entries and the path they are under.
   const nav = $derived.by((): { root: string; entries: readonly MenuEntry[] } => {
@@ -331,12 +342,16 @@
         </div>
       </div>
     {/if}
+    {#if !head && paletteSeen}
+      <!-- Loaded when first opened, so the frame does not carry it; in the page, where its failure to load is read. -->
+      <div class={{ "k-page": paletteFailed }}>
+        <Lazy load={palette}>
+          {#snippet children(Palette)}
+            <Palette {commands} bind:open={paletteOpen} />
+          {/snippet}
+        </Lazy>
+      </div>
+    {/if}
     {@render children()}
   </main>
 </div>
-{#if !head && paletteSeen}
-  <!-- Loaded when first opened, so the frame does not carry it. -->
-  {#await import("./Palette.svelte") then { default: Palette }}
-    <Palette {commands} bind:open={paletteOpen} />
-  {/await}
-{/if}

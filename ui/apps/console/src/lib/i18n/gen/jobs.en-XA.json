@@ -104,6 +104,7 @@
   "runTookLine": "[Töök {took} ···]",
   "runWaiting": "[Wáîtîñg: {reason} ·····]",
   "cancelRun": "[Çáñçél rüñ ··]",
+  "compareRun": "[Çömpáré wîth áñöthér rüñ ········]",
   "cancelFailed": "[Çöüld ñöt çáñçél thé rüñ ········]",
   "cancelAsked": "[Çáñçél áškéd; thé rüñ štöpš áftér îtš rüññîñg táškš áré štöppéd. ························]",
   "repairRun": "[Répáîr ·]",
