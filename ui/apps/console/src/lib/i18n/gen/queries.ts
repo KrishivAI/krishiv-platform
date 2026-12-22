@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("queries", { "en-XA": () => import("./queries.en-XA.json") });
 
 export const title = (): string => msg("queries", "title", "Queries");
-export const introMonitor = (values: { ws: string | number }): string => msg("queries", "introMonitor", "Every query in {ws}, across all computes. You see your own; with Monitor on a compute you also see everyone's there.", values);
+export const introMonitor = (values: { ws: string | number }): string => msg("queries", "introMonitor", "Queries in {ws}. You see your own queries, and everyone's on computes you can monitor.", values);
 export const introOwn = (values: { ws: string | number }): string => msg("queries", "introOwn", "Your queries in {ws}, across all computes.", values);
 export const filtersLabel = (): string => msg("queries", "filtersLabel", "Filter queries");
 export const filterPerson = (): string => msg("queries", "filterPerson", "Person");

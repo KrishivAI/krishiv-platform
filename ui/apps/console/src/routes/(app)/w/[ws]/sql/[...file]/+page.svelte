@@ -36,6 +36,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
+  import { touch } from "#lib/ui/pointer.ts";
   import Dropdown from "#lib/frame/Dropdown.svelte";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { price } from "#lib/computes/model.ts";
@@ -96,6 +97,7 @@
   let editor = $state<SqlEditor>();
   // The catalog side: a tree row's name goes in at the cursor; open or closed is remembered. Under 768 px it stacks
   // above the editor (sql.css) and starts closed until the person opens it.
+  const starter = () => (touch() ? m.starterTouch() : m.starter());
   let side = $state(sqlSideOpen(window.matchMedia("(max-width: 767px)").matches));
   let showSide = $state<HTMLButtonElement>();
   let hideSide = $state<HTMLButtonElement>();
@@ -194,7 +196,7 @@
     let at = f;
     const a: Autosave = new Autosave({
       io: { write: (path, text, token) => writeFile(w, path, text, token) },
-      starter: m.starter(),
+      starter: starter(),
       onState: (st) => {
         if (save !== a) return;
         saveState = st;
@@ -265,7 +267,7 @@
     saveState = again ? again.state : "idle";
     if (f === "") {
       opening = false;
-      const text = drafts[w] ?? m.starter();
+      const text = drafts[w] ?? starter();
       if (editor.read().doc !== text) editor.replace(text);
       save.change(text);
       return;
@@ -303,7 +305,7 @@
   $effect(() =>
     onDraftAdded((w) => {
       if (!editor || w !== ws || file !== "" || save?.path || opening) return;
-      const text = drafts[w] ?? m.starter();
+      const text = drafts[w] ?? starter();
       if (editor.read().doc !== text) editor.replace(text);
       save?.change(text);
     }),
@@ -692,7 +694,7 @@
       <div class="sqlx-split" id="sqlx-file-panel" role="tabpanel" aria-labelledby="sqlx-ftab-{tabs.indexOf(file)}">
         <SqlEditor
           bind:this={editor}
-          initial={drafts[ws] ?? m.starter()}
+          initial={drafts[ws] ?? starter()}
           label={m.editorLabel()}
           readOnly={noCompute || opening || missing || openError !== undefined}
           onRun={() => void run()}
@@ -718,7 +720,7 @@
           {:else if callError}
             <ErrorState code error={callError} onRetry={run} />
           {:else if !runId && !submitting}
-            <Empty icon="code" title={m.idleTitle()} body={m.idleBody()} />
+            <Empty icon="code" title={m.idleTitle()} body={touch() ? m.idleBodyTouch() : m.idleBody()} />
           {:else if busy}
             <div class="sqlx-progress" role="status" aria-live="polite">
               <p>

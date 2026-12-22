@@ -23,6 +23,8 @@ export const resultRows = (): string => msg("sql", "resultRows", "Result rows");
 export const rowNumber = (): string => msg("sql", "rowNumber", "#");
 export const nullValue = (): string => msg("sql", "nullValue", "null");
 export const idleTitle = (): string => msg("sql", "idleTitle", "Run a query to see its rows");
+export const starterTouch = (): string => msg("sql", "starterTouch", "-- Write a query, then tap Run.\nSELECT current_date() AS today, current_user() AS me");
+export const idleBodyTouch = (): string => msg("sql", "idleBodyTouch", "Results show here.");
 export const idleBody = (): string => msg("sql", "idleBody", "Results show here. Ctrl Enter runs the statement, or the selected text when there is one.");
 export const submitting = (): string => msg("sql", "submitting", "Sending the statement");
 export const startingCompute = (values: { compute: string | number; seconds: string | number }): string => msg("sql", "startingCompute", "Starting {compute}, about {seconds} s", values);

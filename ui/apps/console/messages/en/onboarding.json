@@ -1,6 +1,7 @@
 {
   "sampleLoad": "Load sample data",
-  "sampleNote": "TPC-H at a small scale, about 30 MB, already on this machine, loaded into samples.tpch. Generated with tpchgen-cli from the TPC-H schema; not a TPC Benchmark result.",
+  "sampleNote": "TPC-H sample data, about 30 MB, loaded into samples.tpch.",
+  "sampleLegal": "Generated with tpchgen-cli from the TPC-H schema; not a TPC Benchmark result.",
   "sampleInstalling": "Loading the sample data",
   "sampleInstalled": "Sample data loaded in samples.tpch",
   "sampleFailed": "Loading the sample data failed.",

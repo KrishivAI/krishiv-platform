@@ -16,6 +16,8 @@
   "rowNumber": "#",
   "nullValue": "null",
   "idleTitle": "Run a query to see its rows",
+  "starterTouch": "-- Write a query, then tap Run.\nSELECT current_date() AS today, current_user() AS me",
+  "idleBodyTouch": "Results show here.",
   "idleBody": "Results show here. Ctrl Enter runs the statement, or the selected text when there is one.",
   "submitting": "Sending the statement",
   "startingCompute": "Starting {compute}, about {seconds} s",

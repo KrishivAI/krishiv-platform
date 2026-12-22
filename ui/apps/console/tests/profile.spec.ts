@@ -30,7 +30,7 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
   await expect(signIn.getByRole("definition")).toHaveText([
     /^Set Sep 1, 2026\s*Change password$/,
     /^On, added Sep 1, 2026\s*Remove$/,
-    "8 codes left",
+    /^8 codes left\s*Each code signs you in once if you lose your phone or passkey\.$/,
   ]);
   const passkeys = page.getByRole("region", { name: "Your passkeys" }).getByRole("row");
   await expect(passkeys).toHaveCount(3);

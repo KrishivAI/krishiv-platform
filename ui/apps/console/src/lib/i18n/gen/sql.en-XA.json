@@ -16,6 +16,8 @@
   "rowNumber": "[# ·]",
   "nullValue": "[ñüll ·]",
   "idleTitle": "[Rüñ á qüérý tö šéé îtš röwš ·········]",
+  "starterTouch": "[-- Wrîté á qüérý, théñ táp Rüñ.\nŠÉLÉÇT çürréñt_dáté() ÅŠ tödáý, çürréñt_üšér() ÅŠ mé ································]",
+  "idleBodyTouch": "[Réšültš šhöw héré. ······]",
   "idleBody": "[Réšültš šhöw héré. Çtrl Éñtér rüñš thé štátéméñt, ör thé šéléçtéd téxt whéñ théré îš öñé. ··································]",
   "submitting": "[Šéñdîñg thé štátéméñt ·······]",
   "startingCompute": "[Štártîñg {compute}, áböüt {seconds} š ·············]",

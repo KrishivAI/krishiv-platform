@@ -85,7 +85,7 @@ const PAGES: Screen[] = [
     ready: "Let a program use a workspace as you?",
     reads: ["/api/v1/me/client-consent"],
   },
-  { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
+  { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm the sign-in from your terminal" },
   { name: "workspace-home", path: "/w/acme", ready: "Home" },
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
   { name: "usage", path: "/w/acme/usage", ready: "Usage", at: NOW, part: ".k-stats" },

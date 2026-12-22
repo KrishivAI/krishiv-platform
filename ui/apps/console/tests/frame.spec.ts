@@ -426,7 +426,7 @@ async function replaceRelease(page: Page, fixed: boolean) {
 
 test("a missing chunk loads the page being opened from the server, once", async ({ page }) => {
   const documents = await replaceRelease(page, true);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm krishiv login");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm the sign-in from your terminal");
   expect(documents).toEqual(["/device"]);
 });
 

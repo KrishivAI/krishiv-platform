@@ -42,6 +42,7 @@
     </div>
   {/if}
   <p class="help">{m.sampleNote()}</p>
+  <p class="help">{m.sampleLegal()}</p>
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- consolePath (nav.ts) made the address -->
   <p><a href={editor}>{m.queryEditor()}</a></p>
 </section>

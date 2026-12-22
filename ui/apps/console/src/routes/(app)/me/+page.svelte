@@ -457,6 +457,7 @@
         <dt>{m.recovery()}</dt>
         <dd>
           {sorted.recovery ? m.recoveryLeft({ count: sorted.recovery.remaining ?? 0 }) : m.recoveryNone()}
+          {#if sorted.recovery}<p class="help">{m.recoveryHelp()}</p>{/if}
         </dd>
       </dl>
     {/if}

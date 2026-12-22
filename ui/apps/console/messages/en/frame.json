@@ -28,6 +28,7 @@
   "newCatalog": "Catalog",
   "newConnection": "Connection",
   "help": "Help",
+  "helpNotices": "Open source notices",
   "helpVersions": "Krishiv Platform {platform}, API {api}",
   "theme": "Theme",
   "themeSystem": "System",

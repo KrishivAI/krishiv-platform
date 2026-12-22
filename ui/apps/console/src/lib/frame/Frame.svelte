@@ -224,7 +224,7 @@
         >
           {#snippet button()}<span class="lbl">{areaName}</span><Icon name="cd" small />{/snippet}
           {#snippet items(close)}
-            <div class="lbl">{m.switchWorkspaces()}</div>
+            {#if (workspaces.data?.items.length ?? 0) > 1}<div class="lbl">{m.switchWorkspaces()}</div>{/if}
             {#each workspaces.data?.items ?? [] as w (w.id)}
               <a
                 role="menuitemradio"
@@ -275,6 +275,9 @@
             {m.commandsPlaceholder()}
           </button>
         {/if}
+        <a role="menuitem" href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener" onclick={close}>
+          {m.helpNotices()}
+        </a>
       {/snippet}
     </Dropdown>
     <Dropdown label={m.theme()}>

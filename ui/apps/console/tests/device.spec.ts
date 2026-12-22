@@ -10,10 +10,10 @@ test("shows where the request came from, and Confirm lets the CLI in", async ({ 
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/me/device-requests/WDJB-MJHT:approve", { status: 204, json: null });
   await page.goto("/device?code=wdjbmjht");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm krishiv login");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm the sign-in from your terminal");
   await expect(page.getByText("Signed in as Asha Rao")).toBeVisible();
   await expect(page.getByText("WDJB-MJHT")).toBeVisible();
-  await expect(page.getByText(/^From priya-mbp, address 203\.0\.113\.24, near Pune, India, at /)).toBeVisible();
+  await expect(page.getByText(/^From priya-mbp \(IP address 203\.0\.113\.24\), near Pune, India, at /)).toBeVisible();
   await Promise.all([
     page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/WDJB-MJHT:approve")),
     page.getByRole("button", { name: "Confirm sign-in" }).click(),

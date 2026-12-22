@@ -6,16 +6,16 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("device", { "en-XA": () => import("./device.en-XA.json") });
 
-export const title = (): string => msg("device", "title", "Confirm krishiv login");
+export const title = (): string => msg("device", "title", "Confirm the sign-in from your terminal");
 export const signedInAs = (values: { name: string | number }): string => msg("device", "signedInAs", "Signed in as {name}", values);
 export const codeLabel = (): string => msg("device", "codeLabel", "Code shown in your terminal");
 export const codeHelp = (): string => msg("device", "codeHelp", "Check it matches the code in your terminal.");
 export const next = (): string => msg("device", "next", "Continue");
-export const from = (values: { host: string | number; address: string | number; time: string | number }): string => msg("device", "from", "From {host}, address {address}, at {time}.", values);
-export const fromPlace = (values: { host: string | number; address: string | number; place: string | number; time: string | number }): string => msg("device", "fromPlace", "From {host}, address {address}, near {place}, at {time}.", values);
+export const from = (values: { host: string | number; address: string | number; time: string | number }): string => msg("device", "from", "From {host} (IP address {address}), at {time}.", values);
+export const fromPlace = (values: { host: string | number; address: string | number; place: string | number; time: string | number }): string => msg("device", "fromPlace", "From {host} (IP address {address}), near {place}, at {time}.", values);
 export const confirm = (): string => msg("device", "confirm", "Confirm sign-in");
 export const deny = (): string => msg("device", "deny", "Deny, this was not me");
-export const denyNote = (): string => msg("device", "denyNote", "Denying ends the request and records it in the audit log; your admin can see it.");
+export const denyNote = (): string => msg("device", "denyNote", "Denying ends the request. Your admin can see it in the audit log.");
 export const confirmedTitle = (): string => msg("device", "confirmedTitle", "Confirmed");
 export const confirmedBody = (): string => msg("device", "confirmedBody", "Go back to your terminal. You can close this tab.");
 export const deniedTitle = (): string => msg("device", "deniedTitle", "Denied");

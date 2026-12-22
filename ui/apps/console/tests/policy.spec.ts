@@ -112,9 +112,9 @@ test("a client-side navigation announces the page with the announcer visually hi
     document.body.append(a);
     a.click();
   });
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm krishiv login");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm the sign-in from your terminal");
   const announcer = page.locator("#svelte-announcer");
-  await expect(announcer).toHaveText("Confirm krishiv login · Krishiv Console");
+  await expect(announcer).toHaveText("Confirm the sign-in from your terminal · Krishiv Console");
   const box = await announcer.boundingBox();
   expect(box?.width).toBeLessThanOrEqual(1);
   expect(box?.height).toBeLessThanOrEqual(1);

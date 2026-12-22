@@ -20979,8 +20979,24 @@
           },
           "methods": {
             "$ref": "#/components/schemas/SignInMethods"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/InvitationPurpose"
           }
         }
+      },
+      "InvitationPurpose": {
+        "description": "What an invitation's code is for (`invitations.kind`): the page words a reset as a reset, never as \"you were\nadded\".",
+        "x-krishiv-open": true,
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": ["invite", "reset"]
+          },
+          {
+            "type": "string"
+          }
+        ]
       },
       "Theme": {
         "description": "Open value (TA4a.3): system, light or dark.",

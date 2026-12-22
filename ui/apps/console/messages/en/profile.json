@@ -17,6 +17,7 @@
     "one": "{count} code left",
     "other": "{count} codes left"
   },
+  "recoveryHelp": "Each code signs you in once if you lose your phone or passkey.",
   "recoveryNone": "None yet. You get 10 when you add your first passkey or authenticator app.",
   "passkeys": "Passkeys",
   "passkeysIntro": "A passkey signs you in with this device's lock: a fingerprint, a face or a PIN.",

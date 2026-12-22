@@ -4235,7 +4235,13 @@ export interface components {
       /** Format: date-time */
       expires_at: string;
       methods: components["schemas"]["SignInMethods"];
+      purpose?: components["schemas"]["InvitationPurpose"];
     };
+    /**
+     * @description What an invitation's code is for (`invitations.kind`): the page words a reset as a reset, never as "you were
+     *     added".
+     */
+    InvitationPurpose: ("invite" | "reset") | string;
     /** @description Open value (TA4a.3): system, light or dark. */
     Theme: ("system" | "light" | "dark") | string;
     /** @description The caller, as `GET /api/v1/me` answers. */

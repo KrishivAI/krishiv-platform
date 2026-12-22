@@ -60,7 +60,7 @@ const PAGES: {
     overrides: { "GET /api/v1/auth/setup/r3c0": { json: { ...setupLink(), kind: "recover" } } },
   },
   { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
-  { path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login", controls: 2 },
+  { path: "/device?code=WDJB-MJHT", ready: "Confirm the sign-in from your terminal", controls: 2 },
   {
     path: "/authorize?response_type=code&client_id=c1",
     ready: "Let a program use a workspace as you?",

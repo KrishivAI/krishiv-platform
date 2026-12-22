@@ -21,6 +21,7 @@ export const totpOff = (): string => msg("profile", "totpOff", "Not set up");
 export const addTotp = (): string => msg("profile", "addTotp", "Set up an authenticator app");
 export const recovery = (): string => msg("profile", "recovery", "Recovery codes");
 export const recoveryLeft = (values: { count: number }): string => plural("profile", "recoveryLeft", {"one":"{count} code left","other":"{count} codes left"} as { other: string }, values);
+export const recoveryHelp = (): string => msg("profile", "recoveryHelp", "Each code signs you in once if you lose your phone or passkey.");
 export const recoveryNone = (): string => msg("profile", "recoveryNone", "None yet. You get 10 when you add your first passkey or authenticator app.");
 export const passkeys = (): string => msg("profile", "passkeys", "Passkeys");
 export const passkeysIntro = (): string => msg("profile", "passkeysIntro", "A passkey signs you in with this device's lock: a fingerprint, a face or a PIN.");
