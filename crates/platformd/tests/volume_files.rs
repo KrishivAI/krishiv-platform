@@ -514,7 +514,7 @@ async fn serve_aborts_an_upload_left_open_for_a_day_and_looks_into_staging() -> 
     let mut tx = w.db.store.cross_organization().await?;
     sqlx::query(
         "UPDATE queue_tasks SET due_at = now(), lease_expires_at = NULL, holder = NULL \
-         WHERE name IN ('catalog.upload_sweep', 'catalog.staging_sweep')",
+         WHERE name IN ('catalog.upload_sweep', 'catalog.staging_sweep', 'catalog.load_sweep')",
     )
     .execute(&mut *tx)
     .await?;

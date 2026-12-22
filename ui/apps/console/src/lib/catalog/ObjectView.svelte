@@ -17,7 +17,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { branchable, detailRows, HAS_COLUMNS, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
   import SampleView from "./SampleView.svelte";
   import { objectQuery } from "./queries.ts";
 
@@ -179,7 +179,7 @@
       {#await import("./FilesView.svelte")}
         <Loading />
       {:then { default: FilesView }}
-        <FilesView {ws} vol={o.id} name={o.name} />
+        <FilesView {ws} vol={o.id} name={o.name} versioned={keepsVersions(o.details)} />
       {/await}
     {:else if tab === "columns"}
       {#if (o.columns ?? []).length === 0}

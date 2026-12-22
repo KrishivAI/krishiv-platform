@@ -642,57 +642,6 @@ impl<B: StorageBackend> Worker<'_, B> {
 
     /// Step 3: the version's row is `copied`; the file's `copied_etag` names the copy, and `head_object` its key
     /// when this version is still the head (or only a rename stands behind it).
-    /// `file.written`: version `seq` of the file is at its path in the store. Appended in the transaction that records
-    /// it, so once per version. Nothing for a version that is not `copied`, or for one whose path this or a later event
-    /// has announced already (for a rename, the adoption of an outside write at its new key).
-    async fn announce(&self, tx: &mut TenantTx, seq: i64) -> Result<(), CopyError> {
-        let found: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
-            "SELECT v.object_id, p.path, r.created_by FROM file_versions r \
-             JOIN volume_files f ON f.id = r.file_id \
-             JOIN volumes v ON v.object_id = f.volume_id \
-             CROSS JOIN LATERAL \
-                  (SELECT substr(r.store_key, length(rtrim(v.location, '/')) + 2) AS path) p \
-             WHERE r.file_id = $1 AND r.version_seq = $2 AND r.state = 'copied' \
-               AND NOT EXISTS (SELECT 1 FROM outbox o \
-                   WHERE o.type = 'file.written' AND o.subject_type = 'file' AND o.subject_id = r.file_id \
-                     AND o.seq >= r.version_seq AND o.data->>'path' = p.path)",
-        )
-        .bind(self.file_id)
-        .bind(seq)
-        .fetch_optional(&mut **tx)
-        .await?;
-        let Some((volume, path, by)) = found else {
-            return Ok(());
-        };
-        let actor = match by {
-            Some(principal) => json!({ "principal_id": principal.to_string() }),
-            // An outside write has no principal.
-            None => json!({ "system": "volumes.copy" }),
-        };
-        let data = json!({
-            "volume_id": VolumeId::from_uuid(volume).to_string(),
-            "file_id": FileId::from_uuid(self.file_id).to_string(),
-            "path": path,
-            "version_seq": seq,
-        });
-        outbox::append(
-            tx,
-            &NewEvent {
-                id: Uuid::new_v4(),
-                kind: "file.written".to_owned(),
-                workspace_id: Some(self.workspace_id),
-                subject_type: "file".to_owned(),
-                subject_id: self.file_id,
-                seq,
-                actor: actor.to_string(),
-                data: data.to_string(),
-                schema: 1,
-            },
-        )
-        .await?;
-        Ok(())
-    }
-
     async fn record(
         &self,
         version: &Pending,
@@ -751,6 +700,57 @@ impl<B: StorageBackend> Worker<'_, B> {
             seq: version.seq,
             own_copy,
         })
+    }
+
+    /// `file.written`: version `seq` of the file is at its path in the store. Appended in the transaction that records
+    /// it, so once per version. Nothing for a version that is not `copied`, or for one whose path this or a later event
+    /// has announced already (for a rename, the adoption of an outside write at its new key).
+    async fn announce(&self, tx: &mut TenantTx, seq: i64) -> Result<(), CopyError> {
+        let found: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+            "SELECT v.object_id, p.path, r.created_by FROM file_versions r \
+             JOIN volume_files f ON f.id = r.file_id \
+             JOIN volumes v ON v.object_id = f.volume_id \
+             CROSS JOIN LATERAL \
+                  (SELECT substr(r.store_key, length(rtrim(v.location, '/')) + 2) AS path) p \
+             WHERE r.file_id = $1 AND r.version_seq = $2 AND r.state = 'copied' \
+               AND NOT EXISTS (SELECT 1 FROM outbox o \
+                   WHERE o.type = 'file.written' AND o.subject_type = 'file' AND o.subject_id = r.file_id \
+                     AND o.seq >= r.version_seq AND o.data->>'path' = p.path)",
+        )
+        .bind(self.file_id)
+        .bind(seq)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some((volume, path, by)) = found else {
+            return Ok(());
+        };
+        let actor = match by {
+            Some(principal) => json!({ "principal_id": principal.to_string() }),
+            // An outside write has no principal.
+            None => json!({ "system": "volumes.copy" }),
+        };
+        let data = json!({
+            "volume_id": VolumeId::from_uuid(volume).to_string(),
+            "file_id": FileId::from_uuid(self.file_id).to_string(),
+            "path": path,
+            "version_seq": seq,
+        });
+        outbox::append(
+            tx,
+            &NewEvent {
+                id: Uuid::new_v4(),
+                kind: "file.written".to_owned(),
+                workspace_id: Some(self.workspace_id),
+                subject_type: "file".to_owned(),
+                subject_id: self.file_id,
+                seq,
+                actor: actor.to_string(),
+                data: data.to_string(),
+                schema: 1,
+            },
+        )
+        .await?;
+        Ok(())
     }
 
     /// An outside write or delete at the target: this version goes to `.versions/<file id>/s<seq>` (a repeat's
@@ -826,8 +826,20 @@ impl<B: StorageBackend> Worker<'_, B> {
             None => {
                 let next = file.try_get::<i64, _>("version_seq")? + 1;
                 adopt_as_head(conn, self.file_id, next, &version.store_key, find).await?;
-                // The write that overtook a save or a rename is what arrived at the path.
-                if matches!(find, PathFind::OutsideWrite(_)) && version.kind != "delete" {
+                // The write that overtook a save or a rename is what arrived at the path. A rename still waiting behind
+                // moves it on and announces it there: its number is the lower one, so only one of the two can be sent.
+                let moves_on: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM file_versions \
+                     WHERE file_id = $1 AND version_seq > $2 AND kind = 'rename' AND state = 'pending')",
+                )
+                .bind(self.file_id)
+                .bind(version.seq)
+                .fetch_one(&mut **conn)
+                .await?;
+                if matches!(find, PathFind::OutsideWrite(_))
+                    && version.kind != "delete"
+                    && !moves_on
+                {
                     self.announce(conn, next).await?;
                 }
             }

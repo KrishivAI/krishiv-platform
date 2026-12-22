@@ -12,6 +12,8 @@ build = "build.rs"
 [features]
 # The console's built files inside the binary; see build.rs. Every released binary and image has it.
 console = []
+# The suite every edition's `Extensions` must pass (`platformd::ext::tenancy_suite`); tests only.
+ext-suite = []
 
 [dependencies]
 axum = { workspace = true }
@@ -25,6 +27,7 @@ jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
+krishiv-platform-collector = { workspace = true }
 krishiv-platform-compute-kubernetes = { workspace = true }
 krishiv-platform-computes = { workspace = true }
 krishiv-platform-cost = { workspace = true }
@@ -71,3 +74,7 @@ tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "ext_open"
+required-features = ["ext-suite"]

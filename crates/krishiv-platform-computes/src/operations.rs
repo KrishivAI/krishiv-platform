@@ -39,6 +39,8 @@ pub enum OperationKind {
     Stop,
     /// `compute.restart`.
     Restart,
+    /// `compute.resize`.
+    Resize,
 }
 
 impl OperationKind {
@@ -49,13 +51,14 @@ impl OperationKind {
             Self::Start => "compute.start",
             Self::Stop => "compute.stop",
             Self::Restart => "compute.restart",
+            Self::Resize => "compute.resize",
         }
     }
 
     /// The kind of `text`; `None` for any other operation's.
     #[must_use]
     pub fn of(text: &str) -> Option<Self> {
-        [Self::Start, Self::Stop, Self::Restart]
+        [Self::Start, Self::Stop, Self::Restart, Self::Resize]
             .into_iter()
             .find(|k| k.as_str() == text)
     }
