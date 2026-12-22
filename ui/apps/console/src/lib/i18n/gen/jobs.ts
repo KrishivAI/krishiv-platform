@@ -111,6 +111,7 @@ export const runEnded = (values: { time: string | number }): string => msg("jobs
 export const runTookLine = (values: { took: string | number }): string => msg("jobs", "runTookLine", "Took {took}", values);
 export const runWaiting = (values: { reason: string | number }): string => msg("jobs", "runWaiting", "Waiting: {reason}", values);
 export const cancelRun = (): string => msg("jobs", "cancelRun", "Cancel run");
+export const compareRun = (): string => msg("jobs", "compareRun", "Compare with another run");
 export const cancelFailed = (): string => msg("jobs", "cancelFailed", "Could not cancel the run");
 export const cancelAsked = (): string => msg("jobs", "cancelAsked", "Cancel asked; the run stops after its running tasks are stopped.");
 export const repairRun = (): string => msg("jobs", "repairRun", "Repair");
