@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 139;
+const OPERATIONS: usize = 143;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -530,6 +530,22 @@ impl Run<'_> {
     }
 }
 
+/// A catalog of the caller's, for a tag to go on.
+async fn tagged_catalog(w: &World) -> Result<Uuid, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'tagged', 'tagged', 'managed', $3, $3) RETURNING id",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.person)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
 /// A call to the object `last`.
 fn to(last: &str) -> Call<'_> {
     Call {
@@ -568,9 +584,6 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 /// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
 const WITHOUT_ALLOWED: [&str; 13] = [
     "add_passkey_finish",
-    // No kind of object a tag goes on has a resolver in `serve` yet, so both answer `404`; the access crate's
-    // `tag_routes` tests make them over a resolver of their own.
-    "assign_tag",
     "cancel_operation",
     "cancel_org_operation",
     "create_compute_token",
@@ -578,12 +591,14 @@ const WITHOUT_ALLOWED: [&str; 13] = [
     "create_webhook",
     // The build declares no flag, so the three flag writes answer `404`; `flag_routes` tests them over its own.
     "delete_flag_rule",
+    // Only a second credential may go, which needs an authenticator; the identity crate's tests delete one.
+    "delete_my_credential",
     "regenerate_my_recovery_codes",
+    // Names a passkey or a code app only, which need an authenticator; the identity crate's tests rename one.
+    "rename_my_credential",
     "restart_compute",
     "retry_workspace",
     "set_flag_rule",
-    // As `assign_tag`.
-    "unassign_tag",
     "update_flag",
 ];
 
@@ -595,7 +610,7 @@ const WITHOUT_FAILED: [&str; 33] = [
     "admit_agent",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
-    // As under `WITHOUT_ALLOWED`: no object a tag goes on is found here.
+    // `400` for a value the tag does not take, before the write begins; else only an error of ours.
     "assign_tag",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
@@ -648,7 +663,7 @@ const WITHOUT_FAILED: [&str; 33] = [
     "stop_kernel",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
-    // As `assign_tag`.
+    // `404` for a tag that is not on the object; else only an error of ours.
     "unassign_tag",
     // As under `WITHOUT_ALLOWED`: no declared flag.
     "update_flag",
@@ -946,6 +961,16 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     run.fails("update_organization", stale("", json!({"name": "Acme"})))
         .await?;
+    run.made(
+        "set_org_setting",
+        with("session.idle_minutes", json!({"value": 60})),
+    )
+    .await?;
+    run.fails(
+        "set_org_setting",
+        stale("session.idle_minutes", json!({"value": 30})),
+    )
+    .await?;
     run.made(
         "set_organization_quotas",
         with("", json!({"compute_vcpus": 64})),
@@ -1268,21 +1293,15 @@ async fn every_operation_leaves_records() -> TestResult {
         with(&tag, json!({"description": "Personal data."})),
     )
     .await?;
-    let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
-    sqlx::query(
-        "INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, value, assigned_by) \
-         SELECT org_id, workspace_id, gen_random_uuid(), id, 'table', 'people', 'phone', $1 FROM tags \
-         WHERE key = 'pii'",
-    )
-    .bind(run.w.person)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
+    let on = format!("catalog/{}/{tag}", tagged_catalog(&run.w).await?);
+    run.made("assign_tag", with(&on, json!({"value": "phone"})))
+        .await?;
     run.fails(
         "update_tag",
         with(&tag, json!({"allowed_values": ["email"]})),
     )
     .await?;
+    run.made("unassign_tag", to(&on)).await?;
     run.made("delete_tag", to(&tag)).await?;
     // The saved queries and the dashboards.
     let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
@@ -1517,6 +1536,51 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("restore_workspace", with(&home, json!({"name": "sales"})))
         .await?;
     run.made("restore_workspace", to(&home)).await?;
+    let (_, credentials) = run
+        .w
+        .send(
+            "GET",
+            "/api/v1/me/credentials",
+            Some(run.who),
+            "",
+            &Value::Null,
+        )
+        .await?;
+    let password = credentials["items"]
+        .as_array()
+        .and_then(|all| all.iter().find(|c| c["kind"] == "password"))
+        .ok_or_else(|| format!("no password: {credentials}"))?;
+    let password = text(password, "id")?;
+    // A password has no name.
+    run.fails(
+        "rename_my_credential",
+        with(&password, json!({"name": "mine"})),
+    )
+    .await?;
+    run.fails(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "not the password at all", "new": "another long enough password"}),
+        ),
+    )
+    .await?;
+    run.made(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "a long enough password", "new": "another long enough password"}),
+        ),
+    )
+    .await?;
+    run.made(
+        "change_my_password",
+        with(
+            "",
+            json!({"current": "another long enough password", "new": "a long enough password"}),
+        ),
+    )
+    .await?;
     run.w.session().await?;
     let (_, listed) = run
         .w
@@ -1534,6 +1598,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .ok_or_else(|| format!("no other session: {listed}"))?;
     run.made("delete_my_session", to(&text(other, "id")?))
         .await?;
+    // The password is the only way in the organization takes.
+    run.fails("delete_my_credential", to(&password)).await?;
     run.made("revoke_my_sessions", to("")).await?;
 
     assert!(run.wrong.is_empty(), "{}", run.wrong.join("\n"));

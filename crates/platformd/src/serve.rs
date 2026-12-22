@@ -40,12 +40,13 @@
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
-//! ([`krishiv_platform_access::entries`]; grants resolve the `workspace` kind only, every other kind is `404` until
-//! its module registers a resolver with `GrantRoutes::with`). **The gate honours less than these routes write:** they
-//! write and explain by the full decision, the gate reads memberships and the roles bound to the caller itself. So a
-//! role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace given by a grant
-//! have no effect on `serve`'s routes until it decides with the full decision, although `access:explain` says they
-//! hold. A cookie session's
+//! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags and the catalog's securables
+//! ([`with_catalog_objects`]); a kind without a resolver is `404`). **The gate honours less than these routes
+//! write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
+//! itself. So a role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace
+//! given by a grant have no effect on the gate until it decides with the full decision, although `access:explain` says
+//! they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
+//! grants. A cookie session's
 //! state-changing request is admitted only from the console's origin ([`CONSOLE_URL`], the frame's
 //! `allowed_origins`); the sign-in routes' host is that origin's. The public table holds only the entries of
 //! mounted modules: [`krishiv_platform_api::ApiRouter::finish`] refuses an unmounted one. The Iceberg REST catalog
@@ -159,6 +160,7 @@ use krishiv_platform_types::clock::{Clock, SystemClock};
 
 use crate::agent_sessions::MemberSessions;
 use crate::capability_lists::{CREATES, PAGES};
+use crate::catalog_objects::with_catalog_objects;
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
@@ -688,6 +690,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::routes::entries());
     entries.extend(krishiv_platform_identity::own::entries());
     entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
+    entries.extend(krishiv_platform_identity::org_setting_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
     entries.extend(krishiv_platform_identity::agent_routes::entries());
     entries.extend(krishiv_platform_identity::team_routes::entries());
@@ -1020,7 +1023,8 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
             Denials::new(store.clone(), Arc::clone(&clock)).settings(
                 krishiv_platform_tenancy::settings::KEYS
                     .iter()
-                    .map(|(key, ..)| *key),
+                    .map(|(key, ..)| *key)
+                    .chain(krishiv_platform_identity::org_setting_routes::KEYS),
             ),
         )
         .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
@@ -1029,6 +1033,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
+    let router = krishiv_platform_identity::org_setting_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
     let router = krishiv_platform_identity::agent_routes::mount(router)?;
     let router = krishiv_platform_identity::team_routes::mount(router)?;
@@ -1037,20 +1042,19 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_identity::compute_token::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
-    // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
-    // Governed tags (ID2-3a) add theirs.
-    let grants = GrantRoutes::new(store.clone()).with(
+    // resolves the `workspace` kind only: governed tags (ID2-3a) and the catalog's securables are added here, and
+    // grants on any other kind answer `404`.
+    let grants = with_catalog_objects(GrantRoutes::new(store.clone()).with(
         krishiv_platform_access::decision::Kind::Tag,
         Arc::new(TagObject),
-    );
+    ));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
     let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
-    // Tag assignments resolve their objects with the grants' resolvers: none of the eight kinds a tag goes on has
-    // one yet, so an assignment answers the object's `404` until the catalog adds it.
+    // Tag assignments resolve their objects with the grants' resolvers.
     let router = mount_tag_assignments(
         router,
         &TagAssignmentRoutes::new(TagRoutes::new(store.clone()), grants.clone()),

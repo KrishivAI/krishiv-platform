@@ -46,7 +46,11 @@ const LAST_SECOND_STEP = /^(krishiv_)?last_second_step$/i;
 
 /** The `409` of deleting the last second step the organization's sign-in setting needs. */
 export function isLastSecondStep(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 409 && LAST_SECOND_STEP.test(error.code);
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    (LAST_SECOND_STEP.test(error.errorClass) || LAST_SECOND_STEP.test(error.code))
+  );
 }
 
 export const credentialsQuery = () => ({

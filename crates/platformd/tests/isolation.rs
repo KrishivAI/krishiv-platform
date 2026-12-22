@@ -66,6 +66,7 @@ use krishiv_platform_types::{
     BranchId, BudgetId, ComputeId, FileWriteHandleId, McpClientId, OidcProviderId, OperationId,
     OrgId, PersonId, PlatformId, ServicePrincipalId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
+use platformd::catalog_objects::with_catalog_objects;
 use platformd::volume_access::PublicCheck;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -344,10 +345,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/me", Class::Me),
     ("/api/v1/me/tokens", Class::Me),
     ("/api/v1/me/sessions", Class::Me),
-    (
-        "/api/v1/me/credentials",
-        Class::NotServed("credentials list, ID1-2 follow-up"),
-    ),
+    ("/api/v1/me/credentials", Class::Me),
     ("/api/v1/me/device-requests/{user_code}", Class::Device),
     ("/api/v1/me/client-consent", Class::Consent),
     (
@@ -405,7 +403,9 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/org/oidc-providers/{provider}", Class::Provider),
     (
         "/api/v1/org/settings/{key}",
-        Class::NotServed("organization settings, TN1-1 part c"),
+        // A key of a closed list, no object id: the path cannot name the other organization. Identity
+        // `tests/org_settings.rs` checks that one organization's write leaves the other's value at its default.
+        Class::NotInSuite("organization settings: a closed list of keys, no organization's object"),
     ),
     (
         "/api/v1/org/system/health",
@@ -504,6 +504,8 @@ struct Side {
     team: Uuid,
     sp: Uuid,
     session: Uuid,
+    /// A password of the admin, so `GET /api/v1/me/credentials` has a row of its own to show.
+    credential: Uuid,
     /// An OIDC provider named `Entra`, so the organization's provider list shows one of its own.
     provider: Uuid,
     /// A live catalog `main`, its schema `sales` and the table `orders` in it, with one commit.
@@ -541,6 +543,7 @@ impl Side {
             self.team,
             self.sp,
             self.session,
+            self.credential,
             self.provider,
             self.client,
             self.catalog,
@@ -738,6 +741,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, session, admin],
     )
     .await?;
+    let credential = Uuid::new_v4();
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ($1, $2, $3, 'password', '\\x00')",
+        &[org, credential, admin],
+    )
+    .await?;
     let provider = Uuid::new_v4();
     exec(
         db,
@@ -800,6 +812,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         team,
         sp,
         session,
+        credential,
         provider,
         catalog,
         schema,
@@ -856,14 +869,13 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         .mount_audit_actions()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
     let router = agent_routes::mount(router)?;
-    let grants = GrantRoutes::new(db.store.clone());
+    let grants = with_catalog_objects(GrantRoutes::new(db.store.clone()));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
     let router = mount_tags(router, &TagRoutes::new(db.store.clone()))?;
-    // No taggable kind has a resolver here, as in `serve`: an assignment answers `404`.
     let router = mount_tag_assignments(
         router,
         &TagAssignmentRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
@@ -1418,6 +1430,26 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
         assert_eq!(status, StatusCode::NOT_FOUND, "absent object: {none}");
         assert_eq!(error_shape(&answer), error_shape(&none), "GET {theirs}");
         assert!(leaks(&answer, other).is_empty(), "GET {theirs}: {answer}");
+        // So are its catalog, schema and table; the caller's own are found.
+        for (kind, mine, theirs) in [
+            ("catalog", me.catalog, other.catalog),
+            ("schema", me.schema, other.schema),
+            ("table", me.table, other.table),
+        ] {
+            let of = |id: Uuid| format!("{base}?object={kind}/{id}");
+            let (status, own) = w.send(me, "GET", &of(mine), None).await?;
+            assert_eq!(status, StatusCode::OK, "GET {}: {own}", of(mine));
+            let (status, answer) = w.send(me, "GET", &of(theirs), None).await?;
+            assert_eq!(
+                status,
+                StatusCode::NOT_FOUND,
+                "GET {}: {answer}",
+                of(theirs)
+            );
+            let (_, none) = w.send(me, "GET", &of(Uuid::new_v4()), None).await?;
+            assert_eq!(error_shape(&answer), error_shape(&none), "{kind}");
+            assert!(leaks(&answer, other).is_empty(), "{kind}: {answer}");
+        }
     }
     Ok(())
 }
@@ -1777,7 +1809,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             assert_own_only(&answer, me, other, &format!("GET {uri}"));
         }
     }
-    assert_eq!(tested, 8, "the organization and own GETs served");
+    assert_eq!(tested, 9, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(
@@ -2108,6 +2140,17 @@ async fn the_other_organizations_tags_are_absent() -> TestResult {
                 assert!(leaks(&answer, other).is_empty(), "{method} {uri}: {answer}");
             }
         }
+        // The caller's own tag goes on its own table and not on the other side's.
+        let on = |table: Uuid| {
+            let ws = me.ws_id();
+            format!("/api/v1/w/{ws}/objects/table/{table}/tags/{}", mine.0)
+        };
+        let value = || Some(json!({"value": "x"}));
+        let (status, put) = w.send(me, "PUT", &on(me.table), value()).await?;
+        assert_eq!(status, StatusCode::OK, "{put}");
+        let (status, answer) = w.send(me, "PUT", &on(other.table), value()).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+        assert!(leaks(&answer, other).is_empty(), "{answer}");
         let uri = format!("/api/v1/w/{}/tags", me.ws_id());
         let (status, list) = w.send(me, "GET", &uri, None).await?;
         assert_eq!(status, StatusCode::OK, "GET {uri}: {list}");
