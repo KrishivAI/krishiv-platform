@@ -1933,7 +1933,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "compute policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "compute policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -2180,6 +2180,16 @@ class StatementPosition(TypedDict):
 
     start: Required[int]
     stop: Required[int]
+
+
+class StatementToken(TypedDict):
+    """The page's statement token for one compute (HQ14-1): its audience is the compute's own, it lives 10 minutes and
+    is held in memory only."""
+
+    compute: Required[str]
+    endpoint: Required[str]
+    expires_at: Required[str]
+    token: Required["Secret"]
 
 
 class StatementsCapability(TypedDict):
@@ -2671,6 +2681,8 @@ SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str
 
 Standing: TypeAlias = Union[Literal["owner", "org_admin"], str]
 
+StatementTokenRequest: TypeAlias = dict[str, Any]
+
 StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_statements", "engine_lacks_compute_audience", "job_compute", "registered"], str]
 
 SupportId: TypeAlias = str
@@ -3001,6 +3013,8 @@ __all__ = [
     "StatementBody",
     "StatementFailure",
     "StatementPosition",
+    "StatementToken",
+    "StatementTokenRequest",
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
@@ -3100,6 +3114,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
+    "create_statement_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/statement-tokens"),
     "create_team": ("POST", "/api/v1/org/teams"),
     "create_webhook": ("POST", "/api/v1/w/{ws}/webhooks"),
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
