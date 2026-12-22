@@ -367,7 +367,7 @@ fn rfc3339<S: Serializer>(at: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
 
 fn bad(field: &str, problem: impl Into<String>) -> ApiError {
     ApiError::invalid_fields(
-        "The request has a bad field.",
+        "A field of the request is not accepted; `details` says which.",
         vec![FieldProblem {
             field: field.to_owned(),
             problem: problem.into(),
@@ -625,7 +625,7 @@ fn workspace_of(text: &str) -> Result<WorkspaceId, ApiError> {
 fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// Mounts [`GET_USAGE`] on `router`, answered from `usage`. The router needs the access check

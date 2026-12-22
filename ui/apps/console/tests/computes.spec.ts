@@ -112,14 +112,14 @@ test("a start that the server refuses says why", async ({ page }) => {
       json: {
         error: {
           code: "KRISHIV_COMPUTE_STOPPED",
-          message: "the install's budget of 32 vCPU is used",
+          message: "The install's budget of 32 vCPU is used.",
           support_id: "req_1",
         },
       },
     },
   });
   await page.getByRole("button", { name: "Start bi" }).click();
-  await expect(page.getByRole("alert")).toContainText("bi did not start. the install's budget of 32 vCPU is used");
+  await expect(page.getByRole("alert")).toContainText("bi did not start. The install's budget of 32 vCPU is used.");
 });
 
 test("create XS with an idle stop: POST with an Idempotency-Key, then its page", async ({ page }) => {

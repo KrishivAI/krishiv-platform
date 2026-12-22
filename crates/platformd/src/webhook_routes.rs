@@ -363,9 +363,12 @@ fn bad_field(field: &str, problem: &str) -> ApiError {
 }
 
 fn caller_of(caught: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
-    caught
-        .map(|Extension(c)| c)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    caught.map(|Extension(c)| c).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 /// The workspace and the endpoint of a path; `404` for a malformed one.

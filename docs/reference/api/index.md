@@ -79,7 +79,7 @@ over the limit `413`), has the same shape:
 | `idempotency_mismatch` | 422 | The idempotency key was used before with a different request. |
 | `rate_limited` | 429 | Too many requests. |
 | `not_ready` | 409 | The object is in a state that does not allow this yet. |
-| `unavailable` | 503 | A dependency is down. Retry later. |
+| `unavailable` | 503 | A dependency is down. Try again in a minute. |
 | `internal` | 500 | Our fault. The `support_id` finds it. |
 
 The list of codes is open. A later release may add a code, but no code is ever renamed. A client that meets a

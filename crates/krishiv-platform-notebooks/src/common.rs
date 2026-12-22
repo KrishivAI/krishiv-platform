@@ -137,9 +137,12 @@ impl Notebooks {
 }
 
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
-    caller
-        .map(|Extension(caller)| caller)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    caller.map(|Extension(caller)| caller).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {

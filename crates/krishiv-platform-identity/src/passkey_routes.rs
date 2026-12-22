@@ -561,14 +561,14 @@ fn refusal(error: PasskeyError) -> HttpError {
         PasskeyError::Malformed(problem) => field(
             "credential",
             problem,
-            "The authenticator's answer is malformed.",
+            "Your device's answer could not be read. Start again.",
         ),
         PasskeyError::Refused(cause) => HttpError(
             ApiError::new(ErrorCode::InvalidRequest, "The passkey was refused.")
                 .with_class(PASSKEY_REFUSED, None)
                 .with_cause(Cause::new("the passkey was refused: ").cause(&cause)),
         ),
-        PasskeyError::Name(problem) => field("name", problem, "The name is refused."),
+        PasskeyError::Name(problem) => field("name", problem, "The name is not accepted."),
         PasskeyError::AlreadyRegistered => HttpError(
             ApiError::new(ErrorCode::Conflict, "This passkey is already registered.")
                 .with_class(PASSKEY_EXISTS, None),

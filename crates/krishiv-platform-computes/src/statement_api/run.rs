@@ -121,7 +121,7 @@ pub(super) async fn allowed(
         }
         RunDecision::Denied { chain } => {
             return Err(HttpError(ApiError::permission_denied(
-                "You may not run statements on this compute.",
+                "You cannot run queries on this compute. Ask your admin for access to it.",
                 chain,
             )));
         }

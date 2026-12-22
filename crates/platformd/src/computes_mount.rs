@@ -191,8 +191,11 @@ impl RoleComputes {
 }
 
 fn failure(e: &StoreError) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
-        .with_cause(krishiv_platform_api::store_cause(e))
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(krishiv_platform_api::store_cause(e))
 }
 
 impl ComputeAccess for RoleComputes {

@@ -796,7 +796,11 @@ pub(crate) fn hidden(kind: Kind, wire_id: &str) -> ApiError {
 }
 
 fn unkeyed(cause: &'static str) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
 }
 
 /// A grant change its caller may make.
@@ -1061,9 +1065,12 @@ pub async fn principal_party(
 }
 
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
-    caller
-        .map(|Extension(c)| c)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    caller.map(|Extension(c)| c).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 /// Mounts [`grants::GRANTS`], [`grants::GRANT_ADD`] and [`grants::GRANT_REMOVE`] on `router`, answered from

@@ -628,8 +628,11 @@ struct Read {
 }
 
 fn bad_row() -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The server failed to answer.")
-        .with_cause("a stored audit record has a time or a change that cannot be read")
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause("a stored audit record has a time or a change that cannot be read")
 }
 
 /// The stored changes: an array of `{field, before, after}`.

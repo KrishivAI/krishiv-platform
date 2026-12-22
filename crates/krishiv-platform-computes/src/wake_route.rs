@@ -249,14 +249,14 @@ fn not_found() -> HttpError {
 /// A start asked of a stopped compute: the wake paths never ask one, so it is `500 internal`.
 fn stopped() -> HttpError {
     HttpError(
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause(crate::start::STOPPED),
     )
 }
 
 fn internal(error: impl Into<StoreError>) -> HttpError {
     HttpError(
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause(krishiv_platform_api::store_cause(&error.into())),
     )
 }

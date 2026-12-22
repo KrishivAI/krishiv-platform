@@ -594,7 +594,7 @@ fn invalid(message: impl Into<String>) -> HttpError {
 
 fn internal(failure: impl Failure) -> HttpError {
     HttpError(
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause(failure.cause()),
     )
 }

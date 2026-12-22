@@ -528,7 +528,11 @@ async fn taken(conn: &mut TenantTx, prior: Option<&Installed>) -> Result<(), Api
 }
 
 fn internal(cause: Cause) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
 }
 
 /// A store's or the driver's failure, without its text.

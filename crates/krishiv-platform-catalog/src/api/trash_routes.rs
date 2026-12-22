@@ -703,7 +703,11 @@ pub(super) fn failure(error: &StoreError) -> ApiError {
 }
 
 pub(super) fn internal(cause: Cause) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
 }
 
 /// The body's `as_name`, by a rename's rules.

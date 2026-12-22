@@ -426,7 +426,11 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
 }
 
 pub(crate) fn internal(cause: impl Into<Cause>) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause)
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
 }
 
 pub(crate) fn sql_error(error: sqlx::Error) -> ApiError {
@@ -460,7 +464,7 @@ pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// A JSON object body as `T` (serde decodes a struct from an array by position too, so that is refused first).

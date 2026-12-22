@@ -291,9 +291,12 @@ where
 }
 
 fn caller_of(caught: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
-    caught
-        .map(|Extension(c)| c)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    caught.map(|Extension(c)| c).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 fn not_found() -> HttpError {

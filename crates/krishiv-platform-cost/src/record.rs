@@ -9,13 +9,16 @@ use krishiv_platform_types::{ApiError, ErrorCode};
 
 pub(crate) fn failed(error: impl Into<StoreError>) -> HttpError {
     HttpError(
-        ApiError::new(ErrorCode::Internal, "The server failed to answer.")
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause(store_cause(&error.into())),
     )
 }
 
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
-    caller
-        .map(|Extension(c)| c)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    caller.map(|Extension(c)| c).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }

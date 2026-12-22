@@ -418,11 +418,13 @@ pub(crate) fn failure(error: &StoreError) -> ApiError {
         )
     );
     if unreachable {
-        ApiError::new(ErrorCode::Unavailable, "The database cannot be reached.")
-            .with_hint("Retry later.")
-            .with_cause(krishiv_platform_api::store_cause(error))
+        ApiError::new(
+            ErrorCode::Unavailable,
+            "Krishiv is not available right now. Try again in a minute.",
+        )
+        .with_cause(krishiv_platform_api::store_cause(error))
     } else {
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause(krishiv_platform_api::store_cause(error))
     }
 }
