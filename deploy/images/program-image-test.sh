@@ -38,7 +38,7 @@ if [ "${1:-}" = append ]; then
   exec "$REAL_CRANE" "${a[@]}"
 fi
 if [ "${TAMPER:-}" = user ] && [ "${1:-}" = mutate ]; then
-  "$REAL_CRANE" "$@" > /dev/null && exec "$REAL_CRANE" mutate "$2" -t "$4" --user 0:0
+  set=$("$REAL_CRANE" "$@") && exec "$REAL_CRANE" mutate "$set" -t "$4" --user 0:0
 fi
 if [ "${TAMPER:-}" = index ] && [ "${1:-}:${2:-}" = index:append ]; then
   first= tag=
