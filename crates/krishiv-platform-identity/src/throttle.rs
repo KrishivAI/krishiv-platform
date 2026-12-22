@@ -502,16 +502,6 @@ impl StatementLimits {
         self.mint_when(principal, compute, Instant::now)
     }
 
-    #[cfg(test)]
-    fn mint_at(
-        &self,
-        principal: uuid::Uuid,
-        compute: uuid::Uuid,
-        now: Instant,
-    ) -> Result<(), Refused> {
-        self.mint_when(principal, compute, || now)
-    }
-
     /// Reads `clock` under the lock: both tables are written under it, so their tries stay in time order, and an
     /// expired try is never kept behind a newer one.
     fn mint_when(
@@ -579,6 +569,17 @@ mod tests {
 
     fn v4(last: u8) -> Option<IpAddr> {
         Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, last)))
+    }
+
+    impl StatementLimits {
+        fn mint_at(
+            &self,
+            principal: uuid::Uuid,
+            compute: uuid::Uuid,
+            now: Instant,
+        ) -> Result<(), Refused> {
+            self.mint_when(principal, compute, || now)
+        }
     }
 
     #[test]
