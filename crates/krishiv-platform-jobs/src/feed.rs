@@ -11,14 +11,14 @@
 //! it: its `trigger_ref` and its timeline name them. While a run of the job is running, the new one waits for it (the
 //! overlap policy `queue`), so an event is not lost to a busy job.
 //!
-//! **Files.** Reading is apart from starting: every pass reads the events to their end (for at most [`READ_FOR`]),
+//! **Files.** Reading is apart from starting: every pass reads the events to their end (for at most `READ_FOR`),
 //! and the wanted files wait in the trigger's `feed_pending`. The trigger starts at most one run in its
 //! `min_interval_seconds`. The right to read the volume is asked at every start: when it is lost there is one
 //! `skipped` run, with no file, and the files are dropped until it is back. Files whose event was removed unread,
 //! after a stop of a day, leave one `skipped` run with the reason `events_removed` and the time.
 //!
 //! **How far back.** [`FeedHold`] keeps the events a trigger has still to read, up to the outbox's
-//! [`KEEP_AT_MOST`](krishiv_platform_store::outbox::KEEP_AT_MOST). Events older than that, after a stop as long, start
+//! [`KEEP_AT_MOST`]. Events older than that, after a stop as long, start
 //! nothing: one `skipped` run with the reason `missed_window` names the runs whose end was missed. They are found by the
 //! runs, not by the positions: those are the install's, so the removal also passes the place of a trigger that had
 //! nothing to read; a file trigger is instead marked by [`FeedHold`] when an event it wants is about to go. "Missed" counts from the trigger's last fire, so one case leaves no trace: an event written before a fire

@@ -7174,6 +7174,7 @@ export interface components {
             state: string;
             /** @description What started it ([`crate::model::TriggerKind`]). */
             trigger_kind: string;
+            trigger_ref?: components["schemas"]["TriggerRef"] | null;
             /** @description Why it waits, when it does ([`crate::model::WaitReason`]). */
             wait_reason?: string | null;
         };
@@ -7815,6 +7816,31 @@ export interface components {
         TransferAgent: {
             /** @description The new owner. */
             owner: components["schemas"]["AgentOwner"];
+        };
+        /**
+         * @description What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
+         *     started joined it.
+         */
+        TriggerRef: {
+            /** @description The time before which events were removed unread (a `skipped` run with the reason `events_removed`). */
+            before?: string | null;
+            /**
+             * Format: int64
+             * @description How many files arrived.
+             */
+            file_count?: number;
+            /**
+             * @description The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). Only a run's own page
+             *     names them, to who may read the volume.
+             */
+            files?: string[];
+            /**
+             * Format: int64
+             * @description How many more runs or files there were.
+             */
+            more: number;
+            /** @description `run_…`, at most 100, in the order they ended. */
+            runs: string[];
         };
         /** @description `POST /{catalogs|schemas|objects}/{id}:undrop` answer: what came back. */
         UndropAnswer: {
@@ -18340,7 +18366,7 @@ export interface operations {
                 /** @description Only runs in this state. */
                 state?: "queued" | "waiting" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
                 /** @description Only runs this kind of trigger started. */
-                trigger?: "cron" | "manual";
+                trigger?: "cron" | "manual" | "job_finished" | "file_arrived";
             };
             header?: never;
             path: {

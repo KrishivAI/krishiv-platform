@@ -9831,6 +9831,17 @@
             "description": "What started it ([`crate::model::TriggerKind`]).",
             "type": "string"
           },
+          "trigger_ref": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TriggerRef",
+                "description": "The ended runs an event trigger started it for (or, `skipped`, whose end was missed); `None` for other\ntriggers, and for what a newer release wrote."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "wait_reason": {
             "description": "Why it waits, when it does ([`crate::model::WaitReason`]).",
             "type": [
@@ -11328,6 +11339,49 @@
         },
         "required": [
           "owner"
+        ],
+        "type": "object"
+      },
+      "TriggerRef": {
+        "description": "What an event trigger's run was started for: the ended runs, or the files. What came while the run had not\nstarted joined it.",
+        "properties": {
+          "before": {
+            "description": "The time before which events were removed unread (a `skipped` run with the reason `events_removed`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_count": {
+            "description": "How many files arrived.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "files": {
+            "description": "The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). Only a run's own page\nnames them, to who may read the volume.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "How many more runs or files there were.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "runs": {
+            "description": "`run_…`, at most 100, in the order they ended.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs",
+          "more"
         ],
         "type": "object"
       },
@@ -32232,7 +32286,9 @@
             "schema": {
               "enum": [
                 "cron",
-                "manual"
+                "manual",
+                "job_finished",
+                "file_arrived"
               ],
               "type": "string",
               "x-krishiv-open": true
