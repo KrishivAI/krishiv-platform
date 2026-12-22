@@ -71,13 +71,10 @@ impl JobPlacement {
         };
         if !self.access.runs_in(&caller, run.workspace_id).await? {
             let no_run = "the run-as identity may not run in this workspace".to_owned();
-            // Recorded when the run starts to wait on it, not at each pass after.
-            if run.waiting_on.as_ref() != Some(&no_run) {
-                self.access
-                    .record_no_run_in(&caller, run.workspace_id)
-                    .await?;
-            }
-            return Ok(refused(no_run));
+            self.access
+                .record_no_run_in(&caller, run.workspace_id)
+                .await?;
+            return Ok(Placement::NotAllowed { holder: no_run });
         }
         let outside = self.access.outside(&caller).await?;
         let made = self
@@ -138,8 +135,8 @@ impl JobPlacement {
             .may_run(caller, run.workspace_id, compute_id)
             .await?
         {
-            // Recorded when the run starts to wait on it, not at each pass after.
-            RunDecision::Denied { .. } if run.waiting_on.as_ref() != Some(&no_run) => {
+            // Asked again so that the refusal is recorded: `may_run` writes nothing.
+            RunDecision::Denied { .. } => {
                 self.access
                     .run(caller, &Recorder::default(), run.workspace_id, compute_id)
                     .await?
@@ -148,8 +145,11 @@ impl JobPlacement {
         };
         match decision {
             RunDecision::Allowed { .. } => {}
-            RunDecision::Hidden => return Ok(gone()),
-            RunDecision::Denied { .. } => return Ok(refused(no_run)),
+            RunDecision::Hidden => {
+                let holder = format!("no compute is named {name}");
+                return Ok(Placement::NotAllowed { holder });
+            }
+            RunDecision::Denied { .. } => return Ok(Placement::NotAllowed { holder: no_run }),
         }
         let key = ComputeKey {
             org_id: run.org_id,
@@ -392,7 +392,6 @@ mod tests {
                 run_id: Uuid::now_v7(),
                 run_as,
                 compute: compute.to_owned(),
-                waiting_on: None,
             }
         }
 
@@ -417,6 +416,12 @@ mod tests {
         refused(holder.to_owned())
     }
 
+    fn not_allowed(holder: &str) -> Placement {
+        Placement::NotAllowed {
+            holder: holder.to_owned(),
+        }
+    }
+
     #[tokio::test]
     async fn a_named_shared_compute_is_used_only_with_run_and_only_if_it_may_start() -> TestResult {
         let w = World::new().await?;
@@ -439,16 +444,7 @@ mod tests {
             wait("no compute is named none")
         );
         let other = w.place(w.outsider, "shared:etl").await?;
-        assert!(
-            matches!(
-                other,
-                Placement::Wait {
-                    reason: PlacementWait::ComputeRefused,
-                    ..
-                }
-            ),
-            "{other:?}"
-        );
+        assert_eq!(other, not_allowed("no compute is named etl"));
         Ok(())
     }
 
@@ -485,12 +481,8 @@ mod tests {
     #[tokio::test]
     async fn a_run_as_identity_without_rights_or_not_active_gets_no_job_compute() -> TestResult {
         let w = World::new().await?;
-        let no = wait("the run-as identity may not run in this workspace");
+        let no = not_allowed("the run-as identity may not run in this workspace");
         assert_eq!(w.place(w.outsider, "auto").await?, no);
-        assert_eq!(w.denials().await?, 1);
-        let mut waiting = w.request(w.outsider, "auto");
-        waiting.waiting_on = Some("the run-as identity may not run in this workspace".to_owned());
-        assert_eq!(w.place_run(&waiting).await?, no);
         assert_eq!(w.denials().await?, 1);
         let run = w.request(w.owner, "job:S");
         let on = w.place_run(&run).await?;
@@ -526,10 +518,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refused_run_is_recorded_when_the_run_starts_to_wait_on_it() -> TestResult {
+    async fn a_refused_run_on_a_shared_compute_is_recorded() -> TestResult {
         let w = World::new().await?;
         w.shared("etl", None).await?;
-        let mut run = w.request(w.outsider, "shared:etl");
+        let run = w.request(w.outsider, "shared:etl");
         // An organization admin without a workspace role sees the compute and is refused RUN.
         let mut tx = w.db.store.organization(w.org).await?;
         sqlx::query(
@@ -541,11 +533,8 @@ mod tests {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        let first = w.place_run(&run).await?;
-        assert_eq!(first, wait("the run-as identity has no RUN on etl"));
-        assert_eq!(w.denials().await?, 1);
-        run.waiting_on = Some("the run-as identity has no RUN on etl".to_owned());
-        assert_eq!(w.place_run(&run).await?, first);
+        let answer = w.place_run(&run).await?;
+        assert_eq!(answer, not_allowed("the run-as identity has no RUN on etl"));
         assert_eq!(w.denials().await?, 1);
         Ok(())
     }

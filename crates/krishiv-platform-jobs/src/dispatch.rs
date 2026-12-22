@@ -158,8 +158,16 @@ struct Candidate {
     /// The job version's choice; `None` when the version is gone.
     compute: Option<String>,
     /// What the run waits on, as the last pass wrote it.
-    waiting_on: Option<String>,
     held: bool,
+}
+
+/// Why a run has no [`Place`].
+#[derive(Debug)]
+enum Unplaced {
+    /// Not now: the reason and what holds it.
+    Wait(WaitReason, String),
+    /// The run-as identity may not run it; what refused it.
+    NotAllowed(String),
 }
 
 /// Where a run executes: its compute, and the rule that chose it when that is decided now.
@@ -272,7 +280,7 @@ impl Dispatch<'_> {
                 SELECT a.org_id, a.workspace_id, a.run_id, a.task_key, a.repair_pass, a.attempt, \
                        CASE r.priority WHEN 'live' THEN 0 ELSE 1 END AS rank, \
                        (extract(epoch FROM coalesce(a.not_before, r.queued_at)) * 1000000)::bigint AS ready_us, \
-                       r.run_as_principal, r.compute_id, r.wait_holder, v.definition->>'compute' AS compute, v.id IS NULL AS no_version, \
+                       r.run_as_principal, r.compute_id, v.definition->>'compute' AS compute, v.id IS NULL AS no_version, \
                        {held_by} IS NOT NULL AS held \
                 FROM task_attempts a \
                 JOIN runs r ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
@@ -321,7 +329,6 @@ impl Dispatch<'_> {
                 compute_id: row.try_get("compute_id")?,
                 // A definition that does not name one means `auto`, as `JobDefinition` reads it.
                 compute: (!no_version).then(|| compute.unwrap_or_else(|| "auto".to_owned())),
-                waiting_on: row.try_get("wait_holder")?,
                 held: row.try_get("held")?,
             });
         }
@@ -335,7 +342,7 @@ impl Dispatch<'_> {
         holder: &Holder,
         candidates: &[Candidate],
         failed: &mut Vec<(Holder, Failure)>,
-    ) -> HashMap<Uuid, Result<Place, (WaitReason, String)>> {
+    ) -> HashMap<Uuid, Result<Place, Unplaced>> {
         let mut places = HashMap::new();
         let mut asked = HashSet::new();
         for candidate in candidates {
@@ -363,7 +370,6 @@ impl Dispatch<'_> {
                 run_id,
                 run_as: candidate.run_as,
                 compute,
-                waiting_on: candidate.waiting_on.clone(),
             };
             match self.placement.place(&request).await {
                 Ok(Placement::On { compute_id, rule }) => {
@@ -382,7 +388,10 @@ impl Dispatch<'_> {
                         PlacementWait::SmallJobGroupFull => WaitReason::SmallJobGroupFull,
                         PlacementWait::ComputeRefused => WaitReason::ComputeRefused,
                     };
-                    places.insert(run_id, Err((reason, holder)));
+                    places.insert(run_id, Err(Unplaced::Wait(reason, holder)));
+                }
+                Ok(Placement::NotAllowed { holder }) => {
+                    places.insert(run_id, Err(Unplaced::NotAllowed(holder)));
                 }
                 Err(error) => failed.push((*holder, Failure::Placement { run_id, error })),
             }
@@ -395,7 +404,7 @@ impl Dispatch<'_> {
         &self,
         holder: &Holder,
         candidates: &[Candidate],
-        places: &HashMap<Uuid, Result<Place, (WaitReason, String)>>,
+        places: &HashMap<Uuid, Result<Place, Unplaced>>,
         now: Timestamp,
         budget: usize,
     ) -> Result<HolderPass, StoreError> {
@@ -439,6 +448,16 @@ impl Dispatch<'_> {
                 }
                 continue;
             }
+            // Ahead of what would make it wait: no wait ends a refusal. A run that has a compute keeps it.
+            if run.compute_id.is_none()
+                && let Some(Err(Unplaced::NotAllowed(by))) = places.get(&key.run_id)
+            {
+                if ended.insert(key.run_id) {
+                    let end = outcome::end_refused(&mut tx, holder, ACTOR, key.run_id, by).await?;
+                    made.run_ends.extend(end);
+                }
+                continue;
+            }
             if let Some(older) = run.held_by {
                 let by = RunId::from_uuid(older).to_string();
                 wait(&mut tx, holder, key, run, WaitReason::Overlap, &by).await?;
@@ -457,10 +476,12 @@ impl Dispatch<'_> {
                     rule: None,
                 },
                 (None, Some(Ok(place))) => *place,
-                (None, Some(Err((reason, by)))) => {
+                (None, Some(Err(Unplaced::Wait(reason, by)))) => {
                     wait(&mut tx, holder, key, run, *reason, by).await?;
                     continue;
                 }
+                // Ended above.
+                (None, Some(Err(Unplaced::NotAllowed(_)))) => continue,
                 // Held when the search read it, or its question failed: the next pass asks.
                 (None, None) => continue,
             };

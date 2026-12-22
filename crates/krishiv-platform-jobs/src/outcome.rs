@@ -25,6 +25,7 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::definition::JobDefinition;
+use crate::jobs::KRISHIV_JOB_RUN_AS_NOT_ALLOWED;
 use crate::metrics::{RunEnd, seconds};
 use crate::model::{AttemptState, RunIf, RunState, TaskKind, TriggerKind};
 use crate::scheduler::{
@@ -598,6 +599,51 @@ pub(crate) async fn end_deleted<T: HeldTx>(
         RunState::Cancelled
     };
     set_run(tx, holder, actor, id, state, Some("job_deleted")).await
+}
+
+/// Ends the run `id` `failed` with `KRISHIV_JOB_RUN_AS_NOT_ALLOWED`, its attempts with it: its run-as identity is
+/// refused a compute (`by` says by what), so it never starts. It starts with the run's lock; a run that is over or to
+/// be cancelled is left as it is.
+pub(crate) async fn end_refused<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    id: Uuid,
+    by: &str,
+) -> Result<Option<RunEnd>, StoreError> {
+    let Some(run) = lock_run(tx, holder, id).await? else {
+        return Ok(None);
+    };
+    if run.cancel || run.state.is_none_or(RunState::is_final) {
+        return Ok(None);
+    }
+    let class = KRISHIV_JOB_RUN_AS_NOT_ALLOWED;
+    let rows = sqlx::query(
+        "UPDATE task_attempts SET state = 'failed', error_class = $4, error_message = $5, wait_reason = NULL, \
+                                  ended_at = now() \
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 AND state IN ('pending', 'waiting') \
+         RETURNING task_key, repair_pass, attempt",
+    )
+    .bind(id)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .bind(class)
+    .bind(by)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in rows {
+        let key = AttemptKey {
+            run_id: id,
+            task_key: row.try_get("task_key")?,
+            repair_pass: number(row.try_get("repair_pass")?)?,
+            attempt: number(row.try_get("attempt")?)?,
+        };
+        let mut detail = attempt_detail(&key, AttemptState::Failed);
+        detail["error_class"] = json!(class);
+        event(tx, holder, actor, id, "task_attempt.state", detail).await?;
+    }
+    let reason = Some("run_as_not_allowed");
+    set_run(tx, holder, actor, id, RunState::Failed, reason).await
 }
 
 /// The tasks of the pass that get their first attempt now, by index in `definition`, with its state; `last` gets them

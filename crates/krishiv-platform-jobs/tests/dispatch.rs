@@ -30,7 +30,7 @@ use common::{
 
 const COMPUTE: Uuid = Uuid::from_u128(0xC0);
 
-/// Answers by the job's `compute`: `shared:full` waits, `shared:broken` fails, anything else is [`COMPUTE`] by rule 1.
+/// Answers by the job's `compute`: `shared:full` waits, `shared:refused` is not allowed, `shared:broken` fails, anything else is [`COMPUTE`] by rule 1.
 struct Places;
 
 impl ComputePlacement for Places {
@@ -40,6 +40,9 @@ impl ComputePlacement for Places {
                 "shared:full" => Ok(Placement::Wait {
                     reason: PlacementWait::SmallJobGroupFull,
                     holder: "default".to_owned(),
+                }),
+                "shared:refused" => Ok(Placement::NotAllowed {
+                    holder: "no RUN".to_owned(),
                 }),
                 "shared:broken" => Err(ApiError::new(ErrorCode::Internal, "no answer")),
                 _ => Ok(Placement::On {
@@ -586,5 +589,42 @@ async fn every_holders_live_work_is_claimed_before_a_backfill() -> TestResult {
     let pass = clean(copy(&db, 1, 100).pass(noon()?, 2).await)?;
     let claimed: Vec<Uuid> = pass.claimed.iter().map(|c| c.attempt.run_id).collect();
     assert_eq!(claimed, [first, other]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_refused_its_compute_ends_failed_and_is_not_asked_about_again() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db, None, "a").await?;
+    let of = job(&db, w, "shared:refused").await?;
+    run(&db, w, of, 0, None, &["load", "other"]).await?;
+
+    // Under a full workspace too: no wait ends a refusal.
+    let pass = clean(copy(&db, 1, 0).pass(noon()?, 10).await)?;
+    assert!(pass.claimed.is_empty(), "{pass:?}");
+    assert_eq!(texts(&db, w, RUNS).await?, ["failed false"]);
+    assert_eq!(
+        texts(
+            &db,
+            w,
+            "SELECT concat_ws(' ', task_key, state, error_class, error_message) FROM task_attempts ORDER BY task_key"
+        )
+        .await?,
+        ["load", "other"].map(|t| format!("{t} failed KRISHIV_JOB_RUN_AS_NOT_ALLOWED no RUN"))
+    );
+    let timeline = "SELECT concat_ws(' ', seq, kind, detail->>'state', detail->>'reason', detail->>'error_class') \
+                    FROM job_run_events ORDER BY seq";
+    let events = texts(&db, w, timeline).await?;
+    assert_eq!(
+        events,
+        [
+            "1 task_attempt.state failed KRISHIV_JOB_RUN_AS_NOT_ALLOWED",
+            "2 task_attempt.state failed KRISHIV_JOB_RUN_AS_NOT_ALLOWED",
+            "3 run.state failed run_as_not_allowed",
+        ]
+    );
+
+    clean(copy(&db, 1, 100).pass(noon()?, 10).await)?;
+    assert_eq!(texts(&db, w, timeline).await?, events);
     Ok(())
 }

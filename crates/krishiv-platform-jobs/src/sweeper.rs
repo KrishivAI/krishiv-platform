@@ -112,6 +112,59 @@ macro_rules! failing {
                                                   AND t.job_id = j.id AND t.enabled)"
     };
 }
+/// The `FROM` and `WHERE` of the jobs `j` whose run-as principal is disabled (the specification's "Disabling the
+/// run-as principal pauses its jobs"). `$1` is taken as `failing!()` takes it, and not used.
+macro_rules! disabled {
+    () => {
+        "FROM jobs j \
+     JOIN principals p ON p.org_id = j.org_id AND p.id = j.run_as_principal AND p.state = 'deactivated' \
+     CROSS JOIN (SELECT $1::bigint AS most) n \
+     WHERE NOT j.paused"
+    };
+}
+/// Why the scheduler pauses a job.
+#[derive(Debug, Clone, Copy)]
+enum Due {
+    Failing,
+    Disabled,
+}
+
+impl Due {
+    /// The search's `SELECT`: one page of the due jobs, by id.
+    fn search(self) -> &'static str {
+        macro_rules! search {
+            ($jobs:ident) => {
+                concat!(
+                    "SELECT j.org_id, j.workspace_id, j.id ",
+                    $jobs!(),
+                    " AND j.id > $2 ORDER BY j.id LIMIT $3"
+                )
+            };
+        }
+        match self {
+            Self::Failing => search!(failing),
+            Self::Disabled => search!(disabled),
+        }
+    }
+
+    /// The `SELECT` that judges one job again.
+    fn judge(self) -> &'static str {
+        macro_rules! judge {
+            ($jobs:ident) => {
+                concat!(
+                    "SELECT j.name, j.version, n.most ",
+                    $jobs!(),
+                    " AND j.id = $2 AND j.org_id = $3 AND j.workspace_id = $4"
+                )
+            };
+        }
+        match self {
+            Self::Failing => judge!(failing),
+            Self::Disabled => judge!(disabled),
+        }
+    }
+}
+
 /// The timeline's actor.
 const ACTOR: Actor = Actor::Loop(SWEEPER);
 const SWEEPER: &str = "jobs.sweeper";
@@ -138,7 +191,7 @@ pub struct Pass {
     pub search_failed: Option<StoreError>,
 }
 
-/// What [`Sweeper::pause_failing`] did.
+/// What [`Sweeper::pause_failing`] or [`Sweeper::pause_disabled`] did.
 #[derive(Debug, Default)]
 pub struct Pauses {
     /// The jobs it paused.
@@ -316,10 +369,20 @@ impl Sweeper<'_> {
     /// Pauses the jobs of every organization whose schedule keeps failing. Like [`Sweeper::time_out`] it returns no
     /// `Result`: each pause is committed on its own.
     pub async fn pause_failing(&self) -> Pauses {
+        self.pause_due(Due::Failing).await
+    }
+
+    /// Pauses the jobs of every organization whose run-as principal is disabled, as [`Sweeper::pause_failing`]
+    /// pauses: a job resumed while the principal stays disabled is paused again.
+    pub async fn pause_disabled(&self) -> Pauses {
+        self.pause_due(Due::Disabled).await
+    }
+
+    async fn pause_due(&self, due: Due) -> Pauses {
         let mut done = Pauses::default();
         let mut after = Uuid::nil();
         loop {
-            let page = match self.failing(after).await {
+            let page = match self.due(due, after).await {
                 Ok(page) => page,
                 Err(error) => {
                     done.search_failed = Some(error);
@@ -331,7 +394,7 @@ impl Sweeper<'_> {
             };
             after = *last;
             for (holder, job) in page {
-                match self.pause(&holder, job).await {
+                match self.pause(&holder, job, due).await {
                     Ok(true) => done.paused.push(job),
                     Ok(false) => {}
                     Err(error) => done.failed.push((job, error)),
@@ -341,18 +404,14 @@ impl Sweeper<'_> {
     }
 
     /// One page of the jobs to pause, by id.
-    async fn failing(&self, after: Uuid) -> Result<Vec<(Holder, Uuid)>, StoreError> {
+    async fn due(&self, due: Due, after: Uuid) -> Result<Vec<(Holder, Uuid)>, StoreError> {
         let mut tx = self.store.cross_organization().await?;
-        let rows = sqlx::query(concat!(
-            "SELECT j.org_id, j.workspace_id, j.id ",
-            failing!(),
-            " AND j.id > $2 ORDER BY j.id LIMIT $3"
-        ))
-        .bind(i64::from(PAUSE_AFTER_FAILURES))
-        .bind(after)
-        .bind(FAILING_PAGE)
-        .fetch_all(&mut *tx)
-        .await?;
+        let rows = sqlx::query(due.search())
+            .bind(i64::from(PAUSE_AFTER_FAILURES))
+            .bind(after)
+            .bind(FAILING_PAGE)
+            .fetch_all(&mut *tx)
+            .await?;
         tx.rollback().await?;
         rows.into_iter()
             .map(|row| {
@@ -365,8 +424,8 @@ impl Sweeper<'_> {
             .collect()
     }
 
-    /// Pauses the job if its schedule still fails; `false` when it does not, or another writer holds it.
-    async fn pause(&self, holder: &Holder, job: Uuid) -> Result<bool, StoreError> {
+    /// Pauses the job if it is still due; `false` when it is not, or another writer holds it.
+    async fn pause(&self, holder: &Holder, job: Uuid, due: Due) -> Result<bool, StoreError> {
         let mut tx = holder.begin(self.store).await?;
         // Locked first and judged by a second statement, which sees a resume or a new version that just ended.
         let locked: Option<Uuid> =
@@ -382,24 +441,20 @@ impl Sweeper<'_> {
             tx.rollback().await?;
             return Ok(false);
         }
-        let Some(row) = sqlx::query(concat!(
-            "SELECT j.name, j.version, n.most ",
-            failing!(),
-            " AND j.id = $2 AND j.org_id = $3 AND j.workspace_id = $4"
-        ))
-        .bind(i64::from(PAUSE_AFTER_FAILURES))
-        .bind(job)
-        .bind(holder.org_id)
-        .bind(holder.workspace_id)
-        .fetch_optional(&mut *tx)
-        .await?
+        let Some(row) = sqlx::query(due.judge())
+            .bind(i64::from(PAUSE_AFTER_FAILURES))
+            .bind(job)
+            .bind(holder.org_id)
+            .bind(holder.workspace_id)
+            .fetch_optional(&mut *tx)
+            .await?
         else {
             tx.rollback().await?;
             return Ok(false);
         };
         let name: String = row.try_get("name")?;
         let version: i64 = row.try_get("version")?;
-        let failures: i64 = row.try_get("most")?;
+        let most: i64 = row.try_get("most")?;
         sqlx::query(
             "UPDATE jobs SET paused = true, version = version + 1, updated_at = now() \
              WHERE id = $1 AND org_id = $2 AND workspace_id = $3",
@@ -418,12 +473,19 @@ impl Sweeper<'_> {
         .bind(holder.workspace_id)
         .execute(&mut *tx)
         .await?;
-        record::auto_paused(&mut tx, job, &name, &failures.to_string()).await?;
-        let data = json!({
-            "job_id": JobId::from_uuid(job).to_string(),
-            "reason": "consecutive_failures",
-            "consecutive_failures": failures,
-        });
+        let failures = most.to_string();
+        let (why, mut data) = match due {
+            Due::Failing => (
+                ("consecutive_failures", failures.as_str()),
+                json!({ "reason": "consecutive_failures", "consecutive_failures": most }),
+            ),
+            Due::Disabled => (
+                ("reason", "run_as_disabled"),
+                json!({ "reason": "run_as_disabled" }),
+            ),
+        };
+        record::auto_paused(&mut tx, job, &name, why).await?;
+        data["job_id"] = json!(JobId::from_uuid(job).to_string());
         tx.append(&NewEvent {
             id: Uuid::now_v7(),
             kind: "job.paused".to_owned(),
