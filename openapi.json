@@ -2642,6 +2642,178 @@
         ],
         "type": "object"
       },
+      "Connection": {
+        "description": "A connection.",
+        "properties": {
+          "created_at": {
+            "description": "When it was made.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ConnectionId",
+            "description": "Its id."
+          },
+          "kind": {
+            "description": "What it connects to.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ConnectionOptions",
+            "description": "Its options, defaults included. A caller without `MANAGE` sees the host, the port and the database."
+          },
+          "owner": {
+            "description": "The id of the principal who owns it.",
+            "type": "string"
+          },
+          "secret_ref": {
+            "description": "The full name of the secret with its password. Null for a caller without `MANAGE` on the connection or who does\nnot see the secret, and when the secret is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "Its version, for `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "options",
+          "owner",
+          "created_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "ConnectionId": {
+        "description": "A connection id.",
+        "examples": [
+          "con_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^con_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "ConnectionOptions": {
+        "additionalProperties": false,
+        "description": "The options of a connection of kind `postgres`. An option that is not given has its default.\n\nThis is the shape that the API's document shows. A request's options are read as a map and checked against the\nkind's manifest, which can tell an absent option from `null`.",
+        "properties": {
+          "database": {
+            "description": "The database. Required for a new connection.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "The name or the IP address of the server, with no scheme, user or port. Required for a new connection.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "description": "The port: 5432 unless it is given.",
+            "format": "int32",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "read.large_scan_hint": {
+            "description": "Who is told to import a table in place of reading it whole: `managers` (the default) or `everyone`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read.max_estimated_rows": {
+            "description": "The most rows that a scan may be estimated to read: 10,000,000 unless it is given.",
+            "format": "int64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "read.max_sessions": {
+            "description": "The sessions that the workspace opens at once at most: 1 to 64, and 4 unless it is given.",
+            "format": "int32",
+            "maximum": 64,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "read.parallel_min_rows": {
+            "description": "The rows from which a table is read in parts at once: 1,000,000 unless it is given.",
+            "format": "int64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "read.parallel_on_primary": {
+            "description": "Whether a table is read in parts from the primary too, and not from a replica alone. False unless it is given.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "read.read_only": {
+            "description": "Always true: a connection reads and does not write.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "read.replica_host": {
+            "description": "A replica to read from in place of the host. None unless it is given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read.statement_timeout_seconds": {
+            "description": "The seconds after which the server ends a statement: 300 unless it is given.",
+            "format": "int32",
+            "maximum": 86400,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tls": {
+            "description": "How the server's certificate is checked: `verify-full` (the default) or `verify-ca`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "description": "The user to sign in as. Required for a new connection. An answer shows it to a caller with `MANAGE` only, as\nit does with every option below.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ContextDocument": {
         "description": "What a context item holds.",
         "oneOf": [
@@ -2901,6 +3073,35 @@
           "name",
           "owner",
           "purpose"
+        ],
+        "type": "object"
+      },
+      "CreateConnection": {
+        "additionalProperties": false,
+        "description": "A new connection.",
+        "properties": {
+          "kind": {
+            "description": "What it connects to: `postgres`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, unique in the workspace.",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ConnectionOptions",
+            "description": "Where it connects and how it reads."
+          },
+          "secret_ref": {
+            "description": "The full name of the secret with the password (`catalog.schema.secret`); never the password. The caller needs\n`READ` on it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "options",
+          "secret_ref"
         ],
         "type": "object"
       },
@@ -8253,6 +8454,7 @@
                   "MCP client",
                   "proposal",
                   "context item",
+                  "connection",
                   "oidc provider",
                   "grant",
                   "job",
@@ -9883,6 +10085,38 @@
         "properties": {
           "as_name": {
             "description": "The new last name part, after a `409` for a reused name (`UNDROP ... AS new_name`); `null` keeps the name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "UpdateConnection": {
+        "additionalProperties": false,
+        "description": "Changes to a connection. What is not given stays.",
+        "properties": {
+          "name": {
+            "description": "The new name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionOptions",
+                "description": "The options to change. `null` puts an option back to its default."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret_ref": {
+            "description": "The full name of another secret. The caller needs `READ` on it.",
             "type": [
               "string",
               "null"
@@ -23799,6 +24033,447 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections": {
+      "get": {
+        "operationId": "list_connections",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Connection"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The connections.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the connections that the caller may use. A page can hold fewer connections than asked for, or none, and still name a next page.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "The connection.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and `READ` on the secret with the password. Nothing connects to the database yet.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}": {
+      "delete": {
+        "operationId": "delete_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; `details` names the ones that the caller may see. The secret stays.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "The connection.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Shows a connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "The connection.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on the stored secret, or a new secret in the same request that the caller may read, because the password is sent there.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
         }
       }
     },

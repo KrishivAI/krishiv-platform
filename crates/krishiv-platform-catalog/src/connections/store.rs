@@ -43,7 +43,7 @@ pub struct ConnectionRow {
 impl ConnectionRow {
     /// Where the connection stands in a list.
     #[must_use]
-    pub fn position(&self) -> Position {
+    pub fn list_position(&self) -> Position {
         Position {
             name_key: self.name_key.clone(),
             id: self.id,

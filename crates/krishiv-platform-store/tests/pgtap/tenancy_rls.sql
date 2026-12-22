@@ -140,6 +140,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000008a1'', ''sql'', ''{}'', ''1'', '
          'gen_random_uuid())', 'security = ''invoker''', false, NULL, false, NULL),
+        ('connections', 'org_id', 'workspace',
+         'INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, '
+         'created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''x'', ''postgres'', '
+         '''00000000-0000-4000-8000-0000000000c1'', ''db:5432/x'', gen_random_uuid())',
+         'updated_at = now()', false, NULL, false, NULL),
         ('volumes', 'org_id', 'workspace',
          'INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000000ca1'', ''managed'', ''s3://x/v'', '
@@ -902,6 +907,11 @@ BEGIN
     FROM unnest(ARRAY['a', 'b']) AS o, unnest(ARRAY['t', 'u']) AS t;
     INSERT INTO team_members (org_id, team_id, principal_id)
     SELECT tap_tests.id(o), tap_tests.id('t' || o), tap_tests.id('p' || o) FROM unnest(ARRAY['a', 'b']) AS o;
+    -- A connection per workspace; its owner is a principal of the organization.
+    INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'shop', 'shop', 'postgres', tap_tests.id('p' || o),
+           'db:5432/shop', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO credentials (org_id, id, principal_id, kind, secret)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'password', '\x00'
     FROM unnest(ARRAY['a', 'b']) AS o;

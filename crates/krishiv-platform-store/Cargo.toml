@@ -27,7 +27,7 @@ uuid = { workspace = true }
 [dev-dependencies]
 krishiv-platform-testkit = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-uuid = { workspace = true, features = ["v4"] }
+uuid = { workspace = true, features = ["v4", "v7"] }
 
 [lints]
 workspace = true

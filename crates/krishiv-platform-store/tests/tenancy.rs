@@ -431,6 +431,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', {p} FROM objects WHERE kind = 'view'; \
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) \
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
+    INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'shop', 'shop', 'postgres', {p}, 'db.example.com:5432/shop', {p}); \
     INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
     SELECT org_id, workspace_id, id, 'managed', 's3://x/v', {p} FROM objects WHERE kind = 'volume'; \
     INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token) \
@@ -654,6 +656,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ),
     ("proposals", "org_id", "error_class = 'renamed'"),
     ("context_items", "org_id", "state = 'published'"),
+    // After `principals`: its owner is one.
+    ("connections", "org_id", "read_default = true"),
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),

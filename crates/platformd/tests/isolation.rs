@@ -40,6 +40,8 @@ use krishiv_platform_api::{
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes;
+use krishiv_platform_catalog::connections::Connections;
+use krishiv_platform_catalog::connections::routes::mount_connections;
 use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
@@ -61,9 +63,11 @@ use krishiv_platform_store::install::init_identity;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
-    BranchId, BudgetId, ComputeId, FileWriteHandleId, McpClientId, OidcProviderId, OperationId,
-    OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, VolumeId, WorkspaceId,
+    BranchId, BudgetId, ComputeId, ConnectionId, FileWriteHandleId, McpClientId, OidcProviderId,
+    OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, VolumeId,
+    WorkspaceId,
 };
+use platformd::connection_access::{ConnectionGrants, ConnectionResolver, with_connections};
 use platformd::volume_access::PublicCheck;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -455,6 +459,8 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/tables/{id}/stats", Class::Securable),
     ("/api/v1/w/{ws}/branches", Class::Workspace),
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
+    ("/api/v1/w/{ws}/connections", Class::Workspace),
+    ("/api/v1/w/{ws}/connections/{con}", Class::Securable),
 ];
 
 /// The entries this suite's router serves: the modules' own mount lists, kept in step with [`app`] by hand. A
@@ -469,6 +475,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::connections::routes::entries());
     entries
 }
 
@@ -501,6 +508,8 @@ struct Side {
     table: Uuid,
     /// A branch of that table.
     branch: Uuid,
+    /// A connection of the workspace.
+    connection: Uuid,
     token: String,
     token_id: String,
     /// The user code of a pending device sign-in request of the organization.
@@ -537,6 +546,7 @@ impl Side {
             self.schema,
             self.table,
             self.branch,
+            self.connection,
         ] {
             out.push(id.hyphenated().to_string());
             out.push(id.simple().to_string());
@@ -674,7 +684,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, ws, admin],
     )
     .await?;
-    let [catalog, schema, table, branch] = std::array::from_fn(|_| Uuid::new_v4());
+    let [catalog, schema, table, branch, connection] = std::array::from_fn(|_| Uuid::new_v4());
     for (sql, ids) in [
         (
             "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
@@ -712,6 +722,14 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
+        ),
+        (
+            "INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, options, owner_id, \
+                                      database_identity, created_by) \
+             VALUES ($1, $2, $4, 'shop', 'shop', 'postgres', \
+                     jsonb_build_object('host', $4::text, 'database', 'shop', 'user', 'reader'), $3, \
+                     'address:' || $4::text, $3)",
+            vec![connection],
         ),
     ] {
         let mut binds = vec![org, ws, admin];
@@ -805,6 +823,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         schema,
         table,
         branch,
+        connection,
         token: made.text.expose().to_owned(),
         token_id: made.id.to_string(),
         user_code: device.user_code.expose().to_owned(),
@@ -841,7 +860,8 @@ impl Commits for NoFiles {
 fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0");
     let table = RouteTable::new(served()).map_err(|p| format!("the table is valid: {p:?}"))?;
-    let check = DecisionCheck::new(db.store.clone(), Arc::new(Cache::default()));
+    let check = DecisionCheck::new(db.store.clone(), Arc::new(Cache::default()))
+        .with("connection", Arc::new(ConnectionResolver));
     let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
         .access(Arc::new(check))
         .authenticate(axum::middleware::from_fn_with_state(
@@ -856,7 +876,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         .mount_audit_actions()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
     let router = agent_routes::mount(router)?;
-    let grants = GrantRoutes::new(db.store.clone());
+    let grants = with_connections(GrantRoutes::new(db.store.clone()));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
@@ -888,6 +908,8 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_browse(router, &browse)?;
     let router = mount_branches(router, &platformd::trash::branch_routes(db.store.clone()))?;
     let router = mount_context(router, &platformd::context_items(db.store.clone()))?;
+    let connections = Connections::new(db.store.clone(), Arc::new(ConnectionGrants));
+    let router = mount_connections(router, &connections)?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
 
@@ -992,6 +1014,9 @@ impl World {
             .uri(uri)
             .header(header::AUTHORIZATION, format!("Bearer {}", who.token))
             .header("Idempotency-Key", Uuid::new_v4().to_string());
+        if uri.contains("/connections/") && method != "GET" {
+            request = request.header(header::IF_MATCH, "\"1\"");
+        }
         let body = match body {
             Some(b) => {
                 request = request.header(header::CONTENT_TYPE, "application/json");
@@ -1393,7 +1418,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 12, "the workspace GETs served");
+    assert_eq!(tested, 13, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1426,21 +1451,22 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
                 .any(|(q, c)| p == q && *c == Class::Securable)
         })
         .collect();
-    assert_eq!(paths.len(), 9, "the securables' GETs served");
-    let uri = |path: &str, ws: &str, [catalog, schema, table, branch]: [Uuid; 4]| {
+    assert_eq!(paths.len(), 10, "the securables' GETs served");
+    let uri = |path: &str, ws: &str, [catalog, schema, table, branch, connection]: [Uuid; 5]| {
         let uri = path
             .replace("{ws}", ws)
             .replace("{cat}", &catalog.to_string())
             .replace("{sch}", &schema.to_string())
             .replace("{id}", &table.to_string())
-            .replace("{branch}", &BranchId::from_uuid(branch).to_string());
+            .replace("{branch}", &BranchId::from_uuid(branch).to_string())
+            .replace("{con}", &ConnectionId::from_uuid(connection).to_string());
         if path.ends_with("/lookup") {
             format!("{uri}?name=main.sales.orders")
         } else {
             uri
         }
     };
-    let ids = |s: &Side| [s.catalog, s.schema, s.table, s.branch];
+    let ids = |s: &Side| [s.catalog, s.schema, s.table, s.branch, s.connection];
     for (me, other) in w.pairs() {
         for path in &paths {
             let own = uri(path, &me.ws_id(), ids(me));
@@ -1448,7 +1474,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             assert_eq!(status, StatusCode::OK, "GET {own}: {answer}");
             assert_own_only(&answer, me, other, &format!("GET {own}"));
 
-            let none = [(); 4].map(|()| Uuid::new_v4());
+            let none = [(); 5].map(|()| Uuid::new_v4());
             let absent = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
             let (status, gone) = w.send(me, "GET", &uri(path, &absent, none), None).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "GET {path} absent: {gone}");
@@ -1474,6 +1500,12 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             let uri = format!("/api/v1/w/{ws}/branches/{branch}");
             let (status, answer) = w.send(me, "DELETE", &uri, None).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "DELETE {uri}: {answer}");
+            let connection = ConnectionId::from_uuid(other.connection);
+            let uri = format!("/api/v1/w/{ws}/connections/{connection}");
+            for (method, body) in [("PATCH", Some(json!({"name": "mine"}))), ("DELETE", None)] {
+                let (status, answer) = w.send(me, method, &uri, body).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
+            }
         }
     }
     for s in [&w.a, &w.b] {

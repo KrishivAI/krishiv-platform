@@ -574,6 +574,39 @@ class ComputeToken(TypedDict):
     token: Required["Secret"]
 
 
+class Connection(TypedDict):
+    """A connection."""
+
+    created_at: Required[str]
+    id: Required["ConnectionId"]
+    kind: Required[str]
+    name: Required[str]
+    options: Required["ConnectionOptions"]
+    owner: Required[str]
+    secret_ref: NotRequired[Union[str, None]]
+    version: Required[int]
+
+
+ConnectionOptions = TypedDict(
+    "ConnectionOptions",
+    {
+        "database": "NotRequired[Union[str, None]]",
+        "host": "NotRequired[Union[str, None]]",
+        "port": "NotRequired[Union[int, None]]",
+        "read.large_scan_hint": "NotRequired[Union[str, None]]",
+        "read.max_estimated_rows": "NotRequired[Union[int, None]]",
+        "read.max_sessions": "NotRequired[Union[int, None]]",
+        "read.parallel_min_rows": "NotRequired[Union[int, None]]",
+        "read.parallel_on_primary": "NotRequired[Union[bool, None]]",
+        "read.read_only": "NotRequired[Union[bool, None]]",
+        "read.replica_host": "NotRequired[Union[str, None]]",
+        "read.statement_timeout_seconds": "NotRequired[Union[int, None]]",
+        "tls": "NotRequired[Union[str, None]]",
+        "user": "NotRequired[Union[str, None]]",
+    },
+)
+
+
 class ContextItem(TypedDict):
     """One item of the workspace's context."""
 
@@ -614,6 +647,15 @@ class CreateAgent(TypedDict):
     owner: Required["AgentOwner"]
     purpose: Required[str]
     software: NotRequired[str]
+
+
+class CreateConnection(TypedDict):
+    """A new connection."""
+
+    kind: Required[str]
+    name: Required[str]
+    options: Required["ConnectionOptions"]
+    secret_ref: Required[str]
 
 
 class CreateCredential(TypedDict):
@@ -1829,7 +1871,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -2198,6 +2240,14 @@ class UndropRequest(TypedDict):
     as_name: NotRequired[Union[str, None]]
 
 
+class UpdateConnection(TypedDict):
+    """Changes to a connection. What is not given stays."""
+
+    name: NotRequired[Union[str, None]]
+    options: NotRequired[Union["ConnectionOptions", None]]
+    secret_ref: NotRequired[Union[str, None]]
+
+
 class UpdateDashboard(TypedDict):
     document: Required["Dashboard"]
     note: NotRequired[Union[str, None]]
@@ -2453,6 +2503,8 @@ ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
 
 ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
 
+ConnectionId: TypeAlias = str
+
 ContextDocument: TypeAlias = dict[str, Any]
 
 ContextItemId: TypeAlias = str
@@ -2661,6 +2713,9 @@ __all__ = [
     "ComputeSize",
     "ComputeSizeList",
     "ComputeToken",
+    "Connection",
+    "ConnectionId",
+    "ConnectionOptions",
     "ContextDocument",
     "ContextItem",
     "ContextItemId",
@@ -2668,6 +2723,7 @@ __all__ = [
     "CostTagKeys",
     "CostTags",
     "CreateAgent",
+    "CreateConnection",
     "CreateCredential",
     "CreateDashboard",
     "CreateNotebookSession",
@@ -2900,6 +2956,7 @@ __all__ = [
     "TransferAgent",
     "UndropAnswer",
     "UndropRequest",
+    "UpdateConnection",
     "UpdateDashboard",
     "UpdateSavedQuery",
     "UploadAnswer",
@@ -2963,6 +3020,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
+    "create_connection": ("POST", "/api/v1/w/{ws}/connections"),
     "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
@@ -2985,6 +3043,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_alert_rule": ("DELETE", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "delete_budget": ("DELETE", "/api/v1/w/{ws}/budgets/{budget}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
+    "delete_connection": ("DELETE", "/api/v1/w/{ws}/connections/{con}"),
     "delete_context_item": ("DELETE", "/api/v1/w/{ws}/context/{item}"),
     "delete_dashboard": ("DELETE", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "delete_file": ("DELETE", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
@@ -3019,6 +3078,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
+    "get_connection": ("GET", "/api/v1/w/{ws}/connections/{con}"),
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
@@ -3073,6 +3133,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
+    "list_connections": ("GET", "/api/v1/w/{ws}/connections"),
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
@@ -3172,6 +3233,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
+    "update_connection": ("PATCH", "/api/v1/w/{ws}/connections/{con}"),
     "update_context_item": ("PUT", "/api/v1/w/{ws}/context/{item}"),
     "update_dashboard": ("PATCH", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "update_flag": ("PATCH", "/api/v1/org/flags/{flag}"),

@@ -35,10 +35,10 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
-    HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId,
-    VolumeId, WorkspaceId,
+    AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
+    ErrorCode, HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId,
+    PersonId, PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId,
+    TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -57,6 +57,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("budget", "budget"),
     ("cat", "catalog"),
     ("compute", "compute"),
+    ("con", "connection"),
     ("credential", "credential"),
     ("dashboard", "dashboard"),
     ("flag", "flag"),
@@ -347,6 +348,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "alert" => id::<AlertId>(text),
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
+        "con" => id::<ConnectionId>(text),
         "credential" => id::<CredentialId>(text),
         "dashboard" => id::<DashboardId>(text),
         // A key as the table takes it; a flag's scope is not named.

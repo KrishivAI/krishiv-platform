@@ -47,7 +47,11 @@ use crate::names::Name;
 pub const FOREIGN_CATALOG_IN_USE: &str = "KRISHIV_FOREIGN_CATALOG_IN_USE";
 
 /// The options of a connection of kind `postgres`. An option that is not given has its default.
-#[derive(Debug, Clone, PartialEq, Eq, ToSchema)]
+///
+/// This is the shape that the API's document shows. A request's options are read as a map and checked against the
+/// kind's manifest, which can tell an absent option from `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ConnectionOptions {
     /// The name or the IP address of the server, with no scheme, user or port. Required for a new connection.
     pub host: Option<String>,
@@ -62,32 +66,32 @@ pub struct ConnectionOptions {
     /// How the server's certificate is checked: `verify-full` (the default) or `verify-ca`.
     pub tls: Option<String>,
     /// The sessions that the workspace opens at once at most: 1 to 64, and 4 unless it is given.
-    #[schema(rename = "read.max_sessions", minimum = 1, maximum = 64)]
+    #[serde(rename = "read.max_sessions")]
+    #[schema(minimum = 1, maximum = 64)]
     pub read_max_sessions: Option<u32>,
     /// The seconds after which the server ends a statement: 300 unless it is given.
-    #[schema(
-        rename = "read.statement_timeout_seconds",
-        minimum = 1,
-        maximum = 86400
-    )]
+    #[serde(rename = "read.statement_timeout_seconds")]
+    #[schema(minimum = 1, maximum = 86400)]
     pub read_statement_timeout_seconds: Option<u32>,
     /// Always true: a connection reads and does not write.
-    #[schema(rename = "read.read_only")]
+    #[serde(rename = "read.read_only")]
     pub read_read_only: Option<bool>,
     /// A replica to read from in place of the host. None unless it is given.
-    #[schema(rename = "read.replica_host")]
+    #[serde(rename = "read.replica_host")]
     pub read_replica_host: Option<String>,
     /// The most rows that a scan may be estimated to read: 10,000,000 unless it is given.
-    #[schema(rename = "read.max_estimated_rows", minimum = 1)]
+    #[serde(rename = "read.max_estimated_rows")]
+    #[schema(minimum = 1)]
     pub read_max_estimated_rows: Option<i64>,
     /// The rows from which a table is read in parts at once: 1,000,000 unless it is given.
-    #[schema(rename = "read.parallel_min_rows", minimum = 1)]
+    #[serde(rename = "read.parallel_min_rows")]
+    #[schema(minimum = 1)]
     pub read_parallel_min_rows: Option<i64>,
     /// Whether a table is read in parts from the primary too, and not from a replica alone. False unless it is given.
-    #[schema(rename = "read.parallel_on_primary")]
+    #[serde(rename = "read.parallel_on_primary")]
     pub read_parallel_on_primary: Option<bool>,
     /// Who is told to import a table in place of reading it whole: `managers` (the default) or `everyone`.
-    #[schema(rename = "read.large_scan_hint")]
+    #[serde(rename = "read.large_scan_hint")]
     pub read_large_scan_hint: Option<String>,
 }
 
@@ -294,7 +298,7 @@ fn allowed(right: Right) -> Result<(), ApiError> {
             ErrorCode::PermissionDenied,
             "This needs MANAGE on the connection.",
         )),
-        Right::Hidden => Err(ApiError::not_found()),
+        Right::Hidden => Err(ApiError::hidden()),
     }
 }
 
@@ -470,10 +474,10 @@ impl Connections {
             for row in round {
                 let seen = view.connection(row.id, row.owner_id, Need::Use) != Right::Hidden;
                 if seen && rows.len() == paging.size {
-                    after = rows.last().map(ConnectionRow::position);
+                    after = rows.last().map(ConnectionRow::list_position);
                     break 'rounds;
                 }
-                after = Some(row.position());
+                after = Some(row.list_position());
                 if seen {
                     rows.push(row);
                 }

@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 136;
+const OPERATIONS: usize = 139;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -1456,6 +1456,45 @@ async fn every_operation_leaves_records() -> TestResult {
     run.fails("delete_alert_rule", stale(&rule, Value::Null))
         .await?;
     run.made("delete_alert_rule", to(&rule)).await?;
+
+    // A connection, with a secret put in as the create would: the server here has no secrets store to make one.
+    let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
+    let mut rows = Rows {
+        tx: &mut tx,
+        w: run.w,
+    };
+    let vault = rows.catalog("vault").await?;
+    let keys = rows.schema(vault, "keys").await?;
+    sqlx::query(
+        "WITH made AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                            owner_id, created_by) \
+                       VALUES ($1, $2, gen_random_uuid(), $3, 'secret', 'secret', 'pg', 'pg', $4, $4) RETURNING id) \
+         INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+         SELECT $1, $2, id, 'generic', 1, $4 FROM made",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(keys)
+    .bind(run.w.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let options = json!({"host": "db.example.com", "database": "shop", "user": "reader"});
+    let connection = json!({
+        "name": "shop", "kind": "postgres", "options": options, "secret_ref": "vault.keys.pg",
+    });
+    let made = run
+        .made("create_connection", with("", connection.clone()))
+        .await?;
+    let id = text(&made, "id")?;
+    run.fails("create_connection", with("", connection)).await?;
+    run.made("update_connection", with(&id, json!({"name": "till"})))
+        .await?;
+    run.fails("update_connection", stale(&id, json!({"name": "shop"})))
+        .await?;
+    run.fails("delete_connection", stale(&id, Value::Null))
+        .await?;
+    run.made("delete_connection", to(&id)).await?;
 
     // A flag an earlier release declared.
     let mut tx = run.w.db.store.organization(run.w.org).await?;

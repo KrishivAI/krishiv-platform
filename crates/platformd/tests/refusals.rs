@@ -28,8 +28,9 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId, PersonId,
-    PlatformId as _, SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId, WorkspaceId,
+    ConnectionId, CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId,
+    PersonId, PlatformId as _, SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId,
+    WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -70,6 +71,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_branch", [403, 403, 404, 201]),
     ("create_budget", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
+    ("create_connection", [403, 403, 404, 201]),
     ("change_my_password", [400, 400, 400, 400]),
     ("create_agent", [403, 403, 403, 201]),
     ("create_agent_credential", [404, 404, 404, 201]),
@@ -93,6 +95,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("decide_client_consent", [400, 400, 400, 400]),
     ("declare_cost_tags", [403, 403, 403, 412]),
     ("delete_alert_rule", [403, 403, 404, 404]),
+    ("delete_connection", [404, 404, 404, 404]),
     ("delete_budget", [403, 403, 404, 412]),
     ("delete_compute", [403, 403, 404, 412]),
     ("delete_agent", [403, 403, 403, 412]),
@@ -123,6 +126,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("drop_schema", [404, 404, 404, 412]),
     ("explain_access", [403, 403, 404, 200]),
     ("get_alert_rule", [404, 404, 404, 404]),
+    ("get_connection", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
     ("get_branch", [200, 200, 404, 200]),
     ("get_budget", [404, 404, 404, 200]),
@@ -169,6 +173,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_workspace_flags", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
     ("list_alert_rules", [200, 200, 404, 200]),
+    ("list_connections", [200, 200, 404, 200]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_budgets", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
@@ -263,6 +268,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("undrop_schema", [404, 404, 404, 200]),
     ("unmute_table_stats", [404, 404, 404, 200]),
     ("update_alert_rule", [403, 403, 404, 404]),
+    ("update_connection", [404, 404, 404, 404]),
     ("update_budget", [403, 403, 404, 412]),
     ("update_compute", [403, 403, 404, 412]),
     ("transfer_agent", [403, 403, 403, 200]),
@@ -574,6 +580,16 @@ impl World {
              VALUES ($1, $2, '{table}', 'iceberg', 's3://b/orders', true, $3) RETURNING object_id"
         ))
         .await?;
+        // The secret `create_connection` names.
+        self.plant(&format!(
+            "WITH made AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                                owner_id, created_by) \
+                           VALUES ($1, $2, gen_random_uuid(), '{sch}', 'secret', 'secret', 'pg', 'pg', $3, $3) \
+                           RETURNING id) \
+             INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+             SELECT $1, $2, id, 'generic', 1, $3 FROM made RETURNING object_id"
+        ))
+        .await?;
         self.name("cat", cat);
         self.name("sch", sch);
         self.name("id", table);
@@ -675,6 +691,8 @@ impl World {
         );
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
+        // As a webhook: a connection that is not there.
+        self.name("con", ConnectionId::from_uuid(Uuid::new_v4()));
         // As a webhook: a context item that is not there.
         self.name("item", Uuid::new_v4());
         // The same for a dashboard, a saved query and the number of one of their versions.
@@ -857,6 +875,12 @@ impl World {
                 json!({"name": "walked", "kind": "query_long", "params": {"seconds": 60}})
             }
             "update_alert_rule" => json!({"enabled": false}),
+            "create_connection" => json!({
+                "name": "walked", "kind": "postgres",
+                "options": {"host": "db.example.com", "database": "shop", "user": "reader"},
+                "secret_ref": "main.sales.pg",
+            }),
+            "update_connection" => json!({"name": "renamed"}),
             "update_flag" => json!({"description": "changed"}),
             "set_flag_rule" => json!({"value": true}),
             "add_person" => json!({"name": "New", "email": "new@example.com"}),

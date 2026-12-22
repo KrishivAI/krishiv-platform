@@ -801,6 +801,10 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
 /// `USE` granted to a person who is no member, are stored and `access:explain` says they hold, and the person still
 /// gets `404` on the workspace; `MANAGE` on the workspace given by a grant is refused `403` the same way. When serve
 /// decides with the full decision, these refusals become `200` and `204`.
+///
+/// The grants of a named object are past that gap: serve asks the full decision for `USE` on the workspace there and
+/// the route decides `MANAGE` on the object itself, so who holds `MANAGE` by a grant shares, and who does not is
+/// refused by the route.
 #[tokio::test]
 async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet() -> TestResult {
     let db = TestDb::new().await?;
@@ -859,13 +863,18 @@ async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet()
     assert_eq!(answer["allowed"], true, "{body}");
     let own = bearer(&db, acme.org, acme.ravi).await?;
     let bindings = format!("/api/v1/w/{ws}/role-bindings");
-    for (method, path, body) in [
-        ("POST", &grants, grant.as_str()),
-        ("DELETE", &grants, grant.as_str()),
-        ("GET", &bindings, ""),
+    let (status, _, body) = call(public, "GET", &bindings, &own, "").await?;
+    assert_eq!(status, 403, "{body}");
+    // By the team's role she uses the workspace and does not manage it: the route refuses her.
+    let meera = bearer(&db, acme.org, acme.meera).await?;
+    for (method, who, expected) in [
+        ("POST", &meera, 403),
+        ("DELETE", &meera, 403),
+        ("POST", &own, 200),
+        ("DELETE", &own, 204),
     ] {
-        let (status, _, body) = call(public, method, path, &own, body).await?;
-        assert_eq!(status, 403, "{method} {path}: {body}");
+        let (status, _, body) = call(public, method, &grants, who, &grant).await?;
+        assert_eq!(status, expected, "{method}: {body}");
     }
     running.stop().await
 }
