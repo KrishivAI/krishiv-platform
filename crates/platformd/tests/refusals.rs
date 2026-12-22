@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use krishiv_platform_api::{Credential, RouteEntry};
@@ -327,7 +328,7 @@ struct World {
     public: SocketAddr,
     stop: oneshot::Sender<()>,
     task: JoinHandle<Result<(), ServeError>>,
-    calls: u32,
+    calls: AtomicU32,
     /// The value of a path parameter, by `<operation id>.<parameter>` or, for every other operation, by `<parameter>`.
     named: BTreeMap<String, String>,
 }
@@ -391,7 +392,7 @@ impl World {
             public,
             stop,
             task,
-            calls: 0,
+            calls: AtomicU32::new(0),
             named: BTreeMap::new(),
         })
     }
@@ -484,16 +485,16 @@ impl World {
 
     /// One request in the session `who`: the status and the body.
     async fn send(
-        &mut self,
+        &self,
         method: &str,
         path: &str,
         who: &str,
         extra: &str,
         body: &Value,
     ) -> Result<(u16, Value), Box<dyn Error>> {
-        self.calls += 1;
+        let call = self.calls.fetch_add(1, Ordering::Relaxed);
         let key = if method == "POST" {
-            format!("Idempotency-Key: call-{}\r\n", self.calls)
+            format!("Idempotency-Key: call-{call}\r\n")
         } else {
             String::new()
         };
@@ -522,7 +523,7 @@ impl World {
     }
 
     /// What the admin makes with a call that must succeed.
-    async fn make(&mut self, who: &str, path: &str, body: Value) -> Result<Value, Box<dyn Error>> {
+    async fn make(&self, who: &str, path: &str, body: Value) -> Result<Value, Box<dyn Error>> {
         let path = path.replace("{ws}", &WorkspaceId::from_uuid(self.ws).to_string());
         let (status, made) = self
             .send("POST", &format!("/api/v1{path}"), who, "", &body)
@@ -531,6 +532,24 @@ impl World {
             return Err(format!("POST {path}: {status} {made}").into());
         }
         Ok(made)
+    }
+
+    /// What each of `operations` answers the session `who`, called one after another.
+    async fn walk(
+        &self,
+        who: &str,
+        operations: &[(&'static str, &'static RouteEntry)],
+    ) -> Result<Vec<(u16, Value)>, Box<dyn Error>> {
+        let mut answers = Vec::with_capacity(operations.len());
+        for (id, entry) in operations {
+            let path = self.path(id, entry)? + &self.query(id);
+            let method = entry.method.as_str();
+            let answer = self
+                .send(method, &path, who, "If-Match: \"99\"\r\n", &self.body(id))
+                .await?;
+            answers.push(answer);
+        }
+        Ok(answers)
     }
 
     /// The path of `entry` with everything it names.
@@ -908,15 +927,12 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     let boss = w.session(w.admin).await?;
     let token = w.token(w.admin).await?;
     w.fill(&boss, token).await?;
-    let mut callers = Vec::new();
-    for id in [
-        w.member("member", None).await?,
-        w.member("viewer", Some("viewer")).await?,
-        w.person("outsider").await?,
-    ] {
-        callers.push(w.session(id).await?);
-    }
-    callers.push(boss);
+    let member = w.member("member", None).await?;
+    let member = w.session(member).await?;
+    let viewer = w.member("viewer", Some("viewer")).await?;
+    let viewer = w.session(viewer).await?;
+    let outsider = w.person("outsider").await?;
+    let outsider = w.session(outsider).await?;
     let operations = operations()?;
     let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
     // What removes things comes last, and what ends the caller's own session after everything else.
@@ -924,19 +940,17 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
         let removes = e.method.as_str() == "DELETE" || id.starts_with("purge");
         (*id == "revoke_my_sessions", removes, *id)
     });
+    // These three change nothing but what is their own, so they walk at the same time. The admin, who changes and
+    // removes what the calls name, comes after them.
+    let (member, viewer, outsider) = tokio::try_join!(
+        w.walk(&member, &all),
+        w.walk(&viewer, &all),
+        w.walk(&outsider, &all),
+    )?;
+    let boss = w.walk(&boss, &all).await?;
     let mut answers: BTreeMap<&str, Vec<(u16, Value)>> = BTreeMap::new();
-    for who in &callers {
-        for (id, entry) in &all {
-            let path = w.path(id, entry)? + &w.query(id);
-            let answer = w
-                .send(
-                    entry.method.as_str(),
-                    &path,
-                    who,
-                    "If-Match: \"99\"\r\n",
-                    &w.body(id),
-                )
-                .await?;
+    for walked in [member, viewer, outsider, boss] {
+        for ((id, _), answer) in all.iter().zip(walked) {
             answers.entry(id).or_default().push(answer);
         }
     }
