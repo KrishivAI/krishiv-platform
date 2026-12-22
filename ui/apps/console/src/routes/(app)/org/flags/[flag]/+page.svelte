@@ -142,10 +142,16 @@
       chosen = carried(chosen, from.default ?? null, fresh.default ?? null);
       description = carried(description, from.description ?? "", fresh.description ?? "");
     } else if (form) {
-      // A place that got its value meanwhile is no longer one to choose: the form changes that value.
+      // A place that got its value meanwhile is no longer one to choose: the form changes that value. One whose value
+      // was removed is one to choose again: the form sets a value there, and closes if the place is gone too.
       const at = form.rule?.scope_id ?? place;
       const rule = fresh.rules.find((r) => r.scope_id === at);
-      if (!rule) return;
+      if (!rule) {
+        if (!form.rule) return;
+        form = places.some((p) => p.id === at) ? { kind: "rule" } : undefined;
+        place = at;
+        return;
+      }
       if (form.rule) chosen = carried(chosen, form.rule.value, rule.value);
       form = { kind: "rule", rule };
     }
