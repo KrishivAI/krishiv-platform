@@ -1,6 +1,31 @@
 {
   "components": {
     "schemas": {
+      "AcceptInvitation": {
+        "additionalProperties": false,
+        "description": "`POST /api/v1/auth/invitations/{code}:accept`. Under `password_and_second_step` it sets the password; under\n`passkey_only` and `oidc_only` the body is `{}`.",
+        "properties": {
+          "password": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The new password, under `password_and_second_step`."
+          }
+        },
+        "type": "object"
+      },
+      "Accepted": {
+        "description": "The answer of `:accept`: a sign-in state, or under `oidc_only` the provider's address (as `:begin`).",
+        "properties": {
+          "authorization_url": {
+            "description": "The provider's authorization address, under `oidc_only` only.",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/SignInState",
+            "description": "Where the sign-in stands; absent under `oidc_only`."
+          }
+        },
+        "type": "object"
+      },
       "AddedPerson": {
         "description": "The answer of an add: the person and the invitation's code.",
         "properties": {
@@ -10139,6 +10164,15 @@
               "null"
             ]
           },
+          "first_job_version": {
+            "description": "The number of the version it started with, which a repair with `original` runs; `job_version` is the version\nof the last repair. `None` once the job is deleted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "id": {
             "description": "`run_…`.",
             "type": "string"
@@ -13559,6 +13593,73 @@
           }
         },
         "summary": "An invitation or a reset code; unknown, used and expired codes answer the same `404`."
+      }
+    },
+    "/api/v1/auth/invitations/{code}:accept": {
+      "post": {
+        "operationId": "accept_invitation",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInvitation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description": "Where the sign-in stands, or the provider's address.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Accepts an invitation or a reset as the organization's sign-in setting allows."
       }
     },
     "/api/v1/auth/keys": {
@@ -19276,6 +19377,88 @@
           }
         },
         "summary": "Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people/{person}:reset-credentials": {
+      "post": {
+        "operationId": "reset_person_credentials",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneUseCode"
+                }
+              }
+            },
+            "description": "The reset code.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
