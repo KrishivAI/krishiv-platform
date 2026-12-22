@@ -3932,6 +3932,20 @@ async fn a_workspace_holds_at_most_500_job_computes() -> TestResult {
             .map_err(|e| format!("{e:?}"))?,
         Err(JobRefused::Limit)
     );
+    // A size the policy refuses is said as that, not as the limit: it does not pass by waiting.
+    a_person_under_a_policy(&w, 1).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE compute_policies SET sizes_allowed = ARRAY['XS'] WHERE workspace_id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(
+        api.make_job_compute(&job(&w, "S"))
+            .await
+            .map_err(|e| format!("{e:?}"))?,
+        Err(JobRefused::Policy)
+    );
     Ok(())
 }
 

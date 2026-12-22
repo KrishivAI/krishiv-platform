@@ -109,18 +109,6 @@ impl ComputeApi {
             }
             return Ok(started);
         }
-        let live: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM computes WHERE org_id = $1 AND workspace_id = $2 \
-             AND job_run_id IS NOT NULL AND deleted_at IS NULL",
-        )
-        .bind(run.org_id)
-        .bind(run.workspace_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(failed)?;
-        if live >= MOST_JOB_COMPUTES {
-            return Ok(Err(JobRefused::Limit));
-        }
         let rules = &self.rules;
         let Some(backend) = rules.backends.iter().find(|b| *b != "registered") else {
             return Err(failed(crate::ParseError {
@@ -139,6 +127,18 @@ impl ComputeApi {
             .map_err(|e| e.0)?
         {
             return Ok(Err(JobRefused::Policy));
+        }
+        let live: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM computes WHERE org_id = $1 AND workspace_id = $2 \
+             AND job_run_id IS NOT NULL AND deleted_at IS NULL",
+        )
+        .bind(run.org_id)
+        .bind(run.workspace_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(failed)?;
+        if live >= MOST_JOB_COMPUTES {
+            return Ok(Err(JobRefused::Limit));
         }
         let profile = Profile::Batch;
         let idle = idle_timeout(rules, profile, None).map_err(|e| e.0)?;

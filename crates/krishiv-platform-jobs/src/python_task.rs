@@ -228,8 +228,9 @@ impl TaskRunner for PythonRunner {
             let Some(reference) = &work.executor_ref else {
                 return true;
             };
+            // Not an id of a sandbox: none was ever asked for under it.
             let Ok(id) = reference.parse::<SandboxId>() else {
-                return false;
+                return true;
             };
             gone(&*self.sandboxes, key(holder, id), StopReason::Owner).await
         })
@@ -294,8 +295,11 @@ impl Attempt<'_> {
                     .held
                     .stored(|| executor.placed(claim, &reference))
                     .await?;
-                let Some(id) = kept.and_then(|r| r.parse::<SandboxId>().ok()) else {
+                let Some(kept) = kept else {
                     return Err(Stop::Left(Left::TakenOver));
+                };
+                let Ok(id) = kept.parse::<SandboxId>() else {
+                    return Err(failed(SANDBOX_LOST, "the attempt's sandbox id is not one").into());
                 };
                 self.sandbox = Some(id);
                 id
@@ -311,7 +315,8 @@ impl Attempt<'_> {
             Some(view) => view,
             None => self.create(key, &started).await?,
         };
-        let mut kept = now();
+        // A sandbox taken over may be near the end of its own lease: it is kept at once.
+        let mut kept = stored.map_or_else(now, |_| Duration::ZERO);
         loop {
             if let Some(end) = outcome(&view) {
                 return Err(end.into());
@@ -359,11 +364,10 @@ impl Attempt<'_> {
         let Some(file) = started.file.clone() else {
             return Err(failed(TASK_FAILED, "the task names no file").into());
         };
-        let time_left = self
-            .held
-            .deadline
-            .map_or(DEFAULT_TIMEOUT, |d| d.saturating_sub(now()));
-        let request = LaunchRequest {
+        let left = |deadline: Option<Duration>| {
+            deadline.map_or(DEFAULT_TIMEOUT, |d| d.saturating_sub(now()))
+        };
+        let mut request = LaunchRequest {
             org_id: claim.holder.org_id,
             workspace_id: claim.holder.workspace_id,
             attempt: claim.attempt.clone(),
@@ -371,9 +375,10 @@ impl Attempt<'_> {
             run_as: started.run_as,
             file,
             parameters: started.parameters.clone(),
-            time_left,
+            time_left: left(self.held.deadline),
         };
         loop {
+            request.time_left = left(self.held.deadline);
             let launch = self
                 .held
                 .renewing(self.task.launch.launch(&request))
@@ -409,7 +414,7 @@ impl Attempt<'_> {
                 env: launch.env,
                 mounts: launch.mounts,
                 secret_files: launch.secret_files,
-                deadline: Some(time_left),
+                deadline: Some(left(self.held.deadline)),
             };
             match self
                 .held
@@ -422,31 +427,27 @@ impl Attempt<'_> {
         }
     }
 
-    /// Waits, at most [`Timing::close`], until the sandbox has ended. The lease is renewed meanwhile, and the run's
-    /// cancel changes nothing here.
+    /// Waits until the sandbox has ended, however long that takes: an end written while the code still runs would let
+    /// a retry run next to it. The lease is renewed meanwhile, so no other copy acts, and the run's cancel changes
+    /// nothing here.
     async fn destroy(&mut self, key: SandboxKey, reason: StopReason) -> Result<(), Stop> {
         self.held.deadline = None;
-        let until = now() + self.task.timing.close;
-        while now() < until {
+        loop {
             let call = gone(self.task.sandboxes, key, reason);
-            let answer = match self
+            match self
                 .held
                 .renewing(timeout(self.task.timing.close, call))
                 .await
             {
-                Ok(answer) => answer.unwrap_or(false),
+                Ok(Ok(true)) => return Ok(()),
                 Err(Stop::Left(left)) => return Err(Stop::Left(left)),
-                Err(Stop::End(..)) => false,
-            };
-            if answer {
-                break;
+                Ok(_) | Err(Stop::End(..)) => {}
             }
             match self.held.renewing(sleep(self.task.timing.retry)).await {
                 Err(Stop::Left(left)) => return Err(Stop::Left(left)),
                 Ok(()) | Err(Stop::End(..)) => {}
             }
         }
-        Ok(())
     }
 
     /// Stops what still runs and writes the attempt's end.

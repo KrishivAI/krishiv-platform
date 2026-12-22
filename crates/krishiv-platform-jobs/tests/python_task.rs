@@ -68,6 +68,8 @@ struct Manager {
     looks: u32,
     /// The next creates that find the manager unavailable.
     busy: u32,
+    /// Stops fail and leave the sandbox running.
+    stuck: bool,
 }
 
 struct Fake(Mutex<Manager>);
@@ -98,6 +100,7 @@ impl Fake {
             keeps: 0,
             looks: 3,
             busy: 0,
+            stuck: false,
         }))
     }
 
@@ -175,6 +178,9 @@ impl SandboxService for Fake {
         Box::pin(async move {
             let mut manager = self.lock();
             manager.stops.push((key.id, reason));
+            if manager.stuck {
+                return Err(ApiError::new(ErrorCode::Unavailable, "no answer"));
+            }
             let sandbox = manager.sandboxes.get_mut(&key.id).ok_or_else(missing)?;
             sandbox.state = SandboxState::Destroyed;
             sandbox.stop.get_or_insert(reason);
@@ -213,6 +219,7 @@ fn python(key: &str) -> Value {
 fn timing() -> Timing {
     Timing {
         renew_every: Duration::from_millis(50),
+        close: Duration::from_millis(200),
         retry: Duration::from_millis(10),
         ..Timing::default()
     }
@@ -371,6 +378,27 @@ async fn a_cancel_stops_the_sandbox_before_it_is_recorded() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_end_waits_until_the_sandbox_is_confirmed_gone() -> TestResult {
+    let (db, w) = run(json!([python("a")])).await?;
+    let fake = Fake::new(Fate::Runs);
+    fake.lock().stuck = true;
+    let claim = claim_one(&db).await?;
+    let (left, asked) = tokio::join!(drive(&db, &fake, &claim), async {
+        created(&fake).await?;
+        exec(&db, w, "UPDATE runs SET cancel_requested_at = now()").await?;
+        // Well past `Timing::close` of this test.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let during = texts(&db, w, ATTEMPTS).await;
+        fake.lock().stuck = false;
+        during
+    });
+    assert_eq!(asked?, ["a 1 running"]);
+    assert_eq!(left, Left::Ended);
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 cancelled"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_copy_that_lost_its_lease_stops_nothing() -> TestResult {
     let (db, w) = run(json!([python("a")])).await?;
     let fake = Fake::new(Fate::Runs);
@@ -426,5 +454,7 @@ async fn the_reapers_stop_says_when_the_sandbox_is_gone() -> TestResult {
     assert!(!runner.stop(&claim.holder, &work, budget).await);
     assert!(runner.stop(&claim.holder, &work, budget).await);
     assert_eq!(fake.stops(), [StopReason::Owner]);
+    work.executor_ref = Some("not an id".to_owned());
+    assert!(runner.stop(&claim.holder, &work, budget).await);
     Ok(())
 }
