@@ -8,11 +8,11 @@
 //! sees, by `(key, id)`, decided in the list's own transaction.
 //!
 //! **Making one** needs `CREATE TAG` on the workspace, decided again under the workspace's permission lock and the
-//! caller's principal lock (as [`GrantRoutes::manage_in`] does for `MANAGE`), so a right lost since the route's
+//! caller's principal lock (as `GrantRoutes::manage_in` does for `MANAGE`), so a right lost since the route's
 //! gate read it writes nothing. The caller owns the new tag. A key that another tag of the workspace has, compared
 //! as the catalog compares names, is `409 KRISHIV_TAG_EXISTS`.
 //!
-//! **Changing or deleting one** needs `MANAGE` on it ([`GrantRoutes::manage_in`]). A caller who cannot see the tag
+//! **Changing or deleting one** needs `MANAGE` on it (`GrantRoutes::manage_in`). A caller who cannot see the tag
 //! gets the hidden `404`; one who sees it without `MANAGE` gets `403`. The routes record their own refusals, naming
 //! the privilege the caller lacked (`CREATE TAG` or `MANAGE`); the access check records the hidden `404`.
 //!

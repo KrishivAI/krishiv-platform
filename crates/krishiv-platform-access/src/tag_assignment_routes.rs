@@ -6,7 +6,7 @@
 //!
 //! **Putting a tag on an object** (or one of its columns), changing its value there, or taking it off needs
 //! `WRITE` on the tag and `MANAGE` on the object, both decided in the write's own transaction after the
-//! workspace's permission lock and the caller's principal lock (as [`GrantRoutes::manage_in`] does), so a right
+//! workspace's permission lock and the caller's principal lock (as `GrantRoutes::manage_in` does), so a right
 //! lost since the route's gate read it writes nothing. The object's row is then locked `FOR SHARE`, as a grant's is
 //! ([`crate::write`]), so an object dropped or purged since it was resolved is the hidden `404` and a purge leaves no
 //! assignment behind. Last, the tag's row is read `FOR SHARE`, which orders the write against a tag `PATCH` that
@@ -31,7 +31,7 @@
 //! `tag.assignment_changed` event, in the same transaction.
 //!
 //! **Listing a tag's assignments** needs `USE` on the tag (else the `404` of a tag that is not there) and holds
-//! only the objects the caller sees ([`GrantRoutes::visible`]), by `(assigned_at, id)`, in rounds of
+//! only the objects the caller sees (`GrantRoutes::visible`), by `(assigned_at, id)`, in rounds of
 //! [`ROUND`] rows, at most [`ROUNDS`]: a page the bound stops short says `truncated`.
 
 use std::collections::{BTreeMap, BTreeSet};
