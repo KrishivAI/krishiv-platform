@@ -8,6 +8,9 @@ MinIO; the `KRISHIV_PLATFORM_TEST_DATABASE_URL` and `KRISHIV_PLATFORM_TEST_S3_*`
 cargo nextest run -p platformd --test journeys --run-ignored all --no-fail-fast   # every skeleton fails: that is the todo list
 ```
 
+Some steps already have their body. One without `#[ignore]` runs with the normal test run. One that stays ignored with
+a reason saying which half runs passes today for that half, and stays ignored until the PR it names brings the rest.
+
 A failing step is an issue for the owner of the PR in its row.
 
 ## J23 Automation (checkpoint Sat 01-02; Sat 01-09 if JB-1 is late)
@@ -199,7 +202,7 @@ A failing step is an issue for the owner of the PR in its row.
 | 1 | GET /api/v1/org/overview answers for an admin with the install's counts | done, A3: `the_overview_answers_an_administrator_and_refuses_a_person` in `tests/serve.rs` |
 | 2 | an admin lands on Admin > Overview from the menu | done, A2: the console's `tests/frame.spec.ts` |
 | 3 | the Admin entry is absent for a non-admin | done, A2: the console's `tests/frame.spec.ts` |
-| 4 | a non-admin who opens /org gets not found | done, A2: the console's `tests/frame.spec.ts`; the API's 403 in `tests/serve.rs` |
+| 4 | a non-admin who opens /org gets not found | done, A2: the console's `tests/frame.spec.ts`; the API's 403 in `s04_a_person_at_org_gets_not_found` and `tests/serve.rs` |
 | 5 | an admin invites a person from the admin area; the invitation is listed | A1b |
 | 6 | an admin adds a team and puts the person in it | A1b |
 | 7 | the Workspaces page creates a workspace; the Settings page renames the org | A4 |

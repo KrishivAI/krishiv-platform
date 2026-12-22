@@ -10,7 +10,9 @@
 
 use std::io::Write;
 
-use krishiv_platform_store::install::{LinkKind, NewLink, init_identity, mint_link};
+use krishiv_platform_store::install::{
+    InstallIdentity, LinkKind, NewLink, init_identity, mint_link,
+};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, RecordTable, write_cross_org_record,
 };
@@ -166,20 +168,12 @@ pub fn link_url(console: &str, secret: &str) -> String {
     format!("{}/setup/{secret}", console.trim_end_matches('/'))
 }
 
-/// Runs `init` against `store` (whose cross-organization pool is the one used). `console` is the console's origin.
-///
-/// Every line is written only after the transaction committed; a refusal writes nothing, so the caller prints the
-/// error on stderr and stdout stays empty.
-///
-/// # Errors
-/// [`InitError::Refused`] for the store's refusals; [`InitError::Failed`] otherwise.
-pub async fn run(
+/// `init`'s one transaction: the install's identity and, unless `--no-link`, one link, committed. It is the only
+/// cross-organization call of `init`, and the extension suite installs through it too.
+pub(crate) async fn write(
     store: &Store,
     args: &InitArgs,
-    console: &str,
-    stdout: &mut impl Write,
-    stderr: &mut impl Write,
-) -> Result<(), InitError> {
+) -> Result<(InstallIdentity, LinkKind, Option<NewLink>), InitError> {
     let mut tx = store.cross_organization().await?;
     let identity = init_identity(
         &mut tx,
@@ -203,6 +197,24 @@ pub async fn run(
         record_recover(&mut tx, identity.org_id, link).await?;
     }
     tx.commit().await?;
+    Ok((identity, kind, link))
+}
+
+/// Runs `init` against `store` (whose cross-organization pool is the one used). `console` is the console's origin.
+///
+/// Every line is written only after the transaction committed; a refusal writes nothing, so the caller prints the
+/// error on stderr and stdout stays empty.
+///
+/// # Errors
+/// [`InitError::Refused`] for the store's refusals; [`InitError::Failed`] otherwise.
+pub async fn run(
+    store: &Store,
+    args: &InitArgs,
+    console: &str,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<(), InitError> {
+    let (identity, kind, link) = write(store, args).await?;
 
     let info: &mut dyn Write = match args.output {
         LinkOutput::Plain => stdout,
