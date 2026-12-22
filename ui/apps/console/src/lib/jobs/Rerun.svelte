@@ -72,6 +72,8 @@
   // What one confirmed dialog sends and where its answer goes: the page may show another run by the time it comes.
   type Sent<B> = { ws: string; run: string; job: string; body: B };
   type RepairBody = { version: "current" | "original"; accept_unfinished?: true };
+  // The pass is part of the key: a repair that did start, with its answer lost, must not answer for the next one.
+  type SentRepair = Sent<RepairBody> & { pass: number };
   const sent = <B,>(body: B): Sent<B> => ({ ws, run: run.id, job: run.job_id, body });
   const stale = (done: Run, s: Sent<unknown>) => {
     void client.invalidateQueries({ queryKey: jobKeys.runTasks(s.ws, done.id) });
@@ -85,7 +87,7 @@
   let unfinished = $state(false);
   let accept = $state(false);
   const repair = createMutation(() => ({
-    mutationFn: async (s: Sent<RepairBody>) =>
+    mutationFn: async (s: SentRepair) =>
       body(
         await api.POST("/api/v1/w/{ws}/runs/{run}:repair", {
           params: { path: { ws: s.ws, run: s.run } },
@@ -93,7 +95,7 @@
           headers: repairKey.headers(s),
         }),
       ),
-    onSuccess: (done: Run, s: Sent<RepairBody>) => {
+    onSuccess: (done: Run, s: SentRepair) => {
       repairKey.done();
       client.setQueryData(jobKeys.run(s.ws, s.run), done);
       stale(done, s);
@@ -101,7 +103,7 @@
       open = undefined;
       onrepaired(done);
     },
-    onError: (error: Error, s: Sent<RepairBody>) => {
+    onError: (error: Error, s: SentRepair) => {
       if (here(s) && error instanceof ApiError && error.errorClass === "KRISHIV_JOB_SESSION_OPEN") unfinished = true;
     },
   }));
@@ -151,9 +153,10 @@
   action={repairs && repairs.length > 0 ? m.repairAction({ count: repairs.length }) : m.repairRun()}
   busy={repair.isPending || job.isError || (wantsOriginal && original.isError) || !repairs || repairs.length === 0}
   onconfirm={() =>
-    repair.mutate(
-      sent({ version: choice ? version : "current", ...(accept ? { accept_unfinished: true as const } : {}) }),
-    )}
+    repair.mutate({
+      ...sent({ version: choice ? version : "current", ...(accept ? { accept_unfinished: true as const } : {}) }),
+      pass: run.repair_pass,
+    })}
 >
   {#if open === "repair"}
     <p>{m.repairBody()}</p>

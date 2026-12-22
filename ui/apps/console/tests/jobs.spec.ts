@@ -349,6 +349,36 @@ test("Repair again after an answer that did not come sends the same key until it
   expect(new Set(keys()).size).toBe(1);
 });
 
+test("Repair after a repair whose answer was lost, but which ran, is a new repair", async ({ page }) => {
+  const stubs = await open(page, RUN_PAGE, {
+    // The lost repair ran and failed again: the run shows its pass once the page asks again.
+    [`GET ${API}/runs/run_212`]: [
+      { json: fullRun(212, "failed") },
+      { json: fullRun(212, "failed", { repair_pass: 1 }) },
+    ],
+    [`POST ${API}/runs/run_212:repair`]: [
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { json: fullRun(212, "queued", { repair_pass: 2 }) },
+    ],
+  });
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const go = dialog.getByRole("button", { name: "Run 2 tasks" });
+  await go.click();
+  await expect(dialog).toContainText("The run was not repaired");
+  // Back to the tab a minute later: what is stale is read again.
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("Repair pass 1", { exact: true })).toBeAttached();
+  await go.click();
+  await expect(dialog).toBeHidden();
+  const keys = stubs.sent
+    .filter((s) => s.method === "POST" && s.path === `${API}/runs/run_212:repair`)
+    .map((s) => s.request.headers()["idempotency-key"]);
+  expect(keys).toHaveLength(2);
+  expect(new Set(keys).size).toBe(2);
+});
+
 const SESSION_OPEN = {
   status: 409,
   json: {
