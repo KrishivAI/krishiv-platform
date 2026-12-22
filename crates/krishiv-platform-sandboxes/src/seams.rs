@@ -3,7 +3,7 @@
 //! What the manager needs of other parts, as traits: the agent in a sandbox, the files of its identity, and the
 //! settings of its workspace. The parts come with later changes, and the tests have their own.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::RequestedBy;
-use krishiv_platform_sandbox_backend::{Endpoint, Image};
+use krishiv_platform_sandbox_backend::{AllowedHost, Endpoint, Image};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{OrgId, WorkspaceId};
 use krishiv_sandbox_protocol::{Credential, FileName, PutIdentity, Sensitive, Status};
@@ -93,6 +93,8 @@ pub trait Identities: Send + Sync + 'static {
 pub struct WorkspaceSettings {
     /// Its network.
     pub network: WorkspaceNetwork,
+    /// The package hosts an admin has listed for the tasks that install packages. Empty unless one has.
+    pub package_hosts: BTreeSet<AllowedHost>,
     /// Its image. The backend's own without one.
     pub image: Option<Image>,
     /// How long a session may idle.

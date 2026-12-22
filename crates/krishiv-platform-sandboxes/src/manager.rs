@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    CreateSandbox, LEASE, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, RequestedBy, SandboxFuture,
-    SandboxKey, SandboxService, SandboxView, StopReason,
+    ComputeRoute, CreateSandbox, LEASE, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, RequestedBy,
+    SandboxFuture, SandboxKey, SandboxService, SandboxView, StopReason,
 };
 use krishiv_platform_api::{store_cause, store_error};
 use krishiv_platform_sandbox_backend::{
@@ -39,13 +39,16 @@ use crate::backend::AnyBackend;
 use crate::credential::ControlKey;
 use crate::network;
 use crate::row::{Row, STOPPED};
-use crate::seams::{Agents, Identities, Settings, WorkspaceSettings};
+use crate::seams::{Agents, Identities, IdentityError, IdentityFiles, Settings, WorkspaceSettings};
 use crate::store::{self, Changed, Inserted, NewRow};
 
 /// The longest a session lives, and a task without a deadline.
 pub const DAY_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// The longest a task's deadline may be; a longer one is cut to it.
 pub const TASK_LIMIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The identity files that open something of the platform.
+const TOKENS: [&str; 2] = ["token", "internal-token"];
 
 /// How often the loop looks for sandboxes that are due.
 const TICK: Duration = Duration::from_secs(1);
@@ -69,6 +72,23 @@ pub struct Config {
     pub git_endpoints: Vec<InCellEndpoint>,
     /// The image of a backend that runs images, for a workspace that has set none.
     pub default_image: Option<Image>,
+}
+
+impl Config {
+    /// The in-cell endpoint of `route`. A task that would not find its compute is refused, not started.
+    fn route(&self, route: ComputeRoute) -> Result<InCellEndpoint, ApiError> {
+        let name = route.endpoint();
+        self.endpoints
+            .iter()
+            .find(|endpoint| endpoint.name == name)
+            .cloned()
+            .ok_or_else(|| {
+                invalid(
+                    "requested_by.routes",
+                    format!("this install has no {name} endpoint for sandboxes"),
+                )
+            })
+    }
 }
 
 /// What a manager is made of.
@@ -229,6 +249,7 @@ impl Manager {
         let egress = match network::egress(
             &settings.network,
             &inner.parts.config.private_ranges,
+            &settings.package_hosts,
             &request.requested_by,
         ) {
             Ok(egress) => egress,
@@ -237,8 +258,12 @@ impl Manager {
                 if let Some(view) = inner.known(&request).await? {
                     return Ok(view);
                 }
+                let field = match request.requested_by {
+                    RequestedBy::Ingest { .. } => "requested_by.hosts",
+                    _ => "requested_by.host",
+                };
                 return Err(invalid(
-                    "requested_by.host",
+                    field,
                     format!(
                         "the workspace's network does not allow {}:{}",
                         refused.host, refused.port
@@ -246,7 +271,13 @@ impl Manager {
                 ));
             }
         };
-        let (spec, deadline) = inner.spec(&request, &settings, egress, now)?;
+        let (spec, deadline) = match inner.spec(&request, &settings, egress, now) {
+            Ok(made) => made,
+            Err(refused) => {
+                // Here too: the install may have lost an endpoint since.
+                return inner.known(&request).await?.ok_or(refused);
+            }
+        };
         let idle_limit_s = spec
             .idle_limit
             .map(|limit| i32::try_from(limit.as_secs()).unwrap_or(i32::MAX));
@@ -342,6 +373,24 @@ impl Inner {
         self.parts.clock.now()
     }
 
+    /// The identity files of a sandbox, as they may go into it. An ingest runs a connector's code next to a source's
+    /// secrets: whatever makes the files, no token of the platform gets there.
+    async fn identity(&self, row: &Row) -> Result<IdentityFiles, IdentityError> {
+        let files = self.parts.identities.files(row, self.now()).await?;
+        if row.is_ingest()
+            && let Some(token) = files
+                .files
+                .keys()
+                .find(|name| TOKENS.contains(&name.as_str()))
+        {
+            return Err(IdentityError::Unavailable(format!(
+                "an ingest was to get {}",
+                token.as_str()
+            )));
+        }
+        Ok(files)
+    }
+
     fn backend(&self, kind: &str) -> Option<&Arc<dyn AnyBackend>> {
         self.parts.backends.iter().find(|b| b.kind() == kind)
     }
@@ -374,9 +423,14 @@ impl Inner {
             None => (DAY_LIMIT, false),
         };
         let config = &self.parts.config;
-        let in_cell_endpoints = match request.requested_by {
+        let in_cell_endpoints = match &request.requested_by {
             _ if egress == Egress::DenyAll => Vec::new(),
             RequestedBy::GitOperation { .. } => config.git_endpoints.clone(),
+            RequestedBy::Ingest { .. } => Vec::new(),
+            RequestedBy::Route { routes, .. } => routes
+                .iter()
+                .map(|route| config.route(*route))
+                .collect::<Result<_, _>>()?,
             RequestedBy::Notebook(_) | RequestedBy::Run { .. } => config.endpoints.clone(),
         };
         let spec = SandboxSpec {
@@ -434,19 +488,30 @@ fn random_hex() -> Result<String, ApiError> {
 
 /// Refuses a request whose parts do not go together.
 fn check(request: &CreateSandbox) -> Result<(), ApiError> {
-    let git = matches!(request.requested_by, RequestedBy::GitOperation { .. });
-    if git == request.compute.is_some() {
-        let problem = if git {
-            "a Git operation has no compute"
-        } else {
-            "is required"
-        };
-        return Err(invalid("compute", problem.to_owned()));
+    let without = match request.requested_by {
+        RequestedBy::GitOperation { .. } => Some("a Git operation has no compute"),
+        RequestedBy::Ingest { .. } => Some("an ingest has no compute"),
+        RequestedBy::Notebook(_) | RequestedBy::Run { .. } | RequestedBy::Route { .. } => None,
+    };
+    if without.is_some() == request.compute.is_some() {
+        return Err(invalid(
+            "compute",
+            without.unwrap_or("is required").to_owned(),
+        ));
+    }
+    if matches!(&request.requested_by, RequestedBy::Route { routes, .. } if routes.is_empty()) {
+        return Err(invalid(
+            "requested_by.routes",
+            "at least one is required".to_owned(),
+        ));
     }
     // The limits and the network hang on the profile, and the purpose decides it.
     let profile = match request.requested_by {
         RequestedBy::Notebook(_) => Profile::Session,
-        RequestedBy::Run { .. } | RequestedBy::GitOperation { .. } => Profile::Task,
+        RequestedBy::Run { .. }
+        | RequestedBy::GitOperation { .. }
+        | RequestedBy::Ingest { .. }
+        | RequestedBy::Route { .. } => Profile::Task,
     };
     if request.profile != profile {
         return Err(invalid(
