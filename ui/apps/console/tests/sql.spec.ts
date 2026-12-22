@@ -3,7 +3,7 @@
 // SQL editor (UI1-5a): a query to rows; the selection runs alone; cancel reaches the API within 1 s of the click; an
 // engine error names its class, SQLSTATE and line, and marks the line; an expired result offers Run again; a person
 // without a compute cannot run; the grid reads the next page near the end; UI1-5b: a finished run
-// shows its cost; a truncated result says so; a statement whose compute failed says why it waits.
+// shows its cost; the whole result downloads as CSV or Parquet; a truncated result says so and offers it all; a statement whose compute failed says why it waits.
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -65,6 +65,12 @@ async function statements(page: Page, script: Script) {
       }
       if (req.method() === "POST" && verb === ":cancel")
         return route.fulfill({ json: script.cancel?.() ?? statement("cancelled") });
+      if (verb === "/result" && url.searchParams.has("download"))
+        return route.fulfill({
+          contentType: url.searchParams.get("download") === "csv" ? "text/csv" : "application/vnd.apache.parquet",
+          headers: { "Content-Disposition": 'attachment; filename="st-1"' },
+          body: "device_id,region,late_readings\ndev-04417,eu-west,312\n",
+        });
       if (verb === "/result") {
         const r = script.result?.(url.searchParams.get("page_token")) ?? { json: { columns: COLUMNS, rows: ROWS } };
         return route.fulfill({ status: r.status ?? 200, json: r.json });
@@ -463,7 +469,51 @@ test("a finished run shows its cost", async ({ page }) => {
   await expect(page.getByText("3 rows in 1.4 s. 0.023 credits.")).toBeVisible();
 });
 
-test("a result truncated at the console's hold says so, and offers no download", async ({ page }) => {
+test("the whole result downloads as CSV or Parquet from the rows path, named after the query", async ({ page }) => {
+  const calls = await open(page);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Download" }).click();
+  const csv = page.getByRole("menuitem", { name: "CSV" });
+  await expect(csv).toHaveAttribute(
+    "href",
+    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv",
+  );
+  await expect(page.getByRole("menuitem", { name: "Parquet" })).toHaveAttribute(
+    "href",
+    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=parquet",
+  );
+  const [file] = await Promise.all([page.waitForEvent("download"), csv.click()]);
+  expect(file.suggestedFilename()).toBe("result.csv");
+  await expect(page.getByRole("menuitem", { name: "CSV" })).toBeHidden();
+  // The browser fetches a download itself (page routes do not see it); the download names its address.
+  const at = new URL(file.url());
+  expect(at.pathname + at.search).toBe("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv");
+  // The page's own reads stay JSON pages; the download is the browser's, not a page read into the tab.
+  expect(calls.filter((c) => c.path.includes("/result") && !c.path.includes("download=")).length).toBe(1);
+
+  await page.getByRole("button", { name: "Download" }).click();
+  const [parquet] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("menuitem", { name: "Parquet" }).click(),
+  ]);
+  expect(parquet.suggestedFilename()).toBe("result.parquet");
+  expect(new URL(parquet.url()).search).toBe("?download=parquet");
+});
+
+test("the finished run's line and its download menu fit every screen size, light and dark", async ({ page }) => {
+  test.setTimeout(90_000);
+  await open(page);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+  // Not the whole result: its grid scrolls sideways inside its own region on a narrow screen.
+  await fitsEverywhere(page, page.locator(".sqlx-done"));
+  await page.getByRole("button", { name: "Download" }).click();
+  await fitsEverywhere(page, page.getByRole("menu"));
+});
+
+test("a result truncated at the console's hold offers download all", async ({ page }) => {
   const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => [`dev-${from + i}`, "eu-west", `${i}`]);
   let read = 0;
   await open(page, {
@@ -481,8 +531,39 @@ test("a result truncated at the console's hold says so, and offers no download",
     await grid.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await expect(page.getByText(/Showing the first 100,000 rows/)).toBeVisible({ timeout: 250 });
   }).toPass();
-  // No route answers a download yet, so nothing on the page offers one.
-  await expect(page.locator(".sqlx-res").getByText("Download")).toHaveCount(0);
+  const all = page.getByRole("link", { name: "Download all as CSV" });
+  await expect(all).toHaveAttribute(
+    "href",
+    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv",
+  );
+  await expect(all).toHaveAttribute("download", "result.csv");
+});
+
+test("no download is offered while a statement runs, once it is cancelled, or without a result", async ({ page }) => {
+  let state = statement("running");
+  let columns: unknown[] = COLUMNS;
+  await open(page, {
+    state: () => state,
+    cancel: () => (state = statement("cancelled")),
+    result: () => ({ json: { columns, rows: columns.length > 0 ? ROWS : [], next_page_token: "p2" } }),
+  });
+  const download = page.locator(".sqlx-res").getByText("Download");
+  const run = page.getByRole("button", { name: "Run", exact: true });
+  await run.click();
+  await expect(page.getByRole("region", { name: "Result rows" }).getByText("dev-04417").first()).toBeVisible();
+  await expect(download).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(run).toBeVisible();
+  await expect(page.getByRole("region", { name: "Result rows" }).getByText("dev-04417").first()).toBeVisible();
+  await expect(download).toHaveCount(0);
+
+  // A statement such as CREATE TABLE answers a page without columns.
+  columns = [];
+  state = statement("succeeded", { row_count: 0, elapsed_ms: 200 });
+  await run.click();
+  await expect(page.locator(".sqlx-res").getByText("Succeeded")).toBeVisible();
+  await expect(download).toHaveCount(0);
 });
 
 test("the Plan tab reads the query record when it opens; Messages lists the steps; arrows move between tabs", async ({

@@ -25,7 +25,7 @@ export type ResultPage = components["schemas"]["ResultPage"];
 
 /**
  * The most rows the console holds for one result (pages of at most 10,000 rows or 16 MiB each): past it the grid
- * stops reading and says the result is truncated. 100,000 rows of a dozen short
+ * stops reading and says the result is truncated, with "download all". 100,000 rows of a dozen short
  * columns stay well under the tab's memory; a wide result reaches the page byte limit first.
  */
 export const HOLD_ROWS = 100_000;
@@ -41,6 +41,31 @@ export function runText(doc: string, selection: string): { text: string; selecti
 /** Whether a run can start: a compute to run on, some text, and no run of this tab still going. */
 export function canRun(text: string, compute: string | null, busy: boolean): boolean {
   return compute !== null && !busy && text.trim() !== "";
+}
+
+/** The files a whole result downloads as (Parquet). */
+export const DOWNLOAD_FORMATS = ["csv", "parquet"] as const;
+export type DownloadFormat = (typeof DOWNLOAD_FORMATS)[number];
+
+/**
+ * The whole result as one file: the rows path with `download`. A plain same-origin link while the rows go
+ * through `platformd` (BP4, the cookie's `/api/` path), so the browser writes the file to disk as it arrives and the
+ * tab never holds the result; `platformd` audits `result.download`. The server answers it for a succeeded statement
+ * only. `workspace` is the id (`workspaceIdQuery`); no link until it is known.
+ */
+export function downloadHref(
+  workspace: string | undefined,
+  statement: string,
+  format: DownloadFormat,
+): string | undefined {
+  if (workspace === undefined) return undefined;
+  return `/api/v1/w/${encodeURIComponent(workspace)}/statements/${encodeURIComponent(statement)}/result?download=${format}`;
+}
+
+/** The download's file name: the query file's name with the format's extension, or "result" for a new query. */
+export function downloadName(file: string | undefined, format: DownloadFormat): string {
+  const name = file ? file.slice(file.lastIndexOf("/") + 1).replace(/\.sql$/i, "") : "";
+  return `${name.trim() === "" ? "result" : name}.${format}`;
 }
 
 /** A column's width in px: its name and type, or a typical value, whichever is wider, within 72 to 360. */

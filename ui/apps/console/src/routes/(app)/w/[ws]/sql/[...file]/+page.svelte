@@ -6,7 +6,7 @@
      they are the path). The state is read every 2 s; Cancel is there from the first
      moment; the rows are read a page at a time as the grid scrolls, up to the console's hold. Without a compute the
      person may use, the editor is read-only and Run is absent. A
-     finished run shows its cost when the install prices computes. The text is a file of My files: `/w/{ws}/sql/{file}`
+     finished run shows its cost when the install prices computes, and its whole result downloads as CSV or Parquet. The text is a file of My files: `/w/{ws}/sql/{file}`
      opens one, every edit is written 2 s after the last keystroke, and a new query becomes "Untitled.sql" (or the first
      free "Untitled n.sql") on its first save, the address following it. A file someone else saved since it was opened
      stops the saving until the person opens their version or saves theirs as a copy. A
@@ -39,6 +39,7 @@
   import { badgeClass, price } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import Dropdown from "#lib/frame/Dropdown.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -47,6 +48,9 @@
     canRun,
     costText,
     dataBytes,
+    DOWNLOAD_FORMATS,
+    downloadHref,
+    downloadName,
     durationText,
     editorPosition,
     elapsedMs,
@@ -68,6 +72,7 @@
   import { Autosave, encodePath, pathProblem, tabName, type SaveState } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
+  import { workspaceIdQuery } from "#lib/session.ts";
   import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
   import ResultGrid from "#lib/sql/ResultGrid.svelte";
@@ -82,6 +87,7 @@
   const live = getLive();
   $effect(() => live?.watch(["compute.state"]));
 
+  const workspaceId = createQuery(() => workspaceIdQuery(ws));
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
@@ -459,6 +465,11 @@
   const columns = $derived(pages.find((p) => p.columns.length > 0)?.columns ?? []);
   const problem = $derived(readable && result.error ? resultProblem(result.error, running) : undefined);
   const oversized = $derived(pages.some((p) => p.oversized_row));
+  // The statement whose whole result can be downloaded: finished, with columns, and still held by its compute. The
+  // server refuses a running, cancelled or expired one, and a statement without a result has nothing to write.
+  const downloadId = $derived(
+    readable && !running && columns.length > 0 && problem !== "gone" && problem !== "expired" ? runId : undefined,
+  );
 
   // The last row the grid shows; the next page is read when it nears the end of the rows read so far.
   let lastVisible = $state(-1);
@@ -793,10 +804,34 @@
             {:else if s.state === "cancelled"}
               {@render cancelled()}
             {:else}
-              <p class="sqlx-ok" role="status" aria-live="polite">
-                <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
-                <span>{doneLine}</span>
-              </p>
+              <div class="sqlx-done">
+                <p class="sqlx-ok" role="status" aria-live="polite">
+                  <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
+                  <span>{doneLine}</span>
+                </p>
+                {#if downloadId}
+                  {@const id = downloadId}
+                  <Dropdown label={m.download()} buttonClass="k-btn k-btn--sm k-btn--ghost">
+                    {#snippet button()}<Icon name="down" small /><span>{m.download()}</span>{/snippet}
+                    {#snippet items(close)}
+                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
+                      {#each DOWNLOAD_FORMATS as f (f)}
+                        <a
+                          role="menuitem"
+                          href={downloadHref(workspaceId.data, id, f)}
+                          download={downloadName(file, f)}
+                          onclick={close}
+                        >
+                          {f === "csv" ? m.downloadCsv() : m.downloadParquet()}
+                        </a>
+                      {/each}
+                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                    {/snippet}
+                  </Dropdown>
+                {/if}
+              </div>
+              <!-- The download's time limit as a line, not a title: touch and keyboard reach it too. -->
+              {#if downloadId}<p class="sqlx-note">{m.downloadKept()}</p>{/if}
             {/if}
             <ResultTabs {ws} statement={s} truncated={held.truncated} {oversized}>
               {#snippet results()}
@@ -805,6 +840,12 @@
                     {m.truncated({ rows: fmtCount.format(HOLD_ROWS) })}
                     {#if busy}
                       {m.truncatedRunning()}
+                    {:else if downloadId}
+                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
+                      <a href={downloadHref(workspaceId.data, downloadId, "csv")} download={downloadName(file, "csv")}>
+                        {m.downloadAll()}
+                      </a>
+                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
                     {/if}
                   </p>
                 {/if}

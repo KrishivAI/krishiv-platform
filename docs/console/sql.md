@@ -50,6 +50,22 @@ the rows already read.
 
 A single row larger than 16 MiB is shown alone. When a result has expired, run the statement again.
 
+### Download the result
+
+Once a statement has succeeded, **Download** writes its whole result to one file, not only the rows the console holds.
+The file is named after the query.
+
+| Format | What the file holds |
+|---|---|
+| CSV | UTF-8 text with a header row. `NULL` is an empty field, an empty string is `""` |
+| Parquet | The columns with the engine's own types |
+
+Download within an hour of reading the last page. A result of more than 1,000,000 rows is refused unless a workspace
+admin has raised `results.download_max_rows`. If the size becomes known only while the file is being written, the
+transfer fails before the end: discard that partial file. A CSV value that starts with `=`, `+`, `-` or `@` is written
+as it is, and a spreadsheet can run it as a formula: import such a column as text. Each download is recorded in the
+audit log.
+
 **Results** holds the rows, **Plan** the physical plan once the query's record is written, and **Messages** the
 statement's steps with their times and figures. A failed statement shows its error and, when the engine gives one, the
 line and column to go to.
