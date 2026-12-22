@@ -19,8 +19,8 @@ platform. The platform does not yet publish an outside address for the computes 
 engine that you run yourself, including one you registered with the platform as a compute.
 
 Give the data source the engine's `host:port`, TLS and a token of that engine. The Grafana server must trust the
-engine's certificate. Such a connection does not pass through the platform: the platform's grants and audit do not
-apply to it.
+engine's certificate. Such a connection goes straight to the engine, so the engine's tokens govern access, not
+the platform's grants and audit.
 
 ## What works
 
@@ -34,12 +34,13 @@ apply to it.
 | Case | What you see | Way round |
 | --- | --- | --- |
 | Any timestamp column | Times 1000 times too small: the chart sits in January 1970. The plugin reads nanoseconds; the engine sends microseconds. | Multiply in the select list, as below. |
-| Decimal, date, array, map, struct, binary or untyped null columns, time columns, the table format | An empty panel with no error | Cast a decimal to `double`, and a date to `string` or `timestamp`. |
+| Decimal, date, array, map, struct, binary or untyped null columns, `TIME` columns, the plugin's Table format | An empty panel with no error | Cast a decimal to `double` and a date to `string`. |
 | A decimal in a time series, or a table query that mixes types | "An error occurred within the plugin" (HTTP 500) | The same casts. |
 | A query with no rows | No frames | None. |
 | `$__dateBin`, `$__dateBinAlias` | `UNRESOLVED_ROUTINE`: Apache Spark SQL has no `date_bin` | Use `window()`. |
 
-The casts of a date were not tried in Grafana.
+To put a date on the time axis, cast it to `timestamp` and then convert it like any other timestamp, as below. The
+casts of a date were run on the engine, not in Grafana.
 
 For a time series panel, the plugin needs a column named exactly `time`, and rows in ascending time order. It does not
 sort them, so end the query with `ORDER BY time`.
