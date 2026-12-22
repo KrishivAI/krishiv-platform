@@ -18,8 +18,9 @@ pub(crate) const PAGES: &[Page] = &[
         Some(&krishiv_platform_catalog::api::routes::CATALOGS),
     ),
     ("sql", Some(&krishiv_platform_computes::statement_api::RUN)),
-    // The page at `/files`, and the server creating volumes: until then no install has a volume to show. The test below
-    // sees only the page and the file routes, so the change that opens this entry checks the volumes itself.
+    // The server creating volumes: until then no install has a volume to show. The page is written, at
+    // `files/[...volume]`, where the test below does not look, so the change that lets a server create volumes opens
+    // this entry and the console's (`WORKSPACE_PAGES`) itself.
     ("files", None),
     // `serve` mounts the job routes and runs the scheduler; the page is written.
     ("jobs", None),
