@@ -7,7 +7,7 @@
   import * as m from "#lib/i18n/gen/tags.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import { changeBody, createBody, draftOf, type Field, problems, refusal, type Tag } from "./model.ts";
-  import { changeTag, createTag, tagsKey } from "./queries.ts";
+  import { changeTag, createTag, readTag, tagsKey } from "./queries.ts";
 
   let {
     ws,
@@ -25,6 +25,8 @@
   const id = $props.id();
   const client = useQueryClient();
   // svelte-ignore state_referenced_locally
+  const opened = tag;
+  // svelte-ignore state_referenced_locally
   const draft = $state(draftOf(tag));
   let wrong = $state.raw<Partial<Record<Field, string>>>({});
   let form: HTMLFormElement | undefined = $state();
@@ -33,9 +35,11 @@
 
   const save = createMutation(() => ({
     mutationFn: async () => {
-      if (!tag) return createTag(ws, createBody(draft));
-      const change = changeBody(draft, tag);
-      return change ? changeTag(ws, tag.id, change) : tag;
+      if (!opened) return createTag(ws, createBody(draft));
+      if (!changeBody(draft, opened)) return opened;
+      const now = await readTag(ws, opened.id);
+      const change = changeBody(draft, opened, now);
+      return change ? changeTag(ws, opened.id, change) : now;
     },
     onSuccess: (now: Tag) => onsaved(tag ? m.saved({ key: now.key }) : m.created({ key: now.key })),
     // The list shows what the refusal is about: a tag made or changed since it was read, or a request that did land.

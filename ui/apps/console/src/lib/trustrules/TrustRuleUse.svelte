@@ -41,12 +41,20 @@
     <div class="k-field">
       <label for="{id}-aud">{m.audience()}</label>
       <div class="t-secret-row">
-        <input id="{id}-aud" class="k-input mono" readonly value={aud} onfocus={(e) => e.currentTarget.select()} />
+        <input
+          id="{id}-aud"
+          class="k-input mono"
+          readonly
+          value={aud}
+          aria-describedby="{id}-aud-h"
+          onfocus={(e) => e.currentTarget.select()}
+        />
         <button class="k-btn" onclick={() => copy("audience", aud)}>
           <Icon name={copied === "audience" ? "check" : "copy"} />
           {copied === "audience" ? m.copied() : m.copyAudience()}
         </button>
       </div>
+      <p class="help" id="{id}-aud-h">{m.audienceHelp()}</p>
     </div>
     <div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->

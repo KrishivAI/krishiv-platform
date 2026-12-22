@@ -26,7 +26,7 @@ export const placeColumn = (values: { column: string | number; name: string | nu
 export const more = (): string => msg("tags-assign", "more", "Show more data");
 export const truncated = (): string => msg("tags-assign", "truncated", "This tag is on too much data to list all of it. The list stops here.");
 export const emptyTitle = (): string => msg("tags-assign", "emptyTitle", "Not on any data you can see");
-export const emptyBody = (): string => msg("tags-assign", "emptyBody", "Put the tag on a catalog, a schema, a table, a view, a volume or one column.");
+export const emptyBody = (): string => msg("tags-assign", "emptyBody", "Put the tag on a catalog, a schema, something in a schema, or one column.");
 export const notFoundTitle = (): string => msg("tags-assign", "notFoundTitle", "No such tag");
 export const notFoundBody = (): string => msg("tags-assign", "notFoundBody", "It was deleted, or you may not use it.");
 export const kindCatalog = (): string => msg("tags-assign", "kindCatalog", "Catalog");
@@ -51,7 +51,7 @@ export const columnLabel = (): string => msg("tags-assign", "columnLabel", "Colu
 export const columnHelp = (): string => msg("tags-assign", "columnHelp", "Leave it empty to tag all of it. The name is not checked, so type it as the table has it.");
 export const columnTooLong = (): string => msg("tags-assign", "columnTooLong", "A column name has at most 255 characters.");
 export const columnShape = (): string => msg("tags-assign", "columnShape", "A column name has no control characters.");
-export const columnNone = (): string => msg("tags-assign", "columnNone", "Only tables and views have columns. Leave this empty.");
+export const columnNone = (): string => msg("tags-assign", "columnNone", "This kind of data has no columns. Leave this empty.");
 export const valueLabel = (): string => msg("tags-assign", "valueLabel", "Value");
 export const valueChoose = (): string => msg("tags-assign", "valueChoose", "Choose a value");
 export const valueRequired = (): string => msg("tags-assign", "valueRequired", "Choose one of the tag's values.");

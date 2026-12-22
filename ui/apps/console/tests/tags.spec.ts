@@ -113,6 +113,21 @@ test("Edit sends only what was changed, and says when a value is still in use", 
   ]);
 });
 
+test("Save keeps a value someone else added while the form was open", async ({ page }) => {
+  const path = `${W}/tags/${LEVEL.id}`;
+  const overrides: Overrides = { [`PATCH ${path}`]: { json: LEVEL } };
+  const stubs = await open(page, overrides);
+  await page.getByRole("button", { name: "Edit: sensitivity" }).click();
+  const form = page.getByRole("form", { name: "Edit the tag sensitivity" });
+  await form.getByLabel("Allowed values").fill([...LEVEL.allowed_values, "restricted"].join("\n"));
+  overrides[`GET ${path}`] = { json: { ...LEVEL, allowed_values: [...LEVEL.allowed_values, "secret"] } };
+  await form.getByRole("button", { name: "Save tag" }).click();
+  await expect(page.getByRole("status").getByText("Saved the tag sensitivity.")).toBeVisible();
+  expect(sentTo(stubs, "PATCH", path).map((s) => s.request.postDataJSON())).toEqual([
+    { allowed_values: [...LEVEL.allowed_values, "secret", "restricted"] },
+  ]);
+});
+
 test("Delete asks for the key and says what goes with the tag", async ({ page }) => {
   const path = `${W}/tags/${TEAM.id}`;
   const overrides: Overrides = { [`DELETE ${path}`]: { status: 403, json: ERROR("permission_denied") } };

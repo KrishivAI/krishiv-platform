@@ -27,9 +27,12 @@ You cannot take away a value that is still on some data or that a grant names. C
 
 ## Put a tag on data
 
-Open the tag and select **Put on data**. Type the full name of a catalog, schema, table, view or volume, for example
-`main.sales.orders`, and choose a value. For a table or a view you can also name one column. The column's name is not
-checked, so type it as the table has it.
+Open the tag and select **Put on data**. Type the full name of a catalog, a schema or something in a schema, for example
+`main.sales.orders`, and choose a value. A tag can go on a catalog, foreign catalog, schema, table, view, materialized
+view, streaming table or volume.
+
+For anything with columns (a table, view, materialized view or streaming table) you can also name one column. The
+column's name is not checked, so type it as the table has it.
 
 You need `WRITE` on the tag and `MANAGE` on the data. If the data already carries the tag, it gets the new value.
 

@@ -136,7 +136,9 @@ export function readKeys(text: string): { keys: Record<string, unknown> } | { pr
     return { problem: m.keysBad() };
   if (set.keys.some((key: Record<string, unknown>) => PRIVATE.some((member) => member in key)))
     return { problem: m.keysPrivate() };
-  if (set.keys.length > 10 || new TextEncoder().encode(text).length > KEYS_MAX) return { problem: m.keysTooMany() };
+  if (set.keys.length > 10) return { problem: m.keysTooMany() };
+  // As it is sent and as the server counts it: without the spaces and line breaks of the pasted text.
+  if (new TextEncoder().encode(JSON.stringify(set)).length > KEYS_MAX) return { problem: m.keysTooLong() };
   return { keys: set };
 }
 
@@ -153,7 +155,8 @@ export function ruleBody(draft: Draft, now: number): { body: NewTrustRule } | { 
   };
   const number = (field: Field, claim: string) => {
     const value = text(field);
-    if (!/^\d+$/.test(value)) problems[field] = m.numberRequired();
+    // The exchange compares text, so an id with a zero in front would never match.
+    if (!/^[1-9]\d*$/.test(value)) problems[field] = m.numberRequired();
     claims[claim] = value;
   };
   const optional = (field: Field, claim: string) => {
@@ -168,7 +171,7 @@ export function ruleBody(draft: Draft, now: number): { body: NewTrustRule } | { 
     const ref = optional("ref", "ref");
     const environment = optional("environment", "environment");
     if (!ref && !environment) problems.ref = m.refRequired();
-    else if (ref && !claims.ref?.startsWith("refs/")) problems.ref = m.githubRefBad();
+    else if (ref && !/^refs\/(heads|tags)\/./.test(claims.ref ?? "")) problems.ref = m.githubRefBad();
     optional("workflow", "job_workflow_ref");
     if (draft.event !== "") claims.event_name = draft.event;
   } else if (draft.provider === "gitlab") {

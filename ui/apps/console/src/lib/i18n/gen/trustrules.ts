@@ -28,7 +28,7 @@ export const projectId = (): string => msg("trustrules", "projectId", "Project i
 export const projectIdHelp = (): string => msg("trustrules", "projectIdHelp", "The number, not the path: a path can pass to someone else. The project's page shows it.");
 export const namespaceId = (): string => msg("trustrules", "namespaceId", "Group id");
 export const namespaceIdHelp = (): string => msg("trustrules", "namespaceIdHelp", "The number of the group or user the project is in.");
-export const numberRequired = (): string => msg("trustrules", "numberRequired", "Give the id: digits only.");
+export const numberRequired = (): string => msg("trustrules", "numberRequired", "Give the id: digits only, without a zero in front.");
 export const ref = (): string => msg("trustrules", "ref", "Branch or tag");
 export const refHelpGithub = (): string => msg("trustrules", "refHelpGithub", "In full, such as refs/heads/main. Give this, an environment, or both.");
 export const refHelpGitlab = (): string => msg("trustrules", "refHelpGitlab", "The name, such as main. Give this, an environment, or both.");
@@ -38,9 +38,11 @@ export const refType = (): string => msg("trustrules", "refType", "It is a");
 export const branch = (): string => msg("trustrules", "branch", "Branch");
 export const tag = (): string => msg("trustrules", "tag", "Tag");
 export const anyRef = (): string => msg("trustrules", "anyRef", "Accept it when it is not protected");
+export const anyRefHelp = (): string => msg("trustrules", "anyRefHelp", "Anyone who can push a branch or tag of this name in the project can then sign in as this service principal.");
 export const environment = (): string => msg("trustrules", "environment", "Environment");
 export const environmentHelp = (): string => msg("trustrules", "environmentHelp", "The deployment environment's name.");
 export const anyEnvironment = (): string => msg("trustrules", "anyEnvironment", "Accept the environment when it is not protected");
+export const anyEnvironmentHelp = (): string => msg("trustrules", "anyEnvironmentHelp", "Anyone who can run a job in this environment can then sign in as this service principal.");
 export const workflow = (): string => msg("trustrules", "workflow", "Reusable workflow (optional)");
 export const workflowHelp = (): string => msg("trustrules", "workflowHelp", "Only jobs of this workflow file: OWNER/REPO/.github/workflows/deploy.yml@refs/heads/main.");
 export const event = (): string => msg("trustrules", "event", "Started by");
@@ -62,7 +64,8 @@ export const keys = (): string => msg("trustrules", "keys", "Public keys (option
 export const keysHelp = (): string => msg("trustrules", "keysHelp", "Only when Krishiv cannot reach the cluster's issuer: its key set as JSON, from kubectl get --raw /openid/v1/jwks. Pasted keys do not follow the cluster when it changes them: make a new rule then.");
 export const keysBad = (): string => msg("trustrules", "keysBad", "This is not a key set: it must be JSON with a list named keys.");
 export const keysPrivate = (): string => msg("trustrules", "keysPrivate", "This holds a private key. It was not sent. Paste the public keys only.");
-export const keysTooMany = (): string => msg("trustrules", "keysTooMany", "Paste at most 10 keys and 16 KiB.");
+export const keysTooMany = (): string => msg("trustrules", "keysTooMany", "Paste at most 10 keys.");
+export const keysTooLong = (): string => msg("trustrules", "keysTooLong", "Paste at most 16 KiB of keys.");
 export const valueBad = (): string => msg("trustrules", "valueBad", "Use at most 500 characters, on one line.");
 export const scopeHelp = (): string => msg("trustrules", "scopeHelp", "The most a job may do, within the service principal's own roles and grants.");
 export const workspace = (): string => msg("trustrules", "workspace", "Workspace");
@@ -99,6 +102,7 @@ export const deleteFailed = (values: { name: string | number; reason: string | n
 export const useTitle = (values: { name: string | number }): string => msg("trustrules", "useTitle", "Set up {name}", values);
 export const useIntro = (): string => msg("trustrules", "useIntro", "The job asks its platform for a token with this audience, and trades it for a short Krishiv token.");
 export const audience = (): string => msg("trustrules", "audience", "Audience");
+export const audienceHelp = (): string => msg("trustrules", "audienceHelp", "This is the address you opened the console at. If jobs use another address for it, ask your administrator.");
 export const copyAudience = (): string => msg("trustrules", "copyAudience", "Copy audience");
 export const example = (): string => msg("trustrules", "example", "Example");
 export const copyExample = (): string => msg("trustrules", "copyExample", "Copy example");

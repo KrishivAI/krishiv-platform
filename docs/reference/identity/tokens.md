@@ -54,7 +54,13 @@ A CI job (GitHub Actions, GitLab CI) or a Kubernetes workload signs in as a serv
 secret: it trades the token its platform gives it for a short Krishiv token. The service principal's trust rules
 (`/api/v1/org/service-principals/{service_principal}/trust-rules`) say which issuer and which claims are accepted.
 In the console, an organization admin makes them on the service principal's page, under **Sign in without a secret**. After
-the rule is made, **Set up** shows the audience and an example for the job.
+the rule is made, **Set up** shows the audience and an example for the job. Through the API, from a console session,
+someone with `MANAGE` on the service principal can also make a rule for GitHub Actions or GitLab CI on github.com or
+gitlab.com, if the rule has an end.
+
+A GitLab rule on a branch, tag or environment accepts only a protected one, unless the rule says otherwise. If you
+accept one that is not protected, anyone who can push a branch or tag of that name in the project, or run a job in that
+environment, can sign in as the service principal.
 
 `POST /api/v1/auth/token` (form or JSON) with:
 

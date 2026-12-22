@@ -40,12 +40,17 @@ test("a GitHub rule is sent once as typed; the warning and the job's setup follo
   await expect(page.getByRole("combobox", { name: "Where it runs" })).toBeFocused();
   await page.getByRole("button", { name: "Make trust rule" }).click();
   await expect(box(page, "Repository id")).toBeFocused();
-  await expect(page.getByText("Give the id: digits only.")).toHaveCount(2);
+  await expect(page.getByText("Give the id: digits only, without a zero in front.")).toHaveCount(2);
   expect(posted(stubs)).toEqual([]);
 
   await box(page, "Repository id").fill("702913345");
   await box(page, "Owner id").fill("1843201");
   await box(page, "Environment").fill("production");
+  await box(page, "Branch or tag").fill("refs/pull/1/merge");
+  await page.getByRole("button", { name: "Make trust rule" }).click();
+  await expect(page.getByText("Start with refs/heads/ for a branch or refs/tags/ for a tag.")).toBeVisible();
+  expect(posted(stubs)).toEqual([]);
+  await box(page, "Branch or tag").fill("");
   await page.getByRole("combobox", { name: "The rule ends after" }).selectOption({ label: "No end" });
   await page.getByRole("button", { name: "Make trust rule" }).click();
   await expect(page.getByText("Trust rule made: GitHub Actions, production.")).toBeVisible();
@@ -62,6 +67,18 @@ test("a GitHub rule is sent once as typed; the warning and the job's setup follo
   const audience = `${new URL(page.url()).origin}/org/org_01jde6x3rgf8xsrbaebxn7q33a`;
   await expect(box(page, "Audience")).toHaveValue(audience);
   await expect(page.getByRole("region", { name: "Example" })).toContainText(`client_id=${CI}`);
+});
+
+test("a GitLab rule says what accepting an unprotected branch or environment allows", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New trust rule" }).click();
+  await page.getByRole("combobox", { name: "Where it runs" }).selectOption({ label: "GitLab CI" });
+  await expect(page.getByRole("checkbox", { name: "Accept it when it is not protected" })).toHaveAccessibleDescription(
+    /Anyone who can push a branch or tag of this name in the project can then sign in/,
+  );
+  await expect(
+    page.getByRole("checkbox", { name: "Accept the environment when it is not protected" }),
+  ).toHaveAccessibleDescription(/Anyone who can run a job in this environment can then sign in/);
 });
 
 test("a private key is refused on the page and never sent; the public set is", async ({ page }) => {

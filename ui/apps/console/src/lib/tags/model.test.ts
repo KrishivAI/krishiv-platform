@@ -75,6 +75,20 @@ describe("what is sent", () => {
     expect(changeBody({ ...d, values: "public" }, TAG)).toEqual({ allowed_values: ["public"] });
     expect(changeBody({ ...d, values: "" }, TAG)).toEqual({ allowed_values: [] });
   });
+  it("keeps what someone else did to the values since the form was opened", () => {
+    const now = (...allowed_values: string[]) => ({ ...TAG, allowed_values });
+    const d = draftOf(TAG);
+    const added = { ...d, values: "public\npersonal data\ninternal" };
+    expect(changeBody(added, TAG, now("public", "personal data", "secret"))).toEqual({
+      allowed_values: ["public", "personal data", "secret", "internal"],
+    });
+    expect(changeBody(added, TAG, now("public"))).toEqual({ allowed_values: ["public", "internal"] });
+    expect(changeBody({ ...d, values: "public" }, TAG, now("public", "personal data", "secret"))).toEqual({
+      allowed_values: ["public", "secret"],
+    });
+    expect(changeBody(added, TAG, now("public", "personal data", "internal"))).toBeUndefined();
+    expect(changeBody({ ...d, description: "x" }, TAG, now("public"))).toEqual({ description: "x" });
+  });
 });
 
 describe("refusals", () => {

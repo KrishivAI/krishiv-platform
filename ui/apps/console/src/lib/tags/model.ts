@@ -80,15 +80,25 @@ export function createBody(d: Draft): NewTag {
 }
 
 /**
- * Only what was changed since the tag was opened, so that a save does not undo what someone else did to the other
- * field: the API has no version to check a tag against. Undefined when nothing was.
+ * Only what was changed since the tag was opened, so that a save does not undo what someone else did: the API has no
+ * version to check a tag against. `now` is the tag as just read: the values put in and taken out here are applied to
+ * its list, which can hold values that came after the form was opened. Undefined when nothing was changed.
  */
-export function changeBody(d: Draft, tag: Tag): TagPatch | undefined {
-  const values = valuesOf(d.values);
+export function changeBody(d: Draft, opened: Tag, now: Tag = opened): TagPatch | undefined {
+  const typed = valuesOf(d.values);
+  const same = (a: readonly string[], b: readonly string[]) => a.join("\n") === b.join("\n");
+  const before = opened.allowed_values;
+  const values =
+    same(before, now.allowed_values) || same(typed, before)
+      ? typed
+      : [
+          ...now.allowed_values.filter((v) => typed.includes(v) || !before.includes(v)),
+          ...typed.filter((v) => !before.includes(v) && !now.allowed_values.includes(v)),
+        ];
   const description = d.description.trim();
   const change: TagPatch = {
-    ...(values.join("\n") === tag.allowed_values.join("\n") ? {} : { allowed_values: values }),
-    ...(description === (tag.description ?? "") ? {} : { description }),
+    ...(same(typed, before) || same(values, now.allowed_values) ? {} : { allowed_values: values }),
+    ...(description === (opened.description ?? "") ? {} : { description }),
   };
   return Object.keys(change).length > 0 ? change : undefined;
 }

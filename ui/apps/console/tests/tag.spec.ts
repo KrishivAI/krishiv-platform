@@ -113,7 +113,7 @@ test("a name of two things asks which, and a volume takes no column", async ({ p
   await expect(form.getByLabel("Which one?")).toBeFocused();
   await form.getByLabel("Which one?").selectOption({ label: "Volume" });
   await submit();
-  await expect(form.getByText("Only tables and views have columns.")).toBeVisible();
+  await expect(form.getByText("This kind of data has no columns.")).toBeVisible();
   await form.getByLabel("Column (optional)").fill("");
   await submit();
   await expect(page.getByRole("status").getByText("sensitivity is on main.sales.order.")).toBeVisible();

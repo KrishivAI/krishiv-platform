@@ -167,13 +167,25 @@
           <option value="tag">{m.tag()}</option>
         </select>
       </div>
-      <label class="k-check"><input type="checkbox" bind:checked={draft.anyRef} />{m.anyRef()}</label>
+      <div>
+        <label class="k-check">
+          <input type="checkbox" bind:checked={draft.anyRef} aria-describedby="{id}-any-ref" />{m.anyRef()}
+        </label>
+        <p class="help" id="{id}-any-ref">{m.anyRefHelp()}</p>
+      </div>
     {/if}
     {@render field("environment", m.environment(), m.environmentHelp())}
     {#if draft.environment.trim() !== ""}
-      <label class="k-check">
-        <input type="checkbox" bind:checked={draft.anyEnvironment} />{m.anyEnvironment()}
-      </label>
+      <div>
+        <label class="k-check">
+          <input
+            type="checkbox"
+            bind:checked={draft.anyEnvironment}
+            aria-describedby="{id}-any-env"
+          />{m.anyEnvironment()}
+        </label>
+        <p class="help" id="{id}-any-env">{m.anyEnvironmentHelp()}</p>
+      </div>
     {/if}
     {@render startedBy(m.event(), "source", m.eventUsualGitlab(), GITLAB_SOURCES)}
   {:else}

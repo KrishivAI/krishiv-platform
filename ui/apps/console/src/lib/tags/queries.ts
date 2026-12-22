@@ -26,6 +26,10 @@ export async function createTag(ws: string, tag: NewTag): Promise<Tag> {
   return body(await api.POST("/api/v1/w/{ws}/tags", { params: { path: { ws } }, body: tag }));
 }
 
+export async function readTag(ws: string, tag: string): Promise<Tag> {
+  return body(await api.GET("/api/v1/w/{ws}/tags/{tag}", { params: { path: { ws, tag } } }));
+}
+
 export async function changeTag(ws: string, tag: string, change: TagPatch): Promise<Tag> {
   return body(await api.PATCH("/api/v1/w/{ws}/tags/{tag}", { params: { path: { ws, tag } }, body: change }));
 }
@@ -42,7 +46,7 @@ export const tagPageKeys = (ws: string, tag: string) => [tagKey(ws, tag), assign
 
 export const tagQuery = (ws: string, tag: string) => ({
   queryKey: tagKey(ws, tag),
-  queryFn: async () => body(await api.GET("/api/v1/w/{ws}/tags/{tag}", { params: { path: { ws, tag } } })),
+  queryFn: () => readTag(ws, tag),
 });
 
 export const assignmentsQuery = (ws: string, tag: string) => ({
