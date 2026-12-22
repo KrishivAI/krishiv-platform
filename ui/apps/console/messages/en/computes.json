@@ -40,6 +40,8 @@
   "edit": "Edit",
   "deleteAction": "Delete",
   "connect": "Connect",
+  "stoppedRunTitle": "The query did not run: {name} is stopped",
+  "startAndRun": "Start {name} and run again",
   "startFailed": "{name} did not start: {reason}",
   "stopFailed": "{name} did not stop: {reason}",
   "stopTitle": "Stop {name}?",

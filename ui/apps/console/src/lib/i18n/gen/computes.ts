@@ -44,6 +44,8 @@ export const stopName = (values: { name: string | number }): string => msg("comp
 export const edit = (): string => msg("computes", "edit", "Edit");
 export const deleteAction = (): string => msg("computes", "deleteAction", "Delete");
 export const connect = (): string => msg("computes", "connect", "Connect");
+export const stoppedRunTitle = (values: { name: string | number }): string => msg("computes", "stoppedRunTitle", "The query did not run: {name} is stopped", values);
+export const startAndRun = (values: { name: string | number }): string => msg("computes", "startAndRun", "Start {name} and run again", values);
 export const startFailed = (values: { name: string | number; reason: string | number }): string => msg("computes", "startFailed", "{name} did not start: {reason}", values);
 export const stopFailed = (values: { name: string | number; reason: string | number }): string => msg("computes", "stopFailed", "{name} did not stop: {reason}", values);
 export const stopTitle = (values: { name: string | number }): string => msg("computes", "stopTitle", "Stop {name}?", values);

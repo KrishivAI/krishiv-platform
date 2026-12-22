@@ -40,6 +40,8 @@
   "edit": "[Édît ·]",
   "deleteAction": "[Délété ·]",
   "connect": "[Çöññéçt ·]",
+  "stoppedRunTitle": "[Thé qüérý dîd ñöt rüñ: {name} îš štöppéd ··············]",
+  "startAndRun": "[Štárt {name} áñd rüñ ágáîñ ·········]",
   "startFailed": "[{name} dîd ñöt štárt: {reason} ··········]",
   "stopFailed": "[{name} dîd ñöt štöp: {reason} ··········]",
   "stopTitle": "[Štöp {name}? ···]",
