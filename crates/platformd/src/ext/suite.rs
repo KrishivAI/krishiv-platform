@@ -17,7 +17,6 @@ use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::Store;
-use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::queue::housekeeping::Housekeeping;
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::{PlatformId as _, WorkspaceId};
@@ -25,6 +24,7 @@ use tower::ServiceExt as _;
 use uuid::Uuid;
 
 use super::Extensions;
+use crate::init::{self, InitArgs, LinkOutput};
 use crate::serve::{ServeConfig, public_entries_with, start_with};
 
 /// The largest answer the suite reads.
@@ -121,14 +121,14 @@ struct Installed {
 
 /// `platformd init`, then the setup page: the organization, its admin and the `default` workspace.
 async fn install(store: &Store) -> Result<Installed, SuiteError> {
-    let mut tx = store.cross_organization().await.map_err(step("init"))?;
-    let identity = init_identity(&mut tx, Uuid::new_v4(), None, None)
-        .await
-        .map_err(step("init"))?;
-    let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup)
-        .await
-        .map_err(step("the setup link"))?;
-    tx.commit().await.map_err(step("init"))?;
+    let args = InitArgs {
+        recover: false,
+        output: LinkOutput::Plain,
+        region: None,
+        cell: None,
+    };
+    let (identity, _, link) = init::write(store, &args).await.map_err(step("init"))?;
+    let link = link.ok_or_else(|| SuiteError::Failed("init made no setup link".to_owned()))?;
     let password = format!("suite-{}", Uuid::new_v4());
     let redeemed = redeem(
         store,
