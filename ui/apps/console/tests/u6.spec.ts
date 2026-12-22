@@ -28,6 +28,7 @@ import {
   setupLink,
   stubApi,
   type Overrides,
+  METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
 
@@ -134,6 +135,14 @@ const PAGES: {
     longReady: "main.sales.order",
     controls: 17,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
+  },
+  {
+    path: "/w/acme/catalog/main/sales/sales_metrics",
+    ready: "main.sales.sales_metrics",
+    longReady: "main.sales.sales_metrics",
+    controls: 19,
+    part: "table[aria-labelledby=mv-measures]",
+    overrides: METRIC_VIEW_PAGE,
   },
   {
     path: "/w/acme/catalog/main/raw/landing",
