@@ -429,9 +429,7 @@ async fn the_bucket_is_made_only_where_serve_is_told_to(sts: bool) -> TestResult
 
     // The bucket is there now: the next start takes it as it is.
     let running = run(&config).await?;
-    let (status, body) = w
-        .call(&running, Method::POST, ":upload", Some(&upload))
-        .await?;
+    let (status, body) = first_upload(&w, &running, &upload).await?;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     running.stop().await?;
     relay.abort();
@@ -448,6 +446,25 @@ async fn minio_serve_with_sts_makes_the_bucket_only_where_it_is_told_to() -> Tes
     the_bucket_is_made_only_where_serve_is_told_to(true).await
 }
 
+/// The first upload of a `serve`: with STS it is refused until the start's probe of the keys has passed, which `run`
+/// does not wait for. Only that answer is asked again.
+async fn first_upload(
+    w: &World,
+    running: &Running,
+    upload: &Value,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    for _ in 0..200 {
+        let answer = w
+            .call(running, Method::POST, ":upload", Some(upload))
+            .await?;
+        if !answer.1.to_string().contains("KRISHIV_STORAGE_KEYS_NOT_READY") {
+            return Ok(answer);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Err("the key probe did not pass".into())
+}
+
 /// Upload, complete, the worker's copy, list, download and delete through `serve`; gives the world it ran in.
 async fn a_file_goes_through_serve_and_the_object_store(
     sts: bool,
@@ -462,14 +479,7 @@ async fn a_file_goes_through_serve_and_the_object_store(
     let running = run(&config).await?;
 
     let bytes = b"id,name\n1,a\n";
-    let (status, body) = w
-        .call(
-            &running,
-            Method::POST,
-            ":upload",
-            Some(&upload_of("raw/a.csv", bytes)),
-        )
-        .await?;
+    let (status, body) = first_upload(&w, &running, &upload_of("raw/a.csv", bytes)).await?;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let answer: UploadAnswer = serde_json::from_value(body)?;
     let part = answer.parts.first().ok_or("one part")?;

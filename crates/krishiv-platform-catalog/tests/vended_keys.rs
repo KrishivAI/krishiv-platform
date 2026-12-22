@@ -195,12 +195,7 @@ async fn a_write_that_waits_too_long_fails_and_leaves_no_row_behind() -> TestRes
     lock.rollback().await?;
     // The next one is written, once the writer has given up the first.
     let key = cut(org)?;
-    let written = async {
-        while records.record(key.clone()).await.is_err() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(20), written).await?;
+    records.record(key.clone()).await?;
     let ids: Vec<Uuid> = rows(&db, org).await?.into_iter().map(|r| r.0).collect();
     assert!(ids.contains(&key.key_id));
     Ok(())
@@ -294,5 +289,45 @@ async fn callers_past_a_full_queue_fail_in_time_and_the_writer_goes_on() -> Test
             .iter()
             .any(|(id, _, _)| *id == key.key_id)
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_organizations_blocked_writes_hold_up_no_other() -> TestResult {
+    let db = TestDb::new().await?;
+    let records = KeyRecords::start(db.store.clone());
+    let blocked = cut(Uuid::new_v4())?;
+    records.record(blocked.clone()).await?;
+    let mut admin = db.connect_admin().await?;
+    let mut lock = admin.begin().await?;
+    sqlx::query("SELECT 1 FROM vended_keys WHERE key_id = $1 FOR UPDATE")
+        .bind(blocked.key_id)
+        .execute(&mut *lock)
+        .await?;
+    // More groups of the blocked organization than the writer has transactions.
+    let mut waiting = tokio::task::JoinSet::new();
+    let ask = |waiting: &mut tokio::task::JoinSet<_>| {
+        let records = records.clone();
+        let key = again(&blocked, SignedDuration::from_secs(1));
+        waiting.spawn(async move { why(records.record(key).await) });
+    };
+    for _ in 0..8 {
+        ask(&mut waiting);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let other = records.record(cut(Uuid::new_v4())?);
+    tokio::time::timeout(Duration::from_secs(4), other).await??;
+    // Past the most one organization has waiting, a caller is answered at once.
+    for _ in 0..3 * krishiv_platform_catalog::vended_keys::FLUSH_ENTRIES {
+        ask(&mut waiting);
+    }
+    let first = tokio::time::timeout(Duration::from_secs(4), waiting.join_next()).await?;
+    assert!(
+        matches!(first, Some(Ok(Some(KeyRecordError::TimedOut)))),
+        "{first:?}"
+    );
+    waiting.join_all().await;
+    lock.rollback().await?;
+    records.record(blocked).await?;
     Ok(())
 }

@@ -5,17 +5,18 @@
 //!
 //! One task takes the records of all requests from a bounded queue and writes them in groups: what arrives within
 //! [`FLUSH_AFTER`] of the first, at most [`FLUSH_ENTRIES`]. Row security ties a write to one organization, so a group
-//! is one transaction per organization, at most [`FLUSHES`] at a time, and one organization's wait holds up no other's
-//! group. The hand-outs of one key in a group are one row. [`KeyRecords::record`] returns after its own group's commit.
+//! is one transaction per organization, at most [`FLUSHES`] at a time and one of them per organization, so one
+//! organization's wait holds up no other's group. The hand-outs of one key in a group are one row. [`KeyRecords::record`] returns after its own group's commit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_ext::storage::{KeyCut, KeyRecorder, RecordError};
 use krishiv_platform_store::{Store, StoreError};
-use tokio::sync::{Semaphore, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout, timeout_at};
 use uuid::Uuid;
 
@@ -96,32 +97,85 @@ impl KeyRecorder for KeyRecords {
     }
 }
 
-/// The task: takes groups until every [`KeyRecords`] is gone.
-async fn write_groups(store: Store, mut entries: mpsc::Receiver<Entry>) {
-    let flushes = Arc::new(Semaphore::new(FLUSHES));
-    while let Some(first) = entries.recv().await {
-        let mut group = vec![first];
-        let until = Instant::now() + FLUSH_AFTER;
-        while group.len() < FLUSH_ENTRIES {
-            match timeout_at(until, entries.recv()).await {
-                Ok(Some(entry)) => group.push(entry),
-                Ok(None) | Err(_) => break,
-            }
+/// The records of each organization that wait for a transaction, and the order in which organizations get one.
+#[derive(Debug, Default)]
+struct Waiting {
+    records: HashMap<Uuid, Vec<Entry>>,
+    /// Organizations with records and no transaction, the longest waiting first.
+    ready: VecDeque<Uuid>,
+    /// The organization of each running transaction.
+    writing: HashMap<tokio::task::Id, Uuid>,
+}
+
+impl Waiting {
+    /// Adds a record. An organization has at most [`FLUSH_ENTRIES`] callers waiting: one past them is answered at once.
+    fn add(&mut self, entry: Entry) {
+        let org_id = entry.org_id;
+        let records = self.records.entry(org_id).or_default();
+        if records.len() >= FLUSH_ENTRIES {
+            records.retain(|waiting| !waiting.done.is_closed());
         }
-        let mut by_org: BTreeMap<Uuid, Vec<Entry>> = BTreeMap::new();
-        for entry in group {
-            by_org.entry(entry.org_id).or_default().push(entry);
+        if records.len() >= FLUSH_ENTRIES {
+            let _ = entry.done.send(Err(KeyRecordError::TimedOut));
+            return;
         }
-        for (org_id, group) in by_org {
-            let Ok(flush) = Arc::clone(&flushes).acquire_owned().await else {
+        if records.is_empty() && !self.writing.values().any(|org| *org == org_id) {
+            self.ready.push_back(org_id);
+        }
+        records.push(entry);
+    }
+
+    /// Starts transactions for the organizations that are ready, while there is room.
+    fn start(&mut self, store: &Store, flushes: &mut JoinSet<()>) {
+        while flushes.len() < FLUSHES {
+            let Some(org_id) = self.ready.pop_front() else {
                 return;
             };
+            let Some(group) = self.records.remove(&org_id) else {
+                continue;
+            };
             let store = store.clone();
-            tokio::spawn(async move {
-                write_group(&store, org_id, group).await;
-                drop(flush);
-            });
+            let task = flushes.spawn(async move { write_group(&store, org_id, group).await });
+            self.writing.insert(task.id(), org_id);
         }
+    }
+
+    /// A transaction's task has ended: its organization is ready again if more records came meanwhile.
+    fn ended(&mut self, task: tokio::task::Id) {
+        if let Some(org_id) = self.writing.remove(&task)
+            && self.records.contains_key(&org_id)
+        {
+            self.ready.push_back(org_id);
+        }
+    }
+}
+
+/// The task: takes groups until every [`KeyRecords`] is gone.
+async fn write_groups(store: Store, mut entries: mpsc::Receiver<Entry>) {
+    let mut waiting = Waiting::default();
+    let mut flushes = JoinSet::new();
+    let mut open = true;
+    while open || !flushes.is_empty() {
+        tokio::select! {
+            first = entries.recv(), if open => {
+                let Some(first) = first else {
+                    open = false;
+                    continue;
+                };
+                waiting.add(first);
+                let until = Instant::now() + FLUSH_AFTER;
+                for _ in 1..FLUSH_ENTRIES {
+                    match timeout_at(until, entries.recv()).await {
+                        Ok(Some(entry)) => waiting.add(entry),
+                        Ok(None) | Err(_) => break,
+                    }
+                }
+            }
+            Some(ended) = flushes.join_next_with_id() => {
+                waiting.ended(ended.map_or_else(|e| e.id(), |(id, ())| id));
+            }
+        }
+        waiting.start(&store, &mut flushes);
     }
 }
 

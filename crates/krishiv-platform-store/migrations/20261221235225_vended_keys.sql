@@ -135,6 +135,10 @@ BEGIN
         END IF;
         EXECUTE format('ALTER TABLE public.vended_keys DETACH PARTITION %s', part);
         EXECUTE format('ALTER TABLE %s NO FORCE ROW LEVEL SECURITY', part);
+        -- A placement holds its organization's lock (records/settings.rs, HOLD_LOCK) until it commits. Shared here
+        -- until the drop commits, so a hold is either seen by the look below or placed after the month is gone.
+        EXECUTE format('SELECT pg_advisory_xact_lock_shared(hashtextextended(%L || o.org_id::text, 0))
+                            FROM (SELECT DISTINCT org_id FROM %s ORDER BY org_id) o', 'krishiv.legal_hold:', part);
         -- A hold placed since the look above.
         EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.legal_holds h WHERE h.lifted_at IS NULL
                             AND EXISTS (SELECT 1 FROM %s v WHERE v.org_id = h.org_id))', part) INTO held;

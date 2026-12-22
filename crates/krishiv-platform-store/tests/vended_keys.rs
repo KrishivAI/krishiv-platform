@@ -152,6 +152,47 @@ async fn a_held_organizations_month_stays_until_the_hold_is_lifted() -> TestResu
     Ok(())
 }
 
+#[tokio::test]
+async fn a_drop_waits_for_a_hold_that_is_being_placed() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    let month = old_month(&mut admin, 13).await?;
+    let org: Uuid = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT org_id FROM {month}")))
+        .fetch_one(&mut admin)
+        .await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'Held', 'held')")
+        .bind(org)
+        .execute(&mut admin)
+        .await?;
+    // A placement's lock (records/settings.rs), its row not yet written.
+    let mut placing = db.connect_admin().await?;
+    let mut tx = placing.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('krishiv.legal_hold:' || $1::text, 0))")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    assert_eq!(
+        partitions::drop_key_month(&db.store).await?,
+        DropAnswer::Busy
+    );
+    sqlx::query(
+        "INSERT INTO legal_holds (org_id, id, reason, set_by) \
+         VALUES ($1, gen_random_uuid(), 'a case', 'usr_1')",
+    )
+    .bind(org)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(
+        partitions::drop_key_month(&db.store).await?,
+        DropAnswer::Absent
+    );
+    assert!(months(&mut admin).await?.contains(&month));
+    placing.close().await?;
+    admin.close().await?;
+    Ok(())
+}
+
 /// A drop waits for a transaction that has written a key, and then each new key waits for the drop. A held month asks
 /// for no such lock: neither on the run that records the hold nor on the next.
 #[tokio::test]
