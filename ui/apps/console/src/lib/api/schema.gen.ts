@@ -2965,6 +2965,59 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/webhooks": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The webhooks of the workspace, by name. */
+    get: operations["list_webhooks"];
+    put?: never;
+    /** Adds a webhook. The signing secret is in this answer only. */
+    post: operations["create_webhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/webhooks/{webhook}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Removes a webhook and its delivery records. */
+    delete: operations["delete_webhook"];
+    options?: never;
+    head?: never;
+    /** Changes a webhook, or pauses and resumes it with `state`. */
+    patch: operations["update_webhook"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/webhooks/{webhook}/deliveries": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The attempts to send events to a webhook, newest first; they are kept 7 days. */
+    get: operations["list_webhook_deliveries"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/secrets": {
     parameters: {
       query?: never;
@@ -3087,6 +3140,60 @@ export interface paths {
     options?: never;
     head?: never;
     patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/compute-policies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's compute policies, oldest first. A person's own policy replaces every team policy; among team policies any one that allows a compute is enough, and `max_computes` is the largest, or unlimited when a team has none. */
+    get: operations["list_compute_policies"];
+    put?: never;
+    /** Makes the policy of a team or a principal; `409` when it has one. */
+    post: operations["create_compute_policy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/compute-policies/compliance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's computes that do not meet their owner's compute policies. */
+    get: operations["list_compute_policy_compliance"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/compute-policies/{policy}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One compute policy. */
+    get: operations["get_compute_policy"];
+    put?: never;
+    post?: never;
+    /** Deletes a compute policy; `If-Match` takes the `version`. */
+    delete: operations["delete_compute_policy"];
+    options?: never;
+    head?: never;
+    /** A merge patch of a policy (`null` removes a restriction); `If-Match` takes the `version`. */
+    patch: operations["update_compute_policy"];
     trace?: never;
   };
   "/api/v1/org/flags": {
@@ -7069,6 +7176,89 @@ export interface components {
       /** @description Its name. */
       name: string;
     };
+    /** @description An endpoint as the API answers it. */
+    Webhook: {
+      /** @description When it was made. */
+      created_at: string;
+      /** @description The event types it gets. */
+      events: string[];
+      /** @description `whk_...`. */
+      id: string;
+      /** @description Its name, unique in the workspace. */
+      name: string;
+      /** @description The principal whose view decides what is sent: `usr_...` or `sp_...`. */
+      owner: string;
+      /** @description `active`, `paused` or `failing`. */
+      state: string;
+      /** @description Why the server stopped it: `owner_gone` or `retries_exhausted`. */
+      state_reason?: string | null;
+      /** @description When it last changed. */
+      updated_at: string;
+      /** @description The address events are sent to. */
+      url: string;
+      /**
+       * Format: int64
+       * @description The version, also the `ETag`.
+       */
+      version: number;
+    };
+    WebhookList: {
+      items: components["schemas"]["Webhook"][];
+      next_page_token?: string;
+    };
+    /** @description The body of a create. */
+    NewWebhook: {
+      /** @description The event types to send, as `compute.state`. */
+      events: string[];
+      /** @description 1 to 63 letters, digits, `-` and `_`, beginning with a letter. */
+      name: string;
+      /** @description An `https` address. */
+      url: string;
+    };
+    /** @description The answer of a create: the endpoint and its signing secret, which no later answer carries. */
+    CreatedWebhook: components["schemas"]["Webhook"] & {
+      /** @description The key of the `Krishiv-Signature` header. */
+      signing_secret: string;
+    };
+    /** @description The body of a change; a field left out is kept. */
+    WebhookChange: {
+      /** @description The event types to send from now on. */
+      events?: string[] | null;
+      /** @description A new name. */
+      name?: string | null;
+      /** @description A new owner, a member of the workspace: `usr_...` or `sp_...`. */
+      owner?: string | null;
+      /** @description `paused` stops sending; `active` resumes, from where it stopped. */
+      state?: string | null;
+      /** @description A new address. */
+      url?: string | null;
+    };
+    /** @description One attempt to send an event. */
+    WebhookDelivery: {
+      /** @description When it was made. */
+      at: string;
+      /**
+       * Format: int32
+       * @description 1 for the first attempt.
+       */
+      attempt: number;
+      /**
+       * Format: int64
+       * @description How long the attempt took.
+       */
+      duration_ms: number;
+      /** @description The event's id, as the `Krishiv-Event-Id` header carries it. */
+      event_id: string;
+      /**
+       * Format: int32
+       * @description The receiver's HTTP status; none when it gave no answer.
+       */
+      status?: number | null;
+    };
+    WebhookDeliveryList: {
+      items: components["schemas"]["WebhookDelivery"][];
+      next_page_token?: string;
+    };
     /**
      * @description Whether what the budget counts is still there.
      * @enum {string}
@@ -7078,6 +7268,118 @@ export interface components {
     StatementPosition: {
       line: number;
       column?: number;
+    };
+    /** @description The computes that break their owner's policy. */
+    ComputeComplianceList: {
+      /** @description Oldest first. */
+      items: components["schemas"]["ComputeNonCompliance"][];
+    };
+    /** @description A compute that breaks its owner's policy. */
+    ComputeNonCompliance: {
+      /** @description The compute's id. */
+      compute_id: string;
+      /** @description Its name. */
+      name: string;
+      /** @description Its owner's principal id. */
+      owner_principal: string;
+      /** @description What it breaks: `size`, `profile`, `idle_too_short`, `idle_too_long` or `never_stops`. */
+      violations: string[];
+    };
+    /** @description A compute policy. */
+    ComputePolicy: {
+      /** @description `cpl_…`. */
+      id: string;
+      /**
+       * Format: int32
+       * @description The longest idle timeout, in seconds.
+       */
+      idle_max?: number | null;
+      /**
+       * Format: int32
+       * @description The shortest idle timeout, in seconds.
+       */
+      idle_min?: number | null;
+      /**
+       * Format: int32
+       * @description How many computes the subject may own at once; `null` for any number.
+       */
+      max_computes?: number | null;
+      /** @description The largest size, by the order of `GET .../compute-sizes`. */
+      max_size?: string | null;
+      /** @description Whether a compute may be left always on. */
+      never_allowed: boolean;
+      /** @description The only workload profiles that may be chosen; `null` for any. */
+      profiles_allowed?: string[] | null;
+      /** @description The only sizes that may be chosen; `null` for any. */
+      sizes_allowed?: string[] | null;
+      /** @description The team (`team_…`), person (`usr_…`) or service principal (`sp_…`) it is for. */
+      subject: string;
+      /**
+       * Format: int64
+       * @description The `ETag`.
+       */
+      version: number;
+    };
+    /** @description The body of `POST /compute-policies`. */
+    ComputePolicyCreate: {
+      /**
+       * Format: int32
+       * @description The longest idle timeout, in seconds.
+       */
+      idle_max?: number | null;
+      /**
+       * Format: int32
+       * @description The shortest idle timeout, in seconds.
+       */
+      idle_min?: number | null;
+      /**
+       * Format: int32
+       * @description How many computes the subject may own at once.
+       */
+      max_computes?: number | null;
+      /** @description The largest size. */
+      max_size?: string | null;
+      /** @description Whether a compute may be left always on. */
+      never_allowed?: boolean;
+      /** @description The only workload profiles that may be chosen. */
+      profiles_allowed?: string[] | null;
+      /** @description The only sizes that may be chosen. */
+      sizes_allowed?: string[] | null;
+      /** @description `team_…`, `usr_…` or `sp_…`. */
+      subject: string;
+    };
+    /** @description A page of policies. */
+    ComputePolicyList: {
+      /** @description The policies, oldest first. */
+      items: components["schemas"]["ComputePolicy"][];
+      /** @description Present when there are more. */
+      next_page_token?: string | null;
+    };
+    /** @description The body of `PATCH /compute-policies/{policy}`: a merge patch. `null` removes a restriction. */
+    ComputePolicyPatch: {
+      /**
+       * Format: int32
+       * @description The longest idle timeout.
+       */
+      idle_max?: number | null;
+      /**
+       * Format: int32
+       * @description The shortest idle timeout.
+       */
+      idle_min?: number | null;
+      /**
+       * Format: int32
+       * @description How many computes the subject may own at once.
+       */
+      max_computes?: number | null;
+      /** @description The largest size. */
+      max_size?: string | null;
+      /** @description Whether a compute may be left always on. */
+      never_allowed?: boolean | null;
+      /** @description The only workload profiles that may be chosen. */
+      profiles_allowed?: string[] | null;
+      /** @description The only sizes that may be chosen. */
+      sizes_allowed?: string[] | null;
     };
     /** @description The organization's flags, by key. */
     FlagList: {
@@ -15972,6 +16274,186 @@ export interface operations {
       };
     };
   };
+  list_webhooks: {
+    parameters: {
+      query?: {
+        /** @description At most this many. */
+        page_size?: string;
+        /** @description From the last page. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebhookList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_webhook: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NewWebhook"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CreatedWebhook"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_webhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description The version the page last showed (TA4.5). */
+        "If-Match": string;
+      };
+      path: {
+        ws: string;
+        webhook: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  update_webhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description The version the page last showed (TA4.5). */
+        "If-Match": string;
+      };
+      path: {
+        ws: string;
+        webhook: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WebhookChange"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Webhook"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_webhook_deliveries: {
+    parameters: {
+      query?: {
+        /** @description At most this many. */
+        page_size?: string;
+        /** @description From the last page. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        webhook: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebhookDeliveryList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   list_secrets: {
     parameters: {
       query?: {
@@ -16451,6 +16933,258 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_compute_policies: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of policies. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputePolicyList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_compute_policy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ComputePolicyCreate"];
+      };
+    };
+    responses: {
+      /** @description The policy. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputePolicy"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_compute_policy_compliance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The computes that break a policy, with what each breaks. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputeComplianceList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_compute_policy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        policy: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The policy. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputePolicy"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  delete_compute_policy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        policy: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_compute_policy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        policy: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ComputePolicyPatch"];
+      };
+    };
+    responses: {
+      /** @description The policy. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ComputePolicy"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
