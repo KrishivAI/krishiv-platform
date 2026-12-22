@@ -39,7 +39,7 @@ use krishiv_platform_api::internal::{
     Audience, COMPUTE_INTERNAL_AUDIENCE, InternalClaims, Profile,
 };
 use krishiv_platform_api::workspace_token::{KIND_SANDBOX, SandboxRun, Subject, WorkspaceClaims};
-use krishiv_platform_types::{McpClientId, PlatformId as _, Secret, WorkspaceId};
+use krishiv_platform_types::{ComputeId, McpClientId, PlatformId as _, Secret, WorkspaceId};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
@@ -69,6 +69,9 @@ pub const MCP_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
 /// A compute token's life. It is neither renewed nor recalled: the holder asks for a new one, which is decided again,
 /// so this is also how long one outlives its holder's `RUN`.
 pub const WORKSPACE_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
+/// The page's statement token's life. Not renewed: the page mints again before the end, and each mint is decided
+/// again.
+pub const STATEMENT_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 /// The only audience of a notebook ticket: the relay *(mine)*.
 pub const NOTEBOOK_RELAY_AUDIENCE: &str = "krishiv-notebook-relay";
 /// The internal token's caller kind of a compute's member.
@@ -708,6 +711,26 @@ impl Signer {
         self.workspace_token(
             &WorkspaceClaims::compute(subject),
             capped_life(WORKSPACE_TOKEN_LIFE, now, ends_by),
+            now,
+        )
+    }
+
+    /// The page's statement token of `subject` for `compute` (HQ2): that compute's own audience, issued at `now` for
+    /// [`STATEMENT_TOKEN_LIFE`] and never past `ends_by`, as [`Signer::compute_token`]; role `user`, no `kind`,
+    /// `profile` or `workload`.
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
+    pub fn statement_token(
+        &self,
+        subject: Subject,
+        compute: ComputeId,
+        now: SystemTime,
+        ends_by: Option<Timestamp>,
+    ) -> Result<Minted, AuthorityError> {
+        self.workspace_token(
+            &WorkspaceClaims::statement(subject, compute),
+            capped_life(STATEMENT_TOKEN_LIFE, now, ends_by),
             now,
         )
     }

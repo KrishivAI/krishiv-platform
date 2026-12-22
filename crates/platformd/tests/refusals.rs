@@ -92,6 +92,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_agent_credential", [404, 404, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
     ("create_compute_token", [404, 503, 404, 503]),
+    // No member of the compute runs, so the admin's answer is `409 STATEMENTS_UNAVAILABLE` (reason `no_member`).
+    ("create_statement_token", [404, 409, 404, 409]),
     ("create_dashboard", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
     ("create_notebook_session", [400, 400, 404, 400]),
@@ -642,13 +644,17 @@ impl World {
             )
             .await?;
         self.name("restore_workspace.ws", WorkspaceId::from_uuid(dropped));
-        self.make(
-            boss,
-            "/w/{ws}/computes",
-            json!({"name": "etl", "size": "XS"}),
-        )
-        .await?;
+        let compute = self
+            .make(
+                boss,
+                "/w/{ws}/computes",
+                json!({"name": "etl", "size": "XS"}),
+            )
+            .await?;
         self.name("compute", "etl");
+        // The statement token's path names the compute by its id only.
+        let compute = compute["id"].as_str().ok_or("a compute without an id")?;
+        self.name("create_statement_token.compute", compute);
         let branch = self
             .make(
                 boss,

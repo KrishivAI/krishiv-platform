@@ -698,6 +698,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
+    entries.extend(krishiv_platform_identity::statement_token::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(ext.tenancy.entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
@@ -974,6 +975,10 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
     .with_mcp_signer(signer.clone())
     .with_compute_tokens(
+        Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
+        signer.clone(),
+    )
+    .with_statement_tokens(
         Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
         signer.clone(),
     )
@@ -1305,6 +1310,7 @@ fn identity_routes(
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_identity::compute_token::mount(router)?;
+    let router = krishiv_platform_identity::statement_token::mount(router)?;
     Ok(router)
 }
 
