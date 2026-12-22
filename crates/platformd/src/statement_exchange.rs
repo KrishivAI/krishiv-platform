@@ -366,6 +366,16 @@ async fn issue(
         workspace_id,
         compute_id,
     });
+    // Of the organization of the statement, open or not; a principal it does not have is recorded as a person.
+    let kind: Option<String> = sqlx::query_scalar(
+        "SELECT p.kind FROM console_statements s JOIN principals p ON p.org_id = s.org_id AND p.id = $2 \
+         WHERE s.id = $1",
+    )
+    .bind(asserted.statement_id)
+    .bind(asserted.principal_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| store_cause(&StoreError::from(e)))?;
     let signed = match (&row, exchange.signer.get()) {
         (Some(_), None) => return Err(Cause::new("no statement token signer yet")),
         (Some(row), Some(signer)) => Some(
@@ -393,7 +403,11 @@ async fn issue(
     record.principal = Some(Party {
         id: &principal,
         name: None,
-        kind: PrincipalKind::Person,
+        kind: match kind.as_deref() {
+            Some("service") => PrincipalKind::Service,
+            Some("agent") => PrincipalKind::Agent,
+            _ => PrincipalKind::Person,
+        },
     });
     record.object = Some(Object {
         kind: "statement",

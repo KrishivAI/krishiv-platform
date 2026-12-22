@@ -259,8 +259,8 @@ impl ComputeBackend for Fake {
 /// activity poll. `cert` numbers the member certificate the issuer holds now (in
 /// the spec and in [`Specs::member_trust`]); `trust_fail` makes both trust calls an error, and `trust_asks` counts
 /// [`Specs::member_trust`] calls; `spec_unavailable` makes [`Specs::member_spec`] a retryable error. `groups`
-/// numbers the group document [`Specs::resource_groups`] gives (0 for none); `groups_fail` makes
-/// [`Specs::apply_groups`] an error, and `groups_writes` counts its calls. `statement` makes
+/// numbers the group document [`Specs::resource_groups`] gives (0 for none) and
+/// `groups_unread` makes that call an error; `groups_fail` makes [`Specs::apply_groups`] an error, and `groups_writes` counts its calls. `statement` makes
 /// [`Specs::act_as_path`] the statement path, and `statement_specs` counts the specs made for a member on it.
 struct FixedSpecs {
     idle: AtomicBool,
@@ -276,6 +276,7 @@ struct FixedSpecs {
     trust_asks: AtomicI64,
     spec_unavailable: AtomicBool,
     groups: AtomicI64,
+    groups_unread: AtomicBool,
     groups_fail: AtomicBool,
     groups_writes: AtomicI64,
     statement: AtomicBool,
@@ -298,6 +299,7 @@ impl FixedSpecs {
             trust_asks: AtomicI64::new(0),
             spec_unavailable: AtomicBool::new(false),
             groups: AtomicI64::new(0),
+            groups_unread: AtomicBool::new(false),
             groups_fail: AtomicBool::new(false),
             groups_writes: AtomicI64::new(0),
             statement: AtomicBool::new(false),
@@ -440,6 +442,9 @@ impl Specs for FixedSpecs {
         _compute: &ComputeRow,
         _member: &MemberRow,
     ) -> Result<Option<Value>, BackendError> {
+        if self.groups_unread.load(Ordering::SeqCst) {
+            return Err(refused());
+        }
         let n = self.groups.load(Ordering::SeqCst);
         Ok((n != 0).then(|| groups_document(n)))
     }
@@ -2197,6 +2202,26 @@ async fn a_running_member_gets_the_group_document_once_per_version() -> TestResu
     assert_eq!(groups_version_of(&db, key, id).await?, Some(first));
     assert_eq!(one(&members(&db, key).await?)?.1, "running");
     specs.groups_fail.store(false, Ordering::SeqCst);
+    let errors = |step: &str| {
+        format!(
+            "krishiv_platform_compute_group_errors_total{{step=\"{step}\",reason=\"not_supported\"}} 1\n"
+        )
+    };
+    let text = fake.metrics.render();
+    assert!(text.contains(&errors("write")), "{text}");
+    assert!(!text.contains("step=\"read\""), "{text}");
+
+    // The document cannot be read: no write, the stamp stays, and it is counted too.
+    specs.groups_unread.store(true, Ordering::SeqCst);
+    pass(&exec, &clock, key, 10).await?;
+    specs.groups_unread.store(false, Ordering::SeqCst);
+    assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 2);
+    let text = fake.metrics.render();
+    assert!(
+        text.contains(&errors("read")) && text.contains(&errors("write")),
+        "{text}"
+    );
+
     pass(&exec, &clock, key, 10).await?;
     assert_eq!(specs.groups_writes.load(Ordering::SeqCst), 3);
     assert_eq!(

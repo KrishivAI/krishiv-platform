@@ -903,6 +903,7 @@ async fn a_members_groups_hold_its_workspaces_agents_with_the_limits_in_force_an
         .apply_groups(&key, &compute(local::KIND), &row, &document)
         .await?;
     assert_eq!(fake.lock().admin.groups.as_deref(), Some(sent.as_str()));
+    assert_eq!(fake.lock().admin.group_writes, 1);
     // Read only: refused, and told.
     fake.lock().admin.groups = None;
     assert!(matches!(

@@ -90,6 +90,7 @@ struct Member {
     accepts_new: bool,
     engine_version: Option<String>,
     client_endpoints: Option<String>,
+    groups_version: Option<String>,
     ready_us: Option<i64>,
     idle_us: Option<i64>,
 }
@@ -112,6 +113,7 @@ async fn members(
     let live = sqlx::query_as!(
         Member,
         "SELECT compute_id, state, accepts_new, engine_version, client_endpoints::text AS client_endpoints, \
+                groups_version, \
                 (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, \
                 (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us \
          FROM compute_members \
@@ -259,6 +261,8 @@ fn wire(
             &in_effect,
             &in_force,
             &row.backend,
+            live.iter()
+                .all(|m| m.state != "running" || m.groups_version.is_some()),
             !live.is_empty()
                 && live
                     .iter()

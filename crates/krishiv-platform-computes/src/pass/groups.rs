@@ -10,11 +10,22 @@
 //! of Auto's value or of an agent's limits changes the version, so every running member gets it again.
 
 use jiff::Timestamp;
+use krishiv_platform_compute_backend::BackendError;
 use krishiv_platform_store::StoreError;
+use tokio::time::error::Elapsed;
 
 use super::{ACTIVITY_BOUND, ComputeBackend, Executor, Specs, Step};
 use crate::claims::{ComputeClaim, MemberRow, Snapshot};
 use crate::resource_groups::version;
+
+/// What a bounded call answered, or the word its failure is counted under.
+fn answer<T>(called: Result<Result<T, BackendError>, Elapsed>) -> Result<T, &'static str> {
+    match called {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(e)) => Err(e.class()),
+        Err(_) => Err("timeout"),
+    }
+}
 
 impl<B, S, C> Executor<'_, B, S, C>
 where
@@ -24,7 +35,7 @@ where
 {
     /// Writes the compute's group document to the member when its version is not the stored one, then stamps it.
     /// Same guards as [`Self::renew_trust`]: each call bounded, the claim checked between the read and the write, a
-    /// failure tried again on the next pass.
+    /// failure counted (`krishiv_platform_compute_group_errors_total`) and tried again on the next pass.
     pub(super) async fn apply_groups(
         &self,
         claim: &ComputeClaim,
@@ -41,8 +52,13 @@ where
         let Some(asked) = self.guarded(claim, ask).await? else {
             return Ok(Step::Lost);
         };
-        let Ok(Ok(Some(document))) = asked else {
-            return Ok(Step::Next);
+        let document = match answer(asked) {
+            Ok(Some(document)) => document,
+            Ok(None) => return Ok(Step::Next),
+            Err(reason) => {
+                self.metrics.compute_group_error("read", reason);
+                return Ok(Step::Next);
+            }
         };
         let wanted = version(&document);
         if m.groups_version.as_deref() == Some(wanted.as_str()) {
@@ -60,10 +76,11 @@ where
         let Some(written) = self.guarded(claim, write).await? else {
             return Ok(Step::Lost);
         };
-        let Ok(Ok(())) = written else {
+        if let Err(reason) = answer(written) {
             // Unavailable, or the member went away: the observation of this pass or the next decides that.
+            self.metrics.compute_group_error("write", reason);
             return Ok(Step::Next);
-        };
+        }
         let Some(mut f) = self.fence(claim).await? else {
             return Ok(Step::Lost);
         };

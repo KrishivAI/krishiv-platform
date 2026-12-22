@@ -1895,29 +1895,43 @@ async fn a_compute_of_0_1_and_a_registered_one_are_fixed() -> TestResult {
 }
 
 #[tokio::test]
-async fn the_time_limit_is_locked_only_while_every_live_member_takes_it() -> TestResult {
+async fn the_limits_are_locked_only_while_every_running_member_holds_them() -> TestResult {
     let w = World::new().await?;
     let id = w.compute("etl", "shared", 'e').await?;
     let uri = format!("{}/etl", w.base());
-    let change = serde_json::json!({ "limits": { "time_limit_seconds": 60 } });
+    let change = serde_json::json!({ "limits": { "time_limit_seconds": 60, "max_queued": 3 } });
     let (status, _, after) = w.json("PATCH", &uri, &change, None).await?;
     assert_eq!(status, StatusCode::OK, "{after}");
     assert_eq!(
         after["enforcement"]["time_limit_seconds"], "pending",
         "no member yet"
     );
+    assert_eq!(after["enforcement"]["max_queued"], "locked", "{after}");
 
     // A member on engine 0.4 takes `perQueryExecutionTimeLimit`.
     w.running_member(id, r#"{"spark_connect": "db.example:15002"}"#)
         .await?;
     let (_, _, c) = w.read(&uri).await?;
-    assert_eq!(c["enforcement"]["time_limit_seconds"], "locked", "{c}");
+    for limit in ["time_limit_seconds", "max_queued"] {
+        assert_eq!(c["enforcement"][limit], "pending", "no document yet: {c}");
+    }
+    // The pass wrote it the group document.
+    w.exec(
+        "UPDATE compute_members SET groups_version = 'v1' WHERE org_id = $1 AND workspace_id = $2 \
+         AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    for limit in ["time_limit_seconds", "max_queued"] {
+        assert_eq!(c["enforcement"][limit], "locked", "{c}");
+    }
 
     // A second live member on 0.2 would refuse the key, so its document leaves the limit out.
     w.running_member(id, r#"{"spark_connect": "db.example:15012"}"#)
         .await?;
     w.exec(
-        "UPDATE compute_members SET engine_version = '0.2.1' WHERE org_id = $1 AND workspace_id = $2 \
+        "UPDATE compute_members SET engine_version = '0.2.1', groups_version = 'v1' WHERE org_id = $1 AND workspace_id = $2 \
          AND id = (SELECT id FROM compute_members WHERE compute_id = $3 \
                    AND client_endpoints->>'spark_connect' = 'db.example:15012')",
         id,
@@ -1925,6 +1939,7 @@ async fn the_time_limit_is_locked_only_while_every_live_member_takes_it() -> Tes
     .await?;
     let (_, _, c) = w.read(&uri).await?;
     assert_eq!(c["enforcement"]["time_limit_seconds"], "pending", "{c}");
+    assert_eq!(c["enforcement"]["max_queued"], "locked", "{c}");
     Ok(())
 }
 

@@ -179,6 +179,8 @@ pub struct Admin {
     /// The resource group document; `None` is a member started without a group file. Kept as it was sent, where
     /// the engine makes it canonical.
     pub groups: Option<String>,
+    /// How many replacements of the document were taken.
+    pub group_writes: usize,
 }
 
 /// The fake's etag of a group document: it follows the content, as the engine's does.
@@ -908,7 +910,8 @@ impl UnaryService<ReplaceResourceGroupConfigRequest> for ReplaceGroupsSvc {
     type Future = BoxFuture<Result<Response<ReplaceResourceGroupConfigResponse>, Status>>;
     fn call(&mut self, request: Request<ReplaceResourceGroupConfigRequest>) -> Self::Future {
         let request = request.into_inner();
-        let answer = match &mut self.0.lock().admin.groups {
+        let admin = &mut self.0.lock().admin;
+        let answer = match &mut admin.groups {
             None => Err(admin_refusal(
                 tonic::Code::FailedPrecondition,
                 crate::admin::GROUPS_READ_ONLY,
@@ -919,6 +922,7 @@ impl UnaryService<ReplaceResourceGroupConfigRequest> for ReplaceGroupsSvc {
             )),
             Some(held) => {
                 *held = request.document;
+                admin.group_writes += 1;
                 Ok(Response::new(ReplaceResourceGroupConfigResponse {
                     etag: group_etag(held),
                 }))

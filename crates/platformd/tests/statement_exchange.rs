@@ -379,6 +379,48 @@ async fn an_open_statement_is_exchanged_and_the_request_names_nothing() -> TestR
     Ok(())
 }
 
+/// The record names the kind of the principal the statement belongs to, exchanged or refused; a principal the
+/// organization does not have is recorded as a person.
+#[tokio::test]
+async fn the_record_names_the_kind_of_the_principal() -> TestResult {
+    let w = world().await?;
+    let app = w.app(ExchangeLimits::default(), &Arc::new(Metrics::new()))?;
+    let mut admin = w.db.connect_admin().await?;
+    for kind in ["service", "agent"] {
+        sqlx::query(
+            "UPDATE principals SET kind = $2, email = NULL, email_key = NULL WHERE id = $1",
+        )
+        .bind(w.asha)
+        .bind(kind)
+        .execute(&mut admin)
+        .await?;
+        for (statement, want) in [(w.open, StatusCode::OK), (w.done, StatusCode::BAD_REQUEST)] {
+            let assertion = w.assertion(statement, w.asha, w.member)?;
+            let (status, answer, _) = post(&app, PEER, exchange_form(&assertion)).await?;
+            assert_eq!(status, want, "{kind}: {answer}");
+        }
+    }
+    let unknown = w.assertion(w.open, Uuid::new_v4(), w.member)?;
+    let (status, ..) = post(&app, PEER, exchange_form(&unknown)).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let allowed: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT principal_kind FROM org_audit_records WHERE org_id = $1 AND action = 'token.act_as' ORDER BY at, id",
+    )
+    .bind(w.org)
+    .fetch_all(&mut admin)
+    .await?;
+    let refused: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT principal_kind FROM install_audit_records WHERE action = 'token.act_as' ORDER BY at, id",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    let kinds = |found: &[Option<String>]| found.iter().flatten().cloned().collect::<Vec<_>>();
+    assert_eq!(kinds(&allowed), ["service", "agent"]);
+    assert_eq!(kinds(&refused), ["service", "agent", "person"]);
+    Ok(())
+}
+
 /// Every refusal is the same `400 {"error":"invalid_grant"}` with `no-store`, and writes one record: an install
 /// record naming no person when the assertion was not verified, one naming the owner and the statement when its
 /// row is not open (finished, older than 23 hours, another member's or another owner's).

@@ -354,16 +354,23 @@ impl LimitEnforcement {
     /// `time_limit_seconds` when `time_held`: every live member's engine takes it,
     /// [`crate::resource_groups::takes_time_limit`]) are
     /// [`Enforcement::Locked`] where `in_force` (the limits the pass writes) holds the same value: the pass sets them on
-    /// every running member and on each one that replaces it. Every other limit that is set is
+    /// every running member and on each one that replaces it. While `groups_held` is false (a running member has not
+    /// taken a group document yet) they are pending too. Every other limit that is set is
     /// [`Enforcement::Pending`]; on a `registered` compute, which has no member, [`Enforcement::NotApplicable`].
     #[must_use]
-    pub fn of(in_effect: &Limits, in_force: &Limits, backend: &str, time_held: bool) -> Self {
+    pub fn of(
+        in_effect: &Limits,
+        in_force: &Limits,
+        backend: &str,
+        groups_held: bool,
+        time_held: bool,
+    ) -> Self {
         let word = if backend == "registered" {
             Enforcement::NotApplicable
         } else {
             Enforcement::Pending
         };
-        let written = crate::resource_groups::writes_groups(backend);
+        let written = groups_held && crate::resource_groups::writes_groups(backend);
         let stated = |set: bool| set.then_some(word);
         let grouped = |effect: Option<u64>, force: Option<u64>| {
             effect.map(|v| {
