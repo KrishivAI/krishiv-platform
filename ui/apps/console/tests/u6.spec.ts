@@ -14,6 +14,7 @@ import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
+  ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
@@ -158,6 +159,7 @@ const PAGES: {
     overrides: VOLUME_PAGE,
   },
   { path: "/w/acme/files", ready: "Files", controls: 19, part: ".fp-places ul", overrides: FILES_PAGE },
+  { path: "/w/acme/files/access-requests", ready: "Access requests", controls: 27, overrides: ACCESS_REQUESTS_PAGE },
   { path: "/w/acme/files/shared-with-me", ready: "Shared with me", controls: 22, overrides: SHARED_PAGE },
   {
     path: "/w/acme/files/main/raw/landing",

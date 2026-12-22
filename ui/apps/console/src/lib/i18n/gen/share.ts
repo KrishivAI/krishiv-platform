@@ -92,6 +92,11 @@ export const listNoneOfKind = (): string => msg("share", "listNoneOfKind", "Noth
 export const listNoneOfKindBody = (): string => msg("share", "listNoneOfKindBody", "Choose another kind, or all kinds.");
 export const listNoneSoFar = (): string => msg("share", "listNoneSoFar", "Nothing found so far");
 export const listNoneSoFarBody = (): string => msg("share", "listNoneSoFarBody", "There is more to look through.");
+export const kindFile = (): string => msg("share", "kindFile", "File");
+export const kindNotebook = (): string => msg("share", "kindNotebook", "Notebook");
+export const kindDashboard = (): string => msg("share", "kindDashboard", "Dashboard");
+export const kindSavedQuery = (): string => msg("share", "kindSavedQuery", "Saved query");
+export const kindJob = (): string => msg("share", "kindJob", "Job");
 export const kindWorkspace = (): string => msg("share", "kindWorkspace", "Workspace");
 export const kindTag = (): string => msg("share", "kindTag", "Tag");
 export const kindCatalog = (): string => msg("share", "kindCatalog", "Catalog");

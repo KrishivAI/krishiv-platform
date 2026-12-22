@@ -10,6 +10,7 @@ import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
+  ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
@@ -195,6 +196,13 @@ const PAGES: Screen[] = [
     ready: "Shared with me",
     at: NOW,
     overrides: SHARED_PAGE,
+  },
+  {
+    name: "access-requests",
+    path: "/w/acme/files/access-requests",
+    ready: "Access requests",
+    at: NOW,
+    overrides: ACCESS_REQUESTS_PAGE,
   },
   { name: "files-empty", path: "/w/acme/files", ready: "Files", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
   {

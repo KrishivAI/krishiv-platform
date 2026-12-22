@@ -1,0 +1,1 @@
+- Added: the console has a Request access page. A link to a notebook, dashboard, query, file or volume that a person can see by name but not open lets them ask for a level, with a message, when the server offers it. The Access requests page lists what they asked for and the requests they can approve, at the same or another level, or decline.
