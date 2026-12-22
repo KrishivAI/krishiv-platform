@@ -9962,6 +9962,15 @@
               "null"
             ]
           },
+          "first_job_version": {
+            "description": "The number of the version it started with, which a repair with `original` runs; `job_version` is the version\nof the last repair. `None` once the job is deleted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "id": {
             "description": "`run_…`.",
             "type": "string"

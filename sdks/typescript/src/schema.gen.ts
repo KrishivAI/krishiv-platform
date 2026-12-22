@@ -7403,6 +7403,12 @@ export interface components {
             ended_at?: string | null;
             /** @description The logical fire time of a cron run. */
             fire_time?: string | null;
+            /**
+             * Format: int32
+             * @description The number of the version it started with, which a repair with `original` runs; `job_version` is the version
+             *     of the last repair. `None` once the job is deleted.
+             */
+            first_job_version?: number | null;
             /** @description `run_…`. */
             id: string;
             /** @description `job_…`; the job may since be deleted. */

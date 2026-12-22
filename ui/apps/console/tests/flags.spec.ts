@@ -5,6 +5,7 @@
 // only be removed; no access for a member who is not an admin; and a workspace page works without its flags.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { NOW, stubApi, type Overrides } from "./stubs";
 import { FLAGS } from "./stubs-flags";
 
@@ -290,4 +291,22 @@ test("a workspace page reads its flags once, and works when they cannot be read"
   const stubs = await open(page, "/w/acme/computes", { [`GET ${path}`]: { status: 500, json: ERROR("internal") } });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
   expect(sentTo(stubs, "GET", path)).toHaveLength(1);
+});
+
+test("a question whose code does not load says so, changes nothing, and offers a reload", async ({ page }) => {
+  const chunks = await refuseNewChunks(page);
+  const stubs = await open(page, "/org/flags/new_editor");
+  chunks.failing = true;
+  // The message is at the end of the page, below a window this low.
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await page.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("new_editor");
+  expect(chunks.refused).toBeGreaterThan(0);
+  expect(sentTo(stubs, "PATCH", `${LIST}/new_editor`)).toHaveLength(0);
+  chunks.failing = false;
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
+  await page.getByRole("button", { name: "Archive" }).click();
+  await expect(page.getByRole("dialog", { name: "Archive new_editor?" })).toBeVisible();
 });

@@ -83,7 +83,8 @@ test("a new webhook's signing secret is shown until Done, and then is nowhere", 
     url: "https://hooks.acme.example/alerts",
     events: ["run.state"],
   });
-  expect(sent[0]?.request.headers()["idempotency-key"]).toBeUndefined();
+  // Keyed, as openapi.json marks it: the server frees the key without storing this answer, so the secret is not kept.
+  expect(sent[0]?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("button", { name: "New webhook" })).toBeFocused();
   await nowhere(page);
