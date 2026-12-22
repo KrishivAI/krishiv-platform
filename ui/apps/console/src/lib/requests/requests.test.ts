@@ -2,8 +2,9 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import { askedLevel, lengthOf, requestLevels } from "./levels.ts";
-import { offerOf } from "./offer.ts";
+import { askedLevel, requestLevels, VERBS_OF } from "#lib/share/levels.ts";
+import { lengthOf } from "./queries.ts";
+import { offerOf, REQUESTABLE } from "./offer.ts";
 
 const AT = {
   object: "notebook/nb_1",
@@ -40,6 +41,11 @@ describe("a request", () => {
     expect(requestLevels("notebook/nb_1")).toEqual(["view", "run", "edit"]);
     expect(requestLevels("dashboard/dash_1")).toEqual(["view", "edit"]);
     expect(requestLevels("compute/cmp_1")).toEqual([]);
+  });
+
+  it("is offered for exactly the kinds that have such a level", () => {
+    const kinds = Object.keys(VERBS_OF).filter((kind) => requestLevels(`${kind}/x`).length > 0);
+    expect([...REQUESTABLE].sort()).toEqual(kinds.sort());
   });
 
   it("is read as a level only when it asks for exactly that", () => {

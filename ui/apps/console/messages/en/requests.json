@@ -12,7 +12,6 @@
   "sentTitle": "Access requested",
   "sentBody": "You asked for “{level}” on {name}. You get a notice in the console when the request is answered.",
   "home": "Go to Home",
-  "list": "Access requests",
   "listIntro": "Who asked for access in {ws}: to what you manage, and what you asked for yourself.",
   "toAnswer": "To answer",
   "toAnswerNone": "No request waits for your answer",

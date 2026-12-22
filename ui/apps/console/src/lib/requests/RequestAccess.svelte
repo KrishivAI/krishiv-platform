@@ -6,13 +6,12 @@
   import { resolve } from "$app/paths";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/requests.ts";
-  import type { Level } from "#lib/share/levels.ts";
+  import { requestLevels, type Level } from "#lib/share/levels.ts";
   import { levelWord } from "#lib/share/words.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { lengthOf, MESSAGE_MAX, requestLevels } from "./levels.ts";
   import type { Offer } from "./offer.ts";
-  import { askFor, requestsKey } from "./queries.ts";
+  import { askFor, lengthOf, MESSAGE_MAX, requestsKey } from "./queries.ts";
 
   /** `heading` is 2 on a page that keeps its own h1 around this. */
   let { ws, offer, heading = 1 }: { ws: string; offer: Offer; heading?: 1 | 2 } = $props();

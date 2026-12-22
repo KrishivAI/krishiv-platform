@@ -4,9 +4,15 @@
 // `details.access_request`, and only to a person who can see the item by name, on an item that takes requests. Without
 // it, or with anything else in its place, the page keeps its own "not found".
 import { ApiError } from "#lib/api/client.ts";
-import { requestLevels } from "./levels.ts";
 
 export type Offer = { object: string; name: string; owner: string };
+
+/** The kinds that have a level to ask for. Written out, because the levels table would load with every page that can be
+ *  refused; a unit test holds the two together. */
+export const REQUESTABLE: readonly string[] = (
+  "table streaming_table view metric_view materialized_view volume secret tag job pipeline dashboard file notebook " +
+  "saved_query alert app deployment"
+).split(" ");
 
 const record = (v: unknown): Record<string, unknown> | undefined =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
@@ -19,6 +25,6 @@ export function offerOf(error: unknown): Offer | undefined {
   const name = text(at?.name);
   const by = record(at?.owner);
   const owner = text(by?.name) ?? text(by?.id);
-  if (!object || !name || !owner || requestLevels(object).length === 0) return undefined;
+  if (!object || !name || !owner || !REQUESTABLE.includes(object.slice(0, object.indexOf("/")))) return undefined;
   return { object, name, owner };
 }

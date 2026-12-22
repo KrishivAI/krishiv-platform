@@ -12,7 +12,6 @@
   import { api, body } from "#lib/api/client.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";
-  import * as r from "#lib/i18n/gen/requests.ts";
   import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -84,7 +83,7 @@
       {m.byMe()}
     </a>
     {#if ACCESS_REQUESTS_SERVED}
-      <a href={resolve("/(app)/w/[ws]/files/access-requests", { ws })}>{r.list()}</a>
+      <a href={resolve("/(app)/w/[ws]/files/access-requests", { ws })}>{m.requests()}</a>
     {/if}
   </nav>
   <div class="row kinds">

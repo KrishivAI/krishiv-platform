@@ -85,6 +85,7 @@
   "listNoneOfKindBody": "Choose another kind, or all kinds.",
   "listNoneSoFar": "Nothing found so far",
   "listNoneSoFarBody": "There is more to look through.",
+  "requests": "Access requests",
   "kindFile": "File",
   "kindNotebook": "Notebook",
   "kindDashboard": "Dashboard",

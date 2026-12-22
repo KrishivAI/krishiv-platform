@@ -12,14 +12,13 @@
   import * as m from "#lib/i18n/gen/requests.ts";
   import * as sh from "#lib/i18n/gen/share.ts";
   import { meQuery } from "#lib/session.ts";
-  import { kindOf, verbsOf, type Level } from "#lib/share/levels.ts";
+  import { askedLevel, kindOf, requestLevels, verbsOf, type Level } from "#lib/share/levels.ts";
   import { kindName, levelWord } from "#lib/share/words.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { askedLevel, requestLevels } from "./levels.ts";
   import { approve, decline, requestsKey, requestsQuery, type AccessRequest } from "./queries.ts";
 
   const id = $props.id();
@@ -86,11 +85,11 @@
   {#if list.hasNextPage}<p class="muted">{m.soFar()}</p>{:else}<Empty {title} {body} icon="users" />{/if}
 {/snippet}
 
-<svelte:head><title>{m.list()} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{sh.requests()} · {ws} · {f.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head">
     <div>
-      <h1>{m.list()}</h1>
+      <h1>{sh.requests()}</h1>
       <p class="muted">{m.listIntro({ ws })}</p>
     </div>
   </div>
@@ -98,7 +97,7 @@
     <a href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: "" })}>{sh.listFiles()}</a>
     <a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })}>{sh.withMe()}</a>
     <a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })}>{sh.byMe()}</a>
-    <a href={resolve("/(app)/w/[ws]/files/access-requests", { ws })} aria-current="page">{m.list()}</a>
+    <a href={resolve("/(app)/w/[ws]/files/access-requests", { ws })} aria-current="page">{sh.requests()}</a>
   </nav>
   <p role="status" class="said">{said}</p>
   {#if failed}
