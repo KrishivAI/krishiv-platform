@@ -21,6 +21,11 @@
 //! process the same way and is reported. The volumes' copy worker ([`crate::volume_files`]) stops with the
 //! first stage; a copy it was in the middle of is finished by the next run.
 //!
+//! **Outbox relay** ([`Relay`]): every process runs one, and the one holding the lease gives the rows of the outbox
+//! and of the record tables their positions; the others wait for the lease. Housekeeping removes only rows with a
+//! position, so without a relay these tables would only grow. It stops with the first stage; rows written after
+//! that get their positions from another process or the next start.
+//!
 //! **Caller address:** the public listener gives each request its TCP peer as `ConnectInfo<SocketAddr>` (the
 //! sign-in records' `client_ip` and the per-peer sign-in limit read it). Behind reverse proxies,
 //! [`PUBLIC_TRUSTED_PROXIES`] (and [`PUBLIC_FORWARDED_HEADER`]) set the forwarded-address rule
@@ -28,9 +33,9 @@
 //! proxies connect from); off by default, and the listener is not served behind a proxy without it.
 //!
 //! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position connections
-//! (the `LISTEN`s of the operations, the housekeeping, the compute loop and the volumes' copy worker hold up to 4 of
-//! the cross-organization 8), and one housekeeping connection (the records
-//! partitions, at start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
+//! (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute loop and the volumes' copy
+//! worker hold up to 5 of the cross-organization 8), and one housekeeping connection (the records partitions, at
+//! start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
@@ -147,6 +152,7 @@ use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
+use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
 use krishiv_platform_store::records::counters::RecordsCounters;
@@ -265,8 +271,8 @@ pub const PUBLIC_TRUSTED_NETWORKS: &str = "KRISHIV_PUBLIC_TRUSTED_NETWORKS";
 
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
-/// Connections of each cross-organization pool: the housekeeping loop's and the operations' `LISTEN` hold one
-/// each for the life of the process.
+/// Connections of each cross-organization pool: the housekeeping loop's, the outbox relay's and the operations'
+/// `LISTEN` hold one each for the life of the process.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1485,6 +1491,7 @@ impl Started {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         // The records work counts into it; the metrics registry (OB-T1) reads it when it lands.
         let counters = Arc::new(RecordsCounters::default());
+        let relay = Relay::new(self.store.clone(), Arc::clone(&clock), Uuid::new_v4());
         let mut loop_ = Housekeeping::new(self.store.clone(), clock, Uuid::new_v4());
         // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
         let diagnoses = Diagnoses::new(
@@ -1608,10 +1615,12 @@ impl Started {
         });
         // The loop's shutdown is the stage, never the caller's future: a pass has no bound, and the listeners must
         // not wait for it.
-        // The volumes' copy worker shares the task, so a panic of either ends the process and none stops unseen.
+        // The volumes' copy worker and the outbox relay share the task, so a panic of any of them ends the process and
+        // none stops unseen.
         let mut housekeeping = tokio::spawn({
             let stop = at(staged.clone(), 1);
             let stop_copies = at(staged.clone(), 1);
+            let stop_relay = at(staged.clone(), 1);
             async move {
                 let copying = async {
                     if let Some(copies) = &mut copies {
@@ -1626,7 +1635,12 @@ impl Started {
                         }
                     }
                 });
-                tokio::join!(passes, copying);
+                let relaying = relay.run(stop_relay, |table, pass| match pass {
+                    Err(e) => log_error("outbox_relay_failed", Some(table.name()), &e),
+                    Ok(Pass::Lost { .. }) => log("outbox_relay_lease_lost", table.name()),
+                    Ok(Pass::Standby | Pass::Stamped { .. }) => {}
+                });
+                tokio::join!(passes, copying, relaying);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.
