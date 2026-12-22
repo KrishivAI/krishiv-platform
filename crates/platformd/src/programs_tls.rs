@@ -570,12 +570,13 @@ async fn connection(
     router: Router,
     mut stop: watch::Receiver<bool>,
 ) {
+    // Subscribed before the acceptor is read: a new issuing key installed between the two still ends this connection.
+    let mut new_keys = tls.new_keys.subscribe();
     let Some(acceptor) = tls.acceptor() else {
         // Before the authority is read: no handshake can succeed; ask for the certificate.
         tls.cert.missing.notify_one();
         return;
     };
-    let mut new_keys = tls.new_keys.subscribe();
     let Ok(Ok(stream)) = timeout(HANDSHAKE, acceptor.accept(stream)).await else {
         return;
     };

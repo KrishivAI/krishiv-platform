@@ -16,6 +16,7 @@
 use std::fmt;
 use std::io;
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::Duration;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::{ResolvesClientCert, Resumption, WebPkiServerVerifier};
@@ -27,6 +28,7 @@ use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
 };
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use x509_cert::Certificate;
@@ -34,6 +36,9 @@ use x509_cert::der::Decode as _;
 use x509_cert::der::oid::AssociatedOid as _;
 use x509_cert::ext::pkix::SubjectAltName;
 use x509_cert::ext::pkix::name::GeneralName;
+
+/// Longest a TCP connect and TLS handshake may take together.
+const CONNECT: Duration = Duration::from_secs(5);
 
 /// The role in the listener certificate's URI name: `spiffe://<install>/platformd/program-internal`.
 pub const LISTENER_ROLE: &str = "program-internal";
@@ -356,9 +361,14 @@ impl Connector {
     }
 
     async fn open(&self, connector: &TlsConnector) -> io::Result<TlsStream<TcpStream>> {
-        let tcp = TcpStream::connect((self.url.host.as_str(), self.url.port)).await?;
-        tcp.set_nodelay(true)?;
-        connector.connect(self.name.clone(), tcp).await
+        let open = async {
+            let tcp = TcpStream::connect((self.url.host.as_str(), self.url.port)).await?;
+            tcp.set_nodelay(true)?;
+            connector.connect(self.name.clone(), tcp).await
+        };
+        timeout(CONNECT, open)
+            .await
+            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
     }
 }
 

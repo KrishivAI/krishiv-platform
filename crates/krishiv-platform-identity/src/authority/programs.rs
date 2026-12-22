@@ -75,9 +75,11 @@ impl ListenerNames {
     /// # Errors
     /// [`AuthorityError::ListenerName`] naming the colliding listener name.
     pub fn refuse_member(&self, member: &str) -> Result<(), AuthorityError> {
+        // DNS names match without regard to case; listener names are lower-case.
+        let lower = member.to_ascii_lowercase();
         match self.0.iter().find(|listener| {
-            member == listener.as_str()
-                || member
+            lower == listener.as_str()
+                || lower
                     .strip_suffix(listener.as_str())
                     .is_some_and(|head| head.ends_with('.'))
         }) {
