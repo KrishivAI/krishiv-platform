@@ -3,7 +3,7 @@
 <!-- Puts a tag on data named by its full name, or changes the value where the tag already is. -->
 <script lang="ts">
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import { lookupQuery } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/tags-assign.ts";
@@ -19,6 +19,7 @@
     placeOf,
     placeText,
     type TagAssignment,
+    type TagAssignmentBody,
     type Target,
     targetOf,
     targets,
@@ -58,6 +59,18 @@
   const place = $derived(at ? placeOf(at) : placeText(draft.object.trim(), draft.column.trim()));
   const focus = (selector: string) => form?.querySelector<HTMLElement>(selector)?.focus();
   onMount(() => focus("input, select"));
+  // Once the form can be used again: a disabled select takes no focus.
+  $effect(() => {
+    if (!save.isPending && Object.keys(wrong).length > 0) focus("[aria-invalid='true']");
+  });
+
+  /** The form as it was when it was sent, which a later edit does not change. */
+  interface Asked {
+    name: string;
+    which: string;
+    column: string;
+    body: TagAssignmentBody;
+  }
 
   async function look(name: string): Promise<Target[]> {
     try {
@@ -68,29 +81,29 @@
     }
   }
   /** The object to tag, or undefined with what is wrong shown. */
-  async function target(): Promise<Target | undefined> {
+  async function target(asked: Asked): Promise<Target | undefined> {
     if (fixed) return fixed;
     let found: Target[];
     try {
-      found = await look(draft.object.trim());
+      found = await look(asked.name);
     } catch {
       wrong = { object: m.objectUnchecked() };
       return undefined;
     }
     several = found.length > 1 ? found : [];
-    const one = pick(found, which, draft.column);
+    const one = pick(found, asked.which, asked.column);
     if ("id" in one) return one;
     wrong = one;
     return undefined;
   }
 
   const save = createMutation(() => ({
-    mutationFn: async () => {
-      const on = await target();
-      return on ? assignTag(ws, tag.id, on, assignBody(draft, tag)) : undefined;
+    mutationFn: async (asked: Asked) => {
+      const on = await target(asked);
+      return on ? assignTag(ws, tag.id, on, asked.body) : undefined;
     },
-    onSuccess: async (now: TagAssignment | undefined) => {
-      if (!now) return showWrong();
+    onSuccess: (now: TagAssignment | undefined) => {
+      if (!now) return;
       onsaved(at && now.value ? m.changed({ place, value: now.value }) : m.assigned({ key: tag.key, place }));
     },
     // The page shows what the refusal is about: a tag changed or deleted since it was read, or a request that landed.
@@ -98,15 +111,12 @@
   }));
   const refused = $derived(save.isError ? assignRefusal(save.error, tag.key, place) : "");
 
-  async function showWrong() {
-    await tick();
-    focus("[aria-invalid='true']");
-  }
-  async function submit(e: SubmitEvent) {
+  function submit(e: SubmitEvent) {
     e.preventDefault();
     if (save.isPending) return;
     wrong = assignProblems(draft, tag);
-    return Object.keys(wrong).length === 0 ? save.mutate() : showWrong();
+    if (Object.keys(wrong).length > 0) return;
+    save.mutate({ name: draft.object.trim(), which, column: draft.column, body: assignBody(draft, tag, at) });
   }
   const about = (field: AssignField, help: boolean) =>
     [help && `${id}-${field}-h`, wrong[field] && `${id}-${field}-e`].filter(Boolean).join(" ") || undefined;
@@ -153,6 +163,7 @@
             id="{id}-which"
             class="k-select"
             bind:value={which}
+            disabled={save.isPending}
             aria-invalid={invalid("which")}
             aria-describedby={about("which", true)}
           >
@@ -186,6 +197,7 @@
           id="{id}-value"
           class="k-select"
           bind:value={draft.value}
+          disabled={save.isPending}
           aria-invalid={invalid("value")}
           aria-describedby={about("value", false)}
         >

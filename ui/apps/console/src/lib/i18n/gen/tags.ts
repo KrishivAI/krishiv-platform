@@ -37,6 +37,7 @@ export const keyTooLong = (): string => msg("tags", "keyTooLong", "A key has at 
 export const valuesLabel = (): string => msg("tags", "valuesLabel", "Allowed values (optional)");
 export const valuesHelp = (): string => msg("tags", "valuesHelp", "One on each line, at most 100. With none, the tag takes no value.");
 export const valuesTooMany = (): string => msg("tags", "valuesTooMany", "A tag has at most 100 values.");
+export const valuesTooManyNow = (): string => msg("tags", "valuesTooManyNow", "Nothing was saved. Others added values since you opened this form, and with yours the tag would have more than 100. Take some out and save again.");
 export const valueTooLong = (values: { start: string | number }): string => msg("tags", "valueTooLong", "A value has at most 255 characters. Shorten the one that starts with {start}.", values);
 export const valueTwice = (values: { value: string | number }): string => msg("tags", "valueTwice", "{value} is in the list twice.", values);
 export const descriptionLabel = (): string => msg("tags", "descriptionLabel", "Description (optional)");

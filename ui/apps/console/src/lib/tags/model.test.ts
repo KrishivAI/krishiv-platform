@@ -15,6 +15,7 @@ import {
   problems,
   refusal,
   type Tag,
+  TooManyValues,
   VALUE_MAX,
   VALUES_MAX,
   valuesOf,
@@ -33,26 +34,26 @@ const refused = (status: number, code: string) =>
 
 describe("problems", () => {
   it("takes a key alone, and the longest of everything", () => {
-    expect(problems(draft(), true)).toEqual({});
+    expect(problems(draft())).toEqual({});
     const values = Array.from({ length: VALUES_MAX }, (_, i) => `${i}`.padEnd(VALUE_MAX, "é")).join("\n");
     const longest = { key: "😀".repeat(KEY_MAX), values, description: "é".repeat(DESCRIPTION_MAX) };
-    expect(problems(longest, true)).toEqual({});
+    expect(problems(longest)).toEqual({});
   });
   it.each(["", "  ", "a=b", "a/b", "a\tb", "a\u0085b", "k".repeat(KEY_MAX + 1)])("refuses the key %j", (key) => {
-    expect(problems(draft({ key }), true)).toHaveProperty("key");
+    expect(problems(draft({ key }))).toHaveProperty("key");
   });
   it("does not check the key of a tag that is there: it cannot be changed", () => {
-    expect(problems(draft({ key: "" }), false)).toEqual({});
+    expect(problems(draft({ key: "" }), TAG)).toEqual({});
   });
   it("names the value that is too long, or there twice", () => {
-    expect(problems(draft({ values: "a\nb\n a " }), true).values).toContain("a is in the list twice");
-    expect(problems(draft({ values: "x".repeat(VALUE_MAX + 1) }), true).values).toContain("starts with xxxx");
-    expect(problems(draft({ values: "a\nA" }), true)).toEqual({});
+    expect(problems(draft({ values: "a\nb\n a " })).values).toContain("a is in the list twice");
+    expect(problems(draft({ values: "x".repeat(VALUE_MAX + 1) })).values).toContain("starts with xxxx");
+    expect(problems(draft({ values: "a\nA" }))).toEqual({});
     const many = Array.from({ length: VALUES_MAX + 1 }, (_, i) => i).join("\n");
-    expect(problems(draft({ values: many }), true)).toHaveProperty("values");
+    expect(problems(draft({ values: many }))).toHaveProperty("values");
   });
   it("refuses a long description", () => {
-    expect(problems(draft({ description: "d".repeat(DESCRIPTION_MAX + 1) }), true)).toHaveProperty("description");
+    expect(problems(draft({ description: "d".repeat(DESCRIPTION_MAX + 1) }))).toHaveProperty("description");
   });
 });
 
@@ -88,6 +89,22 @@ describe("what is sent", () => {
     });
     expect(changeBody(added, TAG, now("public", "personal data", "internal"))).toBeUndefined();
     expect(changeBody({ ...d, description: "x" }, TAG, now("public"))).toEqual({ description: "x" });
+  });
+  it("leaves stored text with outer spaces as it is until it is changed", () => {
+    const spaced = { ...TAG, allowed_values: [" a", "a"], description: " careful " };
+    const d = draftOf(spaced);
+    expect(problems(d, spaced)).toEqual({});
+    expect(changeBody(d, spaced)).toBeUndefined();
+    expect(changeBody({ ...d, values: `${d.values}\n b ` }, spaced)).toEqual({ allowed_values: [" a", "a", "b"] });
+  });
+  it("sends nothing when others' values and these are more than a tag can have", () => {
+    const many = Array.from({ length: VALUES_MAX - 1 }, (_, i) => `v${i}`);
+    const opened = { ...TAG, allowed_values: many };
+    const d = { ...draftOf(opened), values: [...many, "mine"].join("\n") };
+    expect(problems(d, opened)).toEqual({});
+    const now = { ...opened, allowed_values: [...many, "theirs"] };
+    expect(() => changeBody(d, opened, now)).toThrow(TooManyValues);
+    expect(refusal(new TooManyValues(), false, "team")).toContain("Nothing was saved");
   });
 });
 

@@ -98,7 +98,9 @@ test("a private key is refused on the page and never sent; the public set is", a
   expect(posted(stubs)).toEqual([]);
   await keys.fill('{"keys":[{"kty":"RSA","n":"x","e":"AQAB"}]}');
   await page.getByRole("button", { name: "Make trust rule" }).click();
-  await expect(page.getByText("Trust rule made: Kubernetes, etl:nightly.")).toBeVisible();
+  await expect(
+    page.getByText("Trust rule made: Kubernetes, etl:nightly, https://oidc.example.com/id/1."),
+  ).toBeVisible();
   expect(posted(stubs)).toMatchObject([
     { claims: { sub: "system:serviceaccount:etl:nightly" }, keys: { keys: [{ kty: "RSA", n: "x", e: "AQAB" }] } },
   ]);

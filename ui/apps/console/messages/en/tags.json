@@ -30,6 +30,7 @@
   "valuesLabel": "Allowed values (optional)",
   "valuesHelp": "One on each line, at most 100. With none, the tag takes no value.",
   "valuesTooMany": "A tag has at most 100 values.",
+  "valuesTooManyNow": "Nothing was saved. Others added values since you opened this form, and with yours the tag would have more than 100. Take some out and save again.",
   "valueTooLong": "A value has at most 255 characters. Shorten the one that starts with {start}.",
   "valueTwice": "{value} is in the list twice.",
   "descriptionLabel": "Description (optional)",

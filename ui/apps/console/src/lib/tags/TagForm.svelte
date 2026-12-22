@@ -6,7 +6,7 @@
   import { onMount, tick } from "svelte";
   import * as m from "#lib/i18n/gen/tags.ts";
   import Icon from "#lib/ui/Icon.svelte";
-  import { changeBody, createBody, draftOf, type Field, problems, refusal, type Tag } from "./model.ts";
+  import { changeBody, createBody, type Draft, draftOf, type Field, problems, refusal, type Tag } from "./model.ts";
   import { changeTag, createTag, readTag, tagsKey } from "./queries.ts";
 
   let {
@@ -34,24 +34,24 @@
   onMount(() => focus("input, textarea"));
 
   const save = createMutation(() => ({
-    mutationFn: async () => {
-      if (!opened) return createTag(ws, createBody(draft));
-      if (!changeBody(draft, opened)) return opened;
+    mutationFn: async (sent: Draft) => {
+      if (!opened) return createTag(ws, createBody(sent));
+      if (!changeBody(sent, opened)) return opened;
       const now = await readTag(ws, opened.id);
-      const change = changeBody(draft, opened, now);
+      const change = changeBody(sent, opened, now);
       return change ? changeTag(ws, opened.id, change) : now;
     },
     onSuccess: (now: Tag) => onsaved(tag ? m.saved({ key: now.key }) : m.created({ key: now.key })),
     // The list shows what the refusal is about: a tag made or changed since it was read, or a request that did land.
     onError: () => client.invalidateQueries({ queryKey: tagsKey(ws) }),
   }));
-  const refused = $derived(save.isError ? refusal(save.error, !tag, tag?.key ?? draft.key.trim()) : "");
+  const refused = $derived(save.isError ? refusal(save.error, !tag, tag?.key ?? save.variables?.key.trim() ?? "") : "");
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (save.isPending) return;
-    wrong = problems(draft, !tag);
-    if (Object.keys(wrong).length === 0) return save.mutate();
+    wrong = problems(draft, opened);
+    if (Object.keys(wrong).length === 0) return save.mutate({ ...draft });
     await tick();
     focus("[aria-invalid='true']");
   }
@@ -77,6 +77,7 @@
         id="{id}-key"
         class="k-input"
         bind:value={draft.key}
+        readonly={save.isPending}
         autocomplete="off"
         spellcheck="false"
         aria-invalid={wrong.key ? "true" : undefined}
@@ -92,6 +93,7 @@
       class="k-textarea"
       rows="5"
       bind:value={draft.values}
+      readonly={save.isPending}
       spellcheck="false"
       aria-invalid={wrong.values ? "true" : undefined}
       aria-describedby={wrong.values ? `${id}-values-h ${id}-values-e` : `${id}-values-h`}></textarea>
@@ -104,6 +106,7 @@
       class="k-textarea"
       rows="3"
       bind:value={draft.description}
+      readonly={save.isPending}
       aria-invalid={wrong.description ? "true" : undefined}
       aria-describedby={wrong.description ? `${id}-description-h ${id}-description-e` : `${id}-description-h`}
     ></textarea>

@@ -62,6 +62,12 @@ describe("the form", () => {
     expect(assignBody(draft, LEVEL)).toEqual({ value: "public" });
     expect(assignBody({ ...draft, column: " email " }, PLAIN)).toEqual({ column: "email" });
   });
+  it("sends the column of an assignment that is there as it is stored", () => {
+    expect(assignBody({ ...draft, column: " email " }, LEVEL, { column: " email " })).toEqual({
+      column: " email ",
+      value: "public",
+    });
+  });
   it("picks the one object the name means, or says what is wrong", () => {
     expect(pick([table], "", "email")).toEqual(table);
     expect(pick([], "", "")).toHaveProperty("object");

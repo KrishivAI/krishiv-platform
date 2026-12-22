@@ -85,8 +85,13 @@ export function pick(found: readonly Target[], which: string, column: string): T
   return column.trim() !== "" && !WITH_COLUMNS.has(one.kind) ? { column: m.columnNone() } : one;
 }
 
-export function assignBody(d: AssignDraft, tag: Pick<Tag, "allowed_values">): TagAssignmentBody {
-  const column = d.column.trim();
+/** `at` is the assignment whose value is changed: its column is sent as stored, since the server does not trim names. */
+export function assignBody(
+  d: AssignDraft,
+  tag: Pick<Tag, "allowed_values">,
+  at?: Pick<TagAssignment, "column">,
+): TagAssignmentBody {
+  const column = at ? (at.column ?? "") : d.column.trim();
   return {
     ...(column === "" ? {} : { column }),
     ...(tag.allowed_values.length > 0 ? { value: d.value } : {}),

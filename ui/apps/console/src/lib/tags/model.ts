@@ -33,11 +33,11 @@ export function draftOf(tag?: Tag): Draft {
 
 const length = (text: string) => [...text].length;
 
-/** The values typed, without empty lines and the spaces around each. */
-export function valuesOf(text: string): string[] {
+/** The values typed, without empty lines and the spaces around each. A line that is one of `keep` stays as it is. */
+export function valuesOf(text: string, keep: readonly string[] = []): string[] {
   return text
     .split("\n")
-    .map((v) => v.trim())
+    .map((v) => (keep.includes(v) ? v : v.trim()))
     .filter((v) => v !== "");
 }
 
@@ -49,8 +49,7 @@ function keyProblem(typed: string): string | undefined {
   return length(key) > KEY_MAX ? m.keyTooLong() : undefined;
 }
 
-function valuesProblem(text: string): string | undefined {
-  const values = valuesOf(text);
+function valuesProblem(values: readonly string[]): string | undefined {
   if (values.length > VALUES_MAX) return m.valuesTooMany();
   const long = values.find((v) => length(v) > VALUE_MAX);
   if (long !== undefined) return m.valueTooLong({ start: [...long].slice(0, 20).join("") });
@@ -58,12 +57,12 @@ function valuesProblem(text: string): string | undefined {
   return twice === undefined ? undefined : m.valueTwice({ value: twice });
 }
 
-/** What is wrong with the form before it is sent; the server checks everything again. */
-export function problems(d: Draft, isNew: boolean): Partial<Record<Field, string>> {
+/** What is wrong with the form before it is sent; the server checks everything again. A new tag has no `opened`. */
+export function problems(d: Draft, opened?: Tag): Partial<Record<Field, string>> {
   const out: Partial<Record<Field, string>> = {};
-  const key = isNew ? keyProblem(d.key) : undefined;
+  const key = opened ? undefined : keyProblem(d.key);
   if (key) out.key = key;
-  const values = valuesProblem(d.values);
+  const values = valuesProblem(valuesOf(d.values, opened?.allowed_values));
   if (values) out.values = values;
   if (length(d.description.trim()) > DESCRIPTION_MAX) out.description = m.descriptionTooLong();
   return out;
@@ -79,13 +78,16 @@ export function createBody(d: Draft): NewTag {
   };
 }
 
+/** With the values others added meanwhile, the tag would have more than it can: nothing was sent. */
+export class TooManyValues extends Error {}
+
 /**
  * Only what was changed since the tag was opened, so that a save does not undo what someone else did: the API has no
  * version to check a tag against. `now` is the tag as just read: the values put in and taken out here are applied to
  * its list, which can hold values that came after the form was opened. Undefined when nothing was changed.
  */
 export function changeBody(d: Draft, opened: Tag, now: Tag = opened): TagPatch | undefined {
-  const typed = valuesOf(d.values);
+  const typed = valuesOf(d.values, opened.allowed_values);
   const same = (a: readonly string[], b: readonly string[]) => a.join("\n") === b.join("\n");
   const before = opened.allowed_values;
   const values =
@@ -95,16 +97,20 @@ export function changeBody(d: Draft, opened: Tag, now: Tag = opened): TagPatch |
           ...now.allowed_values.filter((v) => typed.includes(v) || !before.includes(v)),
           ...typed.filter((v) => !before.includes(v) && !now.allowed_values.includes(v)),
         ];
-  const description = d.description.trim();
+  const revalued = !same(typed, before) && !same(values, now.allowed_values);
+  if (revalued && values.length > VALUES_MAX) throw new TooManyValues();
+  const was = opened.description ?? "";
+  const description = d.description === was ? was : d.description.trim();
   const change: TagPatch = {
-    ...(same(typed, before) || same(values, now.allowed_values) ? {} : { allowed_values: values }),
-    ...(description === (opened.description ?? "") ? {} : { description }),
+    ...(revalued ? { allowed_values: values } : {}),
+    ...(description === was ? {} : { description }),
   };
   return Object.keys(change).length > 0 ? change : undefined;
 }
 
 /** Why the server refused a new tag (`create`) or a change to one, in the page's words. */
 export function refusal(error: unknown, create: boolean, key: string): string {
+  if (error instanceof TooManyValues) return m.valuesTooManyNow();
   // A lost answer, or a gateway's error, does not say what the server did with the request.
   if (!(error instanceof ApiError) || error.status >= 500) return m.lostAnswer();
   if (/TAG_EXISTS$/i.test(error.code)) return m.keyTaken({ key });

@@ -30,6 +30,7 @@
   "valuesLabel": "[Ållöwéd válüéš (öptîöñál) ········]",
   "valuesHelp": "[Öñé öñ éáçh lîñé, át möšt 100. Wîth ñöñé, thé tág tákéš ñö válüé. ························]",
   "valuesTooMany": "[Å tág háš át möšt 100 válüéš. ··········]",
+  "valuesTooManyNow": "[Ñöthîñg wáš šávéd. Öthérš áddéd válüéš šîñçé ýöü öpéñéd thîš förm, áñd wîth ýöürš thé tág wöüld hávé möré tháñ 100. Táké šömé öüt áñd šávé ágáîñ. ························································]",
   "valueTooLong": "[Å válüé háš át möšt 255 çháráçtérš. Šhörtéñ thé öñé thát štártš wîth {start}. ·····························]",
   "valueTwice": "[{value} îš îñ thé lîšt twîçé. ··········]",
   "descriptionLabel": "[Déšçrîptîöñ (öptîöñál) ·······]",

@@ -7,6 +7,7 @@
   "gitlab": "[GîtLáb ÇÎ ··]",
   "kubernetes": "[Kübérñétéš ··]",
   "ruleName": "[{provider}, {what} ······]",
+  "ruleNameFrom": "[{provider}, {what}, {issuer} ··········]",
   "provider": "[Whéré ît rüñš ····]",
   "issuer": "[Îššüér ·]",
   "issuerHelpGitlab": "[Yöür GîtLáb'š áddréšš. Kéép httpš://gîtláb.çöm üñléšš ýöü rüñ ýöür öwñ. ···························]",

@@ -76,6 +76,11 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* An address has no space to break at. */
+.t-issuer {
+  overflow-wrap: anywhere;
+  font-weight: normal;
+}
 .t-claims ul {
   margin: 0;
   padding: 0;

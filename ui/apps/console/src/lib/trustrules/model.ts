@@ -219,24 +219,40 @@ export function ruleBody(draft: Draft, now: number): { body: NewTrustRule } | { 
 export const claimLines = (rule: Pick<TrustRule, "claims">): string[] =>
   Object.entries(rule.claims).map(([name, value]) => `${name} = ${value}`);
 
-/** What a rule is called where one line names it: the provider and the claim that tells its jobs apart. */
-export function ruleName({ provider, claims }: Pick<TrustRule, "provider" | "claims">): string {
+/** The address a rule's tokens come from, where the provider's name does not say it: a cluster, or an own GitLab. */
+export const ownIssuer = ({ provider, issuer }: Pick<TrustRule, "provider" | "issuer">): string | undefined =>
+  provider === "github" || (provider === "gitlab" && issuer === GITLAB) ? undefined : issuer;
+
+/** What a rule is called where one line names it: the provider, the claim that tells its jobs apart, and the issuer
+ * where two rules can differ in nothing else. */
+export function ruleName(rule: Pick<TrustRule, "provider" | "claims" | "issuer">): string {
+  const { provider, claims } = rule;
   const what = claims.sub?.replace(/^system:serviceaccount:/, "") ?? claims.ref ?? claims.environment ?? "";
-  return m.ruleName({ provider: providerName(provider), what });
+  const issuer = ownIssuer(rule);
+  const name = { provider: providerName(provider), what };
+  return issuer ? m.ruleNameFrom({ ...name, issuer }) : m.ruleName(name);
 }
 
 /** The audience a job must ask its platform for: the console's address and the organization. */
 export const audience = (origin: string, organization: string): string => `${origin}/org/${organization}`;
 
-/** The call that trades the job's token, as `curl` writes it; `subject` is its `--data-urlencode` argument. */
-function exchange(origin: string, aud: string, servicePrincipal: string, subject: string): string[] {
+/** Puts one text member of the answer in `into`, or ends the script: a pipe would hide that `curl` failed, and
+ * `jq -r` writes a missing member as the word null. */
+const take = (into: string, member: string): string[] => [
+  `${into}=$(printf '%s' "$answer" | jq -r '.${member} // empty')`,
+  `[ -n "$${into}" ] || exit 1`,
+];
+
+/** The call that trades the job's token for one in `into`, for `sh`; `subject` is its `--data-urlencode` argument. */
+function exchange(into: string, origin: string, aud: string, servicePrincipal: string, subject: string): string[] {
   return [
-    `curl -sSf ${origin}/api/v1/auth/token \\`,
+    `answer=$(curl -sSf ${origin}/api/v1/auth/token \\`,
     `  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \\`,
     `  -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \\`,
     `  -d client_id=${servicePrincipal} \\`,
     `  --data-urlencode "audience=${aud}" \\`,
-    `  --data-urlencode "${subject}" | jq -r .access_token`,
+    `  --data-urlencode "${subject}") || exit 1`,
+    ...take(into, "access_token"),
   ];
 }
 
@@ -263,11 +279,10 @@ export function example(
       "      - run: |",
       ...indent(
         [
-          `job_token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \\`,
-          `  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${encodeURIComponent(aud)}" | jq -r .value)`,
-          "token=$(",
-          ...indent(exchange(origin, aud, servicePrincipal, "subject_token=$job_token"), 2),
-          ")",
+          `answer=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \\`,
+          `  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${encodeURIComponent(aud)}") || exit 1`,
+          ...take("job_token", "value"),
+          ...exchange("token", origin, aud, servicePrincipal, "subject_token=$job_token"),
           'echo "::add-mask::$token"',
           'echo "KRISHIV_TOKEN=$token" >> "$GITHUB_ENV"',
         ],
@@ -283,10 +298,8 @@ export function example(
       `      aud: ${aud}`,
       "  script:",
       "    - |",
-      ...indent(
-        ["KRISHIV_TOKEN=$(", ...indent(exchange(origin, aud, servicePrincipal, "subject_token=$JOB_TOKEN"), 2), ")"],
-        6,
-      ),
+      ...indent(exchange("KRISHIV_TOKEN", origin, aud, servicePrincipal, "subject_token=$JOB_TOKEN"), 6),
+      "      export KRISHIV_TOKEN",
     ].join("\n");
   const [namespace = "", account = ""] = (sub ?? "").split(":").slice(2);
   return [
@@ -303,14 +316,8 @@ export function example(
     "      command: [sh, -c]",
     "      args:",
     "        - |",
-    ...indent(
-      [
-        "KRISHIV_TOKEN=$(",
-        ...indent(exchange(origin, aud, servicePrincipal, "subject_token@/var/run/krishiv/token"), 2),
-        ")",
-      ],
-      10,
-    ),
+    ...indent(exchange("KRISHIV_TOKEN", origin, aud, servicePrincipal, "subject_token@/var/run/krishiv/token"), 10),
+    "          export KRISHIV_TOKEN",
     "      volumeMounts:",
     "        - name: krishiv-token",
     "          mountPath: /var/run/krishiv",

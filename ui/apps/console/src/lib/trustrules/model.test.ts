@@ -123,8 +123,34 @@ describe("a rule on the page", () => {
   const { claims } = sent(github());
   it("shows its claims and is named by the one that tells it apart", () => {
     expect(claimLines({ claims })).toContain("ref = refs/heads/main");
-    expect(ruleName({ provider: "github", claims })).toContain("refs/heads/main");
-    expect(ruleName({ provider: "kubernetes", claims: sent(kubernetes()).claims })).toContain("etl:nightly");
+    const issuer = "https://token.actions.githubusercontent.com";
+    expect(ruleName({ provider: "github", claims, issuer })).toBe("GitHub Actions, refs/heads/main");
+  });
+
+  it("names the issuer where the provider does not say it: the same workload in two clusters", () => {
+    const workload = sent(kubernetes()).claims;
+    const of = (issuer: string) => ruleName({ provider: "kubernetes", claims: workload, issuer });
+    expect(of("https://a.example")).toBe("Kubernetes, etl:nightly, https://a.example");
+    expect(of("https://b.example")).not.toBe(of("https://a.example"));
+    const lab = (issuer: string) => ruleName({ provider: "gitlab", claims: { ref: "main" }, issuer });
+    expect(lab("https://gitlab.com")).not.toContain("gitlab.com");
+    expect(lab("https://git.example.com")).toContain("main, https://git.example.com");
+  });
+
+  it("ends the script when a call fails or brings no token, instead of going on with an empty one", () => {
+    for (const draft of [github(), gitlab(), kubernetes()]) {
+      const lines = example(sent(draft), "https://k.example", "aud", "sp_1").split("\n");
+      const calls = lines.filter((l) => l.includes("curl"));
+      expect(lines.filter((l) => l.endsWith('") || exit 1'))).toHaveLength(calls.length);
+      expect(calls.every((l) => l.includes("answer=$("))).toBe(true);
+      expect(lines.filter((l) => l.includes("jq -r")).every((l) => l.includes("// empty"))).toBe(true);
+      const variable = draft.provider === "github" ? "token" : "KRISHIV_TOKEN";
+      expect(lines.map((l) => l.trim())).toContain(`[ -n "$${variable}" ] || exit 1`);
+      // A program the job starts must see it.
+      const seen =
+        draft.provider === "github" ? 'echo "KRISHIV_TOKEN=$token" >> "$GITHUB_ENV"' : "export KRISHIV_TOKEN";
+      expect(lines.map((l) => l.trim())).toContain(seen);
+    }
   });
 
   it("gives each provider an example with the audience and the service principal", () => {

@@ -14,6 +14,7 @@ export const github = (): string => msg("trustrules", "github", "GitHub Actions"
 export const gitlab = (): string => msg("trustrules", "gitlab", "GitLab CI");
 export const kubernetes = (): string => msg("trustrules", "kubernetes", "Kubernetes");
 export const ruleName = (values: { provider: string | number; what: string | number }): string => msg("trustrules", "ruleName", "{provider}, {what}", values);
+export const ruleNameFrom = (values: { provider: string | number; what: string | number; issuer: string | number }): string => msg("trustrules", "ruleNameFrom", "{provider}, {what}, {issuer}", values);
 export const provider = (): string => msg("trustrules", "provider", "Where it runs");
 export const issuer = (): string => msg("trustrules", "issuer", "Issuer");
 export const issuerHelpGitlab = (): string => msg("trustrules", "issuerHelpGitlab", "Your GitLab's address. Keep https://gitlab.com unless you run your own.");

@@ -21,6 +21,7 @@
     createTrustRule,
     deleteTrustRule,
     type NewTrustRule,
+    ownIssuer,
     providerName,
     ruleName,
     type TrustRule,
@@ -174,10 +175,12 @@
         <tbody>
           {#each items as rule (rule.id)}
             {@const name = ruleName(rule)}
+            {@const issuer = ownIssuer(rule)}
             {@const ends = rule.expires_at ? expiry(rule.expires_at, now, date) : undefined}
             <tr>
               <td class="lead t-wrap" data-label={m.colTrusts()}>
                 {providerName(rule.provider)}
+                {#if issuer}<div class="sub t-issuer">{issuer}</div>{/if}
                 {#if rule.keys_pasted}<span class="k-badge k-badge--nodot">{m.keysPasted()}</span>{/if}
               </td>
               <td class="t-claims mono" data-label={m.colClaims()}>
