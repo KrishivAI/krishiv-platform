@@ -53,7 +53,7 @@ export const deleted = (values: { key: string | number }): string => msg("tags",
 export const notSaved = (values: { reason: string | number }): string => msg("tags", "notSaved", "Nothing was saved: {reason}", values);
 export const lostAnswer = (): string => msg("tags", "lostAnswer", "The answer did not arrive, so the tag may or may not be saved. Look at the list before you try again.");
 export const keyTaken = (values: { key: string | number }): string => msg("tags", "keyTaken", "This workspace already has a tag {key}. You may not be able to see it. Pick another key.", values);
-export const valueInUse = (values: { reason: string | number }): string => msg("tags", "valueInUse", "A value you took out is still on some data, so nothing was saved: {reason}", values);
+export const valueInUse = (values: { reason: string | number }): string => msg("tags", "valueInUse", "The tag is still on some data in a way the new values do not allow, so nothing was saved: {reason}", values);
 export const mayNotCreate = (): string => msg("tags", "mayNotCreate", "You may not make tags in this workspace. A workspace admin can give you the right to create tags.");
 export const mayNotChange = (values: { key: string | number }): string => msg("tags", "mayNotChange", "Only the owner of {key}, or someone who manages it, can change it.", values);
 export const gone = (values: { key: string | number }): string => msg("tags", "gone", "The tag {key} does not exist any more, or you can no longer see it.", values);

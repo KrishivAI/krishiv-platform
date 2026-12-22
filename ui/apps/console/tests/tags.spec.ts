@@ -103,7 +103,7 @@ test("Edit sends only what was changed, and says when a value is still in use", 
   await expect(form.getByLabel("Key")).toHaveCount(0);
   await form.getByLabel("Allowed values").fill("public\ninternal");
   await form.getByRole("button", { name: "Save tag" }).click();
-  await expect(form.getByRole("alert")).toContainText("A value you took out is still on some data");
+  await expect(form.getByRole("alert")).toContainText("still on some data in a way the new values do not allow");
 
   overrides[`PATCH ${path}`] = { json: { ...LEVEL, description: undefined } };
   await form.getByLabel("Allowed values").fill(LEVEL.allowed_values.join("\n"));

@@ -81,6 +81,8 @@ describe("refusals", () => {
   it("says what the server refused", () => {
     expect(refusal(refused(409, "KRISHIV_TAG_EXISTS"), true, "team")).toContain("already has a tag team");
     expect(refusal(refused(409, "KRISHIV_TAG_VALUE_IN_USE"), false, "team")).toContain("still on some data");
+    // The same code answers a value taken out and the first values of a tag that is assigned without one.
+    expect(refusal(refused(409, "KRISHIV_TAG_VALUE_IN_USE"), false, "team")).not.toContain("took out");
     expect(refusal(refused(403, "x"), true, "team")).toContain("may not make tags");
     expect(refusal(refused(403, "x"), false, "team")).toContain("Only the owner of team");
     expect(refusal(refused(404, "x"), false, "team")).toContain("does not exist any more");
