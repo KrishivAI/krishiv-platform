@@ -1155,8 +1155,9 @@ async fn no_token_of_the_platform_gets_into_an_ingest() -> TestResult {
         assert_eq!(manager.get(key).await?.state, SandboxState::Running);
         let said = bench.world.said();
         assert!(!said.iter().any(|s| s.starts_with("files")), "{said:?}");
-        // The renewal was due: it is made as soon as the token is gone.
+        // The renewal is still due: the next look, ten seconds later, makes it once the token is gone.
         bench.world.state().identity_names = vec!["trust.pem"];
+        bench.advance(10);
         pass(&manager).await?;
         let said = bench.world.said();
         assert!(said.contains(&good), "{said:?}");
