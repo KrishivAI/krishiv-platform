@@ -44,7 +44,7 @@ export const notRun = (): string => msg("jobs-comparison", "notRun", "Did not ru
 export const noTasks = (): string => msg("jobs-comparison", "noTasks", "Neither run has started a task.");
 export const noneDiffer = (): string => msg("jobs-comparison", "noneDiffer", "No task differs.");
 export const differCount = (values: { n: string | number; total: string | number }): string => msg("jobs-comparison", "differCount", "{n} of {total} tasks differ.", values);
-export const sameRule = (): string => msg("jobs-comparison", "sameRule", "A task counts as the same when its outcome and definition are the same, and its time is within 10%.");
+export const sameRule = (): string => msg("jobs-comparison", "sameRule", "A task counts as the same when its outcome and definition are the same, and its time is within 10% or less than 1 second apart.");
 export const definitionTitle = (): string => msg("jobs-comparison", "definitionTitle", "Changes of the definition");
 export const fieldTask = (values: { task: string | number }): string => msg("jobs-comparison", "fieldTask", "Task {task}", values);
 export const fieldTaskPart = (values: { task: string | number; part: string | number }): string => msg("jobs-comparison", "fieldTaskPart", "Task {task}: {part}", values);

@@ -51,6 +51,13 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
   await expect(page.getByText("A change inside the file is not shown.")).toBeVisible();
 });
 
+test("the run page opens Compare runs with its run on the right", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212", { ...COMPARE_PAGE });
+  await page.getByRole("link", { name: "Compare with another run" }).click();
+  await expect(page).toHaveURL(/\/compare\?a=run_211&b=run_212$/);
+  await expect(page.getByLabel("Run B", { exact: true })).toHaveValue("run_212");
+});
+
 test("a pair with no difference says so in one line; Swap turns the sides", async ({ page }) => {
   const stubs = await open(page, `${COMPARE}?a=run_211&b=run_212`, {
     ...COMPARE_PAGE,

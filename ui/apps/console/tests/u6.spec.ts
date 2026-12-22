@@ -255,7 +255,7 @@ const PAGES: {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 22,
+    controls: 24,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",

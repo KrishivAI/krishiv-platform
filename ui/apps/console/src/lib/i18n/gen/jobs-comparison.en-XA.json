@@ -40,7 +40,7 @@
   "noTasks": "[Ñéîthér rüñ háš štártéd á tášk. ···········]",
   "noneDiffer": "[Ñö tášk dîfférš. ·····]",
   "differCount": "[{n} öf {total} táškš dîffér. ··········]",
-  "sameRule": "[Å tášk çöüñtš áš thé šámé whéñ îtš öütçömé áñd défîñîtîöñ áré thé šámé, áñd îtš tîmé îš wîthîñ 10%. ······································]",
+  "sameRule": "[Å tášk çöüñtš áš thé šámé whéñ îtš öütçömé áñd défîñîtîöñ áré thé šámé, áñd îtš tîmé îš wîthîñ 10% ör léšš tháñ 1 šéçöñd ápárt. ·················································]",
   "definitionTitle": "[Çháñgéš öf thé défîñîtîöñ ········]",
   "fieldTask": "[Tášk {task} ···]",
   "fieldTaskPart": "[Tášk {task}: {part} ······]",

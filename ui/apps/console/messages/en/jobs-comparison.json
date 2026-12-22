@@ -40,7 +40,7 @@
   "noTasks": "Neither run has started a task.",
   "noneDiffer": "No task differs.",
   "differCount": "{n} of {total} tasks differ.",
-  "sameRule": "A task counts as the same when its outcome and definition are the same, and its time is within 10%.",
+  "sameRule": "A task counts as the same when its outcome and definition are the same, and its time is within 10% or less than 1 second apart.",
   "definitionTitle": "Changes of the definition",
   "fieldTask": "Task {task}",
   "fieldTaskPart": "Task {task}: {part}",

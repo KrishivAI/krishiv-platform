@@ -23,7 +23,8 @@
   import { compareRuns, sameVersion } from "#lib/jobs/compare.ts";
   import { defaultOther, pairSearch } from "#lib/jobs/pair.ts";
   import { runStateView, type Run } from "#lib/jobs/model.ts";
-  import { jobDefinitionQuery, jobQuery, jobRunsQuery, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
+  import { jobQuery, jobRunsQuery, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
+  import { jobVersionQuery } from "#lib/jobs/rerun.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -80,10 +81,7 @@
   const definitionOf = (run: () => Run | undefined) =>
     createQuery(() => {
       const r = run();
-      return {
-        ...jobDefinitionQuery(ws, r?.job_id ?? "", r?.job_version ?? 0),
-        enabled: apart && r?.job_version != null,
-      };
+      return jobVersionQuery(ws, r?.job_id ?? "", r?.job_version ?? 0, apart && r?.job_version != null);
     });
   const definitionA = definitionOf(() => runA.data);
   const definitionB = definitionOf(() => runB.data);
@@ -101,8 +99,8 @@
     if (!chosen || reads.some((q) => q.data === undefined)) return undefined;
     if (!runA.data || !runB.data || !tasksA.data || !tasksB.data) return undefined;
     return compareRuns(
-      { run: runA.data, attempts: tasksA.data, definition: definitionA.data ?? null },
-      { run: runB.data, attempts: tasksB.data, definition: definitionB.data ?? null },
+      { run: runA.data, attempts: tasksA.data, definition: definitionA.data?.definition ?? null },
+      { run: runB.data, attempts: tasksB.data, definition: definitionB.data?.definition ?? null },
     );
   });
   const retry = () => reads.filter((q) => q.isError).forEach((q) => void q.refetch());
