@@ -31,11 +31,13 @@ use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::workspace_admin::WorkspaceAdmin as _;
 use krishiv_platform_api::{ApiRouter, Caller, CallerToken, FrameConfig, Listener, RouteTable};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::ways_in::{self, ADMINS_WOULD_LOSE_ACCESS};
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
     PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
 };
 use serde_json::{Value, json};
+use sqlx::PgConnection;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -1594,6 +1596,8 @@ async fn organization_admins_are_set_and_the_last_active_one_stays() -> TestResu
         &[w.org, w.admin],
     )
     .await?;
+    w.passkey(w.admin).await?;
+    w.passkey(w.viewer).await?;
     let org = |p: &str| format!("/api/v1/org/role-bindings/{p}");
     // Someone who is not an organization admin cannot.
     let (status, body) = w
@@ -1690,6 +1694,213 @@ async fn organization_admins_are_set_and_the_last_active_one_stays() -> TestResu
     .fetch_all(&mut admin)
     .await?;
     assert_eq!(seqs, vec![2], "the admin's second event after a prune");
+    Ok(())
+}
+
+impl World {
+    /// Gives `who` a credential of `kind`.
+    async fn credential(&self, who: Uuid, kind: &str) -> TestResult {
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id) \
+             VALUES ($1, $2, $3, $4, '\\x00', CASE $4 WHEN 'passkey' THEN uuid_send($2) END)",
+        )
+        .bind(self.org)
+        .bind(Uuid::new_v4())
+        .bind(who)
+        .bind(kind)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn passkey(&self, who: Uuid) -> TestResult {
+        self.credential(who, "passkey").await
+    }
+
+    /// Sets `sign_in.methods` in `tx`.
+    async fn methods(&self, conn: &mut PgConnection, methods: &str) -> TestResult {
+        sqlx::query(
+            "INSERT INTO org_settings (org_id, key, value, version, set_by) \
+             VALUES ($1, 'sign_in.methods', to_jsonb($2::text)::text, 1, $3) \
+             ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(self.org)
+        .bind(methods)
+        .bind(self.admin)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
+
+    async fn commit_methods(&self, methods: &str) -> TestResult {
+        let mut tx = self.db.store.organization(self.org).await?;
+        self.methods(&mut tx, methods).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The admin's `PUT` that makes `who` an organization admin.
+    async fn grant_org_admin(&self, who: Uuid) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let uri = format!("/api/v1/org/role-bindings/{}", person(who));
+        self.put_roles(self.admin, &uri, json!(["org_admin"])).await
+    }
+
+    async fn is_org_admin(&self, who: Uuid) -> Result<bool, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let is = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1)",
+        )
+        .bind(who)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(is)
+    }
+
+    /// Asserts that `who` is refused as an organization admin for want of a way in, and nothing changed.
+    async fn refused_without_a_way_in(&self, who: Uuid, name: &str) -> TestResult {
+        let (status, body) = self.grant_org_admin(who).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(class(&body), ADMINS_WOULD_LOSE_ACCESS, "{body}");
+        assert_eq!(
+            body["error"]["details"]["admins"],
+            json!([{ "id": person(who), "name": name }]),
+            "{body}"
+        );
+        assert!(!self.is_org_admin(who).await?);
+        Ok(())
+    }
+}
+
+/// Section 6a rule 1a: an active person becomes an organization admin only with a credential that `sign_in.methods`
+/// accepts; a pending one enrols it when they accept.
+#[tokio::test]
+async fn a_new_organization_admin_needs_a_way_in() -> TestResult {
+    let w = world().await?;
+    w.make_org_admin(w.admin).await?;
+
+    w.refused_without_a_way_in(w.viewer, "Viewer").await?;
+    let named = json!({ "principal_id": person(w.viewer), "roles": "org_admin" });
+    assert_eq!(
+        w.org_failures().await?,
+        vec![(
+            ADMINS_WOULD_LOSE_ACCESS.to_owned(),
+            Some(person(w.viewer)),
+            named
+        )]
+    );
+    assert!(w.events().await?.is_empty());
+
+    // A password alone is none; with a one-time code it is one, until only passkeys count.
+    w.credential(w.viewer, "password").await?;
+    w.refused_without_a_way_in(w.viewer, "Viewer").await?;
+    w.credential(w.viewer, "totp").await?;
+    w.commit_methods("passkey_only").await?;
+    w.refused_without_a_way_in(w.viewer, "Viewer").await?;
+    w.commit_methods("password_and_second_step").await?;
+    let (status, body) = w.grant_org_admin(w.viewer).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // One who is an admin already is not asked again.
+    w.commit_methods("passkey_only").await?;
+    let (status, body) = w.grant_org_admin(w.viewer).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    exec(
+        &w.db,
+        w.org,
+        None,
+        "UPDATE principals SET state = 'pending' WHERE org_id = $1 AND id = $2",
+        &[w.org, w.stranger],
+    )
+    .await?;
+    let (status, body) = w.grant_org_admin(w.stranger).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+/// Under `oidc_only` a subject counts through an enabled provider only.
+#[tokio::test]
+async fn a_new_organization_admin_may_sign_in_through_an_enabled_provider() -> TestResult {
+    let w = world().await?;
+    w.make_org_admin(w.admin).await?;
+    w.passkey(w.viewer).await?;
+    w.commit_methods("oidc_only").await?;
+    exec(
+        &w.db,
+        w.org,
+        None,
+        "INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref, enabled) \
+         VALUES ($1, $2, 'IdP', 'https://idp.example', 'c', 'env:OIDC', false)",
+        &[w.org, Uuid::new_v4()],
+    )
+    .await?;
+    exec(
+        &w.db,
+        w.org,
+        None,
+        "INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id) \
+         VALUES ($1, 'https://idp.example', 's', $2)",
+        &[w.org, w.viewer],
+    )
+    .await?;
+    w.refused_without_a_way_in(w.viewer, "Viewer").await?;
+    exec(
+        &w.db,
+        w.org,
+        None,
+        "UPDATE oidc_providers SET enabled = true WHERE org_id = $1",
+        &[w.org],
+    )
+    .await?;
+    let (status, body) = w.grant_org_admin(w.viewer).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+/// A change to `passkey_only` that did not count the new admin is not committed yet: the grant waits for it, reads
+/// the new setting and is refused.
+#[tokio::test]
+async fn a_grant_of_organization_admin_waits_for_a_sign_in_change() -> TestResult {
+    let w = world().await?;
+    w.make_org_admin(w.admin).await?;
+    w.passkey(w.admin).await?;
+    w.credential(w.viewer, "password").await?;
+    w.credential(w.viewer, "totp").await?;
+
+    let mut tx = w.db.store.organization(w.org).await?;
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await?;
+    ways_in::lock_admins(&mut tx, w.org).await?;
+    assert!(
+        ways_in::without(&mut tx, w.org, "passkey_only", None)
+            .await?
+            .is_empty()
+    );
+    w.methods(&mut tx, "passkey_only").await?;
+    let ((), ()) = tokio::try_join!(w.refused_without_a_way_in(w.viewer, "Viewer"), async {
+        let mut admin = w.db.connect_admin().await?;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))",
+            )
+            .bind(holder)
+            .fetch_one(&mut admin)
+            .await?;
+            if waiting {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                return Err("the grant did not wait within 10 s".into());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        tx.commit().await?;
+        Ok(())
+    })?;
     Ok(())
 }
 

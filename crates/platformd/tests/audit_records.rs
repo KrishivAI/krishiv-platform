@@ -1392,6 +1392,23 @@ async fn every_operation_leaves_records() -> TestResult {
         with(&person, json!({"roles": ["viewer"]})),
     )
     .await?;
+    // A new admin of the organization needs a credential the sign-in setting accepts.
+    run.fails(
+        "set_org_role_binding",
+        with(&person, json!({"roles": ["org_admin"]})),
+    )
+    .await?;
+    let mut tx = run.w.db.store.organization(run.w.org).await?;
+    sqlx::query(
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id) \
+         VALUES ($1, $2, $3, 'passkey', '\\x00', uuid_send($2))",
+    )
+    .bind(run.w.org)
+    .bind(Uuid::new_v4())
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     run.made(
         "set_org_role_binding",
         with(&person, json!({"roles": ["org_admin"]})),
