@@ -48,12 +48,14 @@ use krishiv_platform_identity::authority::ProgramCertificate;
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use uuid::Uuid;
 
 use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
+use crate::event_collectors::EventCollectors;
 use crate::install_authority::InstallAuthority;
 use crate::log_text::{error_text, log_error};
 use crate::serve::{ServeError, log};
@@ -432,6 +434,7 @@ pub(crate) async fn run(
     readers: SignerReaders,
     admission: Admission,
     metrics: Arc<Metrics>,
+    ingest: IngestService,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
@@ -495,10 +498,21 @@ pub(crate) async fn run(
     };
     match backend {
         Backend::Local(backend) => {
-            execute(
-                &store, &authority, &readers, &*backend, &specs, &admission, &metrics, stop,
-            )
-            .await
+            // The collectors of the members' event files (`crate::event_collectors`), aborted with this loop;
+            // each resumes from its buffer file at the next start.
+            let collectors = Arc::new(EventCollectors::new(
+                store.clone(),
+                ingest,
+                backend.config().root.clone(),
+            ));
+            let backend = backend.with_events_drain(collectors.clone());
+            let executing = execute(
+                &store, &authority, &readers, &backend, &specs, &admission, &metrics, stop,
+            );
+            tokio::select! {
+                () = executing => {}
+                () = collectors.watch() => {}
+            }
         }
         Backend::Kubernetes(backend) => {
             execute(
