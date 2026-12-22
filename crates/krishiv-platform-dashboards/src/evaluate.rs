@@ -11,7 +11,8 @@
 //! `for_seconds` is not waited for, and the statement has 25 seconds because the request waits for it.
 //!
 //! **Records.** An evaluation leaves one audit record on the alert, whatever state it gives; one that is refused
-//! leaves its own.
+//! leaves its own. When the store cannot be reached after the statement has run, the request fails and no record is
+//! left.
 //!
 //! **Limits:** one at a time for an alert and four for a workspace, counted by each server process by
 //! itself. An evaluation goes on when its caller leaves, so a closed connection does not free its place early.

@@ -9,8 +9,8 @@ condition holds. The console has a page for each, and each lists only what you m
 
 ## Who can see and change them
 
-Anyone who can use a workspace can create dashboards and alerts in it. What you create is yours: you can read, change
-and delete it. Everybody else needs the right in the workspace, which its admins have:
+The admins of a workspace can create dashboards and alerts in it. What you create is yours: you can read, change and
+delete it. Everybody else needs the right in the workspace, which its admins have:
 
 | To | You need |
 |---|---|
@@ -137,17 +137,18 @@ turned on.
 Only the person an alert runs as can turn it on again. If someone else edits and saves it, it runs as them from then
 on, and they can turn it on.
 
-**Evaluations** lists the newest 1,000 of the last 30 days.
+**Evaluations** lists the evaluations that were recorded, newest first.
 
 ### Evaluate now
 
 **Evaluate now** runs the query once with your rights and shows the answer. It does not change the alert's state and is
-not added to **Evaluations**. It gives up after 25 seconds, and a workspace can run 4 at a time.
+not added to **Evaluations**. It gives up after 25 seconds, and only a few can run at the same time in a workspace.
 
 ### What an evaluation costs
 
 An evaluation uses the alert's compute. If the compute has stopped because it was idle, the evaluation starts it, and it
-is billed while it runs. If a person stopped the compute, or it reached its spending cap, the evaluation ends as Error.
+is billed while it runs. If a person stopped the compute, or it reached its spending cap, the query does not run, and
+**Evaluate now** says why.
 
 ## From the API
 

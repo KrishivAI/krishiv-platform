@@ -65,7 +65,6 @@ export const queryDiff = (): string => msg("alerts-detail", "queryDiff", "What c
 export const querySame = (): string => msg("alerts-detail", "querySame", "The text is the same; its settings or parameters changed.");
 export const queryGone = (values: { query: string | number }): string => msg("alerts-detail", "queryGone", "The saved query {query} was deleted, or you may not open it. The alert still runs the copy it was saved with.", values);
 export const historyTitle = (): string => msg("alerts-detail", "historyTitle", "Evaluations");
-export const historyNote = (): string => msg("alerts-detail", "historyNote", "The newest 1,000 of the last 30 days are kept.");
 export const historyNone = (): string => msg("alerts-detail", "historyNone", "Not evaluated yet");
 export const historyNoneBody = (): string => msg("alerts-detail", "historyNoneBody", "Alerts are not checked on a schedule yet, and Evaluate now does not add to this list.");
 export const stripLabel = (): string => msg("alerts-detail", "stripLabel", "Recent evaluations, newest first");

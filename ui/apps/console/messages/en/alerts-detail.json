@@ -58,7 +58,6 @@
   "querySame": "The text is the same; its settings or parameters changed.",
   "queryGone": "The saved query {query} was deleted, or you may not open it. The alert still runs the copy it was saved with.",
   "historyTitle": "Evaluations",
-  "historyNote": "The newest 1,000 of the last 30 days are kept.",
   "historyNone": "Not evaluated yet",
   "historyNoneBody": "Alerts are not checked on a schedule yet, and Evaluate now does not add to this list.",
   "stripLabel": "Recent evaluations, newest first",

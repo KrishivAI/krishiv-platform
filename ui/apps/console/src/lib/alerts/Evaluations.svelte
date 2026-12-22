@@ -75,14 +75,13 @@
           {/each}
         </tbody>
       </table>
-      <div class="k-grid-foot">
-        <span>{m.historyNote()}</span>
-        {#if list.hasNextPage}
+      {#if list.hasNextPage}
+        <div class="k-grid-foot">
           <button class="k-btn k-btn--sm" disabled={list.isFetchingNextPage} onclick={() => list.fetchNextPage()}>
             {m.showMore()}
           </button>
-        {/if}
-      </div>
+        </div>
+      {/if}
     </div>
     {#if list.isFetchNextPageError}<ErrorState error={list.error} onRetry={() => list.fetchNextPage()} />{/if}
   {/if}
