@@ -14,6 +14,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
 - [SQL editor and queries](console/sql.md): the editor and its files, choosing a compute, reading results and the query history.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
+- [Jobs](console/jobs.md): create a job, put it on a schedule, follow its runs, and repair a run that failed.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
 - [Connect an agent](agents/connect-an-agent.md): the platform MCP's address, signing in and the setup for each client.
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.
@@ -25,6 +26,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Signing in and principals](reference/identity/index.md): the setup link, passwords, single sign-on, people, teams and service principals.
 - [Tokens and drivers](reference/identity/tokens.md): which token for what, revocation and its bounds, BI tools and drivers.
 - [Access model](reference/identity/access.md): verbs, grants, roles, and finding out why you cannot do something.
+- [SQL tasks](reference/jobs/sql-tasks.md): how a job's SQL statements run, what a retry repeats, and outcomes that are not known.
 - [What an install starts](reference/install.md): the containers, where computes run and what is not separated.
 - [Behind a reverse proxy](reference/reverse-proxy.md): the settings that give `platformd` the caller's address, and why sign-in needs them.
 - [Organizations and workspaces](reference/tenancy/index.md): what each owns, naming rules, deleting and restoring.
