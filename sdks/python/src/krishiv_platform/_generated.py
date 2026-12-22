@@ -7,6 +7,20 @@ from __future__ import annotations
 from typing import Any, Literal, NotRequired, Required, TypeAlias, TypedDict, Union
 
 
+class AcceptInvitation(TypedDict):
+    """`POST /api/v1/auth/invitations/{code}:accept`. Under `password_and_second_step` it sets the password; under
+    `passkey_only` and `oidc_only` the body is `{}`."""
+
+    password: NotRequired["Secret"]
+
+
+class Accepted(TypedDict):
+    """The answer of `:accept`: a sign-in state, or under `oidc_only` the provider's address (as `:begin`)."""
+
+    authorization_url: NotRequired[str]
+    state: NotRequired["SignInState"]
+
+
 class AddedPerson(TypedDict):
     """The answer of an add: the person and the invitation's code."""
 
@@ -2243,6 +2257,7 @@ class Run(TypedDict):
     actor: NotRequired[Union["JobPrincipal", None]]
     ended_at: NotRequired[Union[str, None]]
     fire_time: NotRequired[Union[str, None]]
+    first_job_version: NotRequired[Union[int, None]]
     id: Required[str]
     job_id: Required[str]
     job_name: Required[str]
@@ -3088,6 +3103,8 @@ WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
 
 __all__ = [
     "OPERATIONS",
+    "AcceptInvitation",
+    "Accepted",
     "AddedPerson",
     "AdmitAgent",
     "Agent",
@@ -3483,6 +3500,7 @@ __all__ = [
 
 OPERATIONS: dict[str, tuple[str, str]] = {
     "abort_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:abort"),
+    "accept_invitation": ("POST", "/api/v1/auth/invitations/{code}:accept"),
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
     "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
@@ -3710,6 +3728,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "rename_my_credential": ("POST", "/api/v1/me/credentials/{credential}:rename"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "repair_run": ("POST", "/api/v1/w/{ws}/runs/{run}:repair"),
+    "reset_person_credentials": ("POST", "/api/v1/org/people/{person}:reset-credentials"),
     "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),

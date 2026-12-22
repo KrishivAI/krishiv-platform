@@ -355,6 +355,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &auth::OIDC_BEGIN,
         &auth::OIDC_CALLBACK,
         &auth::INVITATION,
+        &auth::ACCEPT,
         &auth::DEVICE,
         &auth::TOKEN,
         &auth::CLIENTS,
@@ -380,7 +381,8 @@ where
         .mount(&auth::KEYS, keys)?
         .mount(&auth::OIDC_BEGIN, oidc_sign_in::begin)?
         .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)?
-        .mount(&auth::INVITATION, crate::invitation::get)
+        .mount(&auth::INVITATION, crate::invitation::get)?
+        .mount(&auth::ACCEPT, crate::accept::accept)
         .and_then(crate::device_routes::mount_auth)
         .and_then(crate::mcp_routes::mount_auth)
 }

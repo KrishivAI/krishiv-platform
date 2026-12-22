@@ -19581,6 +19581,106 @@
           }
         }
       }
+    },
+    "/api/v1/w/{ws}/shared": {
+      "get": {
+        "operationId": "list_shared",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`with_me`: the rows granted to the caller or its teams; `by_me`: the rows the caller granted.",
+            "in": "query",
+            "name": "direction",
+            "required": true,
+            "schema": {
+              "enum": ["with_me", "by_me"],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only objects of this kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order granted_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedPage"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What is shared with the caller (`with_me`) or by the caller (`by_me`); objects it cannot see are left out.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
     }
   },
   "components": {
@@ -24975,6 +25075,12 @@
             "description": "The logical fire time of a cron run.",
             "type": ["string", "null"]
           },
+          "first_job_version": {
+            "description": "The number of the version it started with, which a repair with `original` runs; `job_version` is the version\nof the last repair. `None` once the job is deleted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
           "id": {
             "description": "`run_\u2026`.",
             "type": "string"
@@ -29046,6 +29152,66 @@
             }
           }
         }
+      },
+      "Shared": {
+        "description": "One verb on one object, granted directly to a principal.",
+        "properties": {
+          "expires_at": {
+            "description": "When the grant ends; absent when it does not.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "granted_by": {
+            "$ref": "#/components/schemas/PrincipalRef"
+          },
+          "grantee": {
+            "$ref": "#/components/schemas/PrincipalRef"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "The kind `CREATE` is for; empty for every other verb.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The object's name.",
+            "type": "string"
+          },
+          "object": {
+            "description": "`<kind>/<id>`.",
+            "type": "string"
+          },
+          "verb": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "object", "name", "verb", "kind", "grantee", "granted_by", "granted_at"],
+        "type": "object"
+      },
+      "SharedPage": {
+        "properties": {
+          "items": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/Shared"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken"
+          },
+          "truncated": {
+            "description": "True when the scan stopped before the end: there is more than the pages hold.",
+            "type": "boolean"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
       }
     }
   }

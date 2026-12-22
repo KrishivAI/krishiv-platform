@@ -37,8 +37,6 @@ function sources(): { file: string; text: string }[] {
 
 /** Called by pages the menu does not open yet, or by a part that has its own row. */
 const WAITING: Record<string, readonly string[]> = {
-  // Accepting an invitation by its code, and resetting a person's sign-in.
-  "ID1-k": ["POST /auth/invitations/{}:accept", "POST /org/people/{}:reset-credentials"],
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],
