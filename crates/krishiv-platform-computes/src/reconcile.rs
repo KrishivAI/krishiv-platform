@@ -1609,12 +1609,18 @@ mod tests {
         ));
         let id = beside.id;
         let p = plan(&resized(vec![beside], None), at(1), &router);
+        // Nothing serves, so the ordinary start follows with a new member; the old one gets its stop alone.
         assert_eq!(
             p.actions,
-            [Action::Stop {
-                member: id,
-                drain: false
-            }]
+            [
+                Action::Stop {
+                    member: id,
+                    drain: false
+                },
+                Action::Insert {
+                    cause: StartCause::Start
+                }
+            ]
         );
     }
 
