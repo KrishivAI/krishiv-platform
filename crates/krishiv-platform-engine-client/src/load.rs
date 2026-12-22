@@ -343,6 +343,7 @@ pub fn append(
             root: None,
             command: Some(Command {
                 write_operation_v2: Some(write),
+                sql_command: None,
             }),
         },
     })

@@ -167,6 +167,8 @@ const NAME: &[AuditField] = &[AuditField {
 
 /// The change of a quota.
 const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
+/// What a person may change of a job; a new definition is a version, in the record's details.
+const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
 
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
@@ -415,6 +417,12 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
+    action("job.create", &["create_job"]),
+    action("job.delete", &["delete_job"]),
+    action("job.pause", &["pause_job"]),
+    action("job.resume", &["resume_job"]),
+    action("job.run", &["run_job"]),
+    changing("job.update", &["update_job"], JOB),
     action("kernel.stop", &["stop_kernel"]),
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
@@ -468,12 +476,16 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("project_target.create", &["plan_project_deployment"]),
+    action("project_target_name.create", &[]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),
     changing("retention.delete", &[], RETENTION_DAYS),
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
+    action("run.cancel", &["cancel_run"]),
+    action("run.repair", &["repair_run"]),
     starting("sample.install", &["install_samples"], "sample.install"),
     action("saved_query.create", &["create_saved_query"]),
     action("saved_query.delete", &["delete_saved_query"]),

@@ -22,7 +22,8 @@ pub(crate) const PAGES: &[Page] = &[
     // `files/[...volume]`, where the test below does not look, so the change that lets a server create volumes opens
     // this entry and the console's (`WORKSPACE_PAGES`) itself.
     ("files", None),
-    // `serve` mounts the job routes and runs the scheduler; the page is written.
+    // `serve` mounts the job routes and the page is written, but the pinned engine (`engine-version.toml`) cannot run
+    // a job's SQL task. CN-E1, which moves the pin, opens this entry and adds `job` to `CREATES`.
     ("jobs", None),
     // Neither routes nor a page yet.
     ("pipelines", None),
@@ -108,8 +109,9 @@ mod tests {
         for (page, under) in CLOSED_ROUTES {
             let mounted = served.iter().any(|e| is_under(e.path, under));
             let written = console.join(page).join("+page.svelte").is_file();
+            // Jobs has both and waits for the engine pin (CN-E1), which removes this exception.
             assert!(
-                !(mounted && written),
+                *page == "jobs" || !(mounted && written),
                 "the routes and the console page of `{page}` are both there: name its list route in PAGES"
             );
         }
