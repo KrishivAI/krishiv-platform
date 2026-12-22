@@ -76,7 +76,7 @@ done
 echo "$reg/base@$("$crane" digest "$reg/base:1")" > "$dir/base"
 
 # The programs and the files the script takes from the working folder.
-programs=(krishiv-egress-proxy krishiv-sandboxd krishiv-sandbox-files)
+programs=(krishiv-egress-proxy krishiv-sandboxd krishiv-sandbox-files krishiv-dataplane)
 for arch in amd64 arm64; do
   mkdir -p "$dir/in/$arch"
   for p in "${programs[@]}"; do echo "$p for $arch" > "$dir/in/$arch/$p"; done
@@ -130,6 +130,7 @@ images() { # IMAGE FOLDER LICENSE PROGRAM...
 }
 images egress-proxy /usr/local/bin AGPL-3.0-only krishiv-egress-proxy
 images sandbox-probe /opt/krishiv Apache-2.0 krishiv-sandboxd krishiv-sandbox-files
+images dataplane /usr/local/bin AGPL-3.0-only krishiv-dataplane
 
 run "an unknown image" 1 sandbox "$dir/in"
 run "an architecture is missing" 1 egress-proxy "$dir/half"
