@@ -322,15 +322,16 @@
   // The key of a load whose answer did not come: a retry of the same request sends it again, so a load the server
   // took is not run twice (a refused load frees its key). A load taken, or another request, starts a new key: a load
   // that failed cannot run again on its old one.
-  let writeKey: { of: string; key: string } | undefined;
+  let writeKey: { of: string; key: string; load: LoadRequest } | undefined;
   async function write() {
     if (!compute || busyWriting || held || !named || volId === undefined || version === undefined) return;
+    const again = unanswered ? writeKey?.load : undefined;
     writing = true;
     writeError = undefined;
     writeId = undefined;
     const to = target;
     const place = placeOf(version, to);
-    const load: LoadRequest = {
+    const next: LoadRequest = {
       compute: compute.name,
       source: { volume: volId, path, version },
       format: loadFormat(options),
@@ -338,8 +339,9 @@
       target: { catalog: to[0], schema: to[1], table: to[2] },
       columns: loadColumns(plans),
     };
+    const load = again ?? next;
     const of = JSON.stringify(load);
-    if (writeKey?.of !== of) writeKey = { of, key: crypto.randomUUID() };
+    if (writeKey?.of !== of) writeKey = { of, key: crypto.randomUUID(), load };
     try {
       const { id } = await startLoad(ws, load, writeKey.key);
       writeKey = undefined;
@@ -357,6 +359,10 @@
     if (writeRun.data?.state === "succeeded" && written) void goto(addressOf(ws, ...written));
   });
   const busyWriting = $derived(writing || (writeId !== undefined && !ended(writeRun.data)));
+  // No answer to the start, or a server fault: the load may have been taken. Only that same load is sent again,
+  // whatever compute the frame has now, and its table and mode stay as sent.
+  const unanswered = $derived(writeError !== undefined && !(writeError instanceof ApiError && writeError.status < 500));
+  const asSent = $derived(busyWriting || unanswered);
   const writeFailure = $derived(writeRun.data?.state === "failed" ? writeRun.data.error : undefined);
   const fileChanged = $derived(
     (writeError instanceof ApiError ? writeError.errorClass : writeFailure?.class) === FILE_CHANGED,
@@ -646,22 +652,22 @@
       </button>
     </div>
   {:else if step === 3}
-    <!-- While a load runs its table and mode stay as sent: what it says at its end is about them. -->
+    <!-- While a load runs, or may run, its table and mode stay as sent: what it says at its end is about them. -->
     <section class="k-panel">
       <div class="k-panel-body n-options">
         <div class="k-field">
           <label for="nt-cat">{m.catalog()}</label>
-          <input id="nt-cat" class="k-input" bind:value={targetCatalog} disabled={busyWriting} />
+          <input id="nt-cat" class="k-input" bind:value={targetCatalog} disabled={asSent} />
         </div>
         <div class="k-field">
           <label for="nt-sch">{m.schema()}</label>
-          <input id="nt-sch" class="k-input" bind:value={targetSchema} disabled={busyWriting} />
+          <input id="nt-sch" class="k-input" bind:value={targetSchema} disabled={asSent} />
         </div>
         <div class="k-field">
           <label for="nt-tbl">{m.table()}</label>
-          <input id="nt-tbl" class="k-input" bind:value={targetTable} disabled={busyWriting} />
+          <input id="nt-tbl" class="k-input" bind:value={targetTable} disabled={asSent} />
         </div>
-        <fieldset class="n-wide n-modes" disabled={busyWriting}>
+        <fieldset class="n-wide n-modes" disabled={asSent}>
           <legend class="k-label">{m.mode()}</legend>
           {#each ["create", "append"] as const as value (value)}
             <label class="k-check">
@@ -687,13 +693,16 @@
         {/if}
       </ul>
     </section>
+    {#snippet startOver()}
+      <button class="k-btn k-btn--sm" type="button" onclick={another}>{m.startOver()}</button>
+    {/snippet}
     {#if !named}<p role="status">{m.nameNeeded()}</p>{/if}
     {#if held}
       <div class="n-err" role="alert">
         <p>{m.outcomeUnknown({ table: target.join(".") })}</p>
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf -->
         <a href={addressOf(ws, ...target)}>{m.openTable()}</a>
-        <button class="k-btn k-btn--sm" type="button" onclick={another}>{m.startOver()}</button>
+        {@render startOver()}
       </div>
     {:else if fileChanged}
       <div class="n-err" role="alert">
@@ -702,14 +711,16 @@
       </div>
     {:else if writeError}
       <ErrorState error={writeError} onRetry={write} />
+      {#if unanswered}<p>{@render startOver()}</p>{/if}
     {:else if writeRun.isError}
       <!-- The write was sent; only its status read failed, so the retry asks again and never resends it. -->
       <ErrorState read error={writeRun.error} onRetry={() => writeRun.refetch()} />
+      <p>{@render startOver()}</p>
     {:else if ended(writeRun.data) && writeRun.data?.state !== "succeeded" && writeFailure?.class !== OUTCOME_UNKNOWN}
       <p class="n-err" role="alert">{writeFailure?.message ?? m.writeFailed()}</p>
     {/if}
     <div class="n-nav">
-      <button class="k-btn" type="button" onclick={() => (step = 2)} disabled={busyWriting}>{m.back()}</button>
+      <button class="k-btn" type="button" onclick={() => (step = 2)} disabled={asSent}>{m.back()}</button>
       <span class="n-grow"></span>
       {#if busyWriting}
         <span role="status">{progress}</span>

@@ -2053,10 +2053,32 @@ test.describe("Table from a file", () => {
       },
     );
     await page.getByRole("button", { name: "Create the table" }).click();
+    // The load may have been taken: it is not made another one by an edit.
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Table", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Back" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Start over" })).toBeVisible();
     await page.getByRole("alert").getByRole("button").click();
     await expect(page).toHaveURL("/w/acme/catalog/main/raw/orders");
     expect(sent).toHaveLength(2);
     expect(sent[1]).toBe(sent[0]);
+  });
+
+  test("a load the server refused can be changed and sent again", async ({ page }) => {
+    await openPage(page);
+    await toTarget(page, EMPTY);
+    await page.route(
+      (u) => u.pathname === `${W}/table-loads`,
+      (route) =>
+        route.fulfill({
+          status: 409,
+          json: { error: { code: "conflict", class: "KRISHIV_CONFLICT", message: "The table exists." } },
+        }),
+    );
+    await page.getByRole("button", { name: "Create the table" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Table", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Start over" })).toHaveCount(0);
   });
 
   test("a file changed since the preview is not loaded: it is read again and its columns checked", async ({ page }) => {
