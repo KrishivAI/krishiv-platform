@@ -227,6 +227,17 @@ const FLAG: &[AuditField] = &[
     plain("expires_at"),
 ];
 
+/// What a compute policy allows.
+const COMPUTE_POLICY: &[AuditField] = &[
+    plain("sizes_allowed"),
+    plain("max_size"),
+    plain("idle_min"),
+    plain("idle_max"),
+    plain("never_allowed"),
+    plain("max_computes"),
+    plain("profiles_allowed"),
+];
+
 /// A field that is no secret.
 const fn plain(name: &'static str) -> AuditField {
     AuditField {
@@ -347,6 +358,21 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
+    changing(
+        "compute_policy.create",
+        &["create_compute_policy"],
+        COMPUTE_POLICY,
+    ),
+    changing(
+        "compute_policy.delete",
+        &["delete_compute_policy"],
+        COMPUTE_POLICY,
+    ),
+    changing(
+        "compute_policy.update",
+        &["update_compute_policy"],
+        COMPUTE_POLICY,
+    ),
     action("connection.create", &["create_connection"]),
     action("connection.delete", &["delete_connection"]),
     changing("connection.update", &["update_connection"], CONNECTION),
