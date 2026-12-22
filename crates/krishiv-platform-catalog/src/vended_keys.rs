@@ -6,7 +6,8 @@
 //! One task takes the records of all requests from a bounded queue and writes them in groups: what arrives within
 //! [`FLUSH_AFTER`] of the first, at most [`FLUSH_ENTRIES`]. Row security ties a write to one organization, so a group
 //! is one transaction per organization, at most [`FLUSHES`] at a time and one of them per organization, so one
-//! organization's wait holds up no other's group. The hand-outs of one key in a group are one row. [`KeyRecords::record`] returns after its own group's commit.
+//! organization's wait holds up no other's group. The hand-outs of one key in a group are one row.
+//! [`KeyRecords::record`] returns after its own group's commit.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
@@ -123,7 +124,11 @@ impl Waiting {
             let _ = entry.done.send(Err(KeyRecordError::TimedOut));
             return;
         }
-        if records.is_empty() && !self.writing.values().any(|org| *org == org_id) {
+        // Empty can also mean that every caller of a ready organization gave up: it is queued once.
+        if records.is_empty()
+            && !self.writing.values().any(|org| *org == org_id)
+            && !self.ready.contains(&org_id)
+        {
             self.ready.push_back(org_id);
         }
         records.push(entry);

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- `vended_keys`: a row per storage key that was cut, written before the key is handed out. A later hand-out of the same key from the cutter's cache adds
 -- to its row's `handouts`. No part of a key is here: `key_id` is the platform's own name for it.
 --
@@ -81,9 +81,10 @@ GRANT EXECUTE ON FUNCTION vended_keys_partition_ensure() TO krishiv_platform_hou
 -- section 9.3): the rows are the only record of who could read what. The first run that leaves it writes a `denied`
 -- record, and a comment on the partition keeps the hourly runs after it from writing more.
 --
--- Every key waits for the parent's lock, so nothing is read under it but the hold once more: the holds are looked up
--- first, one probe of the primary key each, and a held month is left there, with no lock taken. The rows are counted
--- before the lock too: nothing adds a row to a month that ended a year ago.
+-- Every key waits for the parent's lock, so nothing is read under it: the holds are looked up first, one probe of the
+-- primary key each, and a held month is left there, with no lock taken. The rows are counted before it too: nothing
+-- adds a row to a month that ended a year ago. Before a month goes, the drop takes the placements' lock and looks
+-- again, so a hold is either seen or placed after the month is gone.
 -- Answers dropped, busy (lock_timeout, or another run) or absent (no month is due, or every one that is, is held).
 CREATE FUNCTION vended_keys_partition_drop()
 RETURNS text
@@ -124,6 +125,17 @@ BEGIN
                           WHERE v.org_id = h.org_id AND v.at >= starts AND v.at < ends));
         CONTINUE WHEN held AND obj_description(part::regclass, 'pg_class') IS NOT NULL;
         SELECT count(*) INTO n FROM public.vended_keys v WHERE v.at >= starts AND v.at < ends;
+        IF NOT held THEN
+            -- A placement holds this lock shared until it commits (records/settings.rs, `place_hold`); exclusive here
+            -- until the drop commits. One key for the install, taken before the parent's lock.
+            PERFORM pg_advisory_xact_lock(hashtextextended('krishiv.legal_hold', 0));
+            -- A hold placed since the look above.
+            held := EXISTS (
+                SELECT 1 FROM public.legal_holds h
+                WHERE h.lifted_at IS NULL
+                  AND EXISTS (SELECT 1 FROM public.vended_keys v
+                              WHERE v.org_id = h.org_id AND v.at >= starts AND v.at < ends));
+        END IF;
         about := jsonb_build_object('table', 'vended_keys', 'partition_month',
                                     to_char(starts AT TIME ZONE 'UTC', 'YYYY-MM'), 'rows', n);
         IF held THEN
@@ -135,18 +147,6 @@ BEGIN
         END IF;
         EXECUTE format('ALTER TABLE public.vended_keys DETACH PARTITION %s', part);
         EXECUTE format('ALTER TABLE %s NO FORCE ROW LEVEL SECURITY', part);
-        -- A placement holds its organization's lock (records/settings.rs, HOLD_LOCK) until it commits. Shared here
-        -- until the drop commits, so a hold is either seen by the look below or placed after the month is gone.
-        EXECUTE format('SELECT pg_advisory_xact_lock_shared(hashtextextended(%L || o.org_id::text, 0))
-                            FROM (SELECT DISTINCT org_id FROM %s ORDER BY org_id) o', 'krishiv.legal_hold:', part);
-        -- A hold placed since the look above.
-        EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.legal_holds h WHERE h.lifted_at IS NULL
-                            AND EXISTS (SELECT 1 FROM %s v WHERE v.org_id = h.org_id))', part) INTO held;
-        IF held THEN
-            -- Undoes the two ALTERs above: the month stays where it was, and the next run records the hold. This run
-            -- goes on, and may still drop a later month.
-            RAISE EXCEPTION 'held' USING ERRCODE = 'KH001';
-        END IF;
         INSERT INTO public.install_audit_records (at, id, source, action, outcome, details)
         VALUES (clock_timestamp(), gen_random_uuid(), 'platform', 'records.partition_drop', 'allowed', about);
         EXECUTE format('DROP TABLE %s', part);
@@ -156,8 +156,6 @@ BEGIN
         -- Another run dropped it while this one waited for the parent's lock.
         WHEN undefined_table THEN
             RETURN 'absent';
-        WHEN SQLSTATE 'KH001' THEN
-            CONTINUE;
     END;
     RETURN 'dropped';
   END LOOP;

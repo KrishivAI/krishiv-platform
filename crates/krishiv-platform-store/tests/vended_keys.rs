@@ -5,7 +5,11 @@
 
 use std::error::Error;
 
+use krishiv_platform_store::records::audit::{
+    AuditRecord, Outcome, Party, PrincipalKind, RecordTable,
+};
 use krishiv_platform_store::records::partitions::{self, DropAnswer};
+use krishiv_platform_store::records::settings::place_hold;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use sqlx::{Connection, PgConnection};
@@ -164,33 +168,32 @@ async fn a_drop_waits_for_a_hold_that_is_being_placed() -> TestResult {
         .bind(org)
         .execute(&mut admin)
         .await?;
-    // A placement's lock (records/settings.rs), its row not yet written.
-    let mut placing = db.connect_admin().await?;
-    let mut tx = placing.begin().await?;
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('krishiv.legal_hold:' || $1::text, 0))",
-    )
-    .bind(org)
-    .execute(&mut *tx)
-    .await?;
+    // A hold placed and not yet committed.
+    let mut who = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Organization,
+        "caller.set",
+        Outcome::Allowed,
+    );
+    who.principal = Some(Party {
+        id: "p_1",
+        name: None,
+        kind: PrincipalKind::Person,
+    });
+    let mut tx = db.store.organization(org).await?;
+    place_hold(&mut tx, Uuid::new_v4(), "a case", &who)
+        .await?
+        .ok_or("no organization")?;
     assert_eq!(
         partitions::drop_key_month(&db.store).await?,
         DropAnswer::Busy
     );
-    sqlx::query(
-        "INSERT INTO legal_holds (org_id, id, reason, set_by) \
-         VALUES ($1, gen_random_uuid(), 'a case', 'usr_1')",
-    )
-    .bind(org)
-    .execute(&mut *tx)
-    .await?;
     tx.commit().await?;
     assert_eq!(
         partitions::drop_key_month(&db.store).await?,
         DropAnswer::Absent
     );
     assert!(months(&mut admin).await?.contains(&month));
-    placing.close().await?;
     admin.close().await?;
     Ok(())
 }
