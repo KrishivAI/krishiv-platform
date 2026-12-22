@@ -191,13 +191,13 @@
 
   <div id="panel-{tab}" role="tabpanel" aria-labelledby="tab-{tab}" class="o-panel">
     {#if tab === "files"}
-      <Lazy load={filesView} loading>
+      <Lazy load={filesView} loading={Loading}>
         {#snippet children(FilesView)}
           <FilesView {ws} vol={o.id} name={o.name} versioned={keepsVersions(o.details)} />
         {/snippet}
       </Lazy>
     {:else if tab === "definition"}
-      <Lazy load={metricView} loading>
+      <Lazy load={metricView} loading={Loading}>
         {#snippet children(MetricView)}
           <MetricView {ws} details={o.details} columns={o.columns} />
         {/snippet}
@@ -236,13 +236,13 @@
         </dl>
       {/if}
     {:else if tab === "history"}
-      <Lazy load={historyView} loading>
+      <Lazy load={historyView} loading={Loading}>
         {#snippet children(HistoryView)}
           <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
         {/snippet}
       </Lazy>
     {:else if tab === "branches"}
-      <Lazy load={branchesView} loading>
+      <Lazy load={branchesView} loading={Loading}>
         {#snippet children(BranchesView)}
           <BranchesView {ws} table={{ id: o.id, name: o.full_name }} />
         {/snippet}
@@ -250,7 +250,7 @@
     {:else if tab === "sample"}
       <SampleView {ws} parts={nameParts(o.full_name)} />
     {:else}
-      <Lazy load={grantsView} loading>
+      <Lazy load={grantsView} loading={Loading}>
         {#snippet children(GrantsView)}
           <GrantsView {ws} object="{o.kind}/{o.id}" />
         {/snippet}

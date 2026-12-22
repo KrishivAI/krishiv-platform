@@ -4,26 +4,26 @@
      console replaced it) is said in its place, with a reload: only that gets the newer console's chunks, and a browser
      may keep a failed import. -->
 <script lang="ts" generics="C">
-  import type { Snippet } from "svelte";
+  import type { Component, Snippet } from "svelte";
   import * as m from "#lib/i18n/gen/states.ts";
   import { loadPart } from "#lib/nav.ts";
   import ErrorState from "./ErrorState.svelte";
-  import Loading from "./Loading.svelte";
 
   let {
     load,
-    loading = false,
+    loading: Meanwhile,
     children,
   }: {
     load: () => Promise<{ default: C }>;
-    /** Says that it is loading meanwhile: for a part that fills a page or a tab. */
-    loading?: boolean;
+    /** Shown meanwhile (`Loading.svelte`), for a part that fills a page or a tab. The caller brings it: the frame and
+     *  Home load this file and show none. */
+    loading?: Component;
     children: Snippet<[C]>;
   } = $props();
 </script>
 
 {#await loadPart(load)}
-  {#if loading}<Loading />{/if}
+  <Meanwhile />
 {:then { default: Part }}
   {@render children(Part)}
 {:catch error}

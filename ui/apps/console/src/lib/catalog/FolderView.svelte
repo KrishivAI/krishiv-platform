@@ -102,7 +102,7 @@
   {/if}
 
   <h2>{m.tabGrants()}</h2>
-  <Lazy load={grantsView} loading>
+  <Lazy load={grantsView} loading={Loading}>
     {#snippet children(GrantsView)}
       <GrantsView {ws} object="{kind}/{id}" />
     {/snippet}

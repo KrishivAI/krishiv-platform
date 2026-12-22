@@ -46,19 +46,19 @@
   >
 </svelte:head>
 {#if branches}
-  <Lazy load={branchesPage} loading>
+  <Lazy load={branchesPage} loading={Loading}>
     {#snippet children(BranchesPage)}
       <BranchesPage {ws} />
     {/snippet}
   </Lazy>
 {:else if deleted}
-  <Lazy load={deletedPage} loading>
+  <Lazy load={deletedPage} loading={Loading}>
     {#snippet children(DeletedPage)}
       {#key ws}<DeletedPage {ws} />{/key}
     {/snippet}
   </Lazy>
 {:else if newTable}
-  <Lazy load={newTablePage} loading>
+  <Lazy load={newTablePage} loading={Loading}>
     {#snippet children(NewTablePage)}
       {#key ws}<NewTablePage {ws} />{/key}
     {/snippet}
@@ -84,7 +84,7 @@
     {:else if found.kind === "catalog" || found.kind === "schema"}
       {@const kind = found.kind}
       <!-- Its own chunk: a table's page, the one opened most, does not load it. -->
-      <Lazy load={folderView} loading>
+      <Lazy load={folderView} loading={Loading}>
         {#snippet children(FolderView)}
           {#key found.id}<FolderView {ws} {kind} id={found.id} parts={segments} />{/key}
         {/snippet}
