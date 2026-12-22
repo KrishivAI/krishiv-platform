@@ -13,6 +13,9 @@
 //! Test files, test crates and items marked `#[cfg(test)]` are not read. It reads names, not types, so it does not
 //! see a connection that a dependency opens by itself. `platformd`'s `sends_nothing` test watches the running program
 //! for those.
+//!
+//! It also does not see a second destination added to a file that is in the list already, nor what a program that the
+//! platform starts connects to. A new client library needs its names here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -25,27 +28,34 @@ use crate::logging::{is_punct, line_of, past_item};
 /// Names that open a connection or look up a host wherever they are used.
 const NAMES: &[&str] = &[
     "HttpConnector",
+    "HttpsConnector",
     "PgPoolOptions",
     "SystemResolver",
     "TcpDial",
     "TcpSocket",
     "UdpSocket",
+    "hyper_rustls",
     "lookup_host",
+    "quinn",
     "reqwest",
     "to_socket_addrs",
 ];
 
 /// `Type::function` pairs that open a connection; a function also stands for the longer names that begin with it.
 const CALLS: &[(&str, &str)] = &[
+    ("Channel", "connect"),
     ("Client", "try_default"),
     ("Client", "try_from"),
     ("Config", "infer"),
     ("Docker", "connect_with"),
+    ("Endpoint", "client"),
     ("Endpoint", "from_"),
     ("Endpoint", "new"),
     ("PgConnection", "connect"),
     ("PgListener", "connect"),
     ("PgPool", "connect"),
+    ("Pool", "connect"),
+    ("Socket", "connect"),
     ("TcpStream", "connect"),
     ("net", "connect"),
 ];
@@ -391,6 +401,12 @@ mod tests {
                 "PgConnection::connect_with",
             ),
             ("use reqwest::Client;", "reqwest"),
+            ("use hyper_rustls::ConfigBuilderExt;", "hyper_rustls"),
+            ("fn f() { quinn::connect(a); }", "quinn"),
+            ("fn f() { Endpoint::client(a); }", "Endpoint::client"),
+            ("fn f() { Channel::connect(a); }", "Channel::connect"),
+            ("fn f() { Pool::connect_lazy(a); }", "Pool::connect_lazy"),
+            ("fn f() { Socket::connect(a); }", "Socket::connect"),
             (
                 "use krishiv_platform_outbound::{Rules, client::{Client, Limits}};",
                 "krishiv_platform_outbound::Client",

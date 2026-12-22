@@ -11,7 +11,8 @@
 //! that looks whole. It is counted and logged with the request's support id; its record stays `allowed`.
 //!
 //! **CSV** is RFC 4180: a header row, CRLF, UTF-8 without a byte order mark. `NULL` is an empty field and an empty
-//! string is `""`; every value is the text the result page shows. **Parquet** has the engine's own types.
+//! string is `""`, so a `NULL` in a result of one column is an empty line; every value is the text the result page
+//! shows, also one that a spreadsheet would read as a formula. **Parquet** has the engine's own types.
 
 use axum::body::Body;
 use axum::http::HeaderValue;
@@ -74,11 +75,9 @@ pub(super) async fn download(
         Ok(first) => first,
         Err(e) => return Err(failed(api, owner, &recorder, &row, format, e).await),
     };
-    // Exact only when the first page is the whole result: the engine reports no count of its own.
-    let rows = first.next.is_none().then(|| first.sent.to_string());
     let named = Named::of(&row);
-    let mut details = vec![("format", format.name())];
-    details.extend(rows.as_deref().map(|n| ("rows", n)));
+    // No row count: the statement's row stores none, and the record is made before the pages are read.
+    let details = [("format", format.name())];
     let mut tx = begin(api, owner).await?;
     recorder
         .record(&mut tx, &super::RESULT, &named.on(&details))
@@ -136,7 +135,8 @@ impl Named {
     }
 }
 
-/// The `failed` record of a download refused with `error`, and the answer: `error`.
+/// The `failed` record of a download refused with `error`, and the answer: `error`, or why the record could not be
+/// written ([`Attempt::failed`]).
 async fn failed(
     api: &StatementApi,
     owner: &Owner,
@@ -149,8 +149,10 @@ async fn failed(
         Ok(tx) => Attempt::begin(tx).await,
         Err(e) => Err(e),
     };
-    let Ok(attempt) = attempt else {
-        return error;
+    let attempt = match attempt {
+        Ok(attempt) => attempt,
+        Err(unrecorded) if error.0.status() < 500 => return unrecorded,
+        Err(_) => return error,
     };
     let named = Named::of(row);
     let details = [("format", format.name())];

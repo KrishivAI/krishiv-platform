@@ -30,7 +30,8 @@ The console loads its scripts, styles and fonts from `platformd` itself, not fro
 ## What the installer downloads
 
 `install.sh` downloads the release's files and Docker downloads the container images from GitHub. The installed
-platform does not look for newer ones.
+platform does not look for newer ones. When `cosign` is installed, the installer also runs it to verify the
+files' signatures, and `cosign` can contact the Sigstore services for that.
 
 ## How this is checked
 
@@ -39,3 +40,5 @@ Two checks in the platform's repository hold this page to the code:
 - `cargo xtask outbound-calls` fails when a source file can open a connection and its destination is not in the table.
 - The test `a_default_platformd_connects_to_its_database_only` starts `platformd` with its default settings, sets up
   an admin and records every address the program connects to. Any address other than the database's fails it.
+  It runs every night on Linux and covers what those settings start, from the start of the program until 20 seconds
+  after the setup. It does not cover features that an admin turns on later: the table lists those.

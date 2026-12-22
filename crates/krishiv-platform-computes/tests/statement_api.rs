@@ -1908,16 +1908,15 @@ async fn a_csv_download_has_every_page_and_leaves_one_record() -> TestResult {
         json!(["result.download", "allowed", null])
     );
     assert_eq!(all[0]["object"], json!(["statement", id]));
-    // More than one page: the count is not known when the record is made, and is left out.
     assert_eq!(all[0]["details"], json!({"format": "csv"}));
 
-    // One page is the whole result: the record has its count. A result without rows is its header.
+    // A result without rows is its header.
     w.engine.script().pages.push_back(page(0, None));
     let (status, _, body, whole) = download(&w, &id, "csv", w.principal).await?;
     assert_eq!((status, whole), (StatusCode::OK, true));
     assert_eq!(String::from_utf8(body)?, "n\r\n");
     let all = downloads(&w).await?;
-    assert_eq!(all[1]["details"], json!({"format": "csv", "rows": "0"}));
+    assert_eq!(all[1]["details"], json!({"format": "csv"}));
 
     // A page read leaves no record.
     w.engine.script().pages.push_back(page(1, None));

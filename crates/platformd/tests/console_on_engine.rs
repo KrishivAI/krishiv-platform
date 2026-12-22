@@ -44,6 +44,16 @@ fn end_members(root: &Path) {
     }
 }
 
+/// The engine release that this platform is tested against.
+fn pinned_engine_version() -> Result<String, Box<dyn Error>> {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engine-version.toml");
+    let pinned: toml::Table = toml::from_str(&std::fs::read_to_string(file)?)?;
+    let version = pinned.get("version").and_then(toml::Value::as_str);
+    Ok(version
+        .ok_or("engine-version.toml has no version")?
+        .to_owned())
+}
+
 /// Run it with a built console (`pnpm build` in `ui/apps/console`), Docker, and
 /// `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E
 /// 'test(=a_new_install_answers_a_query_in_the_browser)'`. The merge queue runs it with the pinned engine.
@@ -78,7 +88,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {
                 artifact: EngineArtifact::Binary(engine.into()),
-                version: "0.3.2".into(),
+                version: pinned_engine_version()?,
                 member_id: false,
                 catalogs: false,
             },
