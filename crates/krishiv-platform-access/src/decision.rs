@@ -77,7 +77,7 @@ pub enum Kind {
     StreamingTable,
     /// A volume.
     Volume,
-    /// A folder of a volume, by its path (`catalog.md` §5.1a): a child of the volume, or of a folder above it.
+    /// A folder of a volume, by its path: a child of the volume, or of a folder above it.
     VolumePath,
     /// A function.
     Function,
@@ -409,7 +409,7 @@ pub struct Node {
 
 /// The [`Kind::VolumePath`] nodes of `path` inside the volume `volume` (its id), outermost first: one for every
 /// folder the path goes through, the path's own folder too when it ends with `/`. A grant on a folder is a row on
-/// its node, so it reaches everything below by the same rule as any other parent (`catalog.md` §5.1a).
+/// its node, so it reaches everything below by the same rule as any other parent.
 pub fn folder_nodes(volume: &str, path: &str) -> impl Iterator<Item = Node> {
     path.match_indices('/').map(move |(slash, _)| Node {
         kind: Kind::VolumePath,
