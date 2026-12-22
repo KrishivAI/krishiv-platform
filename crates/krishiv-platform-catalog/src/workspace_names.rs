@@ -7,12 +7,15 @@
 //! with the new name, so no other workspace of the organization may take the old one and be reached by mistake. The
 //! workspace itself may take it back.
 
-use krishiv_platform_api::catalog_names::{CatalogNames, NamedFuture, WorkspaceNamed};
+use krishiv_platform_api::catalog_names::{
+    CatalogNames, NamedFuture, WorkspaceMade, WorkspaceNamed,
+};
 use krishiv_platform_api::store_error;
 use krishiv_platform_types::ApiError;
 use krishiv_platform_types::names::ResourceNameError;
 use sqlx::PgConnection;
 
+use crate::defaults::{self, create_default_catalogs};
 use crate::names::reserved_catalog_name;
 
 /// The days an old name is held.
@@ -43,6 +46,32 @@ impl CatalogNames for WorkspaceNames {
             }
         })
     }
+
+    fn made<'a>(&'a self, conn: &'a mut PgConnection, made: WorkspaceMade<'a>) -> NamedFuture<'a> {
+        Box::pin(async move { furnish(conn, made).await.map_err(failed) })
+    }
+}
+
+/// The default catalogs are the workspace's rows, so the transaction is scoped to it while they are written.
+async fn furnish(conn: &mut PgConnection, made: WorkspaceMade<'_>) -> Result<(), sqlx::Error> {
+    let before: String =
+        sqlx::query_scalar("SELECT coalesce(current_setting('krishiv.workspace_id', true), '')")
+            .fetch_one(&mut *conn)
+            .await?;
+    let scope = "SELECT set_config('krishiv.workspace_id', $1, true)";
+    sqlx::query(scope)
+        .bind(made.workspace_id.to_string())
+        .execute(&mut *conn)
+        .await?;
+    let workspace = defaults::Workspace {
+        org_id: made.org_id,
+        workspace_id: made.workspace_id,
+        name: made.name,
+        owner_id: made.owner_id,
+    };
+    create_default_catalogs(conn, workspace).await?;
+    sqlx::query(scope).bind(before).execute(conn).await?;
+    Ok(())
 }
 
 fn failed(error: sqlx::Error) -> ApiError {

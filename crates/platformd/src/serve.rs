@@ -979,6 +979,9 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
+    .with_catalog(Arc::new(
+        krishiv_platform_catalog::workspace_names::WorkspaceNames,
+    ))
     .with_mcp_signer(signer.clone())
     .with_compute_tokens(
         Arc::new(DecisionStatements::new(store.clone(), Arc::clone(&clock))),
@@ -1649,6 +1652,8 @@ impl Started {
         let mut housekeeping = tokio::spawn({
             let stop = at(staged.clone(), 1);
             let stop_copies = at(staged.clone(), 1);
+            let stop_filling = at(staged.clone(), 1);
+            let defaults = krishiv_platform_catalog::defaults::Backfill::new(self.store.clone());
             async move {
                 let copying = async {
                     if let Some(copies) = &mut copies {
@@ -1663,7 +1668,14 @@ impl Started {
                         }
                     }
                 });
-                tokio::join!(passes, copying);
+                // Workspaces made before they were given default catalogs get them here.
+                let filling = async {
+                    tokio::select! {
+                        () = stop_filling => {}
+                        () = defaults.run(|e| log_error("default_catalogs_failed", None, e)) => {}
+                    }
+                };
+                tokio::join!(passes, copying, filling);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.
