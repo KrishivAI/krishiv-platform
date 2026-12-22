@@ -7,14 +7,14 @@ import { ended } from "#lib/access/ends.ts";
 import { managesQuery } from "#lib/access/manages.ts";
 import { grantsQuery } from "#lib/access/model.ts";
 import { addressName, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
-import { keys } from "#lib/query.ts";
+import { shareKeys } from "./keys.ts";
 import { inCatalog } from "./words.ts";
 
 export type Parent = { object: string; kind: string; name: string };
 
 /** The visible parents of a catalog object, nearest first; one the caller cannot read is left out. */
 export const parentsQuery = (client: QueryClient, ws: string, kind: string, name: string) => ({
-  queryKey: keys.shareParents(ws, name),
+  queryKey: shareKeys.parents(ws, name),
   queryFn: async (): Promise<Parent[]> => {
     const parts = nameParts(name);
     const above = parts.slice(1).map((_, i) => parts.slice(0, parts.length - 1 - i));
@@ -37,7 +37,7 @@ export const missingQuery = (
   grantee: string,
   parents: readonly Parent[] | undefined,
 ) => ({
-  queryKey: keys.shareMissing(ws, object, grantee),
+  queryKey: shareKeys.missing(ws, object, grantee),
   queryFn: async (): Promise<Parent[]> => {
     const now = Date.now();
     const closed = await Promise.all(

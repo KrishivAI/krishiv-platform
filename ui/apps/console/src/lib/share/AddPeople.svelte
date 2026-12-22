@@ -11,11 +11,11 @@
   import type { components } from "#lib/api/schema.gen.ts";
   import * as m from "#lib/i18n/gen/share.ts";
   import { rememberShareLevel, shareLevel } from "#lib/prefs.ts";
-  import { keys } from "#lib/query.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { shareKeys } from "./keys.ts";
   import { agentLevels, kindOf, levelsOf, type Level } from "./levels.ts";
   import { levelText, levelWord } from "./words.ts";
   import { share } from "./write.ts";
@@ -49,7 +49,7 @@
     return () => clearTimeout(timer);
   });
   const search = createQuery(() => ({
-    queryKey: keys.shareSearch(ws, debounced),
+    queryKey: shareKeys.search(ws, debounced),
     queryFn: async () =>
       body(await api.GET("/api/v1/w/{ws}/principals", { params: { path: { ws }, query: { q: debounced } } })).items,
     enabled: debounced !== "",

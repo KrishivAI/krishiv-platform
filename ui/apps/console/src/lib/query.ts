@@ -56,18 +56,9 @@ export const keys = {
   accessMembers: (ws: string) => ["w", ws, "workspace_member", "list"] as const,
   /** The picker's answer for Add members: what it finds follows no event. */
   principalSearch: (ws: string, q: string) => ["w", ws, "principal_search", q] as const,
-  /** The Share dialog's picker: the workspace's own people, not the organization's. */
-  shareSearch: (ws: string, q: string) => ["w", ws, "principal_search", "here", q] as const,
   accessRoles: (ws: string) => ["w", ws, "role_binding", "list"] as const,
   /** Every grants answer of the workspace, for a change that touches one object or what it inherits. */
   grantAll: (ws: string) => ["w", ws, "grant"] as const,
-  /** Shared with me and Shared by me: a grant given or removed changes them. */
-  shared: (ws: string, direction: string, kind: string) => ["w", ws, "grant", "~shared", direction, kind] as const,
-  /** The parents a person cannot open, for the Share dialog: a grant on one of them changes it. */
-  shareMissing: (ws: string, object: string, grantee: string) =>
-    ["w", ws, "grant", "~missing", object, grantee] as const,
-  /** The schema and catalog that hold a name, with their ids. */
-  shareParents: (ws: string, name: string) => ["w", ws, "share_parents", name] as const,
   grants: (ws: string, object: string, grantee: string) => ["w", ws, "grant", object, grantee] as const,
   /** Whether the caller holds MANAGE on an object (its own `access:explain`): under `grant`, so a change reads it again. */
   manages: (ws: string, object: string) => ["w", ws, "grant", object, "~manage"] as const,

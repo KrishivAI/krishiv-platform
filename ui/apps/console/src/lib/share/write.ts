@@ -14,8 +14,10 @@ type Change = { object: string; grantee: string; verbs: string[]; kind?: string 
 const give = async (ws: string, change: Change, expires_at: string | null) =>
   body(await api.POST("/api/v1/w/{ws}/grants", { params: { path: { ws } }, body: { ...change, expires_at } }));
 
-const take = async (ws: string, change: Change) =>
-  body(await api.DELETE("/api/v1/w/{ws}/grants", { params: { path: { ws } }, body: change }));
+/** The answer has no body; a refusal is thrown by the client. */
+async function take(ws: string, change: Change): Promise<void> {
+  await api.DELETE("/api/v1/w/{ws}/grants", { params: { path: { ws } }, body: change });
+}
 
 /** Gives `level` to somebody without direct access. It has no end, also where an ended grant of theirs had one. */
 export const share = (ws: string, object: string, grantee: string, level: Level) =>

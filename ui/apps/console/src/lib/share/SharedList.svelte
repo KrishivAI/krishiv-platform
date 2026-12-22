@@ -12,12 +12,12 @@
   import { api, body } from "#lib/api/client.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";
-  import { keys } from "#lib/query.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { shareKeys } from "./keys.ts";
   import { kindOf } from "./levels.ts";
   import { shares } from "./people.ts";
   import { kindName, levelWord, pageOf, SHARED_KINDS } from "./words.ts";
@@ -30,7 +30,7 @@
   const kind = $derived(SHARED_KINDS.find((k) => k === page.url.searchParams.get("kind")) ?? "");
 
   const list = createInfiniteQuery(() => ({
-    queryKey: keys.shared(ws, direction, kind),
+    queryKey: shareKeys.shared(ws, direction, kind),
     queryFn: async ({ pageParam }) =>
       body(
         await api.GET("/api/v1/w/{ws}/shared", {

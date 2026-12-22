@@ -243,6 +243,7 @@ test("one's own Can manage goes only after asking", async ({ page }) => {
   await level(page, "Asha Rao").selectOption("view");
   await ask.getByRole("button", { name: "Change my access" }).click();
   await expect(level(page, "Asha Rao")).toHaveValue("view");
+  await expect(dialog(page).getByText("Asha Rao: Can view.")).toBeAttached();
   expect(writes.map((w) => w.method)).toEqual(["POST", "DELETE"]);
 });
 
