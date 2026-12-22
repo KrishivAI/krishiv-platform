@@ -294,7 +294,6 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("resume_job", [404, 404, 404, 200]),
     ("retry_workspace", [403, 403, 403, 409]),
     ("send_product_events", [202, 202, 202, 202]),
-    ("set_flag_rule", [403, 403, 403, 404]),
     ("revoke_my_sessions", [204, 204, 204, 204]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
     ("run_job", [404, 404, 404, 202]),
