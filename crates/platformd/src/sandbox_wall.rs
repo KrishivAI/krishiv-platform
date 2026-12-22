@@ -76,6 +76,8 @@ pub fn wall_ports(
         egress: _,
         oidc_secrets: _,
         admission: _,
+        // It opens no listener: its agents are processes of this machine.
+        sandboxes: _,
     } = config;
     let listeners = [
         ("public", Some(public)),
@@ -146,6 +148,7 @@ mod tests {
             programs_socket: None,
             compute_internal: compute_internal.map(|address| address.parse().unwrap()),
             authority_dir: None,
+            sandboxes: None,
             computes: None,
             storage_root: None,
             samples_dir: None,

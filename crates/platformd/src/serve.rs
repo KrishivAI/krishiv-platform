@@ -190,6 +190,8 @@ use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::ProgramEngine;
+use crate::sandbox_loop::{self, LocalSandboxSettings};
+use crate::sandbox_seams::SignerTokens;
 use crate::settings_file::Settings;
 use crate::statement_access::DecisionStatements;
 use crate::system_health::{
@@ -428,6 +430,9 @@ pub struct ServeConfig {
     pub authority_dir: Option<PathBuf>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
     pub computes: Option<Computes>,
+    /// The sandbox manager's settings over `local-process` ([`crate::sandbox_loop`]); `None`: no manager, so a
+    /// sandbox asked to start stays starting.
+    pub sandboxes: Option<LocalSandboxSettings>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
@@ -486,6 +491,7 @@ impl ServeConfig {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         let computes = Computes::from_vars(&var)?;
+        let sandboxes = LocalSandboxSettings::from_vars(&var)?;
         if let Some(computes) = &computes
             && authority_dir.is_none()
         {
@@ -517,6 +523,7 @@ impl ServeConfig {
                 None => None,
             },
             authority_dir,
+            sandboxes,
             computes,
             storage_root: var(STORAGE_ROOT)
                 .filter(|root| !root.is_empty())
@@ -790,6 +797,8 @@ pub struct Started {
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
+    /// The sandbox manager's settings and clock; `run` starts it only with an authority.
+    sandbox_manager: Option<(LocalSandboxSettings, Arc<dyn Clock>)>,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
 }
@@ -954,6 +963,10 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let signer = TokenSignerSlot::default();
     computes.metrics = Arc::clone(&metrics);
     // Setup's redeem also makes the compute `default` (I12).
+    let sandbox_manager = config
+        .sandboxes
+        .clone()
+        .map(|settings| (settings, Arc::clone(&clock)));
     let auth = AuthApi::new(
         store.clone(),
         sign_in_host(&config.console_url),
@@ -1317,6 +1330,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
+        sandbox_manager,
         admission: config.admission,
     })
 }
@@ -1632,6 +1646,33 @@ impl Started {
                 }
             }
         });
+        // The sandbox manager stops with the compute loop. A sandbox it leaves behind ends with its lease.
+        let mut manager = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let setup = match (self.sandbox_manager, self.authority.clone()) {
+                (Some((settings, clock)), Some(authority)) => Some((
+                    sandbox_loop::Deps {
+                        store: self.store.clone(),
+                        authority,
+                        tokens: Arc::new(SignerTokens(self.signer.clone())),
+                        clock,
+                        metrics: Arc::clone(&self.ready.metrics),
+                    },
+                    settings,
+                )),
+                (Some(_), None) => {
+                    log("sandbox_manager", "not started: no install authority");
+                    None
+                }
+                (None, _) => None,
+            };
+            async move {
+                match setup {
+                    Some((deps, settings)) => sandbox_loop::run(deps, settings, stop).await,
+                    None => stop.await,
+                }
+            }
+        });
         // Members of this machine reach the listener at its bound (loopback) address.
         let compute_internal_url = compute_internal_addr.map(|addr| format!("http://{addr}"));
         // The compute loop stops with the housekeeping loop, at the first stage (a pass has no bound either).
@@ -1743,6 +1784,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut manager).await {
+            log("sandbox_manager_failed", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

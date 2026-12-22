@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! What the sandbox manager asks the rest of the platform: [`OwnerRights`], whether the owner of a sandbox may still
-//! have it, and [`StoredSettings`], the workspace's settings it starts with.
+//! have it, [`StoredSettings`], the workspace's settings it starts with, and [`SignerTokens`], the workspace tokens
+//! its agent holds.
 //!
 //! **Fail closed.** A question the store cannot answer is "not decided" and never "yes": a new sandbox does not
 //! start, and a running one keeps the files it has until they expire.
@@ -9,12 +10,18 @@
 use std::fmt;
 use std::sync::Arc;
 
+use jiff::Timestamp;
+
 use krishiv_platform_access::decide::{RoleCheck, Standing};
 use krishiv_platform_api::sandboxes::{RequestedBy, SandboxKey};
+use krishiv_platform_api::workspace_token::{JobAttempt, SandboxRun, Subject};
 use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_computes::compute_api::{ComputeAccess, Privilege};
+use krishiv_platform_identity::compute_token::SignerSlot;
+use krishiv_platform_identity::signer::SandboxIdentity;
 use krishiv_platform_sandbox_backend::Profile;
 use krishiv_platform_sandboxes::identity::Owners;
+use krishiv_platform_sandboxes::identity::{Tokens, WorkspaceToken};
 use krishiv_platform_sandboxes::network::WorkspaceNetwork;
 use krishiv_platform_sandboxes::row::Row;
 use krishiv_platform_sandboxes::seams::{
@@ -25,6 +32,7 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_tenancy::sandbox_settings::{SandboxSettingsError, sandbox_settings};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ComputeId, OrgId, PlatformId, WorkspaceId};
+use krishiv_sandbox_protocol::Sensitive;
 use uuid::Uuid;
 
 use crate::computes_mount::RoleComputes;
@@ -166,18 +174,82 @@ fn settings_cause(error: SandboxSettingsError) -> Cause {
     }
 }
 
+/// Workspace tokens for sandboxes, signed by the signer `serve` already mints compute tokens with.
+pub(crate) struct SignerTokens(pub(crate) SignerSlot);
+
+impl Tokens for SignerTokens {
+    fn workspace_token<'a>(
+        &'a self,
+        sandbox: &'a Row,
+        by: &'a RequestedBy,
+        now: Timestamp,
+    ) -> SeamFuture<'a, WorkspaceToken, IdentityError> {
+        Box::pin(async move {
+            let run = match by {
+                RequestedBy::Notebook(_) => SandboxRun::Session,
+                RequestedBy::Run {
+                    job,
+                    run,
+                    task,
+                    repair_pass,
+                    attempt,
+                } => SandboxRun::Task(JobAttempt {
+                    job_id: job.as_uuid(),
+                    job_run_id: run.as_uuid(),
+                    task_key: task.clone(),
+                    task_repair_pass: *repair_pass,
+                    task_attempt: *attempt,
+                }),
+                // Its token names a working copy and a remote, which `git_sandbox_token` signs.
+                RequestedBy::GitOperation { .. } => {
+                    return Err(IdentityError::Unavailable(
+                        "a Git sandbox takes no workspace token".to_owned(),
+                    ));
+                }
+            };
+            let Some(compute) = sandbox.compute else {
+                return Err(IdentityError::Unavailable(
+                    "the sandbox has no compute".to_owned(),
+                ));
+            };
+            let Some(signer) = self.0.get() else {
+                return Err(IdentityError::Unavailable(
+                    "the platform signer is not loaded".to_owned(),
+                ));
+            };
+            let subject = Subject {
+                org_id: sandbox.key.org.as_uuid(),
+                workspace_id: sandbox.key.workspace,
+                principal_id: sandbox.owner,
+            };
+            let identity =
+                SandboxIdentity::new(subject, compute.as_uuid(), sandbox.key.id.as_uuid(), run);
+            let minted = signer.sandbox_token(identity, now.into()).map_err(|e| {
+                IdentityError::Unavailable(format!("the token was not signed: {e}"))
+            })?;
+            Ok(WorkspaceToken {
+                text: Sensitive::new(minted.token.expose()),
+                expires_at: minted.expires_at,
+            })
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
     use std::error::Error;
-    use std::time::Duration;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, SystemTime};
 
+    use krishiv_platform_api::sandboxes::SandboxState;
     use krishiv_platform_computes::compute_api::ComputePrincipal;
     use krishiv_platform_computes::start::Outside;
-    use krishiv_platform_sandbox_backend::{AllowedHost, Isolation};
+    use krishiv_platform_identity::signer::Signer;
+    use krishiv_platform_sandbox_backend::{AllowedHost, Isolation, SandboxSize};
     use krishiv_platform_store::queue::housekeeping::BoxFuture;
     use krishiv_platform_testkit::TestDb;
-    use krishiv_platform_types::{ApiError, ErrorCode, SandboxId};
+    use krishiv_platform_types::{ApiError, ErrorCode, JobId, RunId, SandboxId};
 
     use super::*;
 
@@ -420,6 +492,92 @@ mod tests {
             cause.as_str(),
             "a value this version cannot read in the setting sandbox.idle_limits"
         );
+        Ok(())
+    }
+
+    /// A row of which only the key, the owner and the compute are read.
+    fn a_row(compute: Option<ComputeId>, now: Timestamp) -> Row {
+        Row {
+            key: SandboxKey {
+                org: OrgId::from_uuid(Uuid::new_v4()),
+                workspace: WorkspaceId::from_uuid(Uuid::new_v4()),
+                id: SandboxId::from_uuid(Uuid::new_v4()),
+            },
+            profile: Profile::Session,
+            owner: Uuid::new_v4(),
+            requested_by: serde_json::Value::Null,
+            compute,
+            size: SandboxSize {
+                cpu_millis: 1,
+                memory_bytes: 1,
+                disk_bytes: 1,
+            },
+            state: SandboxState::Starting,
+            state_since: now,
+            stop: None,
+            problem: None,
+            end: None,
+            finished_at: None,
+            backend: None,
+            sandbox: None,
+            control_key: None,
+            lease_until: now,
+            last_keep_at: None,
+            last_activity_at: now,
+            idle_limit: None,
+            hard_limit_at: now,
+            deadline: false,
+            created_at: now,
+            operation: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_workspace_token_is_signed_for_a_notebook_and_a_run_only() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let keys = dir.path().join("authority");
+        std::fs::create_dir(&keys)?;
+        std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o700))?;
+        let (signer, _) = Signer::load_or_create(&keys, SystemTime::now())?;
+        let slot = SignerSlot::default();
+        let tokens = SignerTokens(slot.clone());
+        let now = Timestamp::now();
+        let sandbox = a_row(Some(ComputeId::from_uuid(Uuid::new_v4())), now);
+        let notebook = RequestedBy::Notebook(Uuid::new_v4());
+        let run = RequestedBy::Run {
+            job: JobId::from_uuid(Uuid::new_v4()),
+            run: RunId::from_uuid(Uuid::new_v4()),
+            task: "load".to_owned(),
+            repair_pass: 0,
+            attempt: 1,
+        };
+
+        let early = tokens.workspace_token(&sandbox, &notebook, now).await;
+        assert!(
+            matches!(early, Err(IdentityError::Unavailable(_))),
+            "no signer yet: {early:?}"
+        );
+        slot.put(Arc::new(signer));
+        for by in [&notebook, &run] {
+            let token = tokens.workspace_token(&sandbox, by, now).await?;
+            assert!(!token.text.expose().is_empty(), "{by:?}");
+            assert!(token.expires_at > now, "{by:?}");
+        }
+
+        let git = RequestedBy::GitOperation {
+            copy: Uuid::new_v4(),
+            operation: Uuid::new_v4(),
+            host: "git.example".to_owned(),
+            port: 443,
+        };
+        let none = a_row(None, now);
+        for (row, by) in [(&sandbox, &git), (&none, &notebook)] {
+            let refused = tokens.workspace_token(row, by, now).await;
+            assert!(
+                matches!(refused, Err(IdentityError::Unavailable(_))),
+                "{by:?}: {refused:?}"
+            );
+        }
         Ok(())
     }
 }
