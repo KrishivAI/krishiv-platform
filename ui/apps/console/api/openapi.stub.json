@@ -23164,6 +23164,25 @@
             "enum": ["not_checked", "dns", "connection_refused", "timeout", "tls_refused", "bad_answer", null],
             "description": "A `registered` compute's last health check, null while `running` and for every other backend. `not_checked`: no answer yet, or the last one older than 90 s."
           },
+          "last_failure": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "description": "A short word, such as `start_failed` or `crashed`."
+              },
+              "message": {
+                "type": ["string", "null"],
+                "description": "What the engine or the backend said last; can be several lines."
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": ["reason", "message", "at"],
+            "description": "Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute."
+          },
           "start_refusal": {
             "oneOf": [
               {

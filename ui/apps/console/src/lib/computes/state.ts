@@ -10,8 +10,10 @@ type ComputeSize = components["schemas"]["ComputeSize"];
 
 export type Tone = "ok" | "info" | "warn" | "err" | "plain";
 
+export type StateView = { word: string; tone: Tone; busy: boolean };
+
 /** The word and badge tone of a page state; a busy state's badge is `live` (it moves). */
-export function stateView(state: ComputeState): { word: string; tone: Tone; busy: boolean } {
+export function stateView(state: ComputeState): StateView {
   switch (state) {
     case "running":
       return { word: m.stateRunning(), tone: "ok", busy: false };
