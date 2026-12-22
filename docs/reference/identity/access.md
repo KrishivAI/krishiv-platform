@@ -117,7 +117,7 @@ A role is a named set of grants. A role has no end: it holds until someone chang
 | Role | Where | What it is |
 |---|---|---|
 | `viewer`, `operator`, `admin` | One workspace | Set at `/api/v1/w/{ws}/role-bindings/{principal}`. The admin of a workspace does not need to be an organization admin. An agent's role is not set there: it is a `viewer` of each workspace it is admitted to, until it is removed. |
-| `org_admin` | The organization | Set at `/api/v1/org/role-bindings/{principal}`. Manages people, teams and workspaces. It gives no right to data. |
+| `org_admin` | The organization | Set at `/api/v1/org/role-bindings/{principal}`. Manages people, teams and workspaces. It gives no right to data. An active person needs a credential that `sign_in.methods` accepts first; without one the call is `409 KRISHIV_ADMINS_WOULD_LOSE_ACCESS`. |
 
 ## Members of a workspace
 

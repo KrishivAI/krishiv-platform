@@ -2181,6 +2181,16 @@ class StatementPosition(TypedDict):
     stop: Required[int]
 
 
+class StatementToken(TypedDict):
+    """The page's statement token for one compute (HQ14-1): its audience is the compute's own, it lives 10 minutes and
+    is held in memory only."""
+
+    compute: Required[str]
+    endpoint: Required[str]
+    expires_at: Required[str]
+    token: Required["Secret"]
+
+
 class StatementsCapability(TypedDict):
     """`statements`: the compute's statement surface, as a page reads it before it mints a statement token."""
 
@@ -2748,6 +2758,8 @@ SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str
 
 Standing: TypeAlias = Union[Literal["owner", "org_admin"], str]
 
+StatementTokenRequest: TypeAlias = dict[str, Any]
+
 StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_statements", "engine_lacks_compute_audience", "job_compute", "registered"], str]
 
 SupportId: TypeAlias = str
@@ -3088,6 +3100,8 @@ __all__ = [
     "StatementBody",
     "StatementFailure",
     "StatementPosition",
+    "StatementToken",
+    "StatementTokenRequest",
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
@@ -3198,6 +3212,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
+    "create_statement_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/statement-tokens"),
     "create_tag": ("POST", "/api/v1/w/{ws}/tags"),
     "create_tag_policy": ("POST", "/api/v1/w/{ws}/tags/{tag}/policies"),
     "create_team": ("POST", "/api/v1/org/teams"),

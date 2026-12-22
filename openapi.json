@@ -9788,6 +9788,64 @@
         ],
         "type": "object"
       },
+      "StatementToken": {
+        "description": "The page's statement token for one compute (HQ14-1): its audience is the compute's own, it lives 10 minutes and\nis held in memory only.",
+        "properties": {
+          "compute": {
+            "description": "The compute (`cmp_...`).",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "Where the statement routes answer: the compute's `endpoints.statements`.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When it ends (RFC 3339). The page mints again before then, and after a `401`.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The token, for `Authorization: Bearer` on the compute's statement routes."
+          }
+        },
+        "required": [
+          "token",
+          "expires_at",
+          "compute",
+          "endpoint"
+        ],
+        "type": "object"
+      },
+      "StatementTokenRequest": {
+        "description": "`POST …/statement-tokens`: no body or `{}` for the page's statement token. `statement` and `space` together ask for a handle-bound one, which is not served yet (`400`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "`{}`: the page's statement token (HQ2).",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A token bound to one statement handle (HQ2a). Not served yet: `400`.",
+            "properties": {
+              "space": {
+                "description": "The space the statement runs in. Once this form is served, the caller needs `USE` on the space instead of `RUN` on the compute.",
+                "type": "string"
+              },
+              "statement": {
+                "description": "The statement handle the token is bound to.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "statement",
+              "space"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "StatementsCapability": {
         "description": "`statements`: the compute's statement surface, as a page reads it before it mints a statement token.",
         "properties": {
@@ -25029,6 +25087,107 @@
           }
         },
         "summary": "What Auto changed on the compute (USE; hidden means absent), newest first, kept 30 days.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/computes/{compute}/statement-tokens": {
+      "post": {
+        "operationId": "create_statement_token",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatementTokenRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatementToken"
+                }
+              }
+            },
+            "description": "The token.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The page's statement token (`RUN` on the compute). A handle-bound one (`statement` and `space`) is not served yet: `400`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
