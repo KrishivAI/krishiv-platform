@@ -9,6 +9,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -194,7 +195,7 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connect?connection=con_crm",
     ready: "Register a database",
-    controls: 20,
+    controls: CONNECTION_TEST_SERVED ? 20 : 19,
     part: "[id$='-schemas']",
     overrides: EXTERNAL,
   },
@@ -202,8 +203,8 @@ const PAGES: {
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 17,
-    part: "table",
+    controls: CONNECTION_TEST_SERVED ? 17 : 16,
+    part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
   // A table's Grants tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
