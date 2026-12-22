@@ -796,3 +796,47 @@ async fn a_list_above_the_granted_folders_shows_them_alone() -> TestResult {
     }
     Ok(())
 }
+
+/// Answers as the platform's check does, on a connection of the store's pool.
+struct FromThePool(krishiv_platform_store::Store, Uuid, Uuid);
+
+impl HoldsCheck for FromThePool {
+    fn holds<'a>(
+        &'a self,
+        _: &'a Caller,
+        _: &'static str,
+        _: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        Box::pin(async move {
+            let tx = self.0.workspace(self.1, self.2).await;
+            let tx = tx.map_err(|_| ApiError::new(ErrorCode::Internal, "No connection."))?;
+            drop(tx);
+            Ok(params.iter().any(|(n, v)| n == "path" && v == "in/"))
+        })
+    }
+}
+
+/// More listings at once than the pool has connections: none holds one while it asks for another.
+#[tokio::test]
+async fn listings_of_granted_folders_do_not_stall_the_pool() -> TestResult {
+    let v = volume().await?;
+    write(&v, "in/x.csv").await?;
+    person(&v).await?;
+    folder_grant(&v, "in/").await?;
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(Folder::new().backend.clone()),
+        Arc::new(FromThePool(v.db.store.clone(), v.org, v.ws)),
+    );
+    let app = mount_files(router(&v, "read", &vol_id(&v))?, &files)?
+        .finish((), FrameConfig::default())?;
+    let vol = vol_id(&v);
+    let one = || get(&app, v.ws, &vol, "");
+    let answers = tokio::join!(one(), one(), one(), one(), one(), one(), one(), one());
+    for answer in <[_; 8]>::from(answers) {
+        let (status, body) = answer?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    Ok(())
+}

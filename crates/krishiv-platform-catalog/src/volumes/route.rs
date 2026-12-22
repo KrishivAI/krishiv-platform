@@ -292,23 +292,22 @@ impl<B: StorageBackend> Files<B> {
             .map(|token| after_of(&page::decode(token, &filters, now)?))
             .transpose()?;
 
-        let mut tx = self
-            .store
-            .workspace(caller.org_id, workspace_id)
-            .await
-            .map_err(failed)?;
-        files::volume_at(&mut tx, volume_id)
-            .await
-            .map_err(failed)?
-            .ok_or_else(ApiError::not_found)?;
         let prefix = query.prefix.as_str();
-        // Above the folders the caller reads, the list is those folders alone.
+        // Above the folders the caller reads, the list is those folders alone. Each is asked with no transaction
+        // open: the answer takes a connection of the same pool, and listings that each held one while waiting for
+        // another would stall all of it.
         let under = if whole {
             None
         } else {
+            let mut tx = self
+                .store
+                .workspace(caller.org_id, workspace_id)
+                .await
+                .map_err(failed)?;
             let granted = files::granted_folders(&mut tx, volume_id, caller.principal_id, "read")
                 .await
                 .map_err(failed)?;
+            tx.commit().await.map_err(failed)?;
             let mut held: Vec<String> = Vec::new();
             for folder in granted {
                 let nested = held.last().is_some_and(|outer| folder.starts_with(outer));
@@ -326,6 +325,15 @@ impl<B: StorageBackend> Files<B> {
             }
             Some(held)
         };
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, workspace_id)
+            .await
+            .map_err(failed)?;
+        files::volume_at(&mut tx, volume_id)
+            .await
+            .map_err(failed)?
+            .ok_or_else(ApiError::not_found)?;
         let after = after.as_deref();
         let (found, folders, next) = if one_level {
             let level = match &under {
