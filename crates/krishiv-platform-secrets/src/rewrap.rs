@@ -7,6 +7,7 @@
 //! policy then changes fewer rows than were read and fails; it never commits an empty batch that looks finished.
 
 use krishiv_platform_ext::{RootKey, RootKeyRef, Wrapped};
+use krishiv_platform_types::log::Cause;
 use uuid::Uuid;
 
 use crate::aad::{self, SecretRow};
@@ -144,8 +145,19 @@ impl<R: RootKey> Secrets<R> {
         .rows_affected();
         if usize::try_from(changed) != Ok(read) {
             // Dropping the transaction takes the count back too.
-            tracing::warn!(%organization, %workspace, from, to = active.version, read, changed,
-                "a rewrap batch changed another number of rows than it read");
+            let cause = Cause::new("organization ")
+                .plain(&organization.to_string())
+                .words(", workspace ")
+                .plain(&workspace.to_string())
+                .words(", key version ")
+                .plain(&from.to_string())
+                .words(" to ")
+                .plain(&active.version.to_string())
+                .words(": read ")
+                .number(read)
+                .words(", changed ")
+                .plain(&changed.to_string());
+            tracing::warn!(cause = %cause, "a rewrap batch changed another number of rows than it read");
             return Err(SecretError::RewrapMismatch {
                 organization,
                 read,

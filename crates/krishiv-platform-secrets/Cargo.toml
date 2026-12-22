@@ -15,6 +15,7 @@ base64 = { workspace = true }
 getrandom = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-store = { workspace = true }
+krishiv-platform-types = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }
 sqlx = { workspace = true }
 thiserror = { workspace = true }

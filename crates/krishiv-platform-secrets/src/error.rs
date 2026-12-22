@@ -4,7 +4,9 @@
 
 use std::fmt;
 
+use krishiv_platform_ext::RootKeyError;
 use krishiv_platform_store::StoreError;
+use krishiv_platform_types::log::Cause;
 use uuid::Uuid;
 
 /// The level of the envelope that did not open.
@@ -18,13 +20,36 @@ pub enum Level {
     Value,
 }
 
-impl fmt::Display for Level {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl Level {
+    /// The level's name, for messages and the log.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
             Self::OrganizationKey => "organization key",
             Self::DataKey => "data key",
             Self::Value => "value",
-        })
+        }
+    }
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// What a root key's error is in the log: its kind and the ref, and of a provider's own words the length only.
+pub(crate) fn root_cause(error: &RootKeyError) -> Cause {
+    match error {
+        RootKeyError::Unavailable { key_ref, reason } => Cause::new("root key ")
+            .plain(key_ref)
+            .words(" is unavailable: ")
+            .length_of(reason),
+        RootKeyError::Refused { key_ref } => Cause::new("root key ")
+            .plain(key_ref)
+            .words(" refused the request"),
+        RootKeyError::NotOpened { key_ref } => Cause::new("root key ")
+            .plain(key_ref)
+            .words(" did not open the key"),
     }
 }
 

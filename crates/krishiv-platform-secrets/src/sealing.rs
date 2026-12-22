@@ -7,6 +7,7 @@
 //! caller with a transaction open would hold two connections at once; it seals first.
 
 use krishiv_platform_ext::RootKey;
+use krishiv_platform_types::log::Cause;
 use uuid::Uuid;
 
 use crate::aad;
@@ -66,8 +67,15 @@ impl<R: RootKey> Secrets<R> {
         let (wrapped, value) = sealed.parts().ok_or(SecretError::SealedUnreadable)?;
         let key = self.load_key(organization, version).await?;
         let failed = |level: Level| {
-            tracing::error!(%organization, purpose = purpose.label(), key_version = version, %level,
-                "KRISHIV_SECRET_UNREADABLE: a sealed value did not open");
+            let cause = Cause::new("organization ")
+                .plain(&organization.to_string())
+                .words(", ")
+                .words(purpose.label())
+                .words(", key version ")
+                .plain(&version.to_string())
+                .words(", at the ")
+                .words(level.name());
+            tracing::error!(cause = %cause, "KRISHIV_SECRET_UNREADABLE: a sealed value did not open");
             SecretError::Unreadable {
                 subject: organization,
                 version: u64::try_from(version).unwrap_or_default(),

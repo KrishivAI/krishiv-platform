@@ -7,6 +7,7 @@
 
 use krishiv_platform_ext::RootKey;
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_types::log::Cause;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -326,8 +327,17 @@ fn row_of(active: &ActiveKey, id: SecretId, version: u64) -> SecretRow {
 
 /// The failure of a tag, logged by its ids and level: it means a wrong key, an edited row or a bug.
 pub(crate) fn unreadable(row: &SecretRow, level: Level) -> SecretError {
-    tracing::error!(organization = %row.organization, workspace = %row.workspace, secret = %row.secret,
-        version = row.version, %level, "KRISHIV_SECRET_UNREADABLE: a secret did not open");
+    let cause = Cause::new("organization ")
+        .plain(&row.organization.to_string())
+        .words(", workspace ")
+        .plain(&row.workspace.to_string())
+        .words(", secret ")
+        .plain(&row.secret.to_string())
+        .words(", version ")
+        .plain(&row.version.to_string())
+        .words(", at the ")
+        .words(level.name());
+    tracing::error!(cause = %cause, "KRISHIV_SECRET_UNREADABLE: a secret did not open");
     SecretError::Unreadable {
         subject: row.secret,
         version: row.version,
