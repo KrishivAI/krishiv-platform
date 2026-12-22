@@ -875,7 +875,7 @@ async fn versions_are_listed_page_by_page_without_delete_markers() {
             latest: false,
         }]
     );
-    let next = page.next.expect("a second page");
+    let next = page.next.ok_or("a second page").unwrap();
     let page = backend.list_versions(&volume, Some(&next)).await.unwrap();
     assert_eq!(page.versions.len(), 1);
     assert_eq!(page.versions[0].key, "v/a b");

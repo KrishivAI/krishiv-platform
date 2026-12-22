@@ -12,6 +12,7 @@ pub mod files;
 pub mod git;
 pub mod handles;
 pub mod hidden;
+pub mod keeper;
 pub mod move_route;
 pub mod moves;
 pub mod path;

@@ -18,8 +18,9 @@
 //! [`VolumeCopies`] must run beside the routes: an uploaded file reaches its path, and a deleted one leaves it, by
 //! that worker only. Its marks are made with the install's own key
 //! ([`krishiv_platform_store::install::volume_copy_key`]). Over the object store it also runs the sweep that aborts
-//! uploads left open for a day ([`UploadSweep`]) and the one that clears the staging folders ([`StagingSweep`]); a
-//! folder takes no uploads.
+//! uploads left open for a day ([`UploadSweep`]), the one that clears the staging folders ([`StagingSweep`]) and the
+//! one that keeps the old versions of versioned volumes ([`VersionKeeper`]); a folder takes no uploads and keeps no
+//! versions.
 
 use std::error::Error;
 use std::fmt;
@@ -32,6 +33,9 @@ use krishiv_platform_catalog::volumes::copy_loop::{CopyLoop, CopyPass, Failure};
 use krishiv_platform_catalog::volumes::copy_mark::CopyKeys;
 use krishiv_platform_catalog::volumes::copy_worker::CopyError;
 use krishiv_platform_catalog::volumes::handles::HandleError;
+use krishiv_platform_catalog::volumes::keeper::{
+    self, KeeperError, KeeperPass, UnkeptVolume, VersionKeeper,
+};
 use krishiv_platform_catalog::volumes::route::{self, Files, mount_files};
 use krishiv_platform_catalog::volumes::staging::StagingError;
 use krishiv_platform_catalog::volumes::staging_sweep::{
@@ -140,6 +144,12 @@ impl VolumeStore {
                     Arc::clone(&backend),
                     Uuid::new_v4(),
                 );
+                let versions = VersionKeeper::new(
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    Arc::clone(&backend),
+                    Uuid::new_v4(),
+                );
                 let (router, copies) = over(backend, keys, router, store)?;
                 (
                     router,
@@ -147,6 +157,7 @@ impl VolumeStore {
                         copies: Box::new(copies),
                         sweep: Box::new(sweep),
                         staging: Box::new(staging),
+                        versions: Box::new(versions),
                         to_make,
                     },
                 )
@@ -226,6 +237,8 @@ pub enum VolumeCopies {
         sweep: Box<UploadSweep<StaticBackend<StoreTransport>>>,
         /// The sweep of the staging folders.
         staging: Box<StagingSweep<StaticBackend<StoreTransport>>>,
+        /// The keeper of old versions.
+        versions: Box<VersionKeeper<StaticBackend<StoreTransport>>>,
         /// The store whose bucket is still to be made; `None` when the bucket is the administrator's.
         to_make: Option<Arc<StaticBackend<StoreTransport>>>,
     },
@@ -244,24 +257,28 @@ impl VolumeCopies {
                 copies,
                 sweep,
                 staging,
+                versions,
                 ..
             } => {
                 copies.start().await?;
                 sweep.start().await?;
-                staging.start().await
+                staging.start().await?;
+                versions.start().await
             }
             Self::Folder(copies) => copies.start().await,
         }
     }
 
     /// Runs the worker until `shutdown` resolves; each file it could not move is logged and tried again. Beside it
-    /// the uploads left open are aborted, the staging folders are cleared and the install's own bucket is made.
+    /// the uploads left open are aborted, the staging folders are cleared, old versions are kept and the install's own
+    /// bucket is made.
     pub async fn run(&mut self, shutdown: impl Future<Output = ()>) {
         match self {
             Self::Bucket {
                 copies,
                 sweep,
                 staging,
+                versions,
                 to_make,
             } => {
                 let backend = to_make.take();
@@ -276,6 +293,7 @@ impl VolumeCopies {
                     () = copies.run(shutdown, report) => {}
                     () = sweep.run(report_sweep) => {}
                     () = staging.run(report_staging) => {}
+                    () = versions.run(report_keeper) => {}
                     () = making => {}
                 }
             }
@@ -384,6 +402,50 @@ fn not_cleared<'a>(
                 "{context}: the store did not delete {} of its objects, next try in {} h",
                 first.failed,
                 staging_sweep::PERIOD.as_hours()
+            ),
+            None,
+        ),
+    }
+}
+
+/// Logs what went wrong in a pass of the version keeper: one line for all its volumes, as a store that is down fails
+/// each of them.
+fn report_keeper(pass: Result<KeeperPass, StoreError>) {
+    const EVENT: &str = "volume_versions_not_kept";
+    let pass = match pass {
+        Err(e) => return log_error("volume_version_keeper_failed", None, &e),
+        Ok(pass) => pass,
+    };
+    let Some(first) = pass.unkept.first() else {
+        return;
+    };
+    let (text, driver) = not_kept(&pass.unkept, first);
+    match driver {
+        Some(driver) => log_error(EVENT, Some(&text), driver),
+        None => log(EVENT, &text),
+    }
+}
+
+/// What to say of the volumes whose versions are not all kept, as [`not_cleared`] says it of staging folders.
+fn not_kept<'a>(
+    all: &[UnkeptVolume],
+    first: &'a UnkeptVolume,
+) -> (String, Option<&'a (dyn Error + 'static)>) {
+    let context = format!(
+        "volumes left: {}, the first is volume {} workspace {}",
+        all.len(),
+        first.volume_id,
+        first.workspace_id
+    );
+    match &first.error {
+        Some(KeeperError::Store(e)) => (context, Some(e)),
+        Some(KeeperError::Db(e)) => (context, Some(e)),
+        Some(KeeperError::Storage(e)) => (format!("{context}: {}", storage_cause(e)), None),
+        None => (
+            format!(
+                "{context}: the store did not copy {} of its versions, next try in {} h",
+                first.failed,
+                keeper::PERIOD.as_hours()
             ),
             None,
         ),
@@ -510,6 +572,50 @@ mod tests {
             }));
         }
         report_staging(Err(StoreError::Database(sqlx::Error::PoolClosed)));
+    }
+
+    #[test]
+    fn versions_not_kept_are_told_in_one_line_without_a_key() {
+        let left = |failed, error| UnkeptVolume {
+            org_id: Uuid::nil(),
+            workspace_id: Uuid::nil(),
+            volume_id: Uuid::nil(),
+            failed,
+            error,
+        };
+        let id = Uuid::nil();
+        let told = |all: &[UnkeptVolume]| {
+            let (text, driver) = not_kept(all, &all[0]);
+            (text, driver.is_some())
+        };
+        let start = format!("volumes left: 1, the first is volume {id} workspace {id}");
+        let down = KeeperError::Storage(StorageError::WriteTimeout {
+            key: "o/1/w/2/v/3/files/salaries.csv".to_owned(),
+        });
+        assert_eq!(
+            told(&[left(0, Some(down))]),
+            (format!("{start}: the store did not answer in time"), false)
+        );
+        assert_eq!(
+            told(&[left(3, None)]),
+            (
+                format!("{start}: the store did not copy 3 of its versions, next try in 24 h"),
+                false
+            )
+        );
+        for error in [
+            KeeperError::Db(sqlx::Error::PoolClosed),
+            KeeperError::Store(StoreError::Database(sqlx::Error::PoolClosed)),
+        ] {
+            assert_eq!(told(&[left(0, Some(error))]), (start.clone(), true));
+        }
+        for unkept in [vec![], vec![left(3, None)]] {
+            report_keeper(Ok(KeeperPass {
+                unkept,
+                ..KeeperPass::default()
+            }));
+        }
+        report_keeper(Err(StoreError::Database(sqlx::Error::PoolClosed)));
     }
 
     #[test]
