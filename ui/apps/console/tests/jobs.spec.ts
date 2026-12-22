@@ -290,6 +290,29 @@ test("Repair of a job changed since: either version, each with its own tasks; a 
   expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
 });
 
+test("Repair again after an answer that did not come sends the same key", async ({ page }) => {
+  const stubs = await open(page, RUN_PAGE, {
+    [`POST ${API}/runs/run_212:repair`]: {
+      status: 503,
+      json: { error: { code: "unavailable", message: "Try again." } },
+    },
+  });
+  const keys = () =>
+    stubs.sent
+      .filter((s) => s.method === "POST" && s.path === `${API}/runs/run_212:repair`)
+      .map((s) => s.request.headers()["idempotency-key"]);
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const go = dialog.getByRole("button", { name: "Run 2 tasks" });
+  await go.click();
+  await expect(dialog).toContainText("The run was not repaired");
+  await expect.poll(() => keys().length).toBe(1);
+  await go.click();
+  await expect.poll(() => keys().length).toBe(2);
+  expect(keys()[0]).toBeTruthy();
+  expect(keys()[1]).toBe(keys()[0]);
+});
+
 const SESSION_OPEN = {
   status: 409,
   json: {

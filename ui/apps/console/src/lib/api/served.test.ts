@@ -138,6 +138,9 @@ describe("the routes the console calls", () => {
 
   it("open Backfill on a job exactly when the server answers all of it", () => {
     expect(BACKFILL_SERVED).toBe(WAITING["JB-2 backfill"]?.every((c) => served.has(c)) ?? true);
+    // Its progress lists one backfill's runs, and the server refuses a filter it does not know.
+    const runs = description.paths["/api/v1/w/{ws}/runs"] as { get: { parameters?: { name?: string }[] } };
+    if (BACKFILL_SERVED) expect(runs.get.parameters?.map((p) => p.name)).toContain("backfill");
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {

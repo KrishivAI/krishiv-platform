@@ -14171,7 +14171,7 @@ export interface operations {
         state?: string;
         /** @description Runs of one trigger kind. Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet. */
         trigger?: string;
-        /** @description Runs of one backfill (`bf_…`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet. */
+        /** @description Runs of one backfill (`bf_…`). Not served yet: the server refuses it until the backfill routes land. */
         backfill?: string;
       };
       header?: never;

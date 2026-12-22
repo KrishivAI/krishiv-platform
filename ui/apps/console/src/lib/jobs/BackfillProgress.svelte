@@ -26,6 +26,12 @@
   const live = $derived(isOpen(b));
   const done = $derived(progressOf(b));
   const runs = createQuery(() => backfillRunsQuery(ws, b.id, live));
+  // The polling stops with the backfill, and its last read may be older than the last runs' ends: one more read.
+  let wasLive = false;
+  $effect(() => {
+    if (wasLive && !live) void client.invalidateQueries({ queryKey: jobKeys.backfillRuns(ws, b.id) });
+    wasLive = live;
+  });
   // The page's clock ticks once a minute, and the runs are read more often than that.
   const at = $derived(Math.max(now, runs.dataUpdatedAt));
   const left = $derived(timeLeft(b, at));

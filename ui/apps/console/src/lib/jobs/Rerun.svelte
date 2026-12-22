@@ -8,6 +8,7 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
+  import { retryKey } from "#lib/api/retry-key.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
@@ -66,45 +67,60 @@
   });
   const split = $derived(replaySplit(tasks, from));
 
-  const stale = (done: Run) => {
-    void client.invalidateQueries({ queryKey: jobKeys.runTasks(ws, done.id) });
-    void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, run.job_id) });
-    void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+  // What one confirmed dialog sends and where its answer goes: the page may show another run by the time it comes.
+  type Sent<B> = { ws: string; run: string; job: string; body: B };
+  type RepairBody = { version: "current" | "original"; accept_unfinished?: true };
+  const sent = <B,>(body: B): Sent<B> => ({ ws, run: run.id, job: run.job_id, body });
+  const stale = (done: Run, s: Sent<unknown>) => {
+    void client.invalidateQueries({ queryKey: jobKeys.runTasks(s.ws, done.id) });
+    void client.invalidateQueries({ queryKey: jobKeys.jobRuns(s.ws, s.job) });
+    void client.invalidateQueries({ queryKey: jobKeys.jobs(s.ws) });
   };
+  const here = (s: Sent<unknown>) => s.ws === ws && s.run === run.id;
+  const repairKey = retryKey();
+  const replayKey = retryKey();
   // Set once the server refused because an earlier statement may still run; it stays through the next try.
   let unfinished = $state(false);
   let accept = $state(false);
   const repair = createMutation(() => ({
-    mutationFn: async () =>
+    mutationFn: async (s: Sent<RepairBody>) =>
       body(
         await api.POST("/api/v1/w/{ws}/runs/{run}:repair", {
-          params: { path: { ws, run: run.id } },
-          body: { version: choice ? version : "current", ...(accept ? { accept_unfinished: true } : {}) },
+          params: { path: { ws: s.ws, run: s.run } },
+          body: s.body,
+          headers: repairKey.headers(s),
         }),
       ),
-    onSuccess: (done: Run) => {
+    onSuccess: (done: Run, s: Sent<RepairBody>) => {
+      repairKey.settle();
+      client.setQueryData(jobKeys.run(s.ws, s.run), done);
+      stale(done, s);
+      if (!here(s)) return;
       open = undefined;
-      client.setQueryData(jobKeys.run(ws, run.id), done);
-      stale(done);
       onrepaired(done);
     },
-    onError: (error: Error) => {
-      if (error instanceof ApiError && error.errorClass === "KRISHIV_JOB_SESSION_OPEN") unfinished = true;
+    onError: (error: Error, s: Sent<RepairBody>) => {
+      repairKey.settle(error);
+      if (here(s) && error instanceof ApiError && error.errorClass === "KRISHIV_JOB_SESSION_OPEN") unfinished = true;
     },
   }));
   const replay = createMutation(() => ({
-    mutationFn: async () =>
+    mutationFn: async (s: Sent<{ from_task: string }>) =>
       body(
         await api.POST("/api/v1/w/{ws}/runs/{run}:replay", {
-          params: { path: { ws, run: run.id } },
-          body: { from_task: from },
+          params: { path: { ws: s.ws, run: s.run } },
+          body: s.body,
+          headers: replayKey.headers(s),
         }),
       ),
-    onSuccess: (done: Run) => {
+    onSuccess: (done: Run, s: Sent<{ from_task: string }>) => {
+      replayKey.settle();
+      stale(done, s);
+      if (!here(s)) return;
       open = undefined;
-      stale(done);
       onreplayed(done);
     },
+    onError: (error: Error) => replayKey.settle(error),
   }));
 
   function show(which: "repair" | "replay") {
@@ -133,8 +149,11 @@
   bind:open={() => open === "repair", (on) => (open = on ? "repair" : undefined)}
   title={m.repairTitle({ run: run.id })}
   action={repairs && repairs.length > 0 ? m.repairAction({ count: repairs.length }) : m.repairRun()}
-  busy={repair.isPending || !repairs || repairs.length === 0}
-  onconfirm={() => repair.mutate()}
+  busy={repair.isPending || job.isError || (wantsOriginal && original.isError) || !repairs || repairs.length === 0}
+  onconfirm={() =>
+    repair.mutate(
+      sent({ version: choice ? version : "current", ...(accept ? { accept_unfinished: true as const } : {}) }),
+    )}
 >
   {#if open === "repair"}
     <p>{m.repairBody()}</p>
@@ -196,8 +215,8 @@
   bind:open={() => open === "replay", (on) => (open = on ? "replay" : undefined)}
   title={m.replayTitle({ run: run.id })}
   action={m.replayAction()}
-  busy={replay.isPending || !current || split.runs.length === 0}
-  onconfirm={() => replay.mutate()}
+  busy={replay.isPending || job.isError || !current || split.runs.length === 0}
+  onconfirm={() => replay.mutate(sent({ from_task: from }))}
 >
   {#if open === "replay"}
     {#if isNotServed(job.error)}

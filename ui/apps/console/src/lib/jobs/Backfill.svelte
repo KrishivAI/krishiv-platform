@@ -6,6 +6,7 @@
 <script lang="ts">
   import { createMutation, createQuery, keepPreviousData, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
+  import { retryKey } from "#lib/api/retry-key.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/jobs-backfill.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -81,23 +82,27 @@
     );
   });
 
+  type Sent = { ws: string; job: string; ask: Ask; runs: number };
+  const startKey = retryKey();
   const start = createMutation(() => ({
-    mutationFn: async (sent: { ask: Ask; runs: number }) => {
+    mutationFn: async (s: Sent) =>
       body(
         await api.POST("/api/v1/w/{ws}/jobs/{job}:backfill", {
-          params: { path: { ws, job: job.id } },
-          body: { ...sent.ask, dry_run: false },
+          params: { path: { ws: s.ws, job: s.job } },
+          body: { ...s.ask, dry_run: false },
+          headers: startKey.headers([s.ws, s.job, s.ask]),
         }),
-      );
-      return sent.runs;
-    },
-    onSuccess: (runs: number) => {
+      ),
+    onSuccess: (_: unknown, s: Sent) => {
+      startKey.settle();
+      void client.invalidateQueries({ queryKey: jobKeys.backfills(s.ws, s.job) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(s.ws, s.job) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(s.ws) });
+      if (s.ws !== ws || s.job !== job.id) return;
       open = false;
-      void client.invalidateQueries({ queryKey: jobKeys.backfills(ws, job.id) });
-      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, job.id) });
-      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
-      onstarted(runs);
+      onstarted(s.runs);
     },
+    onError: (error: Error) => startKey.settle(error),
   }));
 
   function show() {
@@ -116,8 +121,8 @@
   bind:open
   title={m.backfillTitle({ job: job.name })}
   action={p && p.runs > 0 ? m.backfillAction({ count: p.runs }) : m.backfill()}
-  busy={start.isPending || !settled || !p || p.runs === 0}
-  onconfirm={() => ask && p && start.mutate({ ask, runs: p.runs })}
+  busy={start.isPending || !settled || plan.isError || !p || p.runs === 0}
+  onconfirm={() => ask && p && start.mutate({ ws, job: job.id, ask, runs: p.runs })}
 >
   {#if open}
     <p>{m.backfillBody()}</p>

@@ -97,6 +97,17 @@ describe("tasks that add rows", () => {
     ];
     expect(appendingTasks(job(tasks))).toEqual(["adds"]);
   });
+  it("reads neither quoted text nor comments as statements", () => {
+    const tasks = [
+      { key: "says", statements: ["SELECT 'insert into t' AS a, \"insert into u\" AS b"] },
+      { key: "names", statements: ["SELECT * FROM `insert into`"] },
+      { key: "escapes", statements: ["SELECT 'it\\'s insert into t'"] },
+      { key: "adds", statements: ["INSERT INTO t SELECT 'replace where x' AS a"] },
+      { key: "dashes", statements: ["SELECT '--'; INSERT INTO t SELECT 1"] },
+      { key: "quote", statements: ["-- it's daily\nINSERT INTO t SELECT 1 -- it's done"] },
+    ];
+    expect(appendingTasks(job(tasks))).toEqual(["adds", "dashes", "quote"]);
+  });
 });
 
 describe("a backfill's progress", () => {

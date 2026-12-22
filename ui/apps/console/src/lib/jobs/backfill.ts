@@ -60,14 +60,15 @@ export function askOf(t: Typed, zone: string): Ask | undefined {
   };
 }
 
-const COMMENTS = /--[^\n]*|\/\*[\s\S]*?\*\//g;
+/** Comments and quoted text, in one pattern so that a `--` in a string, or a quote in a comment, starts neither. */
+const NOT_CODE = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`[^`]*`/g;
 /** The tasks that add rows with `INSERT INTO`: a day that runs twice has its rows twice. `INSERT OVERWRITE` and
  * `INSERT INTO … REPLACE WHERE` do not. A Python task's writes cannot be seen here. */
 export const appendingTasks = (job: Job): string[] =>
   job.definition.tasks
     .filter((t) =>
       t.statements?.some((s) => {
-        const sql = s.replace(COMMENTS, " ");
+        const sql = s.replace(NOT_CODE, " ");
         return /\binsert\s+into\b/i.test(sql) && !/\breplace\s+(where|using|on)\b/i.test(sql);
       }),
     )
