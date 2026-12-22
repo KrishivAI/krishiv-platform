@@ -83,9 +83,9 @@ class SupervisorTest(unittest.TestCase):
             )
 
         self.sup.start()
-        stream("key=supers")
+        stream("key=super")
         self.sup.restart()
-        stream("ecret\n")  # queued by the old process before it was ended
+        stream("secret\n")  # queued by the old process before it was ended
         text = "".join(m["content"]["text"] for m in sent if m["header"]["msg_type"] == "stream")
         self.assertEqual(text, "key=[REDACTED]\n")
 
