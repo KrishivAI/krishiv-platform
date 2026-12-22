@@ -66,8 +66,8 @@ deny = [
   { name = "anyhow", wrappers = ["codspeed"] },
   # Our own code uses jiff; chrono only through a dependency that forces it, each listed here with its
   # reason. arrow-array: Arrow IPC result pages of the statement path (J6, HQ1-1); arrow-array depends on
-  # chrono unconditionally (owner-approved 2026-12-10). parquet: the result download as a Parquet file; it depends
-  # on chrono unconditionally too (approved 2026-12-22). Direct use stays banned.
+  # chrono unconditionally (owner-approved 2026-12-10). parquet: the result download as a Parquet file; it
+  # depends on chrono unconditionally too (approved 2026-12-22). Direct use stays banned.
   { name = "chrono", wrappers = ["arrow-array", "parquet"] },
   # One version of each; not a ban.
   { name = "tokio", deny-multiple-versions = true },
