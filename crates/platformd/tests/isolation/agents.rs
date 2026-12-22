@@ -15,6 +15,8 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/org/agents/{agent}", Class::Agent),
     ("/api/v1/org/agents/{agent}/credentials", Class::Agent),
     ("/api/v1/w/{ws}/agents", Class::Workspace),
+    ("/api/v1/w/{ws}/agents/{agent}/limits", Class::Agent),
+    ("/api/v1/w/{ws}/settings/agents", Class::Workspace),
 ];
 
 /// An agent of the other organization, by id: `404` as an absent one, to a read, a change, a transfer, a credential
@@ -42,6 +44,12 @@ async fn the_other_organizations_agents_are_absent() -> TestResult {
                     Some(json!({"owner": owner})),
                 ),
                 ("POST", ws.clone(), Some(json!({"agent": id}))),
+                ("GET", format!("{ws}/{id}/limits"), None),
+                (
+                    "PUT",
+                    format!("{ws}/{id}/limits"),
+                    Some(json!({"limits": {}})),
+                ),
                 ("DELETE", format!("{ws}/{id}"), None),
             ]
         };

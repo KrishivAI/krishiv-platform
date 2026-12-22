@@ -696,6 +696,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::org_setting_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
     entries.extend(krishiv_platform_identity::agent_routes::entries());
+    entries.extend(krishiv_platform_identity::agent_limits::entries());
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
@@ -1361,6 +1362,7 @@ fn identity_routes(
     let router = krishiv_platform_identity::org_setting_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
     let router = krishiv_platform_identity::agent_routes::mount(router)?;
+    let router = krishiv_platform_identity::agent_limits::mount(router)?;
     let router = krishiv_platform_identity::team_routes::mount(router)?;
     let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;

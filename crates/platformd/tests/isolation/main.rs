@@ -55,7 +55,7 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
-    TokenKind, TokenScope, agent_routes, device, mcp_sign_in, oidc_provider_routes, own, routes,
+    TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes, own, routes,
     token, workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
@@ -174,6 +174,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(agent_routes::entries());
+    entries.extend(agent_limits::entries());
     entries.extend(workspace_member_routes::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_cost::entries());
@@ -569,7 +570,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         .mount_audit_actions()?
         .mount_product_events()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
-    let router = agent_routes::mount(router)?;
+    let router = agent_limits::mount(agent_routes::mount(router)?)?;
     let router = workspace_member_routes::mount(router)?;
     let grants = with_catalog_objects(GrantRoutes::new(db.store.clone()));
     let router = mount_shared(

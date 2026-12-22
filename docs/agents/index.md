@@ -6,7 +6,8 @@ description: "Agents in the Krishiv Platform: an agent is a principal with an ow
 
 > **Draft.** An organization admin can make, change, suspend, transfer and delete agents, give them credentials and
 > admit them to workspaces. The platform MCP is served, for a [person who signs in](connect-an-agent.md). An agent
-> cannot sign in yet: exchanging a credential for a token and limits follow. Parts marked *(design)* are not served yet.
+> cannot sign in yet: exchanging a credential for a token follows, and so does holding an agent to its limits.
+> Parts marked *(design)* are not served yet.
 
 An agent is a program, such as a coding assistant or an analyst bot, that works with Krishiv through the
 [platform MCP](connect-an-agent.md). Krishiv treats it as a principal of its own, with kind `agent`, next to
@@ -101,6 +102,8 @@ again at once; a new agent with that name gets a new id.
 | `POST /api/v1/org/agents/{a}:suspend`, `:resume` | Suspend or resume it. |
 | `GET`, `POST /api/v1/org/agents/{a}/credentials`, `DELETE .../credentials/{id}` | List, make and revoke credentials. |
 | `GET`, `POST /api/v1/w/{ws}/agents`, `DELETE /api/v1/w/{ws}/agents/{a}` | Admit an agent to a workspace and take it out. |
+| `GET`, `PUT /api/v1/w/{ws}/agents/{a}/limits` | Read and set an agent's [limits](limits.md#routes) in a workspace. |
+| `GET`, `PUT /api/v1/w/{ws}/settings/agents` | Read and set the workspace's default limits and MCP settings. |
 | `GET /api/v1/w/{ws}/agents/{a}/sessions` *(design)* | The agent's open MCP sessions. |
 
 A person or a team member who does not answer for an agent gets `404` for it. A third live credential is refused with
@@ -108,8 +111,8 @@ A person or a team member who does not answer for an agent gets `404` for it. A 
 deleted: transfer its agents first. Do that before you delete an agent of the team as well, because the record of a
 deleted agent keeps its owner.
 
-The [limits](limits.md) and the workspace's agent settings get routes of their own *(design)*. Every change above is an
-audit record, such as `agent.create`, `agent.suspend`, `agent_credential.create` or `agent_membership.create`.
+Every change above is an audit record, such as `agent.create`, `agent.suspend`, `agent_credential.create` or
+`agent_membership.create`.
 
 The `krishiv` CLI will have `krishiv agent create`, `list`, `show`, `credential new`, `admit`, `limits set`,
 `suspend` and `resume` *(design)*. For now the console has no Agents page; agents are listed on the service

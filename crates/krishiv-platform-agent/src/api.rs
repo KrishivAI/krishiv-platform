@@ -3,8 +3,9 @@
 //! The routes of the module and their bodies.
 //!
 //! [`ROUTES`] is the list of the whole module. An entry joins the API frame's table together with its handler, because
-//! `serve` refuses an entry with no handler: the agents, their credentials and their admission to a workspace are
-//! mounted by the identity crate (`agent_routes`); the rest is a **draft** until its handlers land.
+//! `serve` refuses an entry with no handler: the agents, their credentials, their admission to a workspace, their
+//! limits there and the workspace's agent settings are mounted by the identity crate (`agent_routes` and
+//! `agent_limits`); the rest is a **draft** until its handlers land.
 //! The context items' routes are served too: their handlers are in `krishiv-platform-catalog` (`context`), next to
 //! the tables the items name.
 
@@ -366,7 +367,7 @@ pub struct AdmitAgent {
 }
 
 /// `PUT /w/{ws}/agents/{agent}/limits`, the whole state, with `If-Match`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentLimits {
     /// The agent's own numbers; an absent one is the workspace's default.
@@ -380,21 +381,24 @@ pub struct AgentLimits {
 }
 
 /// `GET /w/{ws}/agents/{agent}/limits`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct AgentLimitsAnswer {
-    /// What was set for the agent.
-    #[serde(flatten)]
-    pub own: AgentLimits,
+    /// The agent's own numbers; a null one is the workspace's default.
+    pub limits: Limits,
+    /// The compute its tools use when a call names none; null: the workspace's.
+    pub default_compute: Option<ComputeId>,
+    /// Whether its `RUN` on a job lets the tools `trigger_run` and `cancel_run` use it.
+    pub allow_trigger_run: bool,
     /// What holds, with the defaults filled in.
     pub in_force: Limits,
     /// Computes that do not hold these limits yet. The agent cannot open a session on one of them.
     pub pending_computes: Vec<ComputeId>,
-    /// For `If-Match`.
+    /// For `If-Match`; 0 while nothing was set.
     pub version: i64,
 }
 
 /// Which data tools the platform MCP serves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum McpDataTools {
     /// All.
@@ -406,7 +410,7 @@ pub enum McpDataTools {
 }
 
 /// `PUT /w/{ws}/settings/agents`, the whole state, with `If-Match`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSettings {
     /// Whether the workspace's MCP address answers at all.
@@ -426,17 +430,43 @@ pub struct AgentSettings {
 }
 
 /// `GET /w/{ws}/settings/agents`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct AgentSettingsAnswer {
-    /// The settings.
-    #[serde(flatten)]
-    pub settings: AgentSettings,
-    /// For `If-Match`.
+    /// Whether the workspace's MCP address answers at all.
+    pub mcp_enabled: bool,
+    /// Which data tools it serves.
+    pub mcp_data_tools: McpDataTools,
+    /// How long a proposal waits for a person.
+    pub approval_expiry_seconds: u64,
+    /// The compute of a call that names none.
+    pub default_mcp_compute: Option<ComputeId>,
+    /// The defaults of every agent of the workspace.
+    pub defaults: Limits,
+    /// A person's tool calls a minute.
+    pub person_tool_calls_per_minute: Option<u64>,
+    /// A person's tool calls at once.
+    pub person_max_calls_at_once: Option<u64>,
+    /// For `If-Match`; 0 while nothing was set.
     pub version: i64,
 }
 
 /// The longest [`AgentSettings::approval_expiry_seconds`]: 30 days.
 pub const APPROVAL_EXPIRY_MAX_SECONDS: u64 = 30 * 24 * 60 * 60;
+
+impl Default for AgentSettings {
+    /// The settings of a workspace that set none.
+    fn default() -> Self {
+        Self {
+            mcp_enabled: true,
+            mcp_data_tools: McpDataTools::On,
+            approval_expiry_seconds: 24 * 60 * 60,
+            default_mcp_compute: None,
+            defaults: Limits::default(),
+            person_tool_calls_per_minute: None,
+            person_max_calls_at_once: None,
+        }
+    }
+}
 
 impl AgentSettings {
     /// Checks every number.

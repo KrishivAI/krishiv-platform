@@ -22,6 +22,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_agent", [403, 403, 403, 412]),
     ("delete_agent_credential", [404, 404, 404, 204]),
     ("get_agent", [404, 404, 404, 200]),
+    ("get_agent_limits", [404, 404, 404, 200]),
+    ("get_agent_settings", [403, 403, 404, 200]),
     ("list_agent_credentials", [404, 404, 404, 200]),
     ("list_agents", [200, 200, 200, 200]),
     ("list_workspace_agents", [200, 200, 404, 200]),
@@ -30,6 +32,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("suspend_agent", [404, 404, 404, 200]),
     ("transfer_agent", [403, 403, 403, 200]),
     ("update_agent", [404, 404, 404, 412]),
+    ("update_agent_limits", [403, 403, 404, 412]),
+    ("update_agent_settings", [403, 403, 404, 412]),
 ];
 
 /// Makes what the paths of this area name.
@@ -62,6 +66,10 @@ fn body(w: &World, operation: &str) -> Option<Value> {
             "name": "second", "owner": {"kind": "person", "id": person}, "purpose": "Walk",
         }),
         "update_agent" => json!({"purpose": "Changed"}),
+        "update_agent_limits" => json!({"limits": {}}),
+        "update_agent_settings" => json!({
+            "mcp_enabled": true, "mcp_data_tools": "on", "approval_expiry_seconds": 3600, "defaults": {},
+        }),
         "transfer_agent" => {
             json!({"owner": {"kind": "person", "id": PersonId::from_uuid(w.admin).to_string()}})
         }

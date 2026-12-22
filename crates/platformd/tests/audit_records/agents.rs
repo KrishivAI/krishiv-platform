@@ -74,6 +74,19 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
     .await?;
     run.made("admit_agent", with("", json!({"agent": agent})))
         .await?;
+    let limits = json!({"limits": {"max_concurrent": 2}});
+    run.made("update_agent_limits", with(&agent, limits))
+        .await?;
+    let limits = json!({"limits": {}});
+    run.fails("update_agent_limits", stale(&agent, limits))
+        .await?;
+    let settings = json!({
+        "mcp_enabled": false, "mcp_data_tools": "on", "approval_expiry_seconds": 3600, "defaults": {},
+    });
+    run.made("update_agent_settings", with("", settings.clone()))
+        .await?;
+    run.fails("update_agent_settings", stale("", settings))
+        .await?;
     run.made("remove_agent", to(&agent)).await?;
     let why = json!({"reason": "It asks too much"});
     run.made("suspend_agent", with(&agent, why)).await?;
