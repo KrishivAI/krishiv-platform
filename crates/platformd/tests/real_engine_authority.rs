@@ -22,8 +22,8 @@ use krishiv_platform_computes::statement_api::{
 };
 use krishiv_platform_engine_client::{CERTIFICATE_NAME, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, ISSUER_LIFE, Issued, LOCK_WAIT, MemberTrust, ProgramCertificate,
-    ROLE_STATEMENTS,
+    AdminTrust, Authority, CLIENT_CA_PATH, ISSUER_LIFE, Issued, LOCK_WAIT, MemberTrust,
+    ROLE_STATEMENTS, StatementsCertificate,
 };
 use platformd::program_engine::tls_source;
 use uuid::Uuid;
@@ -64,7 +64,7 @@ async fn start(
     let MemberTrust {
         program_ca_pem,
         settings,
-    } = authority.member_trust(ROLE_STATEMENTS)?;
+    } = authority.member_trust(AdminTrust::Both);
     std::fs::write(dir.join("member.pem"), &server.chain_pem)?;
     // The engine refuses a key file that group or others can read.
     std::fs::OpenOptions::new()
@@ -283,11 +283,7 @@ async fn serve_s_material_runs_a_statement_on_the_member_it_names_and_no_other()
     let member = Uuid::new_v4();
     // The member's certificate names it as the start path does (`m-<member uuid>`).
     let server = start(&authority, &server_name(MemberId(member)), now).await?;
-    let certificate = Arc::new(ProgramCertificate::new(
-        Arc::clone(&authority),
-        ROLE_STATEMENTS,
-        now,
-    )?);
+    let certificate = Arc::new(StatementsCertificate::new(Arc::clone(&authority), now)?);
     // `serve`'s engine: the program certificate under the install root, the member's name from the target.
     let engine = ConnectEngine::new(tls_source(certificate), Duration::from_secs(1));
     let mut s = submission(&server, "");
@@ -391,10 +387,7 @@ async fn a_running_member_takes_renewed_certificates_and_keeps_its_session() -> 
     };
     replace("member.pem", &member.chain_pem)?;
     replace("member.key", &member.key_pem)?;
-    replace(
-        "client-ca.pem",
-        &renewed.member_trust(ROLE_STATEMENTS)?.program_ca_pem,
-    )?;
+    replace("client-ca.pem", renewed.program_ca_pem())?;
     let hup = Command::new("kill")
         .args(["-HUP", &server.child.id().to_string()])
         .status()?;

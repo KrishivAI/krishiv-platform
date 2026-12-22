@@ -52,7 +52,7 @@ impl MemberSessions {
     ) -> Result<(), String> {
         let certificate = self
             .authority
-            .program_certificate()
+            .statements_certificate()
             .await
             .map_err(|e| e.to_string())?
             .ok_or("no program certificate")?;
