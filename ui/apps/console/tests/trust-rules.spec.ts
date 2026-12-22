@@ -73,6 +73,8 @@ test("a GitLab rule says what accepting an unprotected branch or environment all
   await open(page);
   await page.getByRole("button", { name: "New trust rule" }).click();
   await page.getByRole("combobox", { name: "Where it runs" }).selectOption({ label: "GitLab CI" });
+  await box(page, "Branch or tag").fill("main");
+  await box(page, "Environment").fill("production");
   await expect(page.getByRole("checkbox", { name: "Accept it when it is not protected" })).toHaveAccessibleDescription(
     /Anyone who can push a branch or tag of this name in the project can then sign in/,
   );
