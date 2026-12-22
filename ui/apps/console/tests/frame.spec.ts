@@ -364,9 +364,12 @@ test.describe("what the palette lists in a workspace", () => {
   });
 
   test("the recent queries do not load: the rest is there", async ({ page }) => {
-    const { palette } = await openPalette(page, "/w/acme", {
+    const { stubs, palette, before } = await openPalette(page, "/w/acme", {
       [`GET ${W}/queries`]: { status: 403, json: { error: { code: "PERMISSION_DENIED", message: "no" } } },
     });
+    const asked = () => stubs.sent.slice(before).filter(ofQueries).length;
+    await expect.poll(asked).toBeGreaterThan(0);
+    await stubs.idle();
     await expect(palette.getByRole("presentation")).toHaveText(["Pages", "Commands"]);
   });
 
