@@ -18402,8 +18402,8 @@
       },
       "ConnectionOptions": {
         "type": "object",
-        "description": "A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one.",
-        "required": ["host", "database", "user"],
+        "description": "A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only.",
+        "required": ["host", "database"],
         "properties": {
           "host": {
             "type": "string"
@@ -18415,17 +18415,17 @@
             "type": "string"
           },
           "user": {
-            "type": "string"
+            "type": ["string", "null"]
           },
           "read.max_sessions": {
-            "type": "integer",
+            "type": ["integer", "null"],
             "description": "1 to 64; 4 by default."
           },
           "read.statement_timeout_seconds": {
-            "type": "integer"
+            "type": ["integer", "null"]
           },
           "read.max_estimated_rows": {
-            "type": "integer"
+            "type": ["integer", "null"]
           },
           "read.replica_host": {
             "type": ["string", "null"]
@@ -18435,7 +18435,7 @@
       "Connection": {
         "type": "object",
         "description": "A connection.",
-        "required": ["id", "name", "kind", "options", "secret_ref", "owner", "created_at", "version"],
+        "required": ["id", "name", "kind", "options", "owner", "created_at", "version"],
         "properties": {
           "id": {
             "type": "string"
@@ -18451,8 +18451,8 @@
             "$ref": "#/components/schemas/ConnectionOptions"
           },
           "secret_ref": {
-            "type": "string",
-            "description": "The secret's name; its value never leaves the server."
+            "type": ["string", "null"],
+            "description": "The secret's name; its value never leaves the server. Null for a caller without `MANAGE` or who does not see the secret, and when the secret is gone."
           },
           "owner": {
             "type": "string"
