@@ -7,7 +7,7 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/onboarding.ts";
   import { operationQuery, SAMPLE_QUERY, sampleInstallState } from "#lib/sample.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 

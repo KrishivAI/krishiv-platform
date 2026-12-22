@@ -10,7 +10,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import ErrorState from "#lib/states/ErrorState.svelte";
+  import SqlError from "./SqlError.svelte";
   import {
     isTerminal,
     messageLines,
@@ -93,7 +93,7 @@
     {:else if !statement.query_id}
       <p class="sqlx-note">{m.planNoQuery()}</p>
     {:else if record.error}
-      <ErrorState code error={record.error} onRetry={() => void record.refetch()} />
+      <SqlError error={record.error} onRetry={() => void record.refetch()} />
     {:else if !record.data}
       <p class="sqlx-note" role="status">{m.planLoading()}</p>
     {:else if record.data.plan_pending}

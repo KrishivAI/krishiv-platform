@@ -3,7 +3,7 @@
 // The sample data: the operation that installs it, read until it ends, and the query to try on it.
 import { api, ApiError, body } from "./api/client";
 import type { components } from "./api/schema.gen";
-import { keys } from "./query";
+import { frameKeys as keys } from "./frame-query";
 
 /** A first query on the sample data, for the SQL editor. */
 export const SAMPLE_QUERY =

@@ -63,6 +63,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::auth::{self, OidcBegin, OidcChoice, Redirect, SignInMethods};
+use crate::credential::passkey::OIDC_ONLY;
 use crate::credential::random_bytes;
 pub use crate::org::ProviderCheck;
 use crate::routes::{AuthApi, Caller, action, commit, field, internal, store_failure};
@@ -79,9 +80,6 @@ pub const SCOPE: &str = "openid email";
 
 /// The longest `next`, in bytes.
 pub const MAX_NEXT_BYTES: usize = 2_048;
-
-/// The `sign_in.methods` value under which neither a password nor a passkey signs in (section 6a rule 3).
-const OIDC_ONLY: &str = "oidc_only";
 
 /// The most providers `/auth/methods` lists.
 const MAX_CHOICES: i64 = 100;
@@ -494,6 +492,62 @@ pub(crate) async fn begin(
         .map_err(|e| store_failure(&e))?
         .ok_or_else(not_found)?;
     let org_id = identity.org_id;
+    let started = start(&api, org_id, provider_id, body.next).await?;
+
+    let support = support.map(|Extension(s)| s.to_string());
+    let provider_text = provider_id.to_string();
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Organization,
+        action(&auth::OIDC_BEGIN),
+        RecordOutcome::Allowed,
+    );
+    record.object = Some(Object {
+        kind: "oidc_provider",
+        id: Some(&provider_text),
+        name: Some(&started.provider_name),
+    });
+    record.client_ip = from.address;
+    record.user_agent = from.user_agent.as_deref();
+    record.support_id = support.as_deref();
+    let mut tx = api
+        .store()
+        .organization(org_id)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    write_record(&mut tx, &record)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    commit(tx).await?;
+
+    let mut response = ApiJson(Redirect {
+        authorization_url: started.authorization_url,
+    })
+    .into_response();
+    let value = HeaderValue::from_str(&started.cookie)
+        .map_err(|_| internal("the state cookie is not a header value"))?;
+    response.headers_mut().append(SET_COOKIE, value);
+    Ok(response)
+}
+
+/// A provider sign-in that is ready to be sent to the provider.
+pub(crate) struct Started {
+    /// The provider's page, with this sign-in's state, nonce and challenge.
+    pub(crate) authorization_url: String,
+    /// The `Set-Cookie` value that binds the state to this browser.
+    pub(crate) cookie: String,
+    /// The provider's name, for the audit record.
+    pub(crate) provider_name: String,
+}
+
+/// Starts a sign-in at the enabled provider `provider_id` of `org_id`; `next` is checked by the caller. Writes
+/// nothing. Shared by `:begin` and, where the provider is the only way in, an invitation's `:accept`.
+pub(crate) async fn start(
+    api: &AuthApi,
+    org_id: Uuid,
+    provider_id: OidcProviderId,
+    next: Option<String>,
+) -> Result<Started, HttpError> {
     let mut tx = api
         .store()
         .organization(org_id)
@@ -503,7 +557,9 @@ pub(crate) async fn begin(
         .await
         .map_err(|_| internal("the provider did not load"))?;
     commit(tx).await?;
-    let provider = provider.filter(|p| p.enabled).ok_or_else(not_found)?;
+    let provider = provider
+        .filter(|p| p.enabled)
+        .ok_or_else(|| HttpError(ApiError::not_found()))?;
     let key = api
         .store()
         .oidc_state_key()
@@ -541,7 +597,7 @@ pub(crate) async fn begin(
         provider_id: provider_id.as_uuid().to_string(),
         cookie_hash: hash(&cookie),
         nonce_hash: hash(&nonce),
-        next: body.next,
+        next,
         expires: jiff::Timestamp::now().as_second() + LIFETIME_SECONDS,
     };
     let state =
@@ -557,38 +613,11 @@ pub(crate) async fn begin(
             code_challenge: &claims.cookie_hash,
         },
     );
-
-    let support = support.map(|Extension(s)| s.to_string());
-    let provider_text = provider_id.to_string();
-    let mut record = AuditRecord::new(
-        Uuid::new_v4(),
-        RecordTable::Organization,
-        action(&auth::OIDC_BEGIN),
-        RecordOutcome::Allowed,
-    );
-    record.object = Some(Object {
-        kind: "oidc_provider",
-        id: Some(&provider_text),
-        name: Some(&provider.name),
-    });
-    record.client_ip = from.address;
-    record.user_agent = from.user_agent.as_deref();
-    record.support_id = support.as_deref();
-    let mut tx = api
-        .store()
-        .organization(org_id)
-        .await
-        .map_err(|e| store_failure(&e))?;
-    write_record(&mut tx, &record)
-        .await
-        .map_err(|e| store_failure(&e))?;
-    commit(tx).await?;
-
-    let mut response = ApiJson(Redirect { authorization_url }).into_response();
-    let value = HeaderValue::from_str(&set_cookie(&cookie))
-        .map_err(|_| internal("the state cookie is not a header value"))?;
-    response.headers_mut().append(SET_COOKIE, value);
-    Ok(response)
+    Ok(Started {
+        authorization_url,
+        cookie: set_cookie(&cookie),
+        provider_name: provider.name,
+    })
 }
 
 /// The callback's address at the console's origin ([`AuthApi::origin`]), which the authorization request and the

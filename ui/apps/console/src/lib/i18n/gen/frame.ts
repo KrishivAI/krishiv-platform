@@ -7,7 +7,6 @@ import { msg, plural, register } from "../runtime.svelte";
 register("frame", { "en-XA": () => import("./frame.en-XA.json") });
 
 export const productName = (): string => msg("frame", "productName", "Krishiv Console");
-export const signInLink = (): string => msg("frame", "signInLink", "Sign in");
 export const notFoundTitle = (): string => msg("frame", "notFoundTitle", "Not found");
 export const notFoundBody = (): string => msg("frame", "notFoundBody", "This page does not exist, or you cannot see it.");
 export const errorTitle = (): string => msg("frame", "errorTitle", "Something went wrong");
@@ -62,9 +61,3 @@ export const menuAccess = (): string => msg("frame", "menuAccess", "Access");
 export const menuAudit = (): string => msg("frame", "menuAudit", "Audit");
 export const menuUsage = (): string => msg("frame", "menuUsage", "Usage");
 export const menuSettings = (): string => msg("frame", "menuSettings", "Settings");
-export const paletteLabel = (): string => msg("frame", "paletteLabel", "Search and commands");
-export const paletteCommands = (): string => msg("frame", "paletteCommands", "Commands");
-export const paletteEmpty = (values: { q: string | number }): string => msg("frame", "paletteEmpty", "Nothing you can see matches “{q}”.", values);
-export const paletteHint = (): string => msg("frame", "paletteHint", "↑ ↓ to move, Enter to open, Esc to close");
-export const paletteGo = (values: { page: string | number }): string => msg("frame", "paletteGo", "Go to {page}", values);
-export const paletteTheme = (values: { theme: string | number }): string => msg("frame", "paletteTheme", "Theme: {theme}", values);

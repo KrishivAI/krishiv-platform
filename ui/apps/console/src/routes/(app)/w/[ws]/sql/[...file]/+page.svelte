@@ -74,6 +74,7 @@
   import ResultGrid from "#lib/sql/ResultGrid.svelte";
   import ResultTabs from "#lib/sql/ResultTabs.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
+  import SqlError from "#lib/sql/SqlError.svelte";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -745,7 +746,7 @@
           {:else if noCompute}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
           {:else if callError}
-            <ErrorState code error={callError} onRetry={run} />
+            <SqlError error={callError} onRetry={run} />
           {:else if !runId && !submitting}
             <Empty icon="code" title={m.idleTitle()} body={touch() ? m.idleBodyTouch() : m.idleBody()} />
           {:else if busy && (submitting || held.rows.length === 0)}
@@ -753,7 +754,7 @@
             {@render noRows()}
           {:else if s?.state === "failed"}
             <div class="sqlx-failed">
-              <ErrorState code error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
+              <SqlError error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
               {#if failedAt}
                 {@const line = failedAt.line}
                 <p class="sqlx-at">
@@ -885,8 +886,8 @@
   {#if problem === "gone"}
     <Empty icon="hist" title={m.goneTitle()} body={m.goneBody()} actions={runAgain} />
   {:else if problem === "notShown"}
-    <ErrorState code error={result.error} />
+    <SqlError error={result.error} />
   {:else if problem === "failed"}
-    <ErrorState code error={result.error} onRetry={readOn} />
+    <SqlError error={result.error} onRetry={readOn} />
   {/if}
 {/snippet}

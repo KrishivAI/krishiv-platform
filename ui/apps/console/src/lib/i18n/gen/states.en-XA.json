@@ -3,7 +3,6 @@
   "loadingStage": "[Löádîñg: {stage} ·····]",
   "stillWorking": "[Štîll wörkîñg öñ ît. Yöü çáñ wáît ör çáñçél. ················]",
   "cancel": "[Çáñçél ·]",
-  "errorTitle": "[Šöméthîñg wéñt wröñg ······]",
   "partNotLoaded": "[Thîš párt öf thé págé dîd ñöt löád ············]",
   "retry": "[Trý ágáîñ ··]",
   "reload": "[Rélöád ·]",
@@ -15,13 +14,9 @@
   "offlineRead": "[Thîš çöüld ñöt löád. Çhéçk ýöür çöññéçtîöñ, théñ trý ágáîñ. ······················]",
   "offline": "[Thé šérvér çöüld ñöt bé réáçhéd. Çhéçk ýöür çöññéçtîöñ, théñ trý ágáîñ. ···························]",
   "unavailableTitle": "[Ñöt áváîláblé rîght ñöw ········]",
-  "errorClass": "[Érrör çlášš {class} ······]",
-  "errorClassSqlstate": "[Érrör çlášš {class}, ŠQLŠTÅTÉ {sqlstate} ··············]",
   "supportId": "[Šüppört îd ··]",
   "copy": "[Çöpý ·]",
   "copied": "[Çöpîéd ·]",
   "laterTitle": "[Ñöt áváîláblé ýét ·····]",
-  "laterBody": "[Thîš párt öf thé çöñšölé îš ñöt áváîláblé ýét. ·················]",
-  "notFoundTitle": "[Ñöt föüñd ··]",
-  "notFoundBody": "[Thîš págé döéš ñöt éxîšt, ör ýöü çáññöt šéé ît. ·················]"
+  "laterBody": "[Thîš párt öf thé çöñšölé îš ñöt áváîláblé ýét. ·················]"
 }

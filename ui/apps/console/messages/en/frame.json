@@ -1,6 +1,5 @@
 {
   "productName": "Krishiv Console",
-  "signInLink": "Sign in",
   "notFoundTitle": "Not found",
   "notFoundBody": "This page does not exist, or you cannot see it.",
   "errorTitle": "Something went wrong",
@@ -54,11 +53,5 @@
   "menuAccess": "Access",
   "menuAudit": "Audit",
   "menuUsage": "Usage",
-  "menuSettings": "Settings",
-  "paletteLabel": "Search and commands",
-  "paletteCommands": "Commands",
-  "paletteEmpty": "Nothing you can see matches “{q}”.",
-  "paletteHint": "↑ ↓ to move, Enter to open, Esc to close",
-  "paletteGo": "Go to {page}",
-  "paletteTheme": "Theme: {theme}"
+  "menuSettings": "Settings"
 }

@@ -3,7 +3,6 @@
   "loadingStage": "Loading: {stage}",
   "stillWorking": "Still working on it. You can wait or cancel.",
   "cancel": "Cancel",
-  "errorTitle": "Something went wrong",
   "partNotLoaded": "This part of the page did not load",
   "retry": "Try again",
   "reload": "Reload",
@@ -15,13 +14,9 @@
   "offlineRead": "This could not load. Check your connection, then try again.",
   "offline": "The server could not be reached. Check your connection, then try again.",
   "unavailableTitle": "Not available right now",
-  "errorClass": "Error class {class}",
-  "errorClassSqlstate": "Error class {class}, SQLSTATE {sqlstate}",
   "supportId": "Support id",
   "copy": "Copy",
   "copied": "Copied",
   "laterTitle": "Not available yet",
-  "laterBody": "This part of the console is not available yet.",
-  "notFoundTitle": "Not found",
-  "notFoundBody": "This page does not exist, or you cannot see it."
+  "laterBody": "This part of the console is not available yet."
 }

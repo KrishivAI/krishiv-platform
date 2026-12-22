@@ -1,6 +1,5 @@
 {
   "productName": "[Krîšhîv Çöñšölé ····]",
-  "signInLink": "[Šîgñ îñ ·]",
   "notFoundTitle": "[Ñöt föüñd ··]",
   "notFoundBody": "[Thîš págé döéš ñöt éxîšt, ör ýöü çáññöt šéé ît. ·················]",
   "errorTitle": "[Šöméthîñg wéñt wröñg ······]",
@@ -54,11 +53,5 @@
   "menuAccess": "[Åççéšš ·]",
   "menuAudit": "[Åüdît ·]",
   "menuUsage": "[Üšágé ·]",
-  "menuSettings": "[Šéttîñgš ··]",
-  "paletteLabel": "[Šéárçh áñd çömmáñdš ······]",
-  "paletteCommands": "[Çömmáñdš ··]",
-  "paletteEmpty": "[Ñöthîñg ýöü çáñ šéé mátçhéš “{q}”. ············]",
-  "paletteHint": "[↑ ↓ tö mövé, Éñtér tö öpéñ, Éšç tö çlöšé ··············]",
-  "paletteGo": "[Gö tö {page} ···]",
-  "paletteTheme": "[Thémé: {theme} ····]"
+  "menuSettings": "[Šéttîñgš ··]"
 }

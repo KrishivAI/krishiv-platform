@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Error: what happened, what to do, and the support id with a copy button; never a stack. The error class and
-     SQLSTATE only where a person works with SQL (`code`). The console decides on `code` only (TA4.2); an unknown code by its
-     HTTP status. A `412 conflict` is the "Changed since read" state. -->
+     SQLSTATE only where a person works with SQL (`sql/SqlError.svelte`). The console decides on `code` only (TA4.2);
+     an unknown code by its HTTP status. A `412 conflict` is the "Changed since read" state. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { ApiError } from "#lib/api/client.ts";
-  import { home } from "#lib/i18n/gen/frame.ts";
+  import { errorTitle, home } from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/states.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import SupportId from "./SupportId.svelte";
@@ -16,19 +16,19 @@
     onRetry,
     title,
     retryLabel,
-    code = false,
     read = false,
+    detail,
   }: {
     error: unknown;
     onRetry?: () => void;
     title?: string;
     /** What the button does, when it is not a retry. */
     retryLabel?: string;
-    /** The SQL editor's errors: also the error class and SQLSTATE. */
-    code?: boolean;
     /** A page's or panel's own read (inside a workspace, or a list or settings read of /org and /me): a 404 there is
      * a route the server does not serve yet. */
     read?: boolean;
+    /** One more line about the error, above its support id. */
+    detail?: string | undefined;
   } = $props();
 
   const api = $derived(error instanceof ApiError ? error : undefined);
@@ -49,7 +49,7 @@
       case "unavailable":
         return m.unavailableTitle();
       default:
-        return m.errorTitle();
+        return errorTitle();
     }
   }
 
@@ -71,13 +71,7 @@
   <h3><Icon name="err" />{heading()}</h3>
   {#if text()}<p>{text()}</p>{/if}
   {#if api?.body?.hint}<p class="muted">{api.body.hint}</p>{/if}
-  {#if code && api?.body?.class}
-    <p class="cls">
-      {api.body.sqlstate
-        ? m.errorClassSqlstate({ class: api.body.class, sqlstate: api.body.sqlstate })
-        : m.errorClass({ class: api.body.class })}
-    </p>
-  {/if}
+  {#if detail}<p class="cls">{detail}</p>{/if}
   {#if api?.supportId}<SupportId id={api.supportId} />{/if}
   {#if later}
     <div><a class="k-btn" href={resolve("/")}>{home()}</a></div>

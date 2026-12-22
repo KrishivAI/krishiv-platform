@@ -130,5 +130,7 @@
   "kindSpace": "space",
   "kindSecret": "secret",
   "showCatalog": "Catalog",
-  "hideCatalog": "Hide"
+  "hideCatalog": "Hide",
+  "errorClass": "Error class {class}",
+  "errorClassSqlstate": "Error class {class}, SQLSTATE {sqlstate}"
 }

@@ -130,5 +130,7 @@
   "kindSpace": "[špáçé ·]",
   "kindSecret": "[šéçrét ·]",
   "showCatalog": "[Çátálög ·]",
-  "hideCatalog": "[Hîdé ·]"
+  "hideCatalog": "[Hîdé ·]",
+  "errorClass": "[Érrör çlášš {class} ······]",
+  "errorClassSqlstate": "[Érrör çlášš {class}, ŠQLŠTÅTÉ {sqlstate} ··············]"
 }

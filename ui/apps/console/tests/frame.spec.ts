@@ -354,6 +354,91 @@ test.describe("palette", () => {
   });
 });
 
+test.describe("what the palette lists in a workspace", () => {
+  const W = `/api/v1/w/${WORKSPACE.id}`;
+  const ofQueries = (s: { path: string }) => s.path === `${W}/queries`;
+
+  async function openPalette(page: Page, path: string, overrides: Overrides = {}) {
+    const stubs = await stubApi(page, overrides);
+    await page.goto(path);
+    await stubs.settled();
+    await stubs.idle();
+    const before = stubs.sent.length;
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await expect(palette.getByRole("combobox")).toBeFocused();
+    return { stubs, palette, before };
+  }
+
+  test("nothing typed: the person's own recent queries, pages, then commands", async ({ page }) => {
+    const { stubs, palette, before } = await openPalette(page, "/w/acme");
+    await expect(palette.getByRole("presentation")).toHaveText(["Recent", "Pages", "Commands"]);
+    await expect(
+      palette.getByRole("option", { name: "-- Which devices reported late yesterday? Query" }),
+    ).toBeVisible();
+    const asked = stubs.sent.slice(before).filter(ofQueries);
+    expect(asked).toHaveLength(1);
+    await palette.getByRole("combobox").fill("late yesterday");
+    await expect(palette.getByRole("option")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/w\/acme\/queries\/q_7f3a91$/);
+  });
+
+  test("typed, it finds what the page has loaded, asks the server nothing more, and opens it", async ({ page }) => {
+    const { stubs, palette } = await openPalette(page, "/w/acme/catalog");
+    await expect(palette.getByRole("presentation").first()).toHaveText("Recent");
+    const before = stubs.sent.length;
+    await palette.getByRole("combobox").fill("main");
+    await expect(palette.getByRole("option", { name: "main Catalog", exact: true })).toBeVisible();
+    await stubs.idle();
+    expect(stubs.sent.slice(before)).toEqual([]);
+    await palette.getByRole("option", { name: "main Catalog", exact: true }).click();
+    await expect(palette).toBeHidden();
+    await expect(page).toHaveURL(/\/w\/acme\/catalog\/main$/);
+  });
+
+  test("the code of the lists does not load: the commands are there and run", async ({ page }) => {
+    const chunks = await refuseNewChunks(page);
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    // The person's own pages have the palette without the lists, so this loads the one and not the other.
+    await page.getByRole("button", { name: /^Signed in as / }).click();
+    await page.getByRole("menuitem", { name: "My profile" }).click();
+    await expect(page).toHaveURL(/\/me$/);
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await page.keyboard.press("Control+k");
+    await expect(palette.getByRole("combobox")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(palette).toBeHidden();
+    await page.goBack();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    chunks.failing = true;
+    await page.keyboard.press("Control+k");
+    await expect.poll(() => chunks.refused).toBeGreaterThan(0);
+    await expect(palette.getByRole("presentation")).toHaveText(["Commands"]);
+    await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
+    await palette.getByRole("combobox").fill("computes");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  });
+
+  test("the recent queries do not load: the rest is there", async ({ page }) => {
+    const { stubs, palette, before } = await openPalette(page, "/w/acme", {
+      [`GET ${W}/queries`]: { status: 403, json: { error: { code: "PERMISSION_DENIED", message: "no" } } },
+    });
+    const asked = () => stubs.sent.slice(before).filter(ofQueries).length;
+    await expect.poll(asked).toBeGreaterThan(0);
+    await stubs.idle();
+    await expect(palette.getByRole("presentation")).toHaveText(["Pages", "Commands"]);
+  });
+
+  test("outside a workspace it has commands only", async ({ page }) => {
+    const { palette } = await openPalette(page, "/me");
+    await expect(palette.getByRole("presentation")).toHaveText(["Commands"]);
+  });
+});
+
 test.describe("drawer at 390", () => {
   test.use({ viewport: { width: 390, height: 900 } });
 
