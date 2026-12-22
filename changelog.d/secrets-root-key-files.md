@@ -1,0 +1,5 @@
+- Added: the root key of the stored secrets. `krishiv admin init` makes its file (`KRISHIV_ROOT_KEY_FILE`, on the data
+  volume in the compose form and the Helm chart), `krishiv admin root-key add <file>` makes the next one, and `platformd`
+  moves the organization keys to it within the hour. A start with a missing or different root key is refused. Back the
+  file up apart from the database.
+- Added: the metric `krishiv_platform_secrets_rotation_failures_total`, for alerts on key rotations that fail.

@@ -37,6 +37,7 @@ krishiv-platform-mcp = { workspace = true }
 krishiv-platform-notebooks = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-records = { workspace = true }
+krishiv-platform-secrets = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-tenancy = { workspace = true }

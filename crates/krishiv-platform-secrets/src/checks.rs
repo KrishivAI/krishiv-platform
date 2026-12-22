@@ -7,6 +7,8 @@
 //! organization's error at its next read, never the install's.
 
 use krishiv_platform_ext::{Key32, RootKey, RootKeyError, RootKeyRef, Wrapped};
+use krishiv_platform_store::Store;
+use uuid::Uuid;
 
 use crate::aad;
 use crate::error::SecretError;
@@ -14,6 +16,35 @@ use crate::keys::Secrets;
 
 /// What a check row wraps. No secret: only that it opens, and to this, says anything.
 const LABEL: [u8; 32] = *b"krishiv root key check, format 1";
+
+/// The install's id, which the associated data of organization keys and root checks name. The migration writes it, so
+/// it is there before the install has an organization.
+///
+/// # Errors
+/// The database, or a row that is not an id.
+pub async fn install_id(store: &Store) -> Result<Uuid, SecretError> {
+    let mut tx = store.cross_organization().await?;
+    let id: Option<String> =
+        sqlx::query_scalar("SELECT value FROM install_settings WHERE key = 'secrets.install_id'")
+            .fetch_optional(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    id.and_then(|id| Uuid::parse_str(&id).ok())
+        .ok_or(SecretError::BadRow("install id"))
+}
+
+/// The refs of the root keys with a stored check: the install used each, and may have keys under it.
+///
+/// # Errors
+/// The database.
+pub async fn checked_roots(store: &Store) -> Result<Vec<String>, SecretError> {
+    let mut tx = store.cross_organization().await?;
+    let refs = sqlx::query_scalar("SELECT root_key_ref FROM root_key_checks ORDER BY root_key_ref")
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(refs)
+}
 
 impl<R: RootKey> Secrets<R> {
     /// Opens every stored check, then writes one for each of `roots` (the install-level refs configured now) that

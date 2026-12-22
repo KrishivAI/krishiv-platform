@@ -14,8 +14,8 @@ Calls to the root key never run while a database connection is held. A write tha
 returns `false` or `None`, and the caller starts again. Lock order: `org_keys`, then `secret_versions`.
 `Secrets::seal` runs before the caller opens a transaction (it takes a connection of its own).
 
-**State:** the store is complete and nothing serves it yet: `platformd` does not build a `Secrets`, and no
-housekeeping task calls the rewrap.
+**State:** `platformd` builds the `Secrets` from its root key files (`crates/platformd/src/root_key.rs`), checks them at
+the start and runs the rotations every hour. No route creates or reads a secret yet.
 
 ## Layout
 - `src/lib.rs`: the crate doc and re-exports.
@@ -28,6 +28,8 @@ housekeeping task calls the rewrap.
 - `src/store.rs`: `insert_secret`, `rotate_secret`, `Secrets::resolve`.
 - `src/sealing.rs`: `Secrets::seal` and `open`.
 - `src/rewrap.rs`: moving data keys and organization keys after a rotation.
+- `src/housekeeping.rs`: `Rotations`, one pass of everything that is due; the caller decides when. Tests in
+  `tests/housekeeping.rs`.
 - `src/checks.rs`: the start check of the roots (`root_key_checks`).
 - `src/file_root.rs`: the root key in a file: format, mode and owner checks.
 - `src/webhook.rs`: `generate_signing_secret` (`whsec_` and 43 base64url characters).

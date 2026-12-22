@@ -354,6 +354,7 @@ impl World {
             programs_socket: None,
             compute_internal: None,
             authority_dir: None,
+            root_key: None,
             computes: None,
             admission: Admission::default(),
             storage_root: None,

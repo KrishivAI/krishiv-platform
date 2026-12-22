@@ -28,6 +28,39 @@ struct Rewrapped {
 }
 
 impl<R: RootKey> Secrets<R> {
+    /// The active organization keys made more than `days` ago, as organization and version.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn keys_past(&self, days: i32) -> Result<Vec<(Uuid, i32)>, SecretError> {
+        let mut tx = self.store.cross_organization().await?;
+        let found = sqlx::query_as(
+            "SELECT org_id, version FROM org_keys \
+             WHERE state = 'active' AND created_at < now() - make_interval(days => $1) ORDER BY org_id",
+        )
+        .bind(days)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(found)
+    }
+
+    /// The replaced organization keys that are not retired, as organization and version, oldest version first. One
+    /// that ever sealed a value stays among them.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn retiring_keys(&self) -> Result<Vec<(Uuid, i32)>, SecretError> {
+        let mut tx = self.store.cross_organization().await?;
+        let found = sqlx::query_as(
+            "SELECT org_id, version FROM org_keys WHERE state = 'retiring' ORDER BY org_id, version",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(found)
+    }
+
     /// The workspaces with a secret version still under the organization key `version`.
     ///
     /// # Errors

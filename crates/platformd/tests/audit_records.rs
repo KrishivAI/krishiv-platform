@@ -136,6 +136,7 @@ impl World {
             programs_socket: None,
             compute_internal: None,
             authority_dir: None,
+            root_key: None,
             computes: None,
             storage_root: Some(StorageRoot::parse(&format!("file://{}", folder.display()))?),
             samples_dir: None,
