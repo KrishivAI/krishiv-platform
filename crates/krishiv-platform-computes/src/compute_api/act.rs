@@ -345,9 +345,11 @@ async fn ask_in(
     })?;
     let scope = Scope::Workspace(key.workspace_id);
     let kind = act.kind();
-    // A resize with nothing to wait for: it changes no member, so it replaces no operation in flight.
+    // A resize with nothing to wait for (a compute that should not run, or a member of the stored size serves): it
+    // changes no member, so it replaces no operation in flight.
+    let same_size = act == Act::Resize && matches!(asked, start::Asked::Unchanged);
     let settled = act == Act::Resize
-        && (matches!(asked, start::Asked::Unchanged) || !should_run(tx, key).await?);
+        && (!should_run(tx, key).await? || (same_size && there(tx, key, act).await?));
     let operation = match in_flight(tx, key).await? {
         // The same kind answers with the one in flight; so does a `:start` while a restart is in flight: the
         // restart's (or resize's) new member is the start asked (its cause is kept, `start::leave_cause`).
@@ -357,6 +359,13 @@ async fn ask_in(
                     && matches!(
                         OperationKind::of(&op.kind),
                         Some(OperationKind::Restart | OperationKind::Resize)
+                    ))
+                // The stored size again while no member of it serves: the start in flight brings one.
+                || (same_size
+                    && !settled
+                    && matches!(
+                        OperationKind::of(&op.kind),
+                        Some(OperationKind::Start | OperationKind::Restart)
                     )) =>
         {
             if matches!(act, Act::Start) {

@@ -1111,6 +1111,41 @@ async fn a_resize_stores_the_size_and_answers_with_its_mode() -> TestResult {
     Ok(())
 }
 
+/// A stop-then-start resize whose new member failed: asking for the stored size again does not say it is done.
+#[tokio::test]
+async fn a_resize_to_the_stored_size_with_no_member_of_it_does_not_succeed() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl:resize", w.base());
+    let large = json!({ "size": "L" });
+    w.json("POST", &uri, &large, None).await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let (status, _, body) = w.json("POST", &uri, &large, None).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "running", "{body}");
+
+    // With a start in flight the same ask answers with it, and does not cancel it.
+    let other = w.compute("job", "shared", 'j').await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running', size = 'S' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        other,
+    )
+    .await?;
+    let (_, _, start) = w.post(&format!("{}/job:start", w.base())).await?;
+    assert_eq!(start["state"], "running", "{start}");
+    let stored = json!({ "size": "S" });
+    let (_, _, same) = w
+        .json("POST", &format!("{}/job:resize", w.base()), &stored, None)
+        .await?;
+    assert_eq!(op_id(&same)?, op_id(&start)?, "{same}");
+    assert!(w.claim(other).await?.1.is_some());
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_resize_past_the_owners_policy_is_refused_and_writes_nothing() -> TestResult {
     let w = World::new().await?;
