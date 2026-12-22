@@ -17,8 +17,8 @@ use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, upload_key};
 use super::xml;
 use super::{
     AccessMode, Copied, CopyRequest, KEY_TTL_FLOOR, KeyGrant, KeyMode, KeyRequest, ObjectEntry,
-    ObjectStat, Prefix, StorageBackend, StorageError, VendedKey, check_caller, check_put_new,
-    within_write_timeout,
+    ObjectStat, Prefix, StorageBackend, StorageError, VendedKey, VersionCursor, VersionPage,
+    check_caller, check_put_new, within_write_timeout,
 };
 
 /// A cached key is handed again only while more than this much of it remains.
@@ -333,6 +333,14 @@ impl<T: S3Transport> StorageBackend for StsBackend<T> {
 
     async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
         self.store.list(prefix).await
+    }
+
+    async fn list_versions(
+        &self,
+        prefix: &Prefix,
+        after: Option<&VersionCursor>,
+    ) -> Result<VersionPage, StorageError> {
+        self.store.list_versions(prefix, after).await
     }
 
     async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
