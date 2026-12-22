@@ -77,4 +77,4 @@ Its computes drain and its schedules stop. Only an organization admin can still 
 
 **Purge.** When the grace period ends, the workspace's files, rows and the workspace itself are removed. A legal
 hold on the organization holds the purge. Audit and usage records are kept for their own retention period. In the open edition audit records are kept for 90
-days unless the organization or a workspace sets another period.
+days by default.
