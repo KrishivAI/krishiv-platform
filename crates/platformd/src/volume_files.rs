@@ -19,7 +19,8 @@
 //! that worker only. Its marks are made with the install's own key
 //! ([`krishiv_platform_store::install::volume_copy_key`]). Over the object store it also runs the sweep that aborts
 //! uploads left open for a day ([`UploadSweep`]) and the one that clears the staging folders ([`StagingSweep`]); a
-//! folder takes no uploads.
+//! folder takes no uploads. With a managed storage root it runs the one that clears the table loads' files
+//! ([`LoadSweep`]) over either store: loads bring their source to that root.
 
 use std::error::Error;
 use std::fmt;
@@ -32,6 +33,8 @@ use krishiv_platform_catalog::volumes::copy_loop::{CopyLoop, CopyPass, Failure};
 use krishiv_platform_catalog::volumes::copy_mark::CopyKeys;
 use krishiv_platform_catalog::volumes::copy_worker::CopyError;
 use krishiv_platform_catalog::volumes::handles::HandleError;
+use krishiv_platform_catalog::volumes::load_copy::LoadCopyError;
+use krishiv_platform_catalog::volumes::load_sweep::{self, LoadPass, LoadSweep, UnsweptLoads};
 use krishiv_platform_catalog::volumes::route::{self, Files, mount_files};
 use krishiv_platform_catalog::volumes::staging::StagingError;
 use krishiv_platform_catalog::volumes::staging_sweep::{
@@ -40,6 +43,7 @@ use krishiv_platform_catalog::volumes::staging_sweep::{
 use krishiv_platform_catalog::volumes::upload_sweep::{self, SweepPass, Unswept, UploadSweep};
 use krishiv_platform_catalog::volumes::uploads::UploadError;
 use krishiv_platform_ext::storage::folder::FolderBackend;
+use krishiv_platform_ext::storage::folder::scratch::ScratchFolders;
 use krishiv_platform_ext::storage::{
     S3Store, StaticBackend, StorageBackend, StorageError, VendedKey,
 };
@@ -66,16 +70,23 @@ pub enum VolumeStore {
         backend: Box<StaticBackend<StoreTransport>>,
         /// Whether its bucket is made when it is not there.
         make: bool,
+        /// The managed storage root's folder, for the files of table loads; `None` for an install without one.
+        scratch: Option<ScratchFolders>,
     },
     /// The managed storage root's folder.
-    Folder(FolderBackend),
+    Folder {
+        /// The store.
+        backend: FolderBackend,
+        /// The same folder, for the files of table loads.
+        scratch: ScratchFolders,
+    },
 }
 
 impl fmt::Display for VolumeStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Bucket { .. } => "the object store",
-            Self::Folder(_) => "the managed storage root (no uploads: a folder gives no URLs)",
+            Self::Folder { .. } => "the managed storage root (no uploads: a folder gives no URLs)",
         })
     }
 }
@@ -92,18 +103,20 @@ impl VolumeStore {
     /// # Errors
     /// [`ServeError::Config`] when the object store's settings or its client's TLS set-up are refused.
     pub fn from_config(config: &ServeConfig) -> Result<Option<Self>, ServeError> {
+        let root = config.storage_root.as_ref();
         if let Some(object_store) = &config.object_store {
             return bucket(object_store, &config.console_url).map(|b| {
                 Some(Self::Bucket {
                     backend: Box::new(b),
                     make: object_store.make_bucket,
+                    scratch: root.map(|root| ScratchFolders::new(root.folder())),
                 })
             });
         }
-        Ok(config
-            .storage_root
-            .as_ref()
-            .map(|root| Self::Folder(FolderBackend::new(root.folder()))))
+        Ok(root.map(|root| Self::Folder {
+            backend: FolderBackend::new(root.folder()),
+            scratch: ScratchFolders::new(root.folder()),
+        }))
     }
 
     /// Mounts the files routes over this store, and makes the worker that must run beside them.
@@ -126,7 +139,11 @@ impl VolumeStore {
         let keys = CopyKeys::new(key.to_vec(), None)
             .map_err(|e| ServeError::Config(format!("the volumes' copy key: {e}")))?;
         Ok(match self {
-            Self::Bucket { backend, make } => {
+            Self::Bucket {
+                backend,
+                make,
+                scratch,
+            } => {
                 let backend = Arc::new(*backend);
                 let to_make = make.then(|| Arc::clone(&backend));
                 let sweep = UploadSweep::new(
@@ -141,6 +158,7 @@ impl VolumeStore {
                     Arc::clone(&backend),
                     Uuid::new_v4(),
                 );
+                let loads = scratch.map(|s| Box::new(load_sweep(&backend, s, store)));
                 let (router, copies) = over(backend, keys, router, store)?;
                 (
                     router,
@@ -148,13 +166,22 @@ impl VolumeStore {
                         copies: Box::new(copies),
                         sweep: Box::new(sweep),
                         staging: Box::new(staging),
+                        loads,
                         to_make,
                     },
                 )
             }
-            Self::Folder(backend) => {
-                let (router, copies) = over(Arc::new(backend), keys, router, store)?;
-                (router, VolumeCopies::Folder(Box::new(copies)))
+            Self::Folder { backend, scratch } => {
+                let backend = Arc::new(backend);
+                let loads = Box::new(load_sweep(&backend, scratch, store));
+                let (router, copies) = over(backend, keys, router, store)?;
+                (
+                    router,
+                    VolumeCopies::Folder {
+                        copies: Box::new(copies),
+                        loads,
+                    },
+                )
             }
         })
     }
@@ -218,6 +245,20 @@ where
     Ok((router, copies))
 }
 
+fn load_sweep<B: StorageBackend>(
+    backend: &Arc<B>,
+    scratch: ScratchFolders,
+    store: &Store,
+) -> LoadSweep<B> {
+    LoadSweep::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::clone(backend),
+        scratch,
+        Uuid::new_v4(),
+    )
+}
+
 /// The copy worker of a [`VolumeStore`], and its sweeps.
 #[derive(Debug)]
 pub enum VolumeCopies {
@@ -229,11 +270,18 @@ pub enum VolumeCopies {
         sweep: Box<UploadSweep<StaticBackend<StoreTransport>>>,
         /// The sweep of the staging folders.
         staging: Box<StagingSweep<StaticBackend<StoreTransport>>>,
+        /// The sweep of the table loads' files; `None` without a managed storage root.
+        loads: Option<Box<LoadSweep<StaticBackend<StoreTransport>>>>,
         /// The store whose bucket is still to be made; `None` when the bucket is the administrator's.
         to_make: Option<Arc<StaticBackend<StoreTransport>>>,
     },
     /// Over the folder.
-    Folder(Box<CopyLoop<FolderBackend>>),
+    Folder {
+        /// The worker.
+        copies: Box<CopyLoop<FolderBackend>>,
+        /// The sweep of the table loads' files.
+        loads: Box<LoadSweep<FolderBackend>>,
+    },
 }
 
 impl VolumeCopies {
@@ -247,24 +295,34 @@ impl VolumeCopies {
                 copies,
                 sweep,
                 staging,
+                loads,
                 ..
             } => {
                 copies.start().await?;
                 sweep.start().await?;
-                staging.start().await
+                staging.start().await?;
+                match loads {
+                    Some(loads) => loads.start().await,
+                    None => Ok(()),
+                }
             }
-            Self::Folder(copies) => copies.start().await,
+            Self::Folder { copies, loads } => {
+                copies.start().await?;
+                loads.start().await
+            }
         }
     }
 
     /// Runs the worker until `shutdown` resolves; each file it could not move is logged and tried again. Beside it
-    /// the uploads left open are aborted, the staging folders are cleared and the install's own bucket is made.
+    /// the uploads left open are aborted, the staging folders and the table loads' files are cleared, and the install's
+    /// own bucket is made.
     pub async fn run(&mut self, shutdown: impl Future<Output = ()>) {
         match self {
             Self::Bucket {
                 copies,
                 sweep,
                 staging,
+                loads,
                 to_make,
             } => {
                 let backend = to_make.take();
@@ -275,14 +333,26 @@ impl VolumeCopies {
                     }
                     std::future::pending::<()>().await;
                 };
+                let loading = async {
+                    match loads {
+                        Some(loads) => loads.run(report_loads).await,
+                        None => std::future::pending().await,
+                    }
+                };
                 tokio::select! {
                     () = copies.run(shutdown, report) => {}
                     () = sweep.run(report_sweep) => {}
                     () = staging.run(report_staging) => {}
+                    () = loading => {}
                     () = making => {}
                 }
             }
-            Self::Folder(copies) => copies.run(shutdown, report).await,
+            Self::Folder { copies, loads } => {
+                tokio::select! {
+                    () = copies.run(shutdown, report) => {}
+                    () = loads.run(report_loads) => {}
+                }
+            }
         }
     }
 }
@@ -390,6 +460,42 @@ fn not_cleared<'a>(
             ),
             None,
         ),
+    }
+}
+
+/// Logs what went wrong in a pass of the table loads' sweep: one line for all its workspaces.
+fn report_loads(pass: Result<LoadPass, StoreError>) {
+    const EVENT: &str = "table_load_files_not_cleared";
+    let pass = match pass {
+        Err(e) => return log_error("table_load_sweep_failed", None, &e),
+        Ok(pass) => pass,
+    };
+    let Some(first) = pass.unswept.first() else {
+        return;
+    };
+    let (text, driver) = loads_left(&pass.unswept, first);
+    match driver {
+        Some(driver) => log_error(EVENT, Some(&text), driver),
+        None => log(EVENT, &text),
+    }
+}
+
+/// What to say of the workspaces left, and the database's error if that stopped the first one.
+fn loads_left<'a>(
+    all: &[UnsweptLoads],
+    first: &'a UnsweptLoads,
+) -> (String, Option<&'a (dyn Error + 'static)>) {
+    let context = format!(
+        "workspaces left: {}, the first is {}, files not removed there: {}, next try in {} h",
+        all.len(),
+        first.workspace_id,
+        first.failed,
+        load_sweep::PERIOD.as_hours()
+    );
+    match &first.error {
+        LoadCopyError::Store(e) => (context, Some(e)),
+        LoadCopyError::Storage(e) => (format!("{context}: {}", storage_cause(e)), None),
+        other => (format!("{context}: {other}"), None),
     }
 }
 
@@ -513,6 +619,45 @@ mod tests {
             }));
         }
         report_staging(Err(StoreError::Database(sqlx::Error::PoolClosed)));
+    }
+
+    #[test]
+    fn load_files_left_are_told_in_one_line() {
+        let left = |error| UnsweptLoads {
+            org_id: Uuid::nil(),
+            workspace_id: Uuid::nil(),
+            failed: 2,
+            error,
+        };
+        let told = |error| {
+            let all = [left(error)];
+            let (text, driver) = loads_left(&all, &all[0]);
+            (text, driver.is_some())
+        };
+        let start = format!(
+            "workspaces left: 1, the first is {}, files not removed there: 2, next try in 1 h",
+            Uuid::nil()
+        );
+        let down = LoadCopyError::Storage(StorageError::WriteTimeout {
+            key: "o/1/w/2/.load/3".to_owned(),
+        });
+        assert_eq!(
+            told(down),
+            (format!("{start}: the store did not answer in time"), false)
+        );
+        let db = || LoadCopyError::Store(StoreError::Database(sqlx::Error::PoolClosed));
+        assert_eq!(told(db()), (start.clone(), true));
+        assert_eq!(
+            told(LoadCopyError::Absent),
+            (format!("{start}: no such file"), false)
+        );
+        for unswept in [vec![], vec![left(db())], vec![left(LoadCopyError::Absent)]] {
+            report_loads(Ok(LoadPass {
+                unswept,
+                ..LoadPass::default()
+            }));
+        }
+        report_loads(Err(StoreError::Database(sqlx::Error::PoolClosed)));
     }
 
     #[test]

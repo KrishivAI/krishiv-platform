@@ -111,6 +111,16 @@ impl StorageBackend for Handing {
     async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
         self.folder.sha256(key, max).await
     }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.folder.read_range(key, etag, offset, len).await
+    }
     fn etag_is_content_sha256(&self) -> bool {
         self.folder.etag_is_content_sha256()
     }
