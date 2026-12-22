@@ -773,7 +773,7 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("Grants: who holds which verb and where it comes from; a viewer sees no Grants actions", async ({ page }) => {
     const stubs = await open(page, `${ORDER_PAGE}?tab=grants`, { ...LOOKUP, [`GET ${GRANTS_API}`]: { json: GRANTS } });
-    const rows = page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row");
+    const rows = page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row");
     await expect(rows).toHaveCount(4);
     await expect(rows.nth(1).getByRole("cell")).toHaveText([
       "data-eng",
@@ -784,7 +784,7 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(rows.nth(2).getByRole("cell")).toHaveText([
       "analytics",
       "READ",
-      "Inherited from schema/main.ops",
+      "Inherited from schema main.ops",
       "No end",
     ]);
     await expect(page.getByText("Owned by Asha Rao.")).toBeVisible();
@@ -805,7 +805,7 @@ test.describe("Catalog explorer and object pages", () => {
       [`GET ${GRANTS_API}`]: { json: GRANTS },
       [`POST ${EXPLAIN_API}`]: { status: 500, json: { error: { code: "internal", message: "x", support_id: "s" } } },
     });
-    await expect(page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row")).toHaveCount(4);
+    await expect(page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row")).toHaveCount(4);
     await expect(page.getByRole("button", { name: /Remove|Grant|Change end/ })).toHaveCount(0);
   });
 
@@ -843,7 +843,7 @@ test.describe("Catalog explorer and object pages", () => {
     const stubs = await stubApi(page, overrides);
     await page.goto(`${ORDER_PAGE}?tab=grants`);
     await stubs.settled();
-    const rows = page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row");
+    const rows = page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row");
     const change = page.getByRole("button", { name: "Change end of WRITE for data-eng" });
     await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Nov 28, 2026, 5:46\sPM\s*Change end$/);
     await expect(change).toBeVisible();

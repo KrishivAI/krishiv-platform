@@ -46,7 +46,7 @@
   const asked = q.get("tab");
   let tab = $state<AccessTab>(ACCESS_TABS.find((t) => t === asked) ?? "members");
   let object = $state(q.get("object") ?? "");
-  // What Explain asked for and a "Grant" button hands to Grants: the object, who and the verb.
+  // What Check access asked for and a "Grant" button hands to Grants: the object, who and the verb.
   let prefill = $state<{ grantee: string; verb: string } | undefined>();
 
   /** The tab and the object stay in the address, so a link or a reload opens the same view. */
