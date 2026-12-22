@@ -7,7 +7,7 @@ use krishiv_platform_types::{PlatformId, TagId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Class, TestResult, error_shape, leaks, side, world};
+use super::{Class, TestResult, error_shape, leaks, world};
 
 /// The public `GET`s of the area, classified.
 pub(crate) const CLASSES: &[(&str, Class)] = &[

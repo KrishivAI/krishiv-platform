@@ -13,7 +13,6 @@ use krishiv_platform_catalog::volumes::route::{Files, mount_files};
 use krishiv_platform_ext::storage::checksum;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_identity::authn::authenticate;
-use krishiv_platform_identity::own;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
@@ -23,8 +22,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    Class, Side, TestResult, assert_own_only, classes, error_shape, exec, leaks, public_gets, side,
-    world,
+    Class, Side, TestResult, assert_own_only, classes, error_shape, exec, leaks, public_gets, world,
 };
 
 /// The public `GET`s of the area, classified.
