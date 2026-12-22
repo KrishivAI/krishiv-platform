@@ -5,5 +5,6 @@
   "identity": "Identity and access",
   "reverse-proxy": "Behind a reverse proxy",
   "tenancy": "Tenancy",
+  "sandboxes": "Sandboxes",
   "system": "System tables"
 }
