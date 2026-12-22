@@ -9,6 +9,7 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use krishiv_platform_compute_kubernetes::doctor::Definition;
 use krishiv_platform_computes::local::{SubtreeFault, inspect_subtree};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::doctor::{DatabaseRoles, DatabaseSchema};
@@ -225,17 +226,32 @@ impl Check for Telemetry {
 /// `serve` would have.
 pub async fn run(store: Result<Store, ServeError>, var: impl Fn(&str) -> Option<String>) -> Report {
     let computes = ComputeSettings::from_vars(&var);
-    match store {
+    let definition = match Computes::from_vars(&var) {
+        Ok(Some(Computes::Kubernetes(k))) => {
+            Some(Definition::from_environment(&k.kubernetes.namespace).await)
+        }
+        _ => None,
+    };
+    let mut checks: Vec<&dyn Check> = Vec::new();
+    let roles;
+    let schema;
+    match &store {
         Ok(store) => {
-            let roles = DatabaseRoles(&store);
-            let schema = DatabaseSchema {
-                store: &store,
+            roles = DatabaseRoles(store);
+            schema = DatabaseSchema {
+                store,
                 release: RELEASE,
             };
-            collect(&[&roles, &schema, &computes, &Telemetry], CHECK_TIMEOUT).await
+            checks.extend([&roles as &dyn Check, &schema]);
         }
-        Err(_) => collect(&[&NoDatabaseSettings, &computes, &Telemetry], CHECK_TIMEOUT).await,
+        Err(_) => checks.push(&NoDatabaseSettings),
     }
+    checks.push(&computes);
+    if let Some(definition) = &definition {
+        checks.push(definition);
+    }
+    checks.push(&Telemetry);
+    collect(&checks, CHECK_TIMEOUT).await
 }
 
 const _: () = assert!(matches!(TELEMETRY.as_bytes(), b"off"));
