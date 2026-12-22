@@ -239,7 +239,8 @@ fn the_end_is_recorded_on_the_pipe_once() {
 fn a_passed_deadline_is_recorded() {
     let (mut sandbox, mut control, pipe) = Sandbox::with_record("sleep 300");
     let at_ms = now_ms() + 100;
-    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    // No reply is awaited: a slow machine may pass the deadline before the agent writes one.
+    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
     let ends: Vec<End> = records(pipe).iter().map(|r| r.end).collect();
     assert_eq!(ends, [End::Deadline]);
