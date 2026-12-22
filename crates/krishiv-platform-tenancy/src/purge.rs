@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The removal of a deleted workspace's rows once its grace period has ended (`tenancy.md` section 6):
-//! housekeeping work `tenancy.workspace_purge`. An unlifted legal hold, or a compute or sandbox that still runs,
-//! holds the whole workspace. An object with files stays, with its schema, its catalog and the rows that locate
-//! the files, until a folder purge exists; every other row goes. Audit and usage records stay ([`KEPT`]), and so
-//! does the `workspaces` row, which their retention reads.
+//! housekeeping work `tenancy.workspace_purge`. An unlifted legal hold, a compute or sandbox that still runs, or a
+//! compute's hour of usage that is not final yet holds the whole workspace. An object with files stays, with its
+//! schema, its catalog and the rows that locate the files, until a folder purge exists, and so do the rows of
+//! [`WITH_FILES`]; every other row goes. Audit and usage records stay ([`KEPT`]), and so does the `workspaces`
+//! row, which their retention reads.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -46,9 +47,8 @@ macro_rules! tables {
 }
 
 /// The tables that locate no file, each before the tables it refers to.
-const ROWS: [(&str, &str); 67] = tables![
+const ROWS: [(&str, &str); 66] = tables![
     "notebook_presence",
-    "notebook_snapshots",
     "notebook_kernels" whole,
     "notebook_sessions" whole,
     "sandbox_intervals",
@@ -153,6 +153,9 @@ pub const KEPT: [&str; 9] = [
     "system_exports",
 ];
 
+/// The tables whose rows name stored files and are in no object: left until a folder purge exists.
+pub const WITH_FILES: [&str; 1] = ["notebook_snapshots"];
+
 /// Each table the purge deletes from with its statement, in the order it does.
 pub fn statements() -> impl Iterator<Item = (&'static str, &'static str)> {
     ROWS.iter().chain(&TREE).copied()
@@ -184,6 +187,7 @@ pub struct Kinds {
 pub struct WorkspacePurge {
     batch: i64,
     kinds: Kinds,
+    usage_window_us: i64,
     report: Report,
     /// The last workspace this run has been to.
     after: Mutex<(Uuid, Uuid)>,
@@ -198,12 +202,15 @@ impl std::fmt::Debug for WorkspacePurge {
 }
 
 impl WorkspacePurge {
-    /// The job; `report` hears what it holds.
+    /// The job; `report` hears what it holds. `usage_window_us` is how far back the usage job still splits hours
+    /// (`krishiv_platform_records::hours::KEPT`): it finds them through the compute's intervals, so those stay until
+    /// every such hour is final.
     #[must_use]
-    pub fn new(kinds: Kinds, report: Report) -> Self {
+    pub fn new(kinds: Kinds, usage_window_us: i64, report: Report) -> Self {
         Self {
             batch: BATCH,
             kinds,
+            usage_window_us,
             report,
             after: Mutex::default(),
         }
@@ -241,7 +248,7 @@ impl WorkspacePurge {
         // Passed over from here on, so one workspace that fails does not stop those after it.
         *self.after() = (org, workspace);
         hold(tx, &org.to_string(), &workspace.to_string()).await?;
-        if self.purge(tx, org, workspace, now).await? {
+        if self.purge(tx, org, workspace).await? {
             // The next step goes on with this workspace.
             *self.after() = before;
         }
@@ -255,16 +262,15 @@ impl WorkspacePurge {
         tx: &mut CrossOrgTx,
         org: Uuid,
         workspace: Uuid,
-        now: Timestamp,
     ) -> Result<bool, StoreError> {
-        // A restore locks the same row; whoever holds it now is left alone.
+        // A restore locks the same row; whoever holds it now is left alone. The time is the database's, as the
+        // restore's is: a worker whose clock runs ahead removes nothing that can still be restored.
         let locked: Option<i32> = sqlx::query_scalar(
             "SELECT 1 FROM workspaces WHERE org_id = $1 AND id = $2 AND state = 'deleting' \
-               AND purge_after <= timestamptz 'epoch' + $3 * interval '1 microsecond' FOR UPDATE SKIP LOCKED",
+               AND purge_after <= clock_timestamp() FOR UPDATE SKIP LOCKED",
         )
         .bind(org)
         .bind(workspace)
-        .bind(now.as_microsecond())
         .fetch_optional(&mut **tx)
         .await?;
         if locked.is_none() {
@@ -282,12 +288,16 @@ impl WorkspacePurge {
         .bind(workspace)
         .fetch_one(&mut **tx)
         .await?;
-        if held || running {
-            let why = if held {
-                "a legal hold"
-            } else {
-                "a compute or sandbox that still runs"
-            };
+        let why = if held {
+            Some("a legal hold")
+        } else if running {
+            Some("a compute or sandbox that still runs")
+        } else if self.unsettled(tx, org, workspace).await? {
+            Some("usage hours that are not final yet")
+        } else {
+            None
+        };
+        if let Some(why) = why {
             (self.report)(&format!("workspace {workspace} of {org} is held by {why}"));
             return Ok(false);
         }
@@ -304,6 +314,18 @@ impl WorkspacePurge {
         .await?;
         if self.delete(tx, &ROWS, org, workspace).await? {
             return Ok(true);
+        }
+        let snapshots: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM notebook_snapshots WHERE org_id = $1 AND workspace_id = $2)",
+        )
+        .bind(org)
+        .bind(workspace)
+        .fetch_one(&mut **tx)
+        .await?;
+        if snapshots {
+            (self.report)(&format!(
+                "workspace {workspace} of {org} keeps its notebook snapshots: there is no folder purge yet"
+            ));
         }
         if !files {
             return self.delete(tx, &TREE, org, workspace).await;
@@ -323,6 +345,32 @@ impl WorkspacePurge {
             "workspace {workspace} of {org} keeps its objects with files: there is no folder purge yet"
         ));
         Ok(false)
+    }
+
+    /// Whether an hour in which a member ran is still to be split: the usage job's own test (`hours::due`).
+    async fn unsettled(
+        &self,
+        tx: &mut CrossOrgTx,
+        org: Uuid,
+        workspace: Uuid,
+    ) -> Result<bool, StoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 \
+             FROM (SELECT now() - $3 * interval '1 microsecond' AS at) oldest, compute_intervals i, \
+                  generate_series(date_trunc('hour', greatest(i.started_at, oldest.at), 'UTC'), \
+                                  coalesce(i.stopped_at, now()) - interval '1 microsecond', interval '1 hour') AS h (hour) \
+             WHERE i.org_id = $1 AND i.workspace_id = $2 AND coalesce(i.stopped_at, now()) > oldest.at \
+               AND h.hour + interval '1 hour' > oldest.at AND h.hour < now() \
+               AND NOT EXISTS (SELECT FROM usage_hour_state s \
+                               WHERE s.org_id = i.org_id AND s.workspace_id = i.workspace_id \
+                                 AND s.compute_id = i.compute_id::text AND s.member_id = i.member_id::text \
+                                 AND s.hour_start = h.hour AND s.state = 'final'))",
+        )
+        .bind(org)
+        .bind(workspace)
+        .bind(self.usage_window_us)
+        .fetch_one(&mut **tx)
+        .await?)
     }
 
     /// Empties `tables` of the workspace in order, stopping at the first that fills a batch.

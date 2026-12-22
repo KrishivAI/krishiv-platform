@@ -1569,6 +1569,7 @@ impl Started {
                     rows_only: &ROWS_ONLY_KINDS,
                     hard: &HARD_KINDS,
                 },
+                krishiv_platform_records::hours::KEPT,
                 Arc::new(|held| log("workspace_purge_held", held)),
             )) as _])
             .chain(self.extra_work)

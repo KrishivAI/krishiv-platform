@@ -79,8 +79,8 @@ Its computes drain and its schedules stop. Only an organization admin can still 
 its rows. The job runs every hour.
 
 - A legal hold keeps the whole workspace until it is lifted. A compute or sandbox that still runs keeps it until
-  that stops.
+  that stops, and then until its hours of usage are final, which takes up to two days.
 - The removal of files is not built yet. Tables, volumes and other objects with files are kept, together with
-  their schemas and catalogs.
+  their schemas and catalogs. So are the records of saved notebook outputs.
 - Audit and usage records are kept, and so is the workspace's own entry, which only an organization admin can
   see.

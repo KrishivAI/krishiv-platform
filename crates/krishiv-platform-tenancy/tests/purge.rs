@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jiff::Timestamp;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
-use krishiv_platform_tenancy::purge::{KEPT, Kinds, WorkspacePurge, statements};
+use krishiv_platform_tenancy::purge::{KEPT, Kinds, WITH_FILES, WorkspacePurge, statements};
 use krishiv_platform_testkit::TestDb;
 use sqlx::AssertSqlSafe;
 use uuid::Uuid;
@@ -33,6 +33,7 @@ async fn every_workspace_table_is_purged_or_kept_in_an_order_the_keys_allow() ->
     let listed: BTreeSet<String> = purged
         .iter()
         .chain(&KEPT)
+        .chain(&WITH_FILES)
         // The organization's consents for one workspace.
         .filter(|t| **t != "oauth_consents")
         .map(|t| (*t).to_owned())
@@ -227,6 +228,8 @@ fn job() -> (WorkspacePurge, Arc<Mutex<Vec<String>>>) {
             rows_only: &ROWS_ONLY_KINDS,
             hard: &HARD_KINDS,
         },
+        // Nine days, as `krishiv_platform_records::hours::KEPT`.
+        216 * 3_600_000_000,
         Arc::new(move |why: &str| {
             kept.lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -294,6 +297,74 @@ async fn a_legal_hold_holds_the_whole_workspace_until_it_is_lifted() -> TestResu
         .await?;
     tx.commit().await?;
     f.run(&job).await?;
+    assert_eq!(f.count(ws, "saved_queries").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_notebook_snapshot_stays_since_it_names_a_file() -> TestResult {
+    let f = Fixture::new().await?;
+    let ws = f.workspace("snapshot", "-1 day").await?;
+    fill(&f, ws, false).await?;
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    sqlx::query(
+        "INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'o', gen_random_uuid(), $3)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (job, held) = job();
+    f.run(&job).await?;
+    assert_eq!(f.count(ws, "saved_queries").await?, 0);
+    assert_eq!(f.count(ws, "notebook_snapshots").await?, 1);
+    assert!(said(&held)[0].contains("notebook snapshots"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_hours_that_are_not_final_hold_the_workspace() -> TestResult {
+    let f = Fixture::new().await?;
+    let ws = f.workspace("usage", "-1 day").await?;
+    fill(&f, ws, false).await?;
+    let (compute, member) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    // Ran for one whole hour, and stopped just before this one.
+    sqlx::query(
+        "INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, \
+         started_at, stopped_at, billable, bill_reason) VALUES ($1, $2, gen_random_uuid(), $3, 'c', $4, 's', \
+         date_trunc('hour', now(), 'UTC') - interval '1 hour', date_trunc('hour', now(), 'UTC'), true, 'normal')",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(compute)
+    .bind(member)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (job, held) = job();
+    f.run(&job).await?;
+    assert_eq!(f.count(ws, "compute_intervals").await?, 1);
+    assert_eq!(f.count(ws, "saved_queries").await?, 2);
+    assert!(said(&held)[0].contains("not final"));
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    sqlx::query(
+        "INSERT INTO usage_hour_state (org_id, workspace_id, compute_id, member_id, hour_start, state, \
+         declared_keys, input) VALUES ($1, $2, $3, $4, date_trunc('hour', now(), 'UTC') - interval '1 hour', \
+         'final', '{}', '{}')",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(compute.to_string())
+    .bind(member.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    f.run(&job).await?;
+    assert_eq!(f.count(ws, "compute_intervals").await?, 0);
     assert_eq!(f.count(ws, "saved_queries").await?, 0);
     Ok(())
 }
