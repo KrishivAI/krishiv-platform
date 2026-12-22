@@ -30,6 +30,7 @@ use krishiv_platform_identity::authority::{
     Authority, ISSUER_LIFE, LOCK_WAIT, ProgramCertificate, ROLE_STATEMENTS,
 };
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use platformd::compute_specs::{
     CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
 };
@@ -184,7 +185,11 @@ async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestRes
         .filter(|setting| !without.contains(setting))
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    let id = format!("{}/{}", key.workspace_id, key.compute_id);
+    let id = format!(
+        "{}/{}",
+        WorkspaceId::from_uuid(key.workspace_id),
+        ComputeId::from_uuid(key.compute_id)
+    );
     assert_eq!(
         added,
         [

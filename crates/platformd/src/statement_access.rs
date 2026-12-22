@@ -41,8 +41,10 @@
 //! retrying a refused statement in a loop leaves at most 10 records a minute and one summary. An allowed decision
 //! is no record (rule 4: the run is its `query_history` row). A hidden one is recorded by the route's access check
 //! ([`krishiv_platform_types::ApiError::hidden_object`]), not here: the caller is told that nothing is there, the
-//! workspace's admins that it was refused. The record carries the request's token, client, address and support id, as
-//! every record of a request does, so the person's report finds its row.
+//! workspace's admins that it was refused. An engine's `access:check` is the exception: its caller is a compute, not
+//! the refused person, so its hidden decisions are recorded here (`record_hidden`). The record carries the
+//! request's token, client, address and support id, as every record of a request does, so the person's report
+//! finds its row.
 //! An inactive principal's fallback refusal (above) is recorded the same way, reason `permission_denied` and an
 //! empty chain: the record cannot tell it from a missing grant, as the answer cannot.
 //!

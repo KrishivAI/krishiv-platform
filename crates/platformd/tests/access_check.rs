@@ -196,7 +196,6 @@ impl World {
         })
     }
 
-    /// The `compute.run` records: principal, object, outcome, reason and token, oldest first.
     /// Asha grants `RUN` on the compute to `grantee`.
     async fn grant_run(&self, grantee: Uuid) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
@@ -215,6 +214,7 @@ impl World {
         Ok(())
     }
 
+    /// The `compute.run` records: principal, object, outcome, reason and token, oldest first.
     async fn records(&self) -> Result<Vec<Record>, Box<dyn Error>> {
         let mut admin = self.db.connect_admin().await?;
         Ok(sqlx::query_as(
