@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- An audit trail (a workspace's, or the organization's): the search form, the records newest first, and one record.
+<!-- An audit trail (a workspace's, the organization's, or the installation's): the search form, the records newest first, and one record.
      It reads when a person opens it, searches, reads again or asks for more, and at no other time. -->
 <script lang="ts">
   import "./audit.css";
@@ -36,7 +36,7 @@
     me,
     onnavigate,
   }: {
-    /** The workspace, or "/org": what the cached pages belong to. */
+    /** The workspace, "/org" or "/install": what the cached pages belong to. */
     scope: string;
     read: ReadPage;
     /** The address's query: the search. */

@@ -121,6 +121,8 @@ pub struct State {
     pub ops: HashMap<String, Op>,
     /// `(user_id, client_type, reattachable)` of every ExecutePlan.
     pub executes: Vec<(String, Option<String>, bool)>,
+    /// The `traceparent` of each execute, in the same order.
+    pub traces: Vec<Option<String>>,
     /// The sessions it holds.
     pub sessions: HashSet<String>,
     /// The engine's own id of each session, made when it is first needed.
@@ -714,6 +716,9 @@ impl ServerStreamingService<ExecutePlanRequest> for ExecuteSvc {
         let admitted = fake.admit(&request, &request.get_ref().session_id, false);
         if admitted.is_ok() {
             fake.bind(&request, &request.get_ref().session_id);
+            let sent = request.metadata().get("traceparent");
+            let sent = sent.and_then(|v| v.to_str().ok()).map(str::to_owned);
+            fake.lock().traces.push(sent);
         }
         let request = request.into_inner();
         let slow = request

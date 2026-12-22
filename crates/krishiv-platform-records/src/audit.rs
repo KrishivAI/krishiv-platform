@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The audit search (OP-1 3b: the audit spec's rows "Search audit", "Organization audit" and "One
-//! record"): `GET /api/v1/w/{ws}/audit`, `GET /api/v1/org/audit`, and one record of each by its id.
+//! record"): `GET /api/v1/w/{ws}/audit`, `GET /api/v1/org/audit`, `GET /api/v1/org/system/audit`, and one record of each
+//! by its id.
 //!
 //! **Who sees what.** An admin of the workspace or of the organization sees every record of the workspace's trail; any
 //! other member their own: for a person, the records where they are the principal, which includes what their agents did
@@ -9,8 +10,15 @@
 //! organization's trail is for its admins only. A search stays in one trail: a workspace's records are behind that
 //! workspace's row security, so `/org/audit` holds the organization's own records and no workspace's.
 //!
-//! **A read of what others did leaves a record itself** (`audit.search`), in the trail that was read, before the answer:
-//! one for each request, so one for each page. The scope of the request decides and not what it found: an admin's search
+//! **The installation's trail** (`/org/system/audit`) holds what belongs to no organization: failed sign-ins before there
+//! was one, and the events of the install's signing key. A self-hosted install has one organization, so its admins are the
+//! people who run the install and read it. Its two routes are in a list of their own ([`install_audit_entries`]), which
+//! only the self-hosted server mounts. Its rows are readable by the cross-organization role alone, so they are read on
+//! that role's pool, before the caller's own transaction opens.
+//!
+//! **A read of what others did leaves a record itself** (`audit.search`), in the trail that was read (a read of the
+//! installation's trail leaves it in the organization's, with the object `installation`), before the answer: one for
+//! each request, so one for each page. The scope of the request decides and not what it found: an admin's search
 //! without `principal` set to themselves leaves one even when it finds nothing. One's own records are read without one.
 //! A read that fails answered nothing and leaves none, but a refused one leaves its `denied` record as on every route.
 //! When that record cannot be written the read answers nothing: `unavailable` (503) when the database cannot be
@@ -201,6 +209,41 @@ pub static GET_ORG_AUDIT_RECORD: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The record.", schema::<AuditEntry>)],
 });
 
+/// `GET /api/v1/org/system/audit`.
+pub static SEARCH_INSTALL_AUDIT: RouteEntry =
+    RouteEntry::new(Method::Get, "/api/v1/org/system/audit", ORG_MANAGE, SEARCH)
+        .phase(2)
+        .lists(ORDER)
+        .text_query(FILTERS)
+        .doc(Doc {
+            operation_id: "search_install_audit",
+            summary: "The installation's own audit records, newest first, for the organization's admins: failed \
+                      sign-ins before there was an organization, and the events of the installation's signing key. A \
+                      read leaves an audit record in the organization's list, one for each page. Self-hosted only.",
+            request: None,
+            answers: &[Answer::json(
+                200,
+                "One page of records.",
+                page_of::<AuditEntry>,
+            )],
+        });
+
+/// `GET /api/v1/org/system/audit/{record}`.
+pub static GET_INSTALL_AUDIT_RECORD: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/org/system/audit/{record}",
+    ORG_MANAGE,
+    SEARCH,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_install_audit_record",
+    summary: "One of the installation's own audit records, for the organization's admins. A read leaves an audit record \
+              in the organization's list. Self-hosted only.",
+    request: None,
+    answers: &[Answer::json(200, "The record.", schema::<AuditEntry>)],
+});
+
 /// The module's entries, for the public table.
 #[must_use]
 pub fn audit_entries() -> Vec<&'static RouteEntry> {
@@ -210,6 +253,12 @@ pub fn audit_entries() -> Vec<&'static RouteEntry> {
         &SEARCH_ORG_AUDIT,
         &GET_ORG_AUDIT_RECORD,
     ]
+}
+
+/// The entries of the installation's trail, for the self-hosted server's table only.
+#[must_use]
+pub fn install_audit_entries() -> Vec<&'static RouteEntry> {
+    vec![&SEARCH_INSTALL_AUDIT, &GET_INSTALL_AUDIT_RECORD]
 }
 
 /// Who acted, or for whom.
@@ -478,6 +527,7 @@ impl Filters {
 enum Trail {
     Workspace(Uuid),
     Organization,
+    Installation,
 }
 
 impl Trail {
@@ -485,13 +535,15 @@ impl Trail {
         match self {
             Self::Workspace(_) => "audit_records",
             Self::Organization => "org_audit_records",
+            Self::Installation => "install_audit_records",
         }
     }
 
+    /// Where the record of a read of this trail goes.
     const fn record_table(self) -> RecordTable {
         match self {
             Self::Workspace(_) => RecordTable::Workspace,
-            Self::Organization => RecordTable::Organization,
+            Self::Organization | Self::Installation => RecordTable::Organization,
         }
     }
 }
@@ -766,7 +818,7 @@ impl AuditTrail {
     async fn seen(&self, caller: &Caller, trail: Trail) -> Result<Seen, ApiError> {
         let all = match trail {
             // The route's own decision let in admins only.
-            Trail::Organization => true,
+            Trail::Organization | Trail::Installation => true,
             Trail::Workspace(ws) => {
                 let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
                 self.admin
@@ -781,12 +833,50 @@ impl AuditTrail {
         })
     }
 
-    async fn begin(&self, caller: &Caller, trail: Trail) -> Result<TenantTx, ApiError> {
-        match trail {
-            Trail::Workspace(ws) => self.store.workspace(caller.org_id, ws).await,
-            Trail::Organization => self.store.organization(caller.org_id).await,
-        }
-        .map_err(store_error)
+    /// The records `sql` finds in `trail`, and the caller's transaction on it, for the rest of the request.
+    async fn read(
+        &self,
+        caller: &Caller,
+        trail: Trail,
+        sql: &Sql,
+    ) -> Result<(TenantTx, Vec<Read>), ApiError> {
+        let (tx, rows) = match trail {
+            Trail::Workspace(ws) => {
+                let mut tx = self
+                    .store
+                    .workspace(caller.org_id, ws)
+                    .await
+                    .map_err(store_error)?;
+                let rows = sql.fetch(&mut tx).await;
+                (tx, rows)
+            }
+            Trail::Organization => {
+                let mut tx = self.organization(caller).await?;
+                let rows = sql.fetch(&mut tx).await;
+                (tx, rows)
+            }
+            Trail::Installation => {
+                // Finished before the caller's transaction opens, so that no request waits for one pool while it
+                // holds a connection of the other.
+                let mut install = self.store.cross_organization().await.map_err(store_error)?;
+                let rows = sql.fetch(&mut install).await;
+                drop(install);
+                (self.organization(caller).await?, rows)
+            }
+        };
+        let records = rows
+            .map_err(sql_error)?
+            .iter()
+            .map(read_row)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((tx, records))
+    }
+
+    async fn organization(&self, caller: &Caller) -> Result<TenantTx, ApiError> {
+        self.store
+            .organization(caller.org_id)
+            .await
+            .map_err(store_error)
     }
 
     /// One page of the trail.
@@ -823,14 +913,8 @@ impl AuditTrail {
             .with_hint("Leave out `principal`, or ask an admin of the workspace.")
             .into());
         }
-        let mut tx = self.begin(&caller, trail).await?;
-        let mut records = page_sql(trail, &seen, &filters, after.as_ref(), size + 1)
-            .fetch(&mut tx)
-            .await
-            .map_err(sql_error)?
-            .iter()
-            .map(read_row)
-            .collect::<Result<Vec<_>, _>>()?;
+        let sql = page_sql(trail, &seen, &filters, after.as_ref(), size + 1);
+        let (mut tx, mut records) = self.read(&caller, trail, &sql).await?;
         let more = records.len() > size;
         records.truncate(size);
         name_parties(&mut tx, &mut records).await?;
@@ -839,12 +923,15 @@ impl AuditTrail {
             let details: Vec<(&str, &str)> =
                 details.iter().map(|(k, v)| (*k, v.as_str())).collect();
             let (kind, id) = match trail {
-                Trail::Workspace(ws) => ("workspace", WorkspaceId::from_uuid(ws).to_string()),
-                Trail::Organization => {
-                    ("organization", OrgId::from_uuid(caller.org_id).to_string())
-                }
+                Trail::Workspace(ws) => ("workspace", Some(WorkspaceId::from_uuid(ws).to_string())),
+                Trail::Organization => (
+                    "organization",
+                    Some(OrgId::from_uuid(caller.org_id).to_string()),
+                ),
+                Trail::Installation => ("installation", None),
             };
-            record_read(&mut tx, trail, entry, recorder, (kind, &id), &details).await?;
+            let object = (kind, id.as_deref());
+            record_read(&mut tx, trail, entry, recorder, object, &details).await?;
         }
         tx.commit().await.map_err(store_error)?;
         let next = records.last().filter(|_| more).map(|last| {
@@ -875,14 +962,7 @@ impl AuditTrail {
             .parse()
             .map_err(|_| ApiError::not_found().with_cause(no_such_record(text)))?;
         let seen = self.seen(&caller, trail).await?;
-        let mut tx = self.begin(&caller, trail).await?;
-        let mut records = one_sql(trail, id)
-            .fetch(&mut tx)
-            .await
-            .map_err(sql_error)?
-            .iter()
-            .map(read_row)
-            .collect::<Result<Vec<_>, _>>()?;
+        let (mut tx, mut records) = self.read(&caller, trail, &one_sql(trail, id)).await?;
         name_parties(&mut tx, &mut records).await?;
         let found = records
             .pop()
@@ -897,7 +977,7 @@ impl AuditTrail {
                 trail,
                 entry,
                 recorder,
-                ("audit_record", &found.id),
+                ("audit_record", Some(&found.id)),
                 &[],
             )
             .await?;
@@ -907,13 +987,13 @@ impl AuditTrail {
     }
 }
 
-/// Writes the record of a read of what others did, in the trail that was read.
+/// Writes the record of a read of what others did, in the trail [`Trail::record_table`] names.
 async fn record_read(
     tx: &mut TenantTx,
     trail: Trail,
     entry: &'static RouteEntry,
     recorder: &Recorder,
-    (kind, id): (&str, &str),
+    (kind, id): (&str, Option<&str>),
     details: &[(&str, &str)],
 ) -> Result<(), HttpError> {
     recorder
@@ -924,7 +1004,7 @@ async fn record_read(
                 table: trail.record_table(),
                 object: Object {
                     kind,
-                    id: Some(id),
+                    id,
                     name: None,
                 },
                 changes: &[],
@@ -1024,6 +1104,59 @@ where
                     )
                     .await
                     .map(ApiJson)
+            },
+        )
+}
+
+/// Mounts [`install_audit_entries`] on `router`, answered from `trail`: the self-hosted server only. The router needs the
+/// access check ([`ApiRouter::access`]).
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount_install_audit<S>(
+    router: ApiRouter<S>,
+    trail: &AuditTrail,
+) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let (search, get) = (trail.clone(), trail.clone());
+    router
+        .mount(
+            &SEARCH_INSTALL_AUDIT,
+            move |caller: Option<Extension<Caller>>,
+                  RawQuery(raw): RawQuery,
+                  recorder: Recorder,
+                  ApiQuery(query): ApiQuery<SearchQuery>| async move {
+                let caller = signed_in(caller)?;
+                search
+                    .search(
+                        caller,
+                        Trail::Installation,
+                        &SEARCH_INSTALL_AUDIT,
+                        &query,
+                        raw.as_deref(),
+                        &recorder,
+                    )
+                    .await
+                    .map(ApiJson)
+            },
+        )?
+        .mount(
+            &GET_INSTALL_AUDIT_RECORD,
+            move |caller: Option<Extension<Caller>>,
+                  Path(record): Path<String>,
+                  recorder: Recorder| async move {
+                let caller = signed_in(caller)?;
+                get.get(
+                    caller,
+                    Trail::Installation,
+                    &GET_INSTALL_AUDIT_RECORD,
+                    &record,
+                    &recorder,
+                )
+                .await
+                .map(ApiJson)
             },
         )
 }

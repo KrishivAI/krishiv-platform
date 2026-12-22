@@ -31,6 +31,7 @@ const IDS: Ids<'static> = Ids {
     groups: &["team a,b", "zürich"],
     mode: SessionMode::Read,
     observed: None,
+    traceparent: None,
 };
 
 async fn ids_of(stream: tonic::codec::Streaming<ExecutePlanResponse>) -> Vec<Result<String, Code>> {
@@ -45,6 +46,20 @@ fn refused(r: Result<impl std::fmt::Debug, CallError>) -> Result<EngineError, Bo
         Err(CallError::Engine(e)) => Ok(e),
         other => Err(format!("expected an engine error, got {other:?}").into()),
     }
+}
+
+/// The engine reads the trace from the call's metadata; a call no request waits for carries none, and a value that is
+/// no header value costs the trace, never the statement.
+#[tokio::test]
+async fn a_submit_carries_the_trace_of_its_request() -> TestResult {
+    let (fake, client) = serve().await?;
+    let sent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0b1902b7-01";
+    for traceparent in [Some(sent), None, Some("not\na header")] {
+        let ids = Ids { traceparent, ..IDS };
+        drop(client.execute_sql(ids, "SELECT 1", true).await?);
+    }
+    assert_eq!(fake.lock().traces, [Some(sent.to_owned()), None, None]);
+    Ok(())
 }
 
 #[tokio::test]

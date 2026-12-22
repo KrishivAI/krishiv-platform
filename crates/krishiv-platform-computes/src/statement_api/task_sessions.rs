@@ -157,6 +157,8 @@ fn ids<'a>(
         groups: groups(SessionMode::Write),
         mode: SessionMode::Write,
         observed,
+        // A job runs without a request that waits for it.
+        traceparent: None,
     }
 }
 

@@ -82,6 +82,22 @@ impl fmt::Debug for SpanId {
     }
 }
 
+tokio::task_local! {
+    static CURRENT: TraceContext;
+}
+
+/// The trace of the request this code answers; `None` outside one. A spawned task is outside: it takes the value
+/// before it leaves the request.
+#[must_use]
+pub fn current() -> Option<TraceContext> {
+    CURRENT.try_with(|c| *c).ok()
+}
+
+/// Answers a request with `context` as its [`current`] trace.
+pub(crate) async fn within<F: Future>(context: TraceContext, answer: F) -> F::Output {
+    CURRENT.scope(context, answer).await
+}
+
 /// Our trace context of one request: its trace id (the support id) and the request span's id. In the request's
 /// extensions; a handler that calls another of our programs sends [`TraceContext::traceparent`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,15 +118,20 @@ impl TraceContext {
         }
     }
 
-    /// The `traceparent` of an outbound call (platformd to the engine's admin API, the catalog,
-    /// secrets and notifications): version `00`, our trace id, the request span as the parent, flags `01`.
+    /// The `traceparent` of an outbound call (today the submit of a statement to an engine): version `00`, our trace
+    /// id, the request span as the parent, flags `01`.
     /// Every trace is recorded; the region collector decides what is kept, so the flag is always
     /// set. Only a call between our own programs continues a trace.
     #[must_use]
     pub fn traceparent(&self) -> HeaderValue {
-        let text = format!("00-{}-{}-01", self.trace_id, self.span_id);
         // Only lower-case hexadecimal digits and `-`: always a valid header value.
-        HeaderValue::from_str(&text).unwrap_or(HeaderValue::from_static(""))
+        HeaderValue::from_str(&self.traceparent_text()).unwrap_or(HeaderValue::from_static(""))
+    }
+
+    /// [`TraceContext::traceparent`] as text, for a call that is not HTTP (gRPC metadata).
+    #[must_use]
+    pub fn traceparent_text(&self) -> String {
+        format!("00-{}-{}-01", self.trace_id, self.span_id)
     }
 
     /// Sets [`TRACEPARENT`] on an outbound call's headers.
@@ -340,6 +361,21 @@ mod tests {
         ] {
             assert_eq!(parse_traceparent(&bad), None, "{bad:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_current_trace_is_the_request_s_and_stays_in_it()
+    -> Result<(), krishiv_platform_types::SupportIdError> {
+        assert_eq!(current(), None, "no request");
+        let context = TraceContext::root(SupportId::from_bytes([7; 16])?);
+        let (inside, spawned) = within(context, async {
+            (current(), tokio::spawn(async { current() }).await)
+        })
+        .await;
+        assert_eq!(inside, Some(context));
+        assert!(matches!(spawned, Ok(None)), "a task of its own is outside");
+        assert_eq!(current(), None);
+        Ok(())
     }
 
     #[test]

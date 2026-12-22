@@ -9,7 +9,7 @@ use axum::http::HeaderMap;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
-use krishiv_platform_api::{ApiJson, Caller, HttpError};
+use krishiv_platform_api::{ApiJson, Caller, HttpError, TraceContext, trace};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
 use sha2::{Digest, Sha256};
@@ -224,6 +224,7 @@ pub(super) async fn begin(
                     catalog: run.catalog,
                     schema: run.schema,
                     parameters: run.parameters,
+                    trace: trace::current(),
                     may_write: allowed.may_write && !run.only_reads,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
@@ -406,6 +407,8 @@ struct Task {
     catalog: Option<String>,
     schema: Option<String>,
     parameters: Parameters,
+    /// The trace of the request, taken before the task leaves it.
+    trace: Option<TraceContext>,
 }
 
 impl Task {
@@ -526,6 +529,7 @@ impl Task {
             catalog: self.catalog,
             schema: self.schema,
             parameters: self.parameters,
+            trace: self.trace,
         };
         // Not bounded: this task outlives its request, and an answer later than [`SUBMIT_CALL`] (an analysis against a
         // slow catalog) still says how the row goes on. A row that moved on meanwhile is guarded below.

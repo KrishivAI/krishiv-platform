@@ -99,6 +99,7 @@ async fn no_call_before_init_and_the_engine_is_built_at_the_first_call_after() -
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     };
     let submitted = engine.submit(&submission).await;
     assert!(

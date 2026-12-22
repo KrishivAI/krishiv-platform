@@ -2712,6 +2712,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         groups: STATEMENT_GROUPS,
         mode: krishiv_platform_engine_client::SessionMode::Read,
         observed: None,
+        traceparent: None,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
     let mut responses = 0;

@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 159;
+const OPERATIONS: usize = 161;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -608,7 +608,7 @@ const WITHOUT_ALLOWED: [&str; 16] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 38] = [
+const WITHOUT_FAILED: [&str; 40] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -646,6 +646,7 @@ const WITHOUT_FAILED: [&str; 38] = [
     "explain_access",
     // A read that fails answered nothing and leaves no record.
     "get_audit_record",
+    "get_install_audit_record",
     "get_org_audit_record",
     "get_project_deployment_bundle",
     // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
@@ -670,6 +671,7 @@ const WITHOUT_FAILED: [&str; 38] = [
     "revoke_person_sessions",
     // As `get_audit_record`.
     "search_audit",
+    "search_install_audit",
     "search_org_audit",
     "set_flag_rule",
     // `404` for a kernel that the caller may not stop; else only an error of ours.
@@ -1557,6 +1559,25 @@ async fn every_operation_leaves_records() -> TestResult {
         assert_eq!(found["principal"]["name"], "Ravi");
         run.made(get, to(&text(found, "id")?)).await?;
     }
+    // The installation's trail, whose records no person of the organization makes.
+    let event = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Organization,
+        "install_authority.create",
+        Outcome::Allowed,
+    );
+    run.w.db.store.record_install_event(&event).await?;
+    let listed = run.made("search_install_audit", to("")).await?;
+    let id = event.id.to_string();
+    let found = listed["items"]
+        .as_array()
+        .and_then(|all| {
+            all.iter()
+                .find(|r| r["id"].as_str().is_some_and(|i| i.ends_with(&id)))
+        })
+        .ok_or_else(|| format!("no record of the installation's: {listed}"))?;
+    run.made("get_install_audit_record", to(&text(found, "id")?))
+        .await?;
     // A webhook, put in as the create would: the server here has no secrets store to make its secret.
     let webhook = Uuid::now_v7();
     let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;

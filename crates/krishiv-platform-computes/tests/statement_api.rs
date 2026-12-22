@@ -895,6 +895,31 @@ async fn a_repeat_answers_the_row_and_another_request_is_a_mismatch() -> TestRes
     Ok(())
 }
 
+/// The statement runs in a task of its own, after its request may be answered: the submit still has the request's
+/// trace, whose id is the support id the caller got.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_submit_has_the_trace_of_its_request() -> TestResult {
+    let w = World::new("stmtapitrace").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: Some(1) });
+    let request = Request::post(format!("/api/v1/w/{}/statements", w.ws()))
+        .header("x-test-org", w.key.org_id.to_string())
+        .header("x-test-principal", w.principal.to_string())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(select("SELECT 1").to_string()))?;
+    let response = w.app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let support_id = response.headers()["x-request-id"].to_str()?.to_owned();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    let id = id_of(&serde_json::from_slice(&body)?)?;
+    w.state_until(&id, |b| b["state"] == "succeeded").await?;
+
+    let submitted = w.engine.script().submitted.clone();
+    let trace = submitted[0].trace.ok_or("the submit has no trace")?;
+    assert_eq!(trace.trace_id.to_string(), support_id);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn parameters_reach_the_submit_and_are_part_of_the_request() -> TestResult {
     let w = World::new("stmtapiparam").await?;

@@ -114,7 +114,7 @@ const PAGES: {
   { path: "/org/settings", ready: "Settings", controls: 16 },
   { path: "/org/flags", ready: "Feature flags", controls: 25 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 25 },
-  { path: "/org/audit", ready: "Audit", controls: 28 },
+  { path: "/org/audit", ready: "Audit", controls: 29 },
   { path: "/org/system", ready: "System health", controls: 16 },
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {

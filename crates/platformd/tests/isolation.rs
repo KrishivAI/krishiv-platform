@@ -442,6 +442,16 @@ const CLASSES: &[(&str, Class)] = &[
         // `serve` only; its refusals are in `tests/system_health.rs`.
         Class::NotInSuite("system health, OP1-c2: the install's state, no organization's object"),
     ),
+    (
+        "/api/v1/org/system/audit",
+        // The installation's own records, of no organization, mounted by `serve` only; its refusals are in
+        // `tests/refusals.rs`.
+        Class::NotInSuite("the installation's audit records: no organization's object"),
+    ),
+    (
+        "/api/v1/org/system/audit/{record}",
+        Class::NotInSuite("the installation's audit records: no organization's object"),
+    ),
     ("/api/v1/org/role-bindings", Class::Org),
     ("/api/v1/org/grants", Class::Org),
     ("/api/v1/org/cost-tags", Class::Org),

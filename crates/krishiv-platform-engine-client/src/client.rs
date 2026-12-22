@@ -62,6 +62,9 @@ pub struct Ids<'a> {
     /// none: the engine refuses it (`INVALID_HANDLE.SESSION_*`) when the session was closed or the engine restarted,
     /// and runs nothing.
     pub observed: Option<&'a str>,
+    /// The W3C `traceparent` of the request the call is made for, so the engine's trace continues ours; `None` for a
+    /// call no request waits for.
+    pub traceparent: Option<&'a str>,
 }
 
 /// What a session may do. Every call of a statement asks the engine for one of the first two and uses no answer that
@@ -102,6 +105,8 @@ impl SessionMode {
 pub const ACT_AS_USER: &str = "x-krishiv-act-as-user";
 /// The groups it acts with, comma separated.
 pub const ACT_AS_GROUPS: &str = "x-krishiv-act-as-groups";
+/// The W3C trace context of a call ([`Ids::traceparent`]).
+const TRACEPARENT: &str = "traceparent";
 
 /// Asks for a session that only reads (`true`); the engine's answer carries it as [`APPLIED`].
 pub const READ_ONLY: &str = "x-krishiv-read-only";
@@ -181,6 +186,10 @@ impl Ids<'_> {
             let value = MetadataValue::try_from(value)
                 .map_err(|e| CallError::NoAnswer(no_value(name, &e)))?;
             request.metadata_mut().insert(name, value);
+        }
+        // A trace is never worth a statement: a value that is no header value is left out.
+        if let Some(value) = self.traceparent.and_then(|t| t.parse().ok()) {
+            request.metadata_mut().insert(TRACEPARENT, value);
         }
         Ok(request)
     }

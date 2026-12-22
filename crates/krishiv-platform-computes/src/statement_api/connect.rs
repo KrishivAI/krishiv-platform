@@ -290,6 +290,8 @@ struct OwnedIds {
     operation: String,
     user: String,
     mode: SessionMode,
+    /// Set for a submit only: a later call (a status, a reattach, a cancel) is not the request that started it.
+    traceparent: Option<String>,
 }
 
 impl OwnedIds {
@@ -299,6 +301,7 @@ impl OwnedIds {
             operation: target.operation_id.to_string(),
             user: target.principal.to_string(),
             mode: target.mode,
+            traceparent: None,
         }
     }
 
@@ -308,6 +311,7 @@ impl OwnedIds {
             operation: operation.to_string(),
             user: self.user.clone(),
             mode: self.mode,
+            traceparent: self.traceparent.clone(),
         }
     }
 
@@ -319,6 +323,7 @@ impl OwnedIds {
             groups: groups(self.mode),
             mode: self.mode,
             observed: None,
+            traceparent: self.traceparent.as_deref(),
         }
     }
 }
@@ -513,7 +518,10 @@ impl ConnectEngine {
     async fn submit_inner(&self, submission: &Submission) -> Result<Submitted, NoAnswer> {
         let target = &submission.target;
         let client = self.client(target)?;
-        let owned = OwnedIds::of(target);
+        let owned = OwnedIds {
+            traceparent: submission.trace.map(|t| t.traceparent_text()),
+            ..OwnedIds::of(target)
+        };
         if let Some(position) =
             position(submission.catalog.as_deref(), submission.schema.as_deref())
         {
@@ -1074,6 +1082,7 @@ mod tests {
             catalog: None,
             schema: None,
             parameters: Default::default(),
+            trace: None,
         };
         engine.submit(&submission).await?;
         Ok((fake, engine, target))
