@@ -53,6 +53,10 @@ describe("catalog addresses", () => {
     for (const ws of ["acme", "catalog"])
       expect(addressParts(addressOf(ws, "main", "a.b", "c/d%"))).toEqual(["main", "a.b", "c/d%"]);
     expect(addressName(addressParts("/w/acme/catalog/main/%E0%A4%A"))).toBeUndefined();
+    expect(addressParts("/w/acme/files/main/files/a%2Fb", "files")).toEqual(["main", "files", "a/b"]);
+    for (const at of ["/w/acme/files", "/w/acme/files/", "/w/acme/catalog/main"]) {
+      expect(addressName(addressParts(at, "files"))).toBeUndefined();
+    }
   });
   it("splits a dotted name back into parts, a quoted part keeping its dots and backquotes", () => {
     expect(nameParts("main.sales.orders")).toEqual(["main", "sales", "orders"]);
