@@ -293,6 +293,8 @@ ids! {
     ProposalId => "prp", "proposal";
     /// A term, relationship or verified query of a workspace's context (the prefix is ours).
     ContextItemId => "ctx", "context item";
+    /// A connection to an external system.
+    ConnectionId => "con", "connection";
     /// An organization's OIDC provider (the prefix is ours, SH1-1).
     OidcProviderId => "idp", "oidc provider";
     /// One grant row of a workspace or of the organization (the prefix is ours, SH1-1).

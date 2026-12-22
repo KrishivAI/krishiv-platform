@@ -619,7 +619,7 @@ enum Securable {
 
 /// Step 2: the catalog securable `object_id`, its row share-locked to the caller's commit against a drop and the
 /// purge. A secret has no trash, but its row is one of `objects` and its drop deletes the row and its grants, so it is
-/// locked as the others are.
+/// locked as the others are; so is a connection's, whose delete is as final.
 async fn lock_securable(
     tx: &mut TenantTx,
     kind: Kind,
@@ -638,8 +638,8 @@ async fn lock_securable(
         | Kind::Volume
         | Kind::Function
         | Kind::Secret => "SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1 FOR SHARE",
+        Kind::Connection => "SELECT false FROM connections WHERE id = $1 FOR SHARE",
         Kind::Workspace
-        | Kind::Connection
         | Kind::StorageCredential
         | Kind::ExternalLocation
         | Kind::Compute

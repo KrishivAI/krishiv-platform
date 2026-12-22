@@ -105,6 +105,8 @@ use krishiv_platform_api::{
     ApiRouter, FrameConfig, Listener, Metrics, MountError, Protocol, RouteEntry, RouteProblem,
     RouteTable, VERSION, frame_entries,
 };
+use krishiv_platform_catalog::connections::Connections;
+use krishiv_platform_catalog::connections::routes::mount_connections;
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_catalog::iceberg::commit::route::Commits;
@@ -158,6 +160,7 @@ use crate::agent_sessions::MemberSessions;
 use crate::capability_lists::{CREATES, PAGES};
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
+use crate::connection_access::{ConnectionGrants, with_connections};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
 use crate::mcp_mount;
 use crate::object_store::ObjectStoreConfig;
@@ -700,6 +703,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::connections::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
@@ -1031,8 +1035,9 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_identity::compute_token::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
-    // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
-    let grants = GrantRoutes::new(store.clone());
+    // resolves the `workspace` kind only, and connections are added here: grants on any other kind answer `404` until
+    // its module adds a resolver.
+    let grants = with_connections(GrantRoutes::new(store.clone()));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
@@ -1201,6 +1206,8 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         Arc::new(RoleCheck::new(store.clone())),
     );
     let router = mount_context(router, &context)?;
+    let connections = Connections::new(store.clone(), Arc::new(ConnectionGrants));
+    let router = mount_connections(router, &connections)?;
     let mcp_reads = Arc::new(StoreReads::new(
         computes.clone(),
         queries,

@@ -194,6 +194,10 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
+/// What may change of a connection: its name, its options as JSON text, and the id of the secret it signs in with. The
+/// secret's value is nowhere in a connection.
+const CONNECTION: &[AuditField] = &[plain("name"), plain("options"), plain("secret_ref")];
+
 /// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
 /// the text.
 const CONTEXT_ITEM: &[AuditField] = &[
@@ -343,6 +347,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
+    action("connection.create", &["create_connection"]),
+    action("connection.delete", &["delete_connection"]),
+    changing("connection.update", &["update_connection"], CONNECTION),
     action("context_item.create", &["create_context_item"]),
     action("context_item.delete", &["delete_context_item"]),
     changing(

@@ -1,0 +1,847 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The five routes of the connections.
+//!
+//! A connection's password goes where its host says. So whoever sends it to another host must be allowed to read it:
+//! a change of the host, the port, the TLS mode or the replica needs `READ` on the stored secret, or a new secret
+//! that the caller may read, on top of `MANAGE` on the connection.
+
+use std::collections::BTreeMap;
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
+use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::operation_routes::{no_fields, signed_in, workspace_of};
+use krishiv_platform_api::{
+    ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
+    MountError, RouteEntry, VersionField, page,
+};
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
+use krishiv_platform_types::{
+    ApiError, ConnectionId, ErrorCode, Page, PageToken, PlatformId, WorkspaceId,
+};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::check::{self, Checked, Manifest, Options};
+use super::store::{self, ConnectionRow, READ_DEFAULT_INDEX};
+use super::{
+    Connections, Need, ROUND, ROUNDS, Right, RightsView, db_failed, field, internal, store_failed,
+};
+use crate::api::securable::securables;
+use crate::api::wire::SecurableKind;
+use crate::context::paging::Paging;
+use crate::context::reads::{parts, quoted};
+use crate::context::store::Author;
+use crate::iceberg::store::is_unique_violation;
+use crate::names::Name;
+
+/// The class of the refusal to delete a connection that a foreign catalog reads through.
+pub const FOREIGN_CATALOG_IN_USE: &str = "KRISHIV_FOREIGN_CATALOG_IN_USE";
+
+/// The options of a connection of kind `postgres`. An option that is not given has its default.
+#[derive(Debug, Clone, PartialEq, Eq, ToSchema)]
+pub struct ConnectionOptions {
+    /// The name or the IP address of the server, with no scheme, user or port. Required for a new connection.
+    pub host: Option<String>,
+    /// The port: 5432 unless it is given.
+    #[schema(minimum = 1, maximum = 65535)]
+    pub port: Option<u16>,
+    /// The database. Required for a new connection.
+    pub database: Option<String>,
+    /// The user to sign in as. Required for a new connection. An answer shows it to a caller with `MANAGE` only, as
+    /// it does with every option below.
+    pub user: Option<String>,
+    /// How the server's certificate is checked: `verify-full` (the default) or `verify-ca`.
+    pub tls: Option<String>,
+    /// The sessions that the workspace opens at once at most: 1 to 64, and 4 unless it is given.
+    #[schema(rename = "read.max_sessions", minimum = 1, maximum = 64)]
+    pub read_max_sessions: Option<u32>,
+    /// The seconds after which the server ends a statement: 300 unless it is given.
+    #[schema(
+        rename = "read.statement_timeout_seconds",
+        minimum = 1,
+        maximum = 86400
+    )]
+    pub read_statement_timeout_seconds: Option<u32>,
+    /// Always true: a connection reads and does not write.
+    #[schema(rename = "read.read_only")]
+    pub read_read_only: Option<bool>,
+    /// A replica to read from in place of the host. None unless it is given.
+    #[schema(rename = "read.replica_host")]
+    pub read_replica_host: Option<String>,
+    /// The most rows that a scan may be estimated to read: 10,000,000 unless it is given.
+    #[schema(rename = "read.max_estimated_rows", minimum = 1)]
+    pub read_max_estimated_rows: Option<i64>,
+    /// The rows from which a table is read in parts at once: 1,000,000 unless it is given.
+    #[schema(rename = "read.parallel_min_rows", minimum = 1)]
+    pub read_parallel_min_rows: Option<i64>,
+    /// Whether a table is read in parts from the primary too, and not from a replica alone. False unless it is given.
+    #[schema(rename = "read.parallel_on_primary")]
+    pub read_parallel_on_primary: Option<bool>,
+    /// Who is told to import a table in place of reading it whole: `managers` (the default) or `everyone`.
+    #[schema(rename = "read.large_scan_hint")]
+    pub read_large_scan_hint: Option<String>,
+}
+
+/// A new connection.
+#[derive(Debug, Clone, PartialEq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateConnection {
+    /// Its name, unique in the workspace.
+    pub name: String,
+    /// What it connects to: `postgres`.
+    pub kind: String,
+    /// Where it connects and how it reads.
+    #[schema(value_type = ConnectionOptions)]
+    pub options: Options,
+    /// The full name of the secret with the password (`catalog.schema.secret`); never the password. The caller needs
+    /// `READ` on it.
+    pub secret_ref: String,
+}
+
+/// Changes to a connection. What is not given stays.
+#[derive(Debug, Clone, PartialEq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateConnection {
+    /// The new name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The options to change. `null` puts an option back to its default.
+    #[serde(default)]
+    #[schema(value_type = Option<ConnectionOptions>)]
+    pub options: Option<Options>,
+    /// The full name of another secret. The caller needs `READ` on it.
+    #[serde(default)]
+    pub secret_ref: Option<String>,
+}
+
+/// A connection.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct Connection {
+    /// Its id.
+    pub id: ConnectionId,
+    /// Its name.
+    pub name: String,
+    /// What it connects to.
+    pub kind: String,
+    /// Its options, defaults included. A caller without `MANAGE` sees the host, the port and the database.
+    #[schema(value_type = ConnectionOptions)]
+    pub options: Options,
+    /// The full name of the secret with its password. Null for a caller without `MANAGE` on the connection or who does
+    /// not see the secret, and when the secret is gone.
+    pub secret_ref: Option<String>,
+    /// The id of the principal who owns it.
+    pub owner: String,
+    /// When it was made.
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: String,
+    /// Its version, for `If-Match`.
+    pub version: u64,
+}
+
+const LIST_PATH: &str = "/api/v1/w/{ws}/connections";
+const ONE_PATH: &str = "/api/v1/w/{ws}/connections/{con}";
+
+const WS_USER: Credential = Credential::Needs {
+    verb: "use",
+    resource_kind: "workspace",
+};
+const USER: Credential = Credential::Needs {
+    verb: "use",
+    resource_kind: "connection",
+};
+const MANAGER: Credential = Credential::Needs {
+    verb: "manage",
+    resource_kind: "connection",
+};
+
+/// Lists the connections.
+pub static LIST_CONNECTIONS: RouteEntry =
+    RouteEntry::new(Method::Get, LIST_PATH, WS_USER, Audit::ReadNotRecorded)
+        .phase(2)
+        .lists(&["name", "id"])
+        .doc(Doc {
+            operation_id: "list_connections",
+            summary: "Lists the connections that the caller may use. A page can hold fewer connections than asked \
+                      for, or none, and still name a next page.",
+            request: None,
+            answers: &[Answer::json(200, "The connections.", page_of::<Connection>)],
+        });
+
+/// Makes a connection.
+pub static CREATE_CONNECTION: RouteEntry = RouteEntry::new(
+    Method::Post,
+    LIST_PATH,
+    WS_USER,
+    Audit::Action("connection.create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_connection",
+    summary: "Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and \
+              `READ` on the secret with the password. Nothing connects to the database yet.",
+    request: Some(schema::<CreateConnection>),
+    answers: &[Answer::json(201, "The connection.", schema::<Connection>)],
+});
+
+/// Shows a connection.
+pub static GET_CONNECTION: RouteEntry =
+    RouteEntry::new(Method::Get, ONE_PATH, USER, Audit::ReadNotRecorded)
+        .phase(2)
+        .doc(Doc {
+            operation_id: "get_connection",
+            summary: "Shows a connection.",
+            request: None,
+            answers: &[Answer::json(200, "The connection.", schema::<Connection>)],
+        });
+
+/// Changes a connection.
+pub static UPDATE_CONNECTION: RouteEntry = RouteEntry::new(
+    Method::Patch,
+    ONE_PATH,
+    MANAGER,
+    Audit::Action("connection.update"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "update_connection",
+    summary: "Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` \
+              on the stored secret, or a new secret in the same request that the caller may read, because the \
+              password is sent there.",
+    request: Some(schema::<UpdateConnection>),
+    answers: &[Answer::json(200, "The connection.", schema::<Connection>)],
+});
+
+/// Deletes a connection.
+pub static DELETE_CONNECTION: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    ONE_PATH,
+    MANAGER,
+    Audit::Action("connection.delete"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "delete_connection",
+    summary: "Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; \
+              `details` names the ones that the caller may see. The secret stays.",
+    request: None,
+    answers: &[Answer::empty(204, "It is deleted.")],
+});
+
+/// The routes.
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    vec![
+        &LIST_CONNECTIONS,
+        &CREATE_CONNECTION,
+        &GET_CONNECTION,
+        &UPDATE_CONNECTION,
+        &DELETE_CONNECTION,
+    ]
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListQuery {
+    page_size: Option<u32>,
+    page_token: Option<PageToken>,
+}
+
+fn connection_of(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<ConnectionId>()
+        .map(|id| id.as_uuid())
+        .map_err(|_| ApiError::not_found())
+}
+
+fn version_of(row: &ConnectionRow) -> Result<u64, ApiError> {
+    u64::try_from(row.version).map_err(|_| internal("a stored version is negative".into()))
+}
+
+fn manifest_of(row: &ConnectionRow) -> Result<&'static Manifest, ApiError> {
+    Manifest::of(&row.kind)
+        .ok_or_else(|| internal("a stored connection has a kind that is not known".into()))
+}
+
+/// What a write that failed means. The two unique keys of the table have an answer each.
+fn write_failed(error: sqlx::Error) -> ApiError {
+    if !is_unique_violation(&error) {
+        return db_failed(error);
+    }
+    let constraint = error.as_database_error().and_then(|d| d.constraint());
+    let text = if constraint == Some(READ_DEFAULT_INDEX) {
+        "Another connection to the same database was written at the same time. Send the request again."
+    } else {
+        "The workspace has a connection with this name."
+    };
+    ApiError::new(ErrorCode::Conflict, text)
+}
+
+/// Lets the caller go on, or answers what they may know.
+fn allowed(right: Right) -> Result<(), ApiError> {
+    match right {
+        Right::Allowed => Ok(()),
+        Right::Denied => Err(ApiError::new(
+            ErrorCode::PermissionDenied,
+            "This needs MANAGE on the connection.",
+        )),
+        Right::Hidden => Err(ApiError::not_found()),
+    }
+}
+
+/// The live secrets of these ids: the caller's right to `READ` each, and its full name.
+async fn secrets(
+    tx: &mut TenantTx,
+    view: &dyn RightsView,
+    ids: &[Uuid],
+) -> Result<BTreeMap<Uuid, (Right, String)>, ApiError> {
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let found = securables(tx, SecurableKind::Secret, ids, jiff::Timestamp::now())
+        .await
+        .map_err(store_failed)?;
+    let names = store::secret_names(tx, ids).await.map_err(db_failed)?;
+    Ok(found
+        .into_iter()
+        .filter(|(_, secret)| secret.in_trash.is_none())
+        .filter_map(|(id, secret)| {
+            let [catalog, schema, name] = names.get(&id)?;
+            let full = format!("{}.{}.{}", quoted(catalog), quoted(schema), quoted(name));
+            Some((id, (view.secret(&secret.path), full)))
+        })
+        .collect())
+}
+
+/// The secret that a request names, when the caller may read it.
+async fn named_secret(
+    tx: &mut TenantTx,
+    view: &dyn RightsView,
+    text: &str,
+) -> Result<Uuid, ApiError> {
+    // One answer for a name that is no name, a secret that is not there and one that the caller does not see. It
+    // does not quote the text, which can be a password in the wrong field.
+    let unknown = || {
+        field(
+            "secret_ref",
+            "It must be the full name (`catalog.schema.secret`) of a generic secret that you may read, not its value.",
+        )
+    };
+    let names = parts(text).ok_or_else(unknown)?;
+    let keys = names.each_ref().map(|name| Name::lookup(name));
+    let [Some(catalog), Some(schema), Some(secret)] = &keys else {
+        return Err(unknown());
+    };
+    let id = store::secret_named(tx, [&catalog.key, &schema.key, &secret.key])
+        .await
+        .map_err(db_failed)?
+        .ok_or_else(unknown)?;
+    match secrets(tx, view, &[id]).await?.get(&id) {
+        Some((Right::Allowed, _)) => Ok(id),
+        Some((Right::Denied, _)) => Err(ApiError::new(
+            ErrorCode::PermissionDenied,
+            "A connection can hold only a secret that you may read: this needs READ on the secret.",
+        )),
+        Some((Right::Hidden, _)) | None => Err(unknown()),
+    }
+}
+
+/// The rows as this caller sees them.
+async fn answered(
+    tx: &mut TenantTx,
+    view: &dyn RightsView,
+    rows: Vec<ConnectionRow>,
+) -> Result<Vec<Connection>, ApiError> {
+    let manages =
+        |row: &ConnectionRow| view.connection(row.id, row.owner_id, Need::Manage) == Right::Allowed;
+    let mut ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| manages(row))
+        .flat_map(|row| row.secret_refs.values().copied())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let secrets = secrets(tx, view, &ids).await?;
+    rows.into_iter()
+        .map(|row| {
+            let (manifest, manages) = (manifest_of(&row)?, manages(&row));
+            let secret = row.secret_refs.get(manifest.secret_slot);
+            let secret_ref = secret
+                .filter(|_| manages)
+                .and_then(|id| secrets.get(id))
+                .filter(|(right, _)| *right != Right::Hidden)
+                .map(|(_, name)| name.clone());
+            Ok(Connection {
+                id: ConnectionId::from_uuid(row.id),
+                options: manifest.answered(&row.options, manages),
+                secret_ref,
+                owner: row.owner(),
+                version: version_of(&row)?,
+                name: row.name,
+                kind: row.kind,
+                created_at: row.created_at,
+            })
+        })
+        .collect()
+}
+
+async fn answered_one(
+    tx: &mut TenantTx,
+    view: &dyn RightsView,
+    row: ConnectionRow,
+) -> Result<Connection, ApiError> {
+    let mut shown = answered(tx, view, vec![row]).await?;
+    shown.pop().ok_or_else(ApiError::not_found)
+}
+
+fn object<'a>(id: Option<&'a str>, name: Option<&'a str>) -> Object<'a> {
+    Object {
+        kind: ConnectionId::KIND.name,
+        id,
+        name,
+    }
+}
+
+const fn changed<'a>(object: Object<'a>, changes: &'a [Change<'a>]) -> Changed<'a> {
+    Changed {
+        table: RecordTable::Workspace,
+        object,
+        changes,
+        details: &[],
+        compute_id: None,
+    }
+}
+
+/// What an update changed: field, before, after. A secret is told by its id, so the record of the workspace does not
+/// name a secret that its reader does not see.
+fn edits(
+    old: &ConnectionRow,
+    new: &Checked,
+    refs: &BTreeMap<String, Uuid>,
+) -> Vec<(&'static str, String, String)> {
+    let options = |options: &Options| serde_json::Value::Object(options.clone()).to_string();
+    let secret = |refs: &BTreeMap<String, Uuid>| {
+        let ids: Vec<String> = refs.values().map(Uuid::to_string).collect();
+        ids.join(", ")
+    };
+    [
+        ("name", old.name.clone(), new.name.clone()),
+        ("options", options(&old.options), options(&new.options)),
+        ("secret_ref", secret(&old.secret_refs), secret(refs)),
+    ]
+    .into_iter()
+    .filter(|(_, before, after)| before != after)
+    .collect()
+}
+
+/// A request's place and what records it.
+struct Asked<'a> {
+    caller: &'a Caller,
+    workspace_id: Uuid,
+    recorder: &'a Recorder,
+}
+
+impl Connections {
+    async fn list(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        paging: &Paging,
+    ) -> Result<Page<Connection>, ApiError> {
+        let mut tx = self.begin(caller, workspace_id).await?;
+        let view = self.view(&mut tx, caller, workspace_id).await?;
+        let mut after = paging.after.clone();
+        let mut rows: Vec<ConnectionRow> = Vec::new();
+        let mut more = true;
+        'rounds: for _ in 0..ROUNDS {
+            let round = store::list(&mut tx, after.as_ref(), ROUND)
+                .await
+                .map_err(db_failed)?;
+            let last = i64::try_from(round.len()).unwrap_or(i64::MAX) < ROUND;
+            for row in round {
+                let seen = view.connection(row.id, row.owner_id, Need::Use) != Right::Hidden;
+                if seen && rows.len() == paging.size {
+                    after = rows.last().map(ConnectionRow::position);
+                    break 'rounds;
+                }
+                after = Some(row.position());
+                if seen {
+                    rows.push(row);
+                }
+            }
+            if last {
+                more = false;
+                break;
+            }
+        }
+        let items = answered(&mut tx, view.as_ref(), rows).await?;
+        tx.rollback().await.map_err(store_failed)?;
+        Ok(match after.filter(|_| more) {
+            Some(next) => Page::with_next(items, paging.token(&next)),
+            None => Page::last(items),
+        })
+    }
+
+    async fn get(
+        &self,
+        caller: &Caller,
+        (workspace_id, id): (Uuid, Uuid),
+    ) -> Result<Connection, ApiError> {
+        let mut tx = self.begin(caller, workspace_id).await?;
+        let view = self.view(&mut tx, caller, workspace_id).await?;
+        let row = store::get(&mut tx, id).await.map_err(db_failed)?;
+        let row = row
+            .filter(|row| view.connection(row.id, row.owner_id, Need::Use) != Right::Hidden)
+            .ok_or_else(ApiError::not_found)?;
+        let shown = answered_one(&mut tx, view.as_ref(), row).await?;
+        tx.rollback().await.map_err(store_failed)?;
+        Ok(shown)
+    }
+
+    async fn create(
+        &self,
+        asked: &Asked<'_>,
+        item: CreateConnection,
+        reservation: Option<&Reservation>,
+    ) -> Result<Response, HttpError> {
+        let new = check::new(&item.name, &item.kind, item.options).map_err(HttpError)?;
+        let tx = self
+            .begin(asked.caller, asked.workspace_id)
+            .await
+            .map_err(HttpError)?;
+        let mut attempt = Attempt::begin(tx).await?;
+        let made = self
+            .create_in(attempt.tx(), asked, &new, &item.secret_ref, reservation)
+            .await;
+        let on = changed(object(None, Some(&new.name)), &[]);
+        let answer = attempt
+            .end(asked.recorder, &CREATE_CONNECTION, &on, made)
+            .await?;
+        Ok(answer.into_response())
+    }
+
+    async fn create_in(
+        &self,
+        tx: &mut TenantTx,
+        asked: &Asked<'_>,
+        new: &Checked,
+        secret_ref: &str,
+        reservation: Option<&Reservation>,
+    ) -> Result<StoredAnswer, HttpError> {
+        let (caller, workspace_id) = (asked.caller, asked.workspace_id);
+        let view = self
+            .held_view(tx, caller, workspace_id)
+            .await
+            .map_err(HttpError)?;
+        if !view.may_create() {
+            return Err(HttpError(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "This needs CREATE CONNECTION on the workspace.",
+            )));
+        }
+        let secret = named_secret(tx, view.as_ref(), secret_ref)
+            .await
+            .map_err(HttpError)?;
+        let author = Author {
+            org_id: caller.org_id,
+            workspace_id,
+            principal_id: caller.principal_id,
+        };
+        let refs = BTreeMap::from([(new.manifest.secret_slot.to_owned(), secret)]);
+        let row = store::insert(tx, author, new, &refs)
+            .await
+            .map_err(|e| HttpError(write_failed(e)))?;
+        let tag = ETag(version_of(&row).map_err(HttpError)?).text();
+        let shown = answered_one(tx, view.as_ref(), row)
+            .await
+            .map_err(HttpError)?;
+        let id = shown.id.to_string();
+        let on = changed(object(Some(&id), Some(&shown.name)), &[]);
+        asked.recorder.record(tx, &CREATE_CONNECTION, &on).await?;
+        let body = serde_json::to_value(&shown)
+            .map_err(|_| HttpError(internal("a connection is not JSON".into())))?;
+        let ws = WorkspaceId::from_uuid(workspace_id);
+        let answer = StoredAnswer::new(StatusCode::CREATED, body)
+            .location(format!("/api/v1/w/{ws}/connections/{id}"))
+            .etag(tag);
+        idempotency::store_answer(tx, reservation, &answer)
+            .await
+            .map_err(HttpError)?;
+        Ok(answer)
+    }
+
+    /// The connection, locked, for a caller who manages it, at the version that they name.
+    async fn locked(
+        &self,
+        tx: &mut TenantTx,
+        asked: &Asked<'_>,
+        id: Uuid,
+        if_match: &IfMatch,
+    ) -> Result<(ConnectionRow, Box<dyn RightsView>), HttpError> {
+        // The rights are held first and the row second: the order of a grant on the connection.
+        let view = self
+            .held_view(tx, asked.caller, asked.workspace_id)
+            .await
+            .map_err(HttpError)?;
+        let row = store::lock(tx, id)
+            .await
+            .map_err(|e| HttpError(db_failed(e)))?
+            .ok_or_else(|| HttpError(ApiError::not_found()))?;
+        allowed(view.connection(row.id, row.owner_id, Need::Manage)).map_err(HttpError)?;
+        if_match.check(version_of(&row).map_err(HttpError)?)?;
+        Ok((row, view))
+    }
+
+    async fn update(
+        &self,
+        asked: &Asked<'_>,
+        id: Uuid,
+        item: UpdateConnection,
+        if_match: &IfMatch,
+    ) -> Result<Response, HttpError> {
+        let tx = self
+            .begin(asked.caller, asked.workspace_id)
+            .await
+            .map_err(HttpError)?;
+        let mut attempt = Attempt::begin(tx).await?;
+        let made = self
+            .update_in(attempt.tx(), asked, id, item, if_match)
+            .await;
+        let id = ConnectionId::from_uuid(id).to_string();
+        let on = changed(object(Some(&id), None), &[]);
+        let shown = attempt
+            .end(asked.recorder, &UPDATE_CONNECTION, &on, made)
+            .await?;
+        Ok((ETag(shown.version), ApiJson(shown)).into_response())
+    }
+
+    async fn update_in(
+        &self,
+        tx: &mut TenantTx,
+        asked: &Asked<'_>,
+        id: Uuid,
+        item: UpdateConnection,
+        if_match: &IfMatch,
+    ) -> Result<Connection, HttpError> {
+        let (old, view) = self.locked(tx, asked, id, if_match).await?;
+        let manifest = manifest_of(&old).map_err(HttpError)?;
+        let before = Checked {
+            name: old.name.clone(),
+            name_key: old.name_key.clone(),
+            manifest,
+            options: old.options.clone(),
+        };
+        let new = check::changed(before, item.name.as_deref(), item.options).map_err(HttpError)?;
+        let mut refs = old.secret_refs.clone();
+        if let Some(text) = &item.secret_ref {
+            let secret = named_secret(tx, view.as_ref(), text)
+                .await
+                .map_err(HttpError)?;
+            refs.insert(manifest.secret_slot.to_owned(), secret);
+        } else if manifest.moves_secret(&old.options, &new.options) {
+            let ids: Vec<Uuid> = refs.values().copied().collect();
+            let known = secrets(tx, view.as_ref(), &ids).await.map_err(HttpError)?;
+            let reads = |id| matches!(known.get(id), Some((Right::Allowed, _)));
+            if !ids.iter().all(reads) {
+                // One answer for a secret that is gone, hidden or not readable.
+                return Err(HttpError(ApiError::new(
+                    ErrorCode::PermissionDenied,
+                    "This change sends the connection's password to another place, so it needs READ on its secret. \
+                     Name a secret that you may read in `secret_ref`, or ask someone who may read this one.",
+                )));
+            }
+        }
+        let edits = edits(&old, &new, &refs);
+        if edits.is_empty() {
+            return answered_one(tx, view.as_ref(), old)
+                .await
+                .map_err(HttpError);
+        }
+        let moved = manifest.address(&old.options) != manifest.address(&new.options);
+        let row = store::update(tx, id, &new, &refs, moved)
+            .await
+            .map_err(|e| HttpError(write_failed(e)))?;
+        let changes: Vec<Change<'_>> = edits
+            .iter()
+            .map(|(field, before, after)| Change {
+                field,
+                before: Some(before),
+                after: Some(after),
+                secret: false,
+            })
+            .collect();
+        let id = ConnectionId::from_uuid(id).to_string();
+        let on = changed(object(Some(&id), Some(&row.name)), &changes);
+        asked.recorder.record(tx, &UPDATE_CONNECTION, &on).await?;
+        answered_one(tx, view.as_ref(), row)
+            .await
+            .map_err(HttpError)
+    }
+
+    async fn delete(
+        &self,
+        asked: &Asked<'_>,
+        id: Uuid,
+        if_match: &IfMatch,
+    ) -> Result<StatusCode, HttpError> {
+        let tx = self
+            .begin(asked.caller, asked.workspace_id)
+            .await
+            .map_err(HttpError)?;
+        let mut attempt = Attempt::begin(tx).await?;
+        let made = self.delete_in(attempt.tx(), asked, id, if_match).await;
+        let id = ConnectionId::from_uuid(id).to_string();
+        let on = changed(object(Some(&id), None), &[]);
+        attempt
+            .end(asked.recorder, &DELETE_CONNECTION, &on, made)
+            .await?;
+        Ok(StatusCode::NO_CONTENT)
+    }
+
+    async fn delete_in(
+        &self,
+        tx: &mut TenantTx,
+        asked: &Asked<'_>,
+        id: Uuid,
+        if_match: &IfMatch,
+    ) -> Result<(), HttpError> {
+        let (old, view) = self.locked(tx, asked, id, if_match).await?;
+        let catalogs = store::catalogs_of(tx, id)
+            .await
+            .map_err(|e| HttpError(db_failed(e)))?;
+        if !catalogs.is_empty() {
+            return Err(HttpError(in_use(&catalogs, view.as_ref())));
+        }
+        self.rights
+            .purge(tx, asked.caller.org_id, asked.workspace_id, id)
+            .await
+            .map_err(|e| HttpError(store_failed(e)))?;
+        store::delete(tx, id)
+            .await
+            .map_err(|e| HttpError(db_failed(e)))?;
+        let id = ConnectionId::from_uuid(id).to_string();
+        let on = changed(object(Some(&id), Some(&old.name)), &[]);
+        asked.recorder.record(tx, &DELETE_CONNECTION, &on).await
+    }
+}
+
+/// The refusal to delete a connection that these catalogs read through. The ones that the caller does not see are
+/// told as "others", without their number.
+fn in_use(catalogs: &[store::ForeignCatalog], view: &dyn RightsView) -> ApiError {
+    let seen: Vec<serde_json::Value> = catalogs
+        .iter()
+        .filter(|c| view.sees_catalog(c.id, c.owner_id))
+        .map(|c| c.name.clone().into())
+        .collect();
+    let others = seen.len() < catalogs.len();
+    let facts = serde_json::Map::from_iter([
+        ("catalogs".to_owned(), seen.into()),
+        ("others".to_owned(), others.into()),
+    ]);
+    ApiError::new(
+        ErrorCode::Conflict,
+        "A foreign catalog reads through this connection. Delete the catalog first.",
+    )
+    .with_class(FOREIGN_CATALOG_IN_USE, None)
+    .with_facts(facts)
+}
+
+/// Mounts the five routes.
+///
+/// # Errors
+/// [`MountError`] when a route cannot be mounted.
+pub fn mount_connections<S>(
+    router: ApiRouter<S>,
+    connections: &Connections,
+) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let [list, create, get, update, delete] = std::array::from_fn(|_| connections.clone());
+    router
+        .mount(
+            &LIST_CONNECTIONS,
+            move |caller: Option<Extension<Caller>>,
+                  Path(ws): Path<String>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<ListQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                let filters = page::filters_of(raw.as_deref());
+                let paging = Paging::new(filters, query.page_size, query.page_token.as_ref())
+                    .map_err(HttpError)?;
+                let page = list.list(&caller, ws, &paging).await;
+                page.map(ApiJson).map_err(HttpError)
+            },
+        )?
+        .mount(
+            &CREATE_CONNECTION,
+            move |caller: Option<Extension<Caller>>,
+                  Path(ws): Path<String>,
+                  recorder: Recorder,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(item): ApiJson<CreateConnection>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let asked = Asked {
+                    caller: &caller,
+                    workspace_id: workspace_of(&ws).map_err(HttpError)?,
+                    recorder: &recorder,
+                };
+                create.create(&asked, item, reservation.as_ref()).await
+            },
+        )?
+        .mount(
+            &GET_CONNECTION,
+            move |caller: Option<Extension<Caller>>, Path((ws, id)): Path<(String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                let id = connection_of(&id).map_err(HttpError)?;
+                let shown = get.get(&caller, (ws, id)).await.map_err(HttpError)?;
+                Ok::<_, HttpError>((ETag(shown.version), ApiJson(shown)))
+            },
+        )?
+        .mount(
+            &UPDATE_CONNECTION,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, id)): Path<(String, String)>,
+                  recorder: Recorder,
+                  if_match: IfMatch,
+                  ApiJson(item): ApiJson<UpdateConnection>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let asked = Asked {
+                    caller: &caller,
+                    workspace_id: workspace_of(&ws).map_err(HttpError)?,
+                    recorder: &recorder,
+                };
+                let id = connection_of(&id).map_err(HttpError)?;
+                update.update(&asked, id, item, &if_match).await
+            },
+        )?
+        .mount(
+            &DELETE_CONNECTION,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, id)): Path<(String, String)>,
+                  recorder: Recorder,
+                  if_match: IfMatch,
+                  body: Bytes| async move {
+                no_fields(&body).map_err(HttpError)?;
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let asked = Asked {
+                    caller: &caller,
+                    workspace_id: workspace_of(&ws).map_err(HttpError)?,
+                    recorder: &recorder,
+                };
+                let id = connection_of(&id).map_err(HttpError)?;
+                delete.delete(&asked, id, &if_match).await
+            },
+        )
+}
