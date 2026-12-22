@@ -114,7 +114,17 @@ describe("what a policy allows", () => {
     expect(sizesLeft({ max_size: "M" }, ORDER)).toEqual(["XS", "S", "M"]);
     expect(sizesLeft({ sizes_allowed: ["L", "S"], max_size: "M" }, ORDER)).toEqual(["S"]);
     expect(rules({ sizes_allowed: ["L"], max_size: "S" }, ORDER, "en")[0]).toBe("No size, so no compute can be made");
-    expect(rules({ max_size: "XXL" }, ORDER, "en")[0]).toBe("Any size up to XXL");
+  });
+
+  it("says that a largest size the install does not have allows no size", () => {
+    const none = "No size, so no compute can be made";
+    expect(rules({ max_size: "XXL" }, ORDER, "en")[0]).toBe(none);
+    expect(rules({ sizes_allowed: ["S"], max_size: "XXL" }, ORDER, "en")[0]).toBe(none);
+  });
+
+  it("says what the policy holds while the install's sizes are not known", () => {
+    expect(rules({ max_size: "M" }, [], "en")[0]).toBe("Any size up to M");
+    expect(rules({ sizes_allowed: ["S"], max_size: "M" }, [], "en")[0]).toBe("Sizes: S");
   });
 
   it("says what a compute breaks, also in a word it does not know", () => {

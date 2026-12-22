@@ -9,6 +9,7 @@ register("external", { "en-XA": () => import("./external.en-XA.json") });
 export const connectTitle = (): string => msg("external", "connectTitle", "Register a database");
 export const connectIntro1 = (): string => msg("external", "connectIntro1", "Step 1 of 2: how Krishiv signs in to your Postgres database.");
 export const connectIntro2 = (): string => msg("external", "connectIntro2", "Step 2 of 2: test the connection, then choose the name the database has in the catalog.");
+export const connectIntro2NoTest = (): string => msg("external", "connectIntro2NoTest", "Step 2 of 2: choose the name the database has in the catalog.");
 export const connectPick = (): string => msg("external", "connectPick", "Connection");
 export const connectChoose = (): string => msg("external", "connectChoose", "Choose a connection");
 export const connectNew = (): string => msg("external", "connectNew", "New connection");
@@ -73,6 +74,7 @@ export const sessionsCompute = (): string => msg("external", "sessionsCompute", 
 export const sessionsCount = (): string => msg("external", "sessionsCount", "Sessions");
 export const sessionsSince = (): string => msg("external", "sessionsSince", "Since");
 export const connectionMeta = (values: { user: string | number; host: string | number; database: string | number }): string => msg("external", "connectionMeta", "{user} at {host}, database {database}", values);
+export const connectionMetaNoUser = (values: { host: string | number; database: string | number }): string => msg("external", "connectionMetaNoUser", "At {host}, database {database}", values);
 export const connectionRegister = (): string => msg("external", "connectionRegister", "Register a database with it");
 export const connections = (): string => msg("external", "connections", "Connections");
 export const external = (): string => msg("external", "external", "External database");

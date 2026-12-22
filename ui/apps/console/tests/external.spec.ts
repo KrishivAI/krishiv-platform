@@ -4,6 +4,7 @@
 // (api/openapi.stub.json). Querying it in place waits for the engine's Postgres reader and is not tested here.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED } from "../src/lib/catalog/served";
 import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
 
 const DB_NOTHING = "Nothing to show here";
@@ -131,12 +132,14 @@ test.describe("register an external Postgres and browse it", () => {
     });
     expect(made?.request.headers()["idempotency-key"]).toBeTruthy();
 
-    await page.getByRole("button", { name: "Test the connection" }).click();
-    const answers = page.getByRole("list", { name: "What this connection can do" }).getByRole("listitem");
-    await expect(answers).toHaveCount(4);
-    await expect(answers.first()).toContainText("Yes");
-    await expect(answers.nth(1)).toContainText("Set wal_level to logical and restart the database.");
-    await expect(page.getByText("This user can write to every table.")).toBeVisible();
+    if (CONNECTION_TEST_SERVED) {
+      await page.getByRole("button", { name: "Test the connection" }).click();
+      const answers = page.getByRole("list", { name: "What this connection can do" }).getByRole("listitem");
+      await expect(answers).toHaveCount(4);
+      await expect(answers.first()).toContainText("Yes");
+      await expect(answers.nth(1)).toContainText("Set wal_level to logical and restart the database.");
+      await expect(page.getByText("This user can write to every table.")).toBeVisible();
+    }
 
     await expect(page.getByLabel("Database", { exact: true })).toHaveValue("app");
     await page.getByLabel("Catalog name").fill("crm");
@@ -153,7 +156,51 @@ test.describe("register an external Postgres and browse it", () => {
     await expect(page.getByRole("list", { name: "Schemas" }).getByRole("link")).toHaveText(["public", "sales"]);
   });
 
+  test("without the test and session routes, a connection's page has neither part and asks for neither", async ({
+    page,
+  }) => {
+    test.skip(CONNECTION_TEST_SERVED || CONNECTION_SESSIONS_SERVED, "a part is served");
+    const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", ONE);
+    await expect(page.getByText("reader at db.example.com, database app")).toBeVisible();
+    await expect(page.getByText("300 seconds")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Read limits"]);
+    await page.goto("/w/acme/catalog/__connect?connection=con_crm");
+    await expect(page.getByText("Step 2 of 2: choose the name")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
+    expect(stubs.sent.filter((s) => /\/connections\/con_crm(:test|\/)/.test(s.path))).toEqual([]);
+  });
+
+  for (const [how, hidden] of [
+    ["left out", {}],
+    [
+      "null",
+      {
+        user: null,
+        "read.max_sessions": null,
+        "read.statement_timeout_seconds": null,
+        "read.max_estimated_rows": null,
+        "read.replica_host": null,
+      },
+    ],
+  ] as const)
+    test(`a person who may only use a connection sees no user and no limits (${how})`, async ({ page }) => {
+      await open(page, "/w/acme/catalog/__connections/con_crm", {
+        [`GET ${W}/connections/con_crm`]: {
+          json: {
+            ...CONNECTION,
+            options: { host: "db.example.com", port: 5432, database: "app", ...hidden },
+            secret_ref: null,
+          },
+        },
+      });
+      await expect(page.getByText("At db.example.com, database app", { exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Read limits" })).toHaveCount(0);
+      await expect(page.getByRole("main")).not.toContainText(/undefined|null|NaN/);
+    });
+
   test("a test that fails says the server's reason and can be run again", async ({ page }) => {
+    test.skip(!CONNECTION_TEST_SERVED, "the connection's test is not served yet");
     await open(page, "/w/acme/catalog/__connections/con_crm", {
       ...ONE,
       [`GET ${W}/connections/con_crm/capabilities`]: refusal(404, "not_found"),
@@ -169,7 +216,8 @@ test.describe("register an external Postgres and browse it", () => {
     });
     await expect(page.getByText("This connection has not been tested yet.")).toBeVisible();
     await expect(page.getByText("300 seconds")).toBeVisible();
-    await expect(page.getByText("People who manage this connection see who holds sessions.")).toBeVisible();
+    if (CONNECTION_SESSIONS_SERVED)
+      await expect(page.getByText("People who manage this connection see who holds sessions.")).toBeVisible();
     await page.getByRole("button", { name: "Test the connection" }).click();
     await expect(page.getByRole("alert")).toContainText("The database asked for a cleartext password.");
     await expect(page.getByRole("button", { name: "Test the connection" })).toBeEnabled();

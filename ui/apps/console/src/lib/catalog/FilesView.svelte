@@ -3,15 +3,16 @@
 <!-- A volume's Files tab on the files API's shapes: the files by folder
      (`?prefix=` in the address), and up to 100 uploads at once, each planned, sent part by part to its own URL with
      no cookie, then completed; a failed one was aborted and offers "Upload again". Each file downloads from a link
-     asked for at its click (`read_file`). Loaded only when the tab opens, so the object page's chunk stays inside its
-     budget. -->
+     asked for at its click (`read_file`); renaming, moving, deleting and restoring are `FileChanges`. Loaded only when
+     the tab opens, so the object page's chunk stays inside its budget. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
-  import * as m from "#lib/i18n/gen/catalog.ts";
+  import { tabFiles } from "#lib/i18n/gen/catalog.ts";
+  import * as m from "#lib/i18n/gen/files.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -29,15 +30,30 @@
     UploadFailed,
     uploadFile,
   } from "./files.ts";
+  import FileChanges from "./FileChanges.svelte";
 
-  let { ws, vol, name }: { ws: string; vol: string; name: string } = $props();
+  let {
+    ws,
+    vol,
+    name,
+    versioned,
+  }: {
+    ws: string;
+    vol: string;
+    name: string;
+    /** Whether the volume keeps versions of its files. */
+    versioned: boolean;
+  } = $props();
 
   const client = useQueryClient();
   let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
   const list = createInfiniteQuery(() => filesQuery(ws, vol, prefix));
   const level = $derived(levelOf(list.data?.pages ?? [], prefix));
 
-  function open(next: string) {
+  let changes = $state<FileChanges>();
+
+  /** Opens a folder of the volume; the Files page opens the root again with it. */
+  export function open(next: string) {
     prefix = next;
     const url = new URL(page.url.href);
     if (next === "") url.searchParams.delete("prefix");
@@ -115,9 +131,7 @@
     queue = queue.then(() => send(u));
   }
 
-  function chosen(e: Event & { currentTarget: HTMLInputElement }) {
-    const files = [...(e.currentTarget.files ?? [])];
-    e.currentTarget.value = "";
+  function add(files: File[]) {
     tooMany = files.length > MAX_FILES_AT_ONCE;
     if (tooMany) return;
     const added = files.map((file) => ({
@@ -134,6 +148,39 @@
       const u = uploads.find((x) => x.key === a.key);
       if (u) enqueue(u);
     }
+  }
+
+  function chosen(e: Event & { currentTarget: HTMLInputElement }) {
+    const files = [...(e.currentTarget.files ?? [])];
+    e.currentTarget.value = "";
+    folders = false;
+    add(files);
+  }
+
+  /** Files held over the list. A dragged link or text is not ours, and neither is what is held over an open dialog. */
+  let over = $state(false);
+  /** The last drop held a folder: only its files can be read by a browser, one by one, so folders are left out. */
+  let folders = $state(false);
+  const ours = (e: DragEvent) =>
+    (e.dataTransfer?.types.includes("Files") ?? false) && !(e.target instanceof Element && e.target.closest("dialog"));
+  function held(e: DragEvent) {
+    if (!ours(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    over = true;
+  }
+  function left(e: DragEvent & { currentTarget: HTMLElement }) {
+    if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) over = false;
+  }
+  function dropped(e: DragEvent) {
+    over = false;
+    if (!ours(e)) return;
+    e.preventDefault();
+    const items = [...(e.dataTransfer?.items ?? [])].filter((i) => i.kind === "file");
+    const files = items.filter((i) => !i.webkitGetAsEntry()?.isDirectory);
+    folders = files.length < items.length;
+    const read = files.map((i) => i.getAsFile()).filter((f) => f !== null);
+    if (read.length > 0) add(read);
   }
 
   // One download at a time: the link is asked for at each click (it lasts at most 15 minutes) and followed in this
@@ -164,7 +211,15 @@
   const percent = (u: Upload) => (u.file.size === 0 ? 100 : Math.floor((u.at / u.file.size) * 100));
 </script>
 
-<div class="f-wrap">
+<div
+  class="f-wrap"
+  class:f-over={over}
+  role="group"
+  aria-label={tabFiles()}
+  ondragover={held}
+  ondragleave={left}
+  ondrop={dropped}
+>
   <nav class="f-crumbs" aria-label={m.filesBreadcrumb()}>
     <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open("")}>{name}</button>
     {#each crumbs(prefix) as c (c.prefix)}
@@ -179,8 +234,13 @@
       <input class="f-input" type="file" multiple onchange={chosen} />
     </label>
     <span class="f-muted">{m.filesUploadTo({ folder: prefix === "" ? m.filesRoot() : prefix })}</span>
+    <span class="f-muted f-drop">{m.filesDrop()}</span>
+    <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => changes?.deleted()}>
+      {m.filesDeletedOpen()}
+    </button>
   </div>
   {#if tooMany}<p role="alert">{m.filesTooMany({ max: MAX_FILES_AT_ONCE })}</p>{/if}
+  {#if folders}<p role="alert">{m.filesNoFolders()}</p>{/if}
 
   {#if uploads.length > 0}
     <ul class="f-uploads" aria-label={m.filesUploadsLabel()}>
@@ -204,6 +264,8 @@
     </ul>
   {/if}
 
+  <FileChanges bind:this={changes} {ws} {vol} {prefix} {versioned} files={level.files} {dateText} />
+
   {#if downloadError}<p role="alert">{downloadError}</p>{/if}
 
   {#if list.isPending}
@@ -214,7 +276,7 @@
     <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
   {:else}
     <div class="k-grid-wrap">
-      <table class="k-grid k-grid--cards" aria-label={m.tabFiles()}>
+      <table class="k-grid k-grid--cards" aria-label={tabFiles()}>
         <thead>
           <tr>
             <th scope="col">{m.filesName()}</th><th scope="col">{m.filesSize()}</th><th scope="col">
@@ -232,24 +294,62 @@
               </td>
               <td class="f-muted" data-label={m.filesSize()}>{m.filesFolder()}</td>
               <td class="f-none"></td>
-              <td class="f-none"></td>
+              <td>
+                <div class="f-row">
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesRenameOf({ name: f })}
+                    onclick={() => changes?.move(`${prefix}${f}/`)}
+                  >
+                    {m.filesRename()}
+                  </button>
+                </div>
+              </td>
             </tr>
           {/each}
           {#each level.files as f (f.file_id)}
+            {@const name = f.path.slice(prefix.length)}
             <tr>
-              <td class="lead">{f.path.slice(prefix.length)}</td>
+              <td class="lead">{name}</td>
               <td data-label={m.filesSize()}>{dataBytes(f.size, locale())}</td>
               <td data-label={m.filesModified()}>{dateText(f.modified_at)}</td>
               <td>
-                <button
-                  class="k-btn k-btn--sm k-btn--ghost"
-                  type="button"
-                  aria-label={m.filesDownload({ name: f.path.slice(prefix.length) })}
-                  disabled={fetching !== undefined}
-                  onclick={() => download(f.path)}
-                >
-                  {m.filesDownloadShort()}
-                </button>
+                <div class="f-row">
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesDownload({ name })}
+                    disabled={fetching !== undefined}
+                    onclick={() => download(f.path)}
+                  >
+                    {m.filesDownloadShort()}
+                  </button>
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesRenameOf({ name })}
+                    onclick={() => changes?.move(f.path, f)}
+                  >
+                    {m.filesRename()}
+                  </button>
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesVersionsShow({ name })}
+                    onclick={() => changes?.versions(f)}
+                  >
+                    {m.filesVersions()}
+                  </button>
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesDeleteOf({ name })}
+                    onclick={() => changes?.remove(f)}
+                  >
+                    {m.filesDelete()}
+                  </button>
+                </div>
               </td>
             </tr>
           {/each}
@@ -264,6 +364,16 @@
   .f-wrap {
     display: grid;
     gap: var(--space-3);
+  }
+  .f-over {
+    outline: 2px dashed var(--focus);
+    outline-offset: var(--space-2);
+  }
+  /* Nothing can be dragged into the page with a finger. */
+  @media not all and (any-hover: hover) {
+    .f-drop {
+      display: none;
+    }
   }
   .f-crumbs,
   .f-actions {
@@ -300,7 +410,13 @@
   .f-muted {
     color: var(--muted);
   }
-  /* A folder has no time and no download: no empty line on its card on a phone. */
+  /* A row's actions take a second line when they do not fit: nothing runs off the side. */
+  .f-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  /* A folder has no time: no empty line on its card on a phone. */
   @media (max-width: 767px) {
     .k-grid--cards td.f-none {
       display: none;

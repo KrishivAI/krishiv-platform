@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! What every journey step shares: the unwritten step, and an organization served by `platformd serve` on its own
-//! migrated database (needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`).
+//! What every journey step shares: an install with an admin, a running `serve`, and requests to it.
 
 use std::error::Error;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use axum::body::Body;
+use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header};
+use hyper_util::rt::TokioIo;
+use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
@@ -16,20 +19,20 @@ use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PlatformId as _, WorkspaceId};
+use krishiv_platform_types::{PlatformId as _, VolumeId, WorkspaceId};
+use platformd::object_store::ObjectStoreConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
-use serde_json::Value;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+/// The console's address in an install without an object store.
+pub(crate) const CONSOLE_URL: &str = "https://console.krishiv.test";
+
 /// The result of a journey test.
 pub(crate) type Step = Result<(), Box<dyn Error>>;
-
-/// Where the served console is, by its configuration.
-pub(crate) const CONSOLE_URL: &str = "https://console.krishiv.test";
 
 /// A step whose body is not written: it fails, naming the PR that brings what it needs. Every caller is `#[ignore]`d with
 /// the same PR, so the run lists the skeleton and the gate does not fail on it.
@@ -37,25 +40,62 @@ pub(crate) fn pending(pr: &str, what: &str) -> Step {
     Err(format!("not built yet ({pr}): {what}").into())
 }
 
-/// The organization Acme after setup, served: Asha, who set it up, and its default workspace with the empty schema
-/// `main.sales`.
-pub(crate) struct Acme {
+/// One answer of the API.
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: Value,
+}
+
+impl Answer {
+    /// The body, when the status is the expected one.
+    pub(crate) fn expect(self, status: StatusCode) -> Result<Value, Box<dyn Error>> {
+        if self.status != status {
+            return Err(format!("expected {status}, got {}: {}", self.status, self.body).into());
+        }
+        Ok(self.body)
+    }
+}
+
+/// An install with one organization, one workspace and its admin, and a running `serve`.
+pub(crate) struct Install {
     pub(crate) db: TestDb,
     pub(crate) org: Uuid,
-    pub(crate) asha: Uuid,
-    pub(crate) ws: WorkspaceId,
-    pub(crate) catalog: Uuid,
-    schema: Uuid,
+    pub(crate) workspace: Uuid,
+    /// The admin.
+    pub(crate) person: Uuid,
+    /// The console's address: the `Origin` of the console session's requests.
+    origin: &'static str,
+    /// The admin's console session cookie, `name=value`.
+    session: String,
+    /// The admin's token.
+    pub(crate) admin: String,
+    /// The workspace's public id.
+    pub(crate) ws: String,
     public: SocketAddr,
     stop: oneshot::Sender<()>,
     task: JoinHandle<Result<(), ServeError>>,
 }
 
-impl Acme {
-    pub(crate) async fn new() -> Result<Self, Box<dyn Error>> {
+impl Install {
+    /// Sets up the install and starts `serve` on a free port.
+    pub(crate) async fn start() -> Result<Self, Box<dyn Error>> {
+        Self::start_with(None).await
+    }
+
+    /// [`Install::start`] with an object store. The test's store is on loopback, which serves a console opened on this
+    /// machine only.
+    pub(crate) async fn start_with(
+        object_store: Option<ObjectStoreConfig>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let origin = if object_store.is_some() {
+            "http://localhost:8470"
+        } else {
+            CONSOLE_URL
+        };
         let db = TestDb::new().await?;
         let mut tx = db.store.cross_organization().await?;
-        let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+        let identity = init_identity(&mut tx, Uuid::new_v4(), None, None).await?;
         let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
         tx.commit().await?;
         let made = redeem(
@@ -69,136 +109,18 @@ impl Acme {
             },
         )
         .await?;
-        let (org, asha) = (made.org_id, made.principal_id);
-        let ws = made
-            .workspace_id
-            .ok_or("setup makes the default workspace")?;
+        let (org, person) = (made.org_id, made.principal_id);
+        let ws = made.workspace_id.ok_or("setup makes a workspace")?;
         made.tx.commit().await?;
 
-        let (catalog, schema) = (Uuid::now_v7(), Uuid::now_v7());
-        let mut tx = db.store.workspace(org, ws).await?;
-        sqlx::query(
-            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
-             VALUES ($1, $2, $3, 'main', 'main', 'managed', $4, $4)",
-        )
-        .bind(org)
-        .bind(ws)
-        .bind(catalog)
-        .bind(asha)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
-             VALUES ($1, $2, $3, $4, 'sales', 'sales', $5, $5)",
-        )
-        .bind(org)
-        .bind(ws)
-        .bind(schema)
-        .bind(catalog)
-        .bind(asha)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-
-        let started = start(&config(&db)?).await?;
-        let public = started.public_addr()?;
-        let (stop, stopped) = oneshot::channel::<()>();
-        let task = tokio::spawn(started.run(async move {
-            let _ = stopped.await;
-        }));
-        Ok(Self {
-            db,
-            org,
-            asha,
-            ws: WorkspaceId::from_uuid(ws),
-            catalog,
-            schema,
-            public,
-            stop,
-            task,
-        })
-    }
-
-    /// Stops the server; a step ends with it, so that a failed run fails the step.
-    pub(crate) async fn stop(self) -> Step {
-        let _ = self.stop.send(());
-        tokio::time::timeout(Duration::from_secs(30), self.task).await???;
-        Ok(())
-    }
-
-    /// An active person who is a member of the workspace and holds no role or grant in it.
-    pub(crate) async fn person(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
-        let id = Uuid::now_v7();
-        let key = name.to_lowercase();
-        let mut tx = self.db.store.organization(self.org).await?;
-        sqlx::query(
-            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
-             VALUES ($1, $2, 'person', $3, $4, $5, $5, 'active')",
-        )
-        .bind(self.org)
-        .bind(id)
-        .bind(name)
-        .bind(&key)
-        .bind(format!("{key}@example.com"))
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        let mut tx = self.db.store.workspace(self.org, self.ws.as_uuid()).await?;
-        sqlx::query(
-            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
-        )
-        .bind(self.org)
-        .bind(self.ws.as_uuid())
-        .bind(id)
-        .bind(self.asha)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(id)
-    }
-
-    /// A table `main.sales.<name>` of Asha's: its id.
-    pub(crate) async fn table(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
-        let id = Uuid::now_v7();
-        let mut tx = self.db.store.workspace(self.org, self.ws.as_uuid()).await?;
-        sqlx::query(
-            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
-                                  created_by) \
-             VALUES ($1, $2, $3, $4, 'table', 'relation', $5, $5, $6, $6)",
-        )
-        .bind(self.org)
-        .bind(self.ws.as_uuid())
-        .bind(id)
-        .bind(self.schema)
-        .bind(name)
-        .bind(self.asha)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
-             VALUES ($1, $2, $3, 'iceberg', $4, true, $5)",
-        )
-        .bind(self.org)
-        .bind(self.ws.as_uuid())
-        .bind(id)
-        .bind(format!("s3://b/{name}"))
-        .bind(self.asha)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(id)
-    }
-
-    /// A new personal `write` token of `person`.
-    pub(crate) async fn token(&self, person: Uuid) -> Result<String, Box<dyn Error>> {
-        let mut tx = self.db.store.organization(self.org).await?;
+        let mut tx = db.store.organization(org).await?;
         let created = token::create(
             &mut tx,
-            self.org,
+            org,
             &NewRow {
                 kind: TokenKind::Personal,
                 principal_id: person,
-                name: "cli",
+                name: "journey",
                 scope: TokenScope::Write,
                 expiry: Expiry::Longest,
                 workspaces: &[],
@@ -207,61 +129,249 @@ impl Acme {
         .await?
         .map_err(|r| format!("the token is made: {r:?}"))?;
         tx.commit().await?;
-        Ok(created.text.expose().to_owned())
+
+        let any: SocketAddr = "127.0.0.1:0".parse()?;
+        let started = start(&ServeConfig {
+            app: db.options(Role::App),
+            cross_org: db.options(Role::CrossOrg),
+            position: db.options(Role::Position),
+            housekeeping: db.options(Role::Housekeeping),
+            public: any,
+            ops: any,
+            object_store,
+            console_dir: None,
+            forwarded: None,
+            console_url: origin.to_owned(),
+            programs_socket: None,
+            compute_internal: None,
+            authority_dir: None,
+            computes: None,
+            storage_root: None,
+            samples_dir: None,
+            admission: Admission::default(),
+            egress: Egress::default(),
+            oidc_secrets: EnvOrFile::env_only(),
+        })
+        .await?;
+        let public = started.public_addr()?;
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(started.run(async move {
+            let _ = stopped.await;
+        }));
+        let mut install = Self {
+            db,
+            org,
+            workspace: ws,
+            person,
+            origin,
+            session: String::new(),
+            admin: created.text.expose().to_owned(),
+            ws: WorkspaceId::from_uuid(ws).to_string(),
+            public,
+            stop,
+            task,
+        };
+        let signed_in = install
+            .send(
+                Method::POST,
+                "/api/v1/auth/password",
+                Some(&json!({ "email": "asha@example.com", "password": "a long enough password" })),
+                &[(header::ORIGIN, origin)],
+            )
+            .await?;
+        let cookie = signed_in
+            .headers
+            .get(header::SET_COOKIE)
+            .ok_or_else(|| format!("no session cookie: {}", signed_in.body))?
+            .to_str()?;
+        install.session = cookie.split(';').next().ok_or("a cookie")?.to_owned();
+        // Organization writes need a second sign-in step. Enrolling one takes a browser's passkey, so the test skips
+        // it: its own session is marked as fully signed in.
+        sqlx::query("UPDATE sessions SET stage = 'full'")
+            .execute(&mut install.db.connect_admin().await?)
+            .await?;
+        Ok(install)
     }
 
-    /// One request under the workspace's path as the holder of `token`: the status and the JSON answer (`Null` when
-    /// it has no body).
+    /// Ages every kept version by two minutes, so the next save adds a version: a save by the same author within a
+    /// minute of the last one replaces it.
+    pub(crate) async fn age_history(&self) -> Step {
+        let mut tx = self.db.store.workspace(self.org, self.workspace).await?;
+        sqlx::query("UPDATE object_versions SET started_at = started_at - interval '2 minutes'")
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Makes a managed volume of the admin's, as rows (no route creates one yet); answers the path of its files.
+    pub(crate) async fn volume(&self) -> Result<String, Box<dyn Error>> {
+        let (org, ws, person) = (self.org, self.workspace, self.person);
+        let mut tx = self.db.store.workspace(org, ws).await?;
+        let writer = Writer {
+            org_id: org,
+            workspace_id: ws,
+            principal: person,
+        };
+        let catalog = create_managed_catalog(&mut tx, writer, "main").await?;
+        let (schema, volume) = (Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query(
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(schema)
+        .bind(catalog.id)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 'volume', 'volume', 'v', 'v', $5, $5)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(volume)
+        .bind(schema)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+             VALUES ($1, $2, $3, 'managed', $4, true, $5)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(volume)
+        .bind(format!("o/{org}/w/{ws}/v/{volume}/"))
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(format!(
+            "/api/v1/w/{}/volumes/{}/files",
+            self.ws,
+            VolumeId::from_uuid(volume)
+        ))
+    }
+
+    /// Stops `serve`.
+    pub(crate) async fn stop(self) -> Step {
+        let _ = self.stop.send(());
+        tokio::time::timeout(Duration::from_secs(30), self.task).await???;
+        Ok(())
+    }
+
+    /// One request with a bearer token; `if_match` is sent when given.
     pub(crate) async fn call(
         &self,
         token: &str,
-        method: &str,
+        method: Method,
         path: &str,
-        body: &str,
-    ) -> Result<(u16, Value), Box<dyn Error>> {
-        let mut stream = TcpStream::connect(self.public).await?;
-        let request = format!(
-            "{method} /api/v1/w/{}{path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\n\r\n{body}",
-            self.ws,
-            body.len()
-        );
-        stream.write_all(request.as_bytes()).await?;
-        let mut answer = String::new();
-        tokio::time::timeout(Duration::from_secs(30), stream.read_to_string(&mut answer)).await??;
-        let (head, body) = answer.split_once("\r\n\r\n").ok_or("no head")?;
-        let status = head.split(' ').nth(1).ok_or("no status line")?.parse()?;
-        let body = if body.is_empty() {
+        body: Option<&Value>,
+        if_match: Option<&str>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let bearer = format!("Bearer {token}");
+        let mut with = vec![(header::AUTHORIZATION, bearer.as_str())];
+        if let Some(tag) = if_match {
+            with.push((header::IF_MATCH, tag));
+        }
+        self.send(method, path, body, &with).await
+    }
+
+    /// One request from the admin's console session: some routes refuse a token.
+    pub(crate) async fn console(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        if_match: Option<&str>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let mut with = vec![
+            (header::COOKIE, self.session.as_str()),
+            (header::ORIGIN, self.origin),
+            (HeaderName::from_static("x-krishiv-csrf"), "1"),
+        ];
+        if let Some(tag) = if_match {
+            with.push((header::IF_MATCH, tag));
+        }
+        self.send(method, path, body, &with).await
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        with: &[(HeaderName, &str)],
+    ) -> Result<Answer, Box<dyn Error>> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("Idempotency-Key", Uuid::new_v4().to_string());
+        for (name, value) in with {
+            request = request.header(name, *value);
+        }
+        let request = request.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))?;
+        let stream = TcpStream::connect(self.public).await?;
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+        let connection = tokio::spawn(connection);
+        let answer = sender.send_request(request).await?;
+        let status = answer.status();
+        let headers = answer.headers().clone();
+        let bytes = axum::body::to_bytes(Body::new(answer.into_body()), 1 << 20).await?;
+        connection.abort();
+        let body = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_str(body).map_err(|e| format!("{method} {path}: {e}: {answer}"))?
+            serde_json::from_slice(&bytes)?
         };
-        Ok((status, body))
+        Ok(Answer {
+            status,
+            headers,
+            body,
+        })
     }
-}
 
-/// Serve's configuration on loopback ports, with nothing optional on.
-fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
-    let any: SocketAddr = "127.0.0.1:0".parse()?;
-    Ok(ServeConfig {
-        app: db.options(Role::App),
-        cross_org: db.options(Role::CrossOrg),
-        position: db.options(Role::Position),
-        housekeeping: db.options(Role::Housekeeping),
-        public: any,
-        ops: any,
-        object_store: None,
-        console_dir: None,
-        forwarded: None,
-        console_url: CONSOLE_URL.to_owned(),
-        programs_socket: None,
-        compute_internal: None,
-        authority_dir: None,
-        computes: None,
-        storage_root: None,
-        samples_dir: None,
-        admission: Admission::default(),
-        egress: Egress::default(),
-        oidc_secrets: EnvOrFile::env_only(),
-    })
+    /// A request as the admin, without `If-Match`.
+    pub(crate) async fn admin(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        self.call(&self.admin, method, path, body, None).await
+    }
+
+    /// A new service principal with a token and no grant or role; answers its id and the token.
+    pub(crate) async fn service_principal(
+        &self,
+        name: &str,
+    ) -> Result<(String, String), Box<dyn Error>> {
+        let made = self
+            .console(
+                Method::POST,
+                "/api/v1/org/service-principals",
+                Some(&json!({ "name": name })),
+                None,
+            )
+            .await?
+            .expect(StatusCode::CREATED)?;
+        let id = made["id"].as_str().ok_or("a principal id")?.to_owned();
+        let token = self
+            .console(
+                Method::POST,
+                &format!("/api/v1/org/service-principals/{id}/tokens"),
+                Some(&json!({ "name": "journey", "scope": "write" })),
+                None,
+            )
+            .await?
+            .expect(StatusCode::CREATED)?;
+        let text = token["secret"].as_str().ok_or("a token text")?.to_owned();
+        Ok((id, text))
+    }
 }

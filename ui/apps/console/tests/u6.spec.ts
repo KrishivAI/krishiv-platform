@@ -9,6 +9,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
+import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED } from "../src/lib/catalog/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
@@ -20,6 +21,7 @@ import {
   DROPPED_PAGE,
   EXTERNAL,
   GRANTS,
+  FILES_PAGE,
   lookedUp,
   SCHEMA_PAGE,
   NOW,
@@ -137,9 +139,17 @@ const PAGES: {
     path: "/w/acme/catalog/main/raw/landing",
     ready: "main.raw.landing",
     longReady: "main.raw.landing",
-    controls: 21,
+    controls: 26,
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
+  },
+  { path: "/w/acme/files", ready: "Files", controls: 17, part: ".fp-places ul", overrides: FILES_PAGE },
+  {
+    path: "/w/acme/files/main/raw/landing",
+    ready: "Files",
+    controls: 27,
+    part: ".fp-files input[type=file]",
+    overrides: FILES_PAGE,
   },
   { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
   { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
@@ -194,7 +204,7 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connect?connection=con_crm",
     ready: "Register a database",
-    controls: 20,
+    controls: CONNECTION_TEST_SERVED ? 20 : 19,
     part: "[id$='-schemas']",
     overrides: EXTERNAL,
   },
@@ -202,8 +212,8 @@ const PAGES: {
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 17,
-    part: "table",
+    controls: CONNECTION_TEST_SERVED ? 17 : 16,
+    part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
   // A table's Grants tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
