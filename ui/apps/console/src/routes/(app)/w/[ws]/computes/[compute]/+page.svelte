@@ -344,13 +344,13 @@
                   <dt>{m.queries()}</dt>
                   <dd>{m.queriesValue({ running: c.running_queries, queued: c.queued_queries ?? 0 })}</dd>
                 {/if}
-                <dt>{m.stopsWhenIdle()}</dt>
+                <dt>{shared.stopsWhenIdle()}</dt>
                 <dd>
                   {c.idle_timeout == null
-                    ? m.idleNeverLong()
+                    ? shared.idleNeverLong()
                     : c.state === "running" && c.idle_stop_at
                       ? idleCell(c, now)
-                      : m.idleAfterLong({ duration: minutesText(Math.round(c.idle_timeout / 60), true) })}
+                      : shared.idleAfterLong({ duration: minutesText(Math.round(c.idle_timeout / 60), true) })}
                 </dd>
                 <dt>{m.backend()}</dt>
                 <dd>
@@ -553,7 +553,7 @@
             <dl class="kv">
               <dt>{m.size()}</dt>
               <dd>{sizeLine(c.size, sizes.data?.items, locale())}</dd>
-              <dt>{m.stopsWhenIdle()}</dt>
+              <dt>{shared.stopsWhenIdle()}</dt>
               <dd>
                 {c.idle_timeout == null ? shared.idleNever() : minutesText(Math.round(c.idle_timeout / 60), true)}
               </dd>

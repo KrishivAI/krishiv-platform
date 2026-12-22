@@ -24,6 +24,7 @@
     DEFAULT_FILTERS,
     filterSearch,
     firstLine,
+    listText,
     parseFilters,
     showsFinished,
     showsLive,
@@ -265,7 +266,7 @@
                 <span class={badgeClass(view.tone)}>{view.word}</span>
                 <div class="qy-live-main">
                   <a class="qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
-                    {firstLine(q.text) || q.id}
+                    {listText(q.text) || q.id}
                   </a>
                   <span class="qy-meta">{metaLine(q)}</span>
                   {#if q.state === "running"}
@@ -334,7 +335,7 @@
                     <td data-label={m.colStatus()}><span class={badgeClass(view.tone)}>{view.word}</span></td>
                     <td class="lead qy-cell-text" data-label={m.colQuery()}>
                       <a class="qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
-                        {firstLine(q.text) || q.id}
+                        {listText(q.text) || q.id}
                       </a>
                       {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
                     </td>
