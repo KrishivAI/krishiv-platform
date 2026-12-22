@@ -4906,6 +4906,8 @@ export interface components {
              * @description RFC 3339.
              */
             committed_at: string;
+            /** @description Whether it is the live file's current version, which a restore of it leaves as it is. A deleted file has none. */
+            current: boolean;
             /** @description What made it. */
             kind: components["schemas"]["VersionKind"];
             /**

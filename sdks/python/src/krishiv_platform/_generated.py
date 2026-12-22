@@ -1022,6 +1022,7 @@ class FileVersionEntry(TypedDict):
     """A version of a file whose bytes are still held."""
 
     committed_at: Required[str]
+    current: Required[bool]
     kind: Required["VersionKind"]
     size: NotRequired[int]
     version: Required[str]
