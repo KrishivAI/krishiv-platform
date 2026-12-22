@@ -183,6 +183,7 @@ use crate::compute_loop::{self, Computes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
+use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
 use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
@@ -793,6 +794,8 @@ pub struct Started {
     signer: TokenSignerSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
+    /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
+    job_loops: Option<JobLoops>,
 }
 
 impl fmt::Debug for Started {
@@ -1100,7 +1103,20 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(&store, signer.clone()))?;
-    // The jobs, their runs and their coming fires. Nothing in this process runs them yet: a run stays queued.
+    // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
+    let job_loops = match (&config.computes, &authority) {
+        (Some(_), Some(authority)) => Some(JobLoops {
+            store: store.clone(),
+            authority: Arc::clone(authority),
+            computes: computes.clone(),
+            clock: Arc::clone(&clock),
+            metrics: Arc::clone(&metrics),
+        }),
+        _ => {
+            log("job_loops", "not started: a run stays queued");
+            None
+        }
+    };
     let jobs = Jobs::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
@@ -1329,6 +1345,7 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
         admission: config.admission,
+        job_loops,
     })
 }
 
@@ -1688,6 +1705,17 @@ impl Started {
                 }
             }
         });
+        // The job loops stop with the compute loop: a run's compute is asked of that one.
+        let mut job_loops = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let job_loops = self.job_loops;
+            async move {
+                match job_loops {
+                    Some(job_loops) => job_loops.run(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1749,6 +1777,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut job_loops).await {
+            log("job_loops_failed", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

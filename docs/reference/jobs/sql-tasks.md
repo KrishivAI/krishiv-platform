@@ -4,7 +4,7 @@ description: "How a job's SQL task runs its statements: one session, at most one
 
 # SQL tasks
 
-> **Draft.** The code is in review and `platformd` does not run jobs yet.
+`platformd` runs jobs when computes are configured; without them a run stays `queued`.
 
 A SQL task runs its statements in order, in one engine session on the task's compute. The session acts as the job's
 run-as principal, so the statements read and write what that principal's grants allow.
