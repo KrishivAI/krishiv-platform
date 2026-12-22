@@ -77,8 +77,9 @@ pub const LOCAL_ENGINE_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS"
 /// `true` when the binary asks `platformd` before it opens a session (engine need MCP-E3, both of its PRs: the
 /// `krishiv.platform.accessCheck.*` and the `krishiv.auth.program.*` settings), so every new session of a member is
 /// checked for `RUN`; `false` or unset for an older one, which refuses those keys at start: its members do not ask.
-/// `true` needs the compute-internal listener ([`crate::serve::LISTEN_COMPUTE_INTERNAL`]); without it the start is
-/// refused, so a check that was asked for is never left out. A member reads its settings when it starts, so a change
+/// `true` needs [`LOCAL_ENGINE`] (members of the `kubernetes` backend cannot ask yet) and the compute-internal
+/// listener ([`crate::serve::LISTEN_COMPUTE_INTERNAL`]); without either the start is refused, so a check that was
+/// asked for is never left out. A member reads its settings when it starts, so a change
 /// reaches the members started from then on; one that is already running keeps what it started with.
 pub const LOCAL_ENGINE_ACCESS_CHECK: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_ACCESS_CHECK";
 /// The members' directories (`<data dir>/computes`; required with the engine).
@@ -143,7 +144,17 @@ impl LocalComputes {
     /// [`ServeError::Config`] naming the variable that is missing or malformed.
     pub fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ServeError> {
         let set = |name: &str| var(name).filter(|v| !v.is_empty());
+        let access_check = match set(LOCAL_ENGINE_ACCESS_CHECK) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_ACCESS_CHECK, &text)?,
+        };
         let Some(binary) = set(LOCAL_ENGINE) else {
+            if access_check {
+                return Err(ServeError::Config(format!(
+                    "{LOCAL_ENGINE_ACCESS_CHECK} is true but {LOCAL_ENGINE} is not set: only members of the local \
+                     backend can ask before they open a session"
+                )));
+            }
             return Ok(None);
         };
         let required = |name: &str| {
@@ -155,10 +166,6 @@ impl LocalComputes {
         let catalogs = match set(LOCAL_ENGINE_CATALOGS) {
             None => false,
             Some(text) => boolean(LOCAL_ENGINE_CATALOGS, &text)?,
-        };
-        let access_check = match set(LOCAL_ENGINE_ACCESS_CHECK) {
-            None => false,
-            Some(text) => boolean(LOCAL_ENGINE_ACCESS_CHECK, &text)?,
         };
         let ports_text = required(LOCAL_PORTS)?;
         let bad_ports = || {
@@ -968,5 +975,34 @@ mod tests {
             Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_ACCESS_CHECK)
         ));
         Ok(())
+    }
+
+    /// The access check is asked for but no `local` member would make it: refused, not left out.
+    #[test]
+    fn the_access_check_without_a_local_engine_refuses_the_start() {
+        let kubernetes = [
+            (KUBERNETES_NAMESPACE, "krishiv"),
+            (KUBERNETES_IMAGE, "krishiv@sha256:00"),
+            (KUBERNETES_ENGINE_VERSION, "0.3.0"),
+            (KUBERNETES_ENGINE_MEMBER_ID, "true"),
+        ];
+        for backend in [&[][..], &kubernetes[..]] {
+            for text in ["true", "yes"] {
+                let mut all = backend.to_vec();
+                all.push((LOCAL_ENGINE_ACCESS_CHECK, text));
+                let answer = Computes::from_vars(&vars(&all));
+                assert!(
+                    matches!(&answer, Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_ACCESS_CHECK)),
+                    "{text}: {answer:?}"
+                );
+            }
+            let mut all = backend.to_vec();
+            all.push((LOCAL_ENGINE_ACCESS_CHECK, "false"));
+            let answer = Computes::from_vars(&vars(&all));
+            assert!(
+                matches!(&answer, Ok(computes) if computes.is_none() == backend.is_empty()),
+                "{answer:?}"
+            );
+        }
     }
 }

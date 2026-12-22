@@ -701,8 +701,7 @@ impl Authority {
     }
 
     /// The SPIFFE id of the data plane's certificate for `role`.
-    #[must_use]
-    pub fn dataplane_uri(&self, role: &str) -> String {
+    fn dataplane_uri(&self, role: &str) -> String {
         format!("spiffe://{}/{DATAPLANE}/{role}", self.install)
     }
 
