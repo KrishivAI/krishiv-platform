@@ -157,6 +157,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/samples/sweep.rs",
         ".cross_organization()",
     ),
+    // The default-catalog backfill lists, in every organization, the workspaces that lack a default: two ids, the
+    // workspace's name and an owner's id a row, no content; each is then filled in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-catalog/src/defaults.rs",
+        ".cross_organization()",
+    ),
     // The copy loop (catalog.md section 5.4.2 step 3) claims its one queue row and lists the files with a pending
     // version in every organization: three ids a row, no content; each version is then run in its own workspace's
     // transactions.

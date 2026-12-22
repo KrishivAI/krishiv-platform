@@ -96,9 +96,11 @@ pub async fn create_default_catalogs(
 }
 
 /// The workspaces, in every organization, that lack a default they can be given, after the last one listed. The
-/// owner is the person who made the workspace, or for the install's first one the organization's first admin.
+/// owner is the person who made the workspace, or without an active one the organization's first admin.
 const MISSING: &str = "\
-    SELECT w.org_id, w.id, w.name, coalesce(w.created_by, ( \
+    SELECT w.org_id, w.id, w.name, coalesce(( \
+        SELECT c.id FROM principals c WHERE c.org_id = w.org_id AND c.id = w.created_by \
+            AND c.state <> 'deactivated'), ( \
         SELECT b.principal_id FROM org_role_bindings b \
         JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id AND p.state <> 'deactivated' \
         WHERE b.org_id = w.org_id AND b.role = 'org_admin' \
@@ -177,6 +179,22 @@ impl Backfill {
             .store
             .workspace(workspace.org_id, workspace.workspace_id)
             .await?;
+        // The listing is from an earlier transaction: the workspace may have been deleted or renamed since. The lock
+        // holds both off until this one ends.
+        let name: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM workspaces WHERE org_id = $1 AND id = $2 AND deleted_at IS NULL FOR SHARE",
+        )
+        .bind(workspace.org_id)
+        .bind(workspace.workspace_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(name) = name else {
+            return Ok(0);
+        };
+        let workspace = Workspace {
+            name: &name,
+            ..workspace
+        };
         let made = create_default_catalogs(&mut tx, workspace).await?;
         tx.commit().await?;
         Ok(made)
