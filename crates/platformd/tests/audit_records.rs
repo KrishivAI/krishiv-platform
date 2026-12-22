@@ -395,7 +395,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 147;
+const OPERATIONS: usize = 149;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -566,7 +566,7 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute, a loaded signer and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 13] = [
+const WITHOUT_ALLOWED: [&str; 15] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
@@ -577,6 +577,10 @@ const WITHOUT_ALLOWED: [&str; 13] = [
     "delete_flag_rule",
     // Only a second credential may go, which needs an authenticator; the identity crate's tests delete one.
     "delete_my_credential",
+    // Needs a deployment, which no route makes yet; the projects crate's `route/reads.rs` holds its record.
+    "get_project_deployment_bundle",
+    // Needs an uploaded tar, which these calls do not send; the projects crate's `route/plan.rs` holds its records.
+    "plan_project_deployment",
     "regenerate_my_recovery_codes",
     // Names a passkey or a code app only, which need an authenticator; the identity crate's tests rename one.
     "rename_my_credential",
@@ -587,7 +591,7 @@ const WITHOUT_ALLOWED: [&str; 13] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 32] = [
+const WITHOUT_FAILED: [&str; 34] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -620,8 +624,11 @@ const WITHOUT_FAILED: [&str; 32] = [
     // A read that fails answered nothing and leaves no record.
     "get_audit_record",
     "get_org_audit_record",
+    "get_project_deployment_bundle",
     // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
     "pause_job",
+    // Its records are of the rows it makes, and a plan that fails makes none.
+    "plan_project_deployment",
     // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
     // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
     "purge_object",

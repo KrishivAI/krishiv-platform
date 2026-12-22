@@ -29,8 +29,8 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
     ComputePolicyId, CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId,
-    PersonId, PlatformId as _, SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId,
-    WorkspaceId,
+    PersonId, PlatformId as _, ProjectDeploymentId, SavedQueryId, SessionId, TeamId, TokenId,
+    VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -76,8 +76,16 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_compute_policy", [403, 403, 404, 201]),
     ("delete_compute_policy", [403, 403, 404, 404]),
     ("get_compute_policy", [403, 403, 404, 404]),
+    ("get_project_deployment", [404, 404, 404, 200]),
+    ("get_project_deployment_bundle", [404, 404, 404, 200]),
+    ("get_project_target", [404, 404, 404, 200]),
     ("list_compute_policies", [403, 403, 404, 200]),
     ("list_compute_policy_compliance", [403, 403, 404, 200]),
+    ("list_project_deployments", [404, 404, 404, 200]),
+    ("list_project_targets", [200, 200, 404, 200]),
+    ("make_project_suffix", [200, 200, 404, 200]),
+    ("plan_project_deployment", [410, 410, 404, 200]),
+    ("put_project_bundle", [404, 404, 404, 400]),
     ("update_compute_policy", [403, 403, 404, 404]),
     ("create_catalog", [403, 403, 404, 201]),
     ("change_my_password", [400, 400, 400, 400]),
@@ -722,6 +730,7 @@ impl World {
             "run",
             queued["id"].as_str().ok_or_else(|| queued.to_string())?,
         );
+        self.project().await?;
         // As a webhook: a rule that is not there.
         self.name("rule", krishiv_platform_records::alerts::new_rule_id());
         let operation = self
@@ -817,6 +826,56 @@ impl World {
         self.name("credential", CredentialId::from_uuid(Uuid::new_v4()));
         self.name("get_org_setting.key", "session.idle_minutes");
         self.name("set_org_setting.key", "session.idle_minutes");
+        Ok(())
+    }
+
+    /// The admin's project `sales`, with a deployment of its target `prod` and an upload of the admin's to plan.
+    async fn project(&mut self) -> TestResult {
+        // The bytes of no tar: its hash only has to name the upload.
+        let hash = "decode(repeat('11', 32), 'hex')";
+        self.plant(&format!(
+            "INSERT INTO project_blobs (org_id, workspace_id, hash, bytes, size) \
+             VALUES ($1, $2, {hash}, 'tar'::bytea, 3) RETURNING $3::uuid"
+        ))
+        .await?;
+        self.plant(&format!(
+            "INSERT INTO project_bundles (org_id, workspace_id, id, project_name, uploaded_by, hash) \
+             VALUES ($1, $2, gen_random_uuid(), 'sales', $3, {hash}) RETURNING id"
+        ))
+        .await?;
+        let project = self
+            .plant(
+                "INSERT INTO projects (org_id, workspace_id, id, name, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'sales', $3) RETURNING id",
+            )
+            .await?;
+        let name = self
+            .plant(&format!(
+                "INSERT INTO project_target_names (org_id, workspace_id, id, project_id, name, per_person, \
+                                                   created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), '{project}', 'prod', false, $3) RETURNING id"
+            ))
+            .await?;
+        let target = self
+            .plant(&format!(
+                "INSERT INTO project_targets (org_id, workspace_id, id, target_name_id, per_person, owner_id) \
+                 VALUES ($1, $2, gen_random_uuid(), '{name}', false, $3) RETURNING id"
+            ))
+            .await?;
+        let deployment = self
+            .plant(&format!(
+                "INSERT INTO project_deployments (org_id, workspace_id, id, target_id, deployed_by, bundle_hash, \
+                                                  resolved_hash, outcome, ended_at) \
+                 VALUES ($1, $2, gen_random_uuid(), '{target}', $3, {hash}, {hash}, 'done', now()) RETURNING id"
+            ))
+            .await?;
+        self.name("project", "sales");
+        self.name("target", "prod");
+        self.name("deployment", ProjectDeploymentId::from_uuid(deployment));
+        self.name(
+            "put_project_bundle.version",
+            format!("sha256%3A{}", "11".repeat(32)),
+        );
         Ok(())
     }
 
@@ -920,6 +979,9 @@ impl World {
             "set_organization_quotas" => json!({"compute_vcpus": 64}),
             "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
             "create_my_token" | "create_service_token" => json!({"name": "second"}),
+            "plan_project_deployment" => json!({
+                "bundle": format!("sha256:{}", "11".repeat(32)), "params": {}, "resources": [],
+            }),
             "undrop_catalog" | "undrop_schema" | "undrop_object" | "deactivate_person" => json!({}),
             "create_service_principal"
             | "create_team"

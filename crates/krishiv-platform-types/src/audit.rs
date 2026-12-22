@@ -475,6 +475,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("project_target.create", &["plan_project_deployment"]),
+    action("project_target_name.create", &[]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),

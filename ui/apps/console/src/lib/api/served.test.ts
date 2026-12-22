@@ -40,13 +40,6 @@ const WAITING: Record<string, readonly string[]> = {
   // One-time codes: `auth/served.ts` keeps them off every page.
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   "ID1-l": ["GET /w/{}/principals"],
-  "JB1-10": [
-    "GET /w/{}/projects",
-    "GET /w/{}/projects/{}/targets/{}",
-    "GET /w/{}/projects/{}/targets/{}/deployments",
-    "GET /w/{}/projects/{}/targets/{}/deployments/{}",
-    "GET /w/{}/projects/{}/targets/{}/deployments/{}/bundle",
-  ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // Alerts on the server are `alert-rules`, and a dashboard is not run by the server yet (the dashboards backend).
@@ -82,7 +75,7 @@ const WAITING: Record<string, readonly string[]> = {
 };
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
-const CLOSED_PAGES = ["jobs", "projects", "notebooks", "files"];
+const CLOSED_PAGES = ["notebooks", "files"];
 
 /** What each part of a compute's page calls. */
 const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {

@@ -1877,12 +1877,140 @@ class PersonPatch(TypedDict):
     name: NotRequired[str]
 
 
+class PlanChange(TypedDict):
+    """One change of a plan."""
+
+    action: Required[str]
+    address: Required[str]
+    fields: NotRequired[list[str]]
+
+
+class PlanDrift(TypedDict):
+    """A difference that no deployment made."""
+
+    address: Required[str]
+    field: NotRequired[Union[str, None]]
+    kept: Required[bool]
+
+
+PlanIdentity = TypedDict(
+    "PlanIdentity",
+    {
+        "address": "Required[str]",
+        "from": "Required[str]",
+        "to": "Required[str]",
+    },
+)
+
+
+class PlanRequest(TypedDict):
+    """The body of `deployments:plan`: a project, or a rollback alone."""
+
+    bundle: NotRequired[Union[str, None]]
+    isolate: NotRequired[Union[str, None]]
+    params: NotRequired[Union[dict[str, str], None]]
+    resources: NotRequired[Union[list["ResourceBody"], None]]
+    rollback: NotRequired[Union[dict[str, Any], None]]
+    run_as: NotRequired[Union[str, None]]
+
+
 class PrincipalRef(TypedDict):
     """A principal by kind and id."""
 
     id: Required[str]
     kind: Required["PrincipalKind"]
     name: NotRequired[str]
+
+
+class ProjectDeployment(TypedDict):
+    """One deployment."""
+
+    by: Required[str]
+    by_id: Required[str]
+    cancel_asked: Required[bool]
+    created_at: Required[str]
+    ended_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    outcome: Required[str]
+    previous: NotRequired[Union[str, None]]
+    rollback_to: NotRequired[Union[str, None]]
+    run_as: NotRequired[Union["ProjectPrincipal", None]]
+    state: Required[str]
+    stored: Required[bool]
+    version: Required[str]
+
+
+class ProjectDeploymentDetail(ProjectDeployment):
+    """One deployment with how far each resource is."""
+
+    resources: Required[list["ProjectDeploymentResource"]]
+
+
+class ProjectDeploymentResource(TypedDict):
+    """One resource of a deployment."""
+
+    action: Required[str]
+    address: Required[str]
+    error: NotRequired[Union[str, None]]
+    error_class: NotRequired[Union[str, None]]
+    object_id: NotRequired[Union[str, None]]
+    state: Required[str]
+
+
+class ProjectPlan(TypedDict):
+    """A plan, as `deployments:plan` answers it."""
+
+    base: NotRequired[Union[str, None]]
+    base_deployment: NotRequired[Union[str, None]]
+    changes: Required[list["PlanChange"]]
+    drift: Required[list["PlanDrift"]]
+    expires_at: Required[str]
+    id: Required[str]
+    identities: Required[list["PlanIdentity"]]
+    kept: Required[list[str]]
+    rollback_to: NotRequired[Union[str, None]]
+    target: Required[str]
+    unchanged: Required[bool]
+    version: Required[str]
+
+
+class ProjectPrincipal(TypedDict):
+    """A person or service principal, as these answers name one."""
+
+    active: Required[bool]
+    id: Required[str]
+    name: Required[str]
+
+
+class ProjectTarget(TypedDict):
+    """One target."""
+
+    current: NotRequired[Union["ProjectDeployment", None]]
+    owner: NotRequired[Union["ProjectPrincipal", None]]
+    people: NotRequired[Union[list["ProjectTargetPerson"], None]]
+    people_truncated: Required[bool]
+    per_person: Required[bool]
+    project: Required[str]
+    target: Required[str]
+
+
+class ProjectTargetItem(TypedDict):
+    """A target in the list of projects."""
+
+    current_deployment: NotRequired[Union[str, None]]
+    inactive_people: NotRequired[Union[int, None]]
+    owner: NotRequired[Union["ProjectPrincipal", None]]
+    people: NotRequired[Union[int, None]]
+    per_person: Required[bool]
+    project: Required[str]
+    target: Required[str]
+
+
+class ProjectTargetPerson(TypedDict):
+    """One person's row of a per-person target."""
+
+    current_deployment: NotRequired[Union[str, None]]
+    person: Required["ProjectPrincipal"]
 
 
 class ProviderCheck(TypedDict):
@@ -1995,6 +2123,13 @@ class RepairRun(TypedDict):
     accept_unfinished: NotRequired[bool]
     tasks: NotRequired[Union[list[str], None]]
     version: NotRequired["RepairVersion"]
+
+
+class ResourceBody(TypedDict):
+    """One resolved resource."""
+
+    address: Required[str]
+    spec: Required[dict[str, Any]]
 
 
 class ResourceRef(TypedDict):
@@ -2316,6 +2451,12 @@ class StatsItem(TypedDict):
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
+
+
+class SuffixBody(TypedDict):
+    """The answer of [`MAKE_SUFFIX`]."""
+
+    suffix: Required[str]
 
 
 class SuspendAgent(TypedDict):
@@ -3059,9 +3200,21 @@ __all__ = [
     "PersonPatch",
     "PersonState",
     "PinnedField",
+    "PlanChange",
+    "PlanDrift",
+    "PlanIdentity",
+    "PlanRequest",
     "PrincipalKind",
     "PrincipalRef",
     "Privilege",
+    "ProjectDeployment",
+    "ProjectDeploymentDetail",
+    "ProjectDeploymentResource",
+    "ProjectPlan",
+    "ProjectPrincipal",
+    "ProjectTarget",
+    "ProjectTargetItem",
+    "ProjectTargetPerson",
     "ProviderCheck",
     "ProviderTest",
     "PurgeAnswer",
@@ -3076,6 +3229,7 @@ __all__ = [
     "RenameRequest",
     "RepairRun",
     "RepairVersion",
+    "ResourceBody",
     "ResourceRef",
     "RestoreRequest",
     "RestoreVersion",
@@ -3120,6 +3274,7 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
+    "SuffixBody",
     "SupportId",
     "SuspendAgent",
     "SwitchNotebookCompute",
@@ -3288,6 +3443,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
+    "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
+    "get_project_deployment_bundle": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle"),
+    "get_project_target": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
     "get_run": ("GET", "/api/v1/w/{ws}/runs/{run}"),
     "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
@@ -3345,6 +3503,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
+    "list_project_targets": ("GET", "/api/v1/w/{ws}/projects"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
     "list_role_bindings": ("GET", "/api/v1/w/{ws}/role-bindings"),
     "list_run_events": ("GET", "/api/v1/w/{ws}/runs/{run}/events"),
@@ -3364,16 +3524,19 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "make_project_suffix": ("POST", "/api/v1/w/{ws}/projects:suffix"),
     "move_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move"),
     "mute_table_stats": ("PUT", "/api/v1/w/{ws}/tables/{id}/stats/mute"),
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
     "pause_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:pause"),
+    "plan_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan"),
     "preview_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires/preview"),
     "purge_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:purge"),
     "purge_object": ("POST", "/api/v1/w/{ws}/objects/{id}:purge"),
     "purge_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:purge"),
+    "put_project_bundle": ("PUT", "/api/v1/w/{ws}/projects/{project}/bundles/{version}"),
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "read_file": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
