@@ -10,6 +10,7 @@ import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
 import { projectAnswer } from "./stubs-projects";
+import { proposalAnswer } from "./stubs-proposals";
 
 export const ME = {
   id: "m-1",
@@ -1950,6 +1951,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (flag) return flag;
   const agent = agentAnswer(method, path, request);
   if (agent) return agent;
+  const proposal = proposalAnswer(method, path);
+  if (proposal) return proposal;
   if (method === "POST" && path === "/api/v1/org/service-principals")
     return {
       id: "sp_01jde6x3rgf8xsrbaebxn7q3az",

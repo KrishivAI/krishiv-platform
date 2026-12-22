@@ -57,6 +57,7 @@ export const menuPipelines = (): string => msg("frame", "menuPipelines", "Pipeli
 export const menuComputes = (): string => msg("frame", "menuComputes", "Computes");
 export const menuQueries = (): string => msg("frame", "menuQueries", "Queries");
 export const menuAccess = (): string => msg("frame", "menuAccess", "Access");
+export const menuApprovals = (): string => msg("frame", "menuApprovals", "Approvals");
 export const menuAudit = (): string => msg("frame", "menuAudit", "Audit");
 export const menuUsage = (): string => msg("frame", "menuUsage", "Usage");
 export const menuSettings = (): string => msg("frame", "menuSettings", "Settings");

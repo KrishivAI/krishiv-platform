@@ -28,6 +28,8 @@ export function menuLabel(id: string): string {
       return m.menuQueries();
     case "access":
       return m.menuAccess();
+    case "approvals":
+      return m.menuApprovals();
     case "audit":
       return m.menuAudit();
     case "usage":

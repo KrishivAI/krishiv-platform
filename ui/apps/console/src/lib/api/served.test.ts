@@ -96,6 +96,8 @@ const WAITING: Record<string, readonly string[]> = {
     "PATCH /w/{}/secrets/{}",
     "POST /w/{}/secrets/{}:rotate",
   ],
+  // `approvals/served.ts` keeps both pages closed.
+  "AM-T7b": ["POST /w/{}/proposals/{}:accept", "POST /w/{}/proposals/{}:reject"],
 };
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */

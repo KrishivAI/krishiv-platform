@@ -14,6 +14,7 @@ import {
   withPages,
   workspaceBase,
 } from "./menu";
+import { APPROVALS_SERVED } from "#lib/approvals/served.ts";
 import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
@@ -62,6 +63,7 @@ describe("entries without a page in this build", () => {
       "computes",
       "queries",
       "access",
+      ...(APPROVALS_SERVED ? ["approvals"] : []),
       "audit",
       "usage",
       "settings",
@@ -72,16 +74,16 @@ describe("entries without a page in this build", () => {
     expect(NEW_PAGES.has("table")).toBe(false);
   });
 
-  // The one entry that stays hidden although its pages are here: the server does not serve the job routes yet. Row
-  // JB1-5, which mounts them, removes this exception.
-  const HIDDEN_UNTIL_SERVED = "jobs";
+  // The entries that stay hidden although their pages are here: the server does not serve the job routes yet (row
+  // JB1-5, which mounts them, removes that exception), nor the decisions on a proposal (`approvals/served.ts`).
+  const HIDDEN_UNTIL_SERVED = ["jobs", ...(APPROVALS_SERVED ? [] : ["approvals"])];
 
-  it("are exactly the ones whose route is missing, and jobs until the server serves its routes", () => {
+  it("are exactly the ones whose route is missing, and those whose routes the server does not serve yet", () => {
     for (const e of WORKSPACE_MENU) {
       const page = e.path === "" || pages.has(e.path.slice(1));
-      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && e.id !== HIDDEN_UNTIL_SERVED);
+      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }
-    expect(pages.has(HIDDEN_UNTIL_SERVED)).toBe(true);
+    for (const id of HIDDEN_UNTIL_SERVED) expect(pages.has(id), id).toBe(true);
     expect(NEW_PAGES.has("job")).toBe(false);
   });
 });

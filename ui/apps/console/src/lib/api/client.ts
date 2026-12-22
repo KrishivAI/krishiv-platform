@@ -80,6 +80,9 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-F's service principals and their tokens.
   "POST /api/v1/org/service-principals",
   "POST /api/v1/org/service-principals/{service_principal}/tokens",
+  // AM-T7b's decisions on what an agent proposed.
+  "POST /api/v1/w/{ws}/proposals/{proposal}:accept",
+  "POST /api/v1/w/{ws}/proposals/{proposal}:reject",
   // PG2-f's agents and their credentials.
   "POST /api/v1/org/agents",
   "POST /api/v1/org/agents/{agent}/credentials",
