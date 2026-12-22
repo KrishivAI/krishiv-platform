@@ -178,8 +178,13 @@ fn refusal(error: MoveError) -> ApiError {
         .with_hint("Move its sub-folders one at a time."),
         MoveError::TooLarge(path) => conflict(format!("The file `{path}` is too large to move."))
             .with_hint("The most one move copies is 5 GiB a file."),
+        // `taken` tells it from `Changed`, which has the same class: the same move again cannot succeed.
         MoveError::Taken(path) => conflict(format!("Another file is at `{path}`."))
-            .with_hint("Nothing was moved. Choose another path, or delete that file first."),
+            .with_hint("Nothing was moved. Choose another path, or delete that file first.")
+            .with_facts(serde_json::Map::from_iter([(
+                "taken".to_owned(),
+                path.into(),
+            )])),
         MoveError::Commit(CommitError::Handle(HandleError::Changed)) => {
             conflict("A file was changed by another write, so nothing was moved.".to_owned())
                 .with_hint("Read the file's current version, or list the folder, then move again.")
@@ -219,6 +224,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_types::SupportId;
+
     use super::*;
 
     #[test]
@@ -262,5 +269,18 @@ mod tests {
             let answer = refusal(error);
             assert_eq!((answer.code(), answer.class()), (code, class));
         }
+    }
+
+    #[test]
+    fn only_a_taken_path_is_named_in_the_refusal() {
+        let details = |e: MoveError| {
+            let id = SupportId::from_bytes([1; 16]).ok()?;
+            serde_json::to_value(refusal(e).into_envelope(id).error.details?).ok()
+        };
+        assert_eq!(
+            details(MoveError::Taken("a/b".to_owned())),
+            Some(serde_json::json!({ "taken": "a/b" }))
+        );
+        assert_eq!(details(HandleError::Changed.into()), None);
     }
 }

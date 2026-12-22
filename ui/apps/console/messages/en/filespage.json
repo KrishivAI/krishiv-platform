@@ -1,0 +1,15 @@
+{
+  "filesPlaces": "Volumes",
+  "filesPick": "Choose a volume",
+  "filesPickBody": "Its files and folders show here.",
+  "filesNoVolumes": "No volumes yet",
+  "filesNoVolumesBody": "A volume holds files next to your tables. The volumes you may read show here.",
+  "filesNoVolumesSoFar": "No volumes found so far",
+  "filesNoVolumesSoFarBody": "This workspace has more schemas than were read at once.",
+  "filesMoreSchemas": "Look in more schemas",
+  "filesReading": "Looking for volumes",
+  "filesAllPlaces": "All volumes",
+  "filesInCatalog": "Open in Catalog",
+  "filesNotFound": "This volume was not found",
+  "filesNotFoundBody": "It may have been renamed or deleted, or you may not have access to it."
+}

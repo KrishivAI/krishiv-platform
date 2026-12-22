@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A volume's Files tab on the files API's draft shapes: one level by prefix (`delimiter=/`: the server's folders and files), and an upload as it
+// A volume's Files tab on the files API: one level by prefix (`delimiter=/`: the server's folders and files), and an upload as it
 // plans it: the console declares each part's size and SHA-256, `PUT`s each part to its own URL (the store's public
 // address, which the policy header's `connect-src` names) with exactly the headers given and no cookie, then
 // `:complete` with each part's `ETag`. The URLs end before a large file is sent over a slow line, so a part refused
@@ -35,7 +35,7 @@ export const filesQuery = (ws: string, vol: string, prefix: string) => ({
       await api.GET("/api/v1/w/{ws}/volumes/{vol}/files", {
         params: {
           path: { ws, vol },
-          query: { prefix: prefix || undefined, delimiter: "/", page_size: "200", page_token: pageParam },
+          query: { prefix: prefix || undefined, delimiter: "/", page_size: 200, page_token: pageParam },
         },
       }),
     ),
