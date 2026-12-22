@@ -1385,7 +1385,10 @@ async fn programs_router(
             .finish(
                 mcp_statements::backends(store, engine)
                     .with_reads(reads)
-                    .with_proposals(Arc::new(StoreProposals::new(store.clone()))),
+                    .with_proposals(Arc::new(StoreProposals::new(
+                        store.clone(),
+                        Arc::new(SystemClock),
+                    ))),
                 FrameConfig {
                     metrics,
                     ..FrameConfig::default()

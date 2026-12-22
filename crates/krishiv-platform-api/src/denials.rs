@@ -37,8 +37,8 @@ use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
     HiddenObject, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId,
-    VolumeId, WorkspaceId,
+    PlatformId, ProposalId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TeamId,
+    TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -363,6 +363,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "principal" => id::<PersonId>(text)
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
+        "proposal" => id::<ProposalId>(text),
         "provider" => id::<OidcProviderId>(text),
         "saved_query" => id::<SavedQueryId>(text),
         // An alert rule's id: `alr_` and 26 lower case Crockford base32 characters.

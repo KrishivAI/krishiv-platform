@@ -40,12 +40,33 @@ pub enum ProposeError {
     /// The principal is not an agent's.
     #[error("only an agent files proposals; a person makes the change itself")]
     NotAnAgent,
+    /// The agent is suspended or no longer admitted to the workspace.
+    #[error("the agent has no access to this workspace")]
+    NotAdmitted,
     /// The filing broke a rule.
     #[error(transparent)]
     Refused(#[from] Refused),
     /// The store failed.
     #[error("the store failed: {0}")]
     Store(#[from] sqlx::Error),
+}
+
+/// Whether the agent may act in the workspace now: it is active and holds its role binding there, which is what
+/// admits it. A token may outlive both, so the filing asks in its own transaction. The binding is locked, so a
+/// removal does not commit between this answer and the write.
+async fn admitted(conn: &mut PgConnection, agent: &Agent<'_>) -> Result<bool, sqlx::Error> {
+    let found: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM role_bindings b JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id \
+         WHERE b.org_id = $1 AND b.workspace_id = $2 AND b.principal_id = $3 AND p.kind = 'agent' \
+           AND p.state = 'active' AND b.role = 'viewer' \
+         FOR SHARE OF b",
+    )
+    .bind(agent.org_id)
+    .bind(agent.workspace_id)
+    .bind(agent.principal_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(found.is_some())
 }
 
 /// How long a proposal of the workspace `id` waits for a decision: its agent settings', or a day.
@@ -71,6 +92,9 @@ pub async fn propose(
     filed: FileProposal,
 ) -> Result<Filed, ProposeError> {
     check_agent(agent)?;
+    if !admitted(conn, agent).await? {
+        return Err(ProposeError::NotAdmitted);
+    }
     let prepared = prepare(filed, &Registry)?;
     check_object(agent, &prepared)?;
     let who = Proposer {

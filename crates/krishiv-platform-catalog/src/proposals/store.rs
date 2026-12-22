@@ -141,7 +141,7 @@ pub async fn file(
         " FROM proposals \
          WHERE proposer_id = $1 AND kind = $2 AND target = $3 AND payload_sha256 = $4 AND state = 'open' \
            AND base_version IS NOT DISTINCT FROM $5 \
-           AND created_at > now() - make_interval(secs => $6) \
+           AND created_at > now() - make_interval(secs => $6) AND expires_at > statement_timestamp() \
          ORDER BY created_at DESC LIMIT 1"
     ))
     .bind(who.principal_id)
@@ -283,7 +283,7 @@ pub async fn approve(
     let row = sqlx::query(concat!(
         "UPDATE proposals SET state = 'approved', decided_by = $2, decided_at = now(), \
                 apply_by = now() + make_interval(secs => $3), version = version + 1 \
-         WHERE id = $1 AND state = 'open' AND expires_at > now() RETURNING ",
+         WHERE id = $1 AND state = 'open' AND expires_at > clock_timestamp() RETURNING ",
         columns!()
     ))
     .bind(id)
@@ -310,7 +310,7 @@ pub async fn reject(
 ) -> Result<Option<ProposalRow>, sqlx::Error> {
     let row = sqlx::query(concat!(
         "UPDATE proposals SET state = 'rejected', decided_by = $2, decided_at = now(), version = version + 1 \
-         WHERE id = $1 AND state = 'open' AND expires_at > now() RETURNING ",
+         WHERE id = $1 AND state = 'open' AND expires_at > clock_timestamp() RETURNING ",
         columns!()
     ))
     .bind(id)

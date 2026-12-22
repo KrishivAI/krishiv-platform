@@ -5,10 +5,15 @@
 //!
 //! The call names the agent principal of a live MCP token. The arguments are the proposal and nothing else: who
 //! proposes comes from the token, never from them. A person, a team or a service principal is refused (a person
-//! makes the change itself). The proposal and its audit row are written in one workspace transaction.
+//! makes the change itself), and so is an agent that is suspended or no longer admitted to the workspace; each
+//! refusal writes the denial record before it answers. The proposal and its audit row are written in one workspace
+//! transaction.
 //!
 //! The audit row is written with the audit writer `main` has; it moves to the shared writer of OP-1 when that lands.
 
+use std::sync::Arc;
+
+use jiff::Timestamp;
 use krishiv_platform_agent::api::FileProposal;
 use krishiv_platform_catalog::proposals::events;
 use krishiv_platform_catalog::proposals::propose::{Agent, ProposeError, propose};
@@ -16,11 +21,13 @@ use krishiv_platform_catalog::proposals::store::{Filed, ProposalRow};
 use krishiv_platform_mcp::internal::BackendFuture;
 use krishiv_platform_mcp::proposals::{McpProposals, ProposeRequest};
 use krishiv_platform_mcp::reads::ReadAnswer;
-use krishiv_platform_store::Store;
 use krishiv_platform_store::records::audit::{
     ActorKind, AuditRecord, Client, Object, Outcome, Party, PrincipalKind as AuditKind,
     RecordTable, write_record,
 };
+use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
+use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::{
     ApiError, ErrorCode, OrgId, PlatformId, PrincipalKind, ProposalId, WorkspaceId,
 };
@@ -36,6 +43,7 @@ pub const AUDIT_ACTION: &str = "mcp_proposal.file";
 #[derive(Clone)]
 pub struct StoreProposals {
     store: Store,
+    clock: Arc<dyn Clock>,
 }
 
 impl std::fmt::Debug for StoreProposals {
@@ -45,21 +53,87 @@ impl std::fmt::Debug for StoreProposals {
 }
 
 impl StoreProposals {
-    /// The tool over `store`.
+    /// The tool over `store`, refusals counted by `clock`.
     #[must_use]
-    pub fn new(store: Store) -> Self {
-        Self { store }
+    pub fn new(store: Store, clock: Arc<dyn Clock>) -> Self {
+        Self { store, clock }
+    }
+
+    /// Writes the denial record of a refused filing in `tx`, or counts it when equal ones filled its minute, and
+    /// commits. Answers the `403`, or `503` when the record cannot be written.
+    async fn deny(
+        &self,
+        mut tx: TenantTx,
+        request: &ProposeRequest,
+        workspace: Uuid,
+        (principal, kind): (&str, AuditKind),
+    ) -> ApiError {
+        let reason = ErrorCode::PermissionDenied.as_str();
+        let workspace = WorkspaceId::from_uuid(workspace).to_string();
+        let id = Uuid::new_v4();
+        let mut audit = AuditRecord::new(
+            id,
+            RecordTable::Workspace,
+            AUDIT_ACTION,
+            Outcome::Denied {
+                chain: None,
+                reason_class: Some(reason),
+            },
+        );
+        audit.principal = Some(Party {
+            id: principal,
+            name: request.principal.name.as_deref(),
+            kind,
+        });
+        audit.actor = Some(Party {
+            id: &request.client_id,
+            name: None,
+            kind: ActorKind::Agent,
+        });
+        audit.token_id = Some(&request.jti);
+        audit.client = Some(Client::Mcp);
+        audit.object = Some(Object {
+            kind: "workspace",
+            id: Some(&workspace),
+            name: None,
+        });
+        let details = [("client_id", request.client_id.as_str())];
+        audit.details = &details;
+        let denial = Denial::Data {
+            principal_id: principal,
+            action: AUDIT_ACTION,
+            object_id: &workspace,
+            reason_class: reason,
+        };
+        let now = self.clock.now();
+        let minute =
+            Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now);
+        let written = async {
+            if count_denial(&mut tx, &denial, minute, id).await? == Verdict::Write {
+                write_record(&mut tx, &audit).await?;
+            }
+            tx.commit().await
+        };
+        match written.await {
+            Ok(()) => only_agents(),
+            Err(e) => unavailable(e),
+        }
     }
 
     async fn file(&self, request: &ProposeRequest) -> Result<ReadAnswer, ApiError> {
         let org = uuid_of::<OrgId>(&request.org_id).ok_or_else(ApiError::not_found)?;
         let workspace =
             uuid_of::<WorkspaceId>(&request.workspace_id).ok_or_else(ApiError::not_found)?;
-        let Some((principal, _, canonical, _)) = principal_row(&request.principal) else {
+        let Some((principal, _, canonical, kind)) = principal_row(&request.principal) else {
             return Err(only_agents());
         };
         if request.principal.kind != PrincipalKind::Agent {
-            return Err(only_agents());
+            let tx = self
+                .store
+                .workspace(org, workspace)
+                .await
+                .map_err(unavailable)?;
+            return Err(self.deny(tx, request, workspace, (&canonical, kind)).await);
         }
         let filed = file_proposal(&request.arguments)?;
         // A diff is free text, which belongs in the organization's storage, and nothing writes it there yet.
@@ -81,7 +155,13 @@ impl StoreProposals {
             .workspace(org, workspace)
             .await
             .map_err(unavailable)?;
-        let filed = propose(&mut tx, &agent, filed).await.map_err(refused)?;
+        let filed = match propose(&mut tx, &agent, filed).await {
+            Ok(filed) => filed,
+            Err(ProposeError::NotAdmitted) => {
+                return Err(self.deny(tx, request, workspace, (&canonical, kind)).await);
+            }
+            Err(e) => return Err(refused(e)),
+        };
         let (row, repeat) = match filed {
             Filed::New(row) => (row, false),
             Filed::Repeat(row) => (row, true),
@@ -139,7 +219,7 @@ impl McpProposals for StoreProposals {
 fn only_agents() -> ApiError {
     ApiError::new(
         ErrorCode::PermissionDenied,
-        "Only an agent files a proposal; a person makes the change itself.",
+        "Only an agent of this workspace files a proposal; a person makes the change itself.",
     )
 }
 
@@ -153,7 +233,7 @@ fn unavailable(e: impl Into<krishiv_platform_store::StoreError>) -> ApiError {
 
 fn refused(error: ProposeError) -> ApiError {
     match error {
-        ProposeError::NotAnAgent => only_agents(),
+        ProposeError::NotAnAgent | ProposeError::NotAdmitted => only_agents(),
         ProposeError::Refused(refused) => {
             ApiError::new(ErrorCode::InvalidRequest, refused.to_string())
         }

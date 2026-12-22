@@ -317,6 +317,29 @@ async fn a_change_the_operation_refuses_fails_and_changes_nothing() -> TestResul
     Ok(())
 }
 
+/// A server failure while the change is made is no decision: the whole acceptance is rolled back.
+#[tokio::test]
+async fn a_server_failure_while_applying_leaves_the_proposal_open() -> TestResult {
+    let w = Ws::new().await?;
+    let item = w.item().await?;
+    let proposal = w
+        .proposal("delete_context_item", w.arguments(item, &json!({})))
+        .await?;
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query("ALTER TABLE context_items RENAME TO context_items_away")
+        .execute(&mut admin)
+        .await?;
+    let (status, body) = w.decide(w.person, proposal, "accept").await?;
+    assert!(status.is_server_error(), "{status}: {body}");
+    sqlx::query("ALTER TABLE context_items_away RENAME TO context_items")
+        .execute(&mut admin)
+        .await?;
+    assert_eq!(w.state(proposal).await?, ["open"]);
+    assert!(w.events(proposal).await?.is_empty());
+    assert_eq!(w.texts(DEFINITION, item).await?, ["old"]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn only_a_person_decides_and_only_on_an_open_proposal() -> TestResult {
     let w = Ws::new().await?;
@@ -396,6 +419,7 @@ async fn the_pages_of_a_sparse_inbox_show_each_proposal_once() -> TestResult {
     for size in [4, 50] {
         let mut seen = Vec::new();
         let mut query = format!("?page_size={size}");
+        let mut last = false;
         for _ in 0..20 {
             let (status, body) = w.get(&query).await?;
             assert_eq!(status, StatusCode::OK, "{body}");
@@ -408,11 +432,16 @@ async fn the_pages_of_a_sparse_inbox_show_each_proposal_once() -> TestResult {
                 );
             }
             let Some(next) = body["next_page_token"].as_str() else {
+                last = true;
                 break;
             };
             query = format!("?page_size={size}&page_token={next}");
         }
         let want: Vec<u32> = (0..11).map(|n| n * 100 + 50).collect();
+        assert!(
+            last,
+            "page_size {size}: the walk did not reach the last page"
+        );
         assert_eq!(seen, want, "page_size {size}");
     }
     Ok(())
