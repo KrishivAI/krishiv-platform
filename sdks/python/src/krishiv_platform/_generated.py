@@ -625,6 +625,12 @@ class ComputePrincipal(TypedDict):
     name: Required[str]
 
 
+class ComputeResize(TypedDict):
+    """The body of `:resize`."""
+
+    size: Required[str]
+
+
 class ComputeSize(TypedDict):
     """One size."""
 
@@ -2754,6 +2760,7 @@ __all__ = [
     "ComputePolicyList",
     "ComputePolicyPatch",
     "ComputePrincipal",
+    "ComputeResize",
     "ComputeSize",
     "ComputeSizeList",
     "ComputeToken",
@@ -3236,6 +3243,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "rename_my_credential": ("POST", "/api/v1/me/credentials/{credential}:rename"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "reset_person_credentials": ("POST", "/api/v1/org/people/{person}:reset-credentials"),
+    "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
     "restore_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore"),

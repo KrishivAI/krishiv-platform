@@ -3345,16 +3345,16 @@ export interface components {
       /** @description The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
       full_name: string;
     };
-    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. */
+    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only. */
     ConnectionOptions: {
       host: string;
       port?: number;
       database: string;
-      user: string;
+      user?: string | null;
       /** @description 1 to 64; 4 by default. */
-      "read.max_sessions"?: number;
-      "read.statement_timeout_seconds"?: number;
-      "read.max_estimated_rows"?: number;
+      "read.max_sessions"?: number | null;
+      "read.statement_timeout_seconds"?: number | null;
+      "read.max_estimated_rows"?: number | null;
       "read.replica_host"?: string | null;
     };
     /** @description A connection. */
@@ -3364,8 +3364,8 @@ export interface components {
       /** @description postgres; open value. */
       kind: string;
       options: components["schemas"]["ConnectionOptions"];
-      /** @description The secret's name; its value never leaves the server. */
-      secret_ref: string;
+      /** @description The secret's name; its value never leaves the server. Null for a caller without `MANAGE` or who does not see the secret, and when the secret is gone. */
+      secret_ref?: string | null;
       owner: string;
       created_at: string;
       version: number;

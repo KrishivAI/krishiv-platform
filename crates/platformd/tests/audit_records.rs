@@ -1188,6 +1188,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     // It ends the start as well as itself.
     run.made("stop_compute", to("etl")).await?;
+    run.made("resize_compute", with("etl", json!({"size": "S"})))
+        .await?;
     // A compute its user stopped does not start for a statement; a new one does.
     let bi = json!({"name": "bi", "size": "XS"});
     run.made("create_compute", with("", bi)).await?;
@@ -1215,6 +1217,8 @@ async fn every_operation_leaves_records() -> TestResult {
         .await?;
     run.fails("start_compute", to("theirs")).await?;
     run.fails("stop_compute", to("theirs")).await?;
+    run.fails("resize_compute", with("theirs", json!({"size": "XS"})))
+        .await?;
     run.fails("delete_compute", stale("etl", Value::Null))
         .await?;
     run.made("delete_compute", to("etl")).await?;
