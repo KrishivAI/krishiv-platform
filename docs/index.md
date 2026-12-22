@@ -9,6 +9,7 @@ serve yet starts with a **Draft** note. A Draft page may describe code that is m
 in review, or the design; its note says which, and values that are only design are marked *(design)*.
 
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
+- [Load data](console/load-data.md): connections to PostgreSQL databases outside the platform.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
 - [Connect an agent](agents/connect-an-agent.md): the platform MCP's address, signing in and the setup for each client.
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.
