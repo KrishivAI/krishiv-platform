@@ -226,7 +226,8 @@ fn the_end_is_recorded_on_the_pipe_once() {
     assert_eq!(input, "/dev/null\n");
     // The deadline passes after the command's end: the record stays the command's.
     let at_ms = now_ms();
-    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    // No reply is awaited: the agent may exit before it writes one.
+    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
     let records = records(pipe);
     assert_eq!(records.len(), 1, "{records:?}");
@@ -261,7 +262,8 @@ fn the_record_goes_to_a_file_of_the_agents_folder() {
     assert_eq!(EndRecord::decode(&record).unwrap().end, End::Exited(7));
     // The deadline passes after that: the record stays the command's.
     let at_ms = now_ms();
-    control.ask(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
+    // No reply is awaited: the agent may exit before it writes one.
+    control.send(&ControlRequest::SetDeadline(SetDeadline { at_ms }));
     assert_eq!(sandbox.exit().code(), Some(124));
     assert_eq!(std::fs::read(&file).unwrap(), record);
 }
