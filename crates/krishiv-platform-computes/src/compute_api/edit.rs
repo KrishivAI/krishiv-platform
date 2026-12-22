@@ -429,6 +429,9 @@ async fn write_patch_in(
     } else {
         new_idle(api, before, after, current.idle_timeout, patch.idle_timeout)?
     };
+    if !registered && (after != before || patch.idle_timeout.is_some()) {
+        super::enforce::check_existing(tx, api, key, (after, idle)).await?;
+    }
     let engine = match patch.engine_setting.flatten().as_deref() {
         Some(text) => engine_setting(&api.rules, text)?,
         None => current.engine_setting,
