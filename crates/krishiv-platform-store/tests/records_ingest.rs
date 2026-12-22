@@ -275,16 +275,22 @@ async fn the_upsert_the_fill_and_the_position_run_on_the_role_grants() -> TestRe
         .await?;
     }
     tx.commit().await?;
-    // The member's key never moves.
+    // The row's key never moves. Its member may be set (the ingest loop does, where it is null: CO-1).
     let mut tx = db.store.cross_organization().await?;
     hold(&mut tx, Some(a.0), Some(a.1)).await?;
-    let moved = sqlx::query("UPDATE query_live SET member_id = 'other'")
+    let member = sqlx::query(
+        "UPDATE query_live SET member_id = 'other' WHERE member_id IS NULL AND started_at IS NULL",
+    )
+    .execute(&mut *tx)
+    .await?;
+    assert_eq!(member.rows_affected(), 0, "the row has a member");
+    let moved = sqlx::query("UPDATE query_live SET compute_id = 'other'")
         .execute(&mut *tx)
         .await;
     assert_eq!(
         sqlstate(moved).as_deref(),
         Some("42501"),
-        "member_id updated"
+        "compute_id updated"
     );
     tx.rollback().await?;
     let mut admin = db.connect_admin().await?;

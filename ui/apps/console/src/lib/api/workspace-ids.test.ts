@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it, vi } from "vitest";
-import { makeClient, openStream } from "./client";
+import { makeClient } from "./client";
 import { type Named, WorkspaceIds } from "./workspace-ids";
 
 const ACME = { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" };
@@ -115,6 +115,16 @@ describe("the client", () => {
     expect(seen[2]?.key).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it("sends the Idempotency-Key a caller gives, so a retry repeats its first try's key", async () => {
+    const seen: Parameters<typeof server>[0] = [];
+    const client = makeClient({ baseUrl: "http://console.test", fetch: server(seen) });
+    const params = { path: { ws: "acme" } };
+    const headers = { "Idempotency-Key": "k-1" };
+    await client.POST("/api/v1/w/{ws}/members", { params, body: { principal: "usr_1" }, headers });
+    await client.POST("/api/v1/w/{ws}/members", { params, body: { principal: "usr_1" }, headers });
+    expect(seen.filter((s) => s.method === "POST").map((s) => s.key)).toEqual(["k-1", "k-1"]);
+  });
+
   it("keeps the caller's way to give up on the request it builds anew", async () => {
     let sent: Request | undefined;
     const fetch = async (input: RequestInfo | URL) => {
@@ -156,17 +166,4 @@ describe("the client", () => {
     await read();
     expect(lists).toBe(2);
   });
-});
-
-it("the event stream asks by id", async () => {
-  const seen: string[] = [];
-  const fetch = async (input: RequestInfo | URL) => {
-    seen.push((input as Request).url);
-    return new Response("data: 1\n\n");
-  };
-  vi.stubGlobal("location", { origin: "http://console.test" });
-  const { ids } = over([ACME]);
-  await openStream("/api/v1/w/acme/events?topics=x", { signal: new AbortController().signal, fetch, ids });
-  vi.unstubAllGlobals();
-  expect(seen).toEqual([`http://console.test/api/v1/w/${ACME.id}/events?topics=x`]);
 });

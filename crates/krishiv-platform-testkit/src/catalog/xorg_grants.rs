@@ -105,6 +105,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         why: "the ingest loop's first position of a member's stream (AU-T2)",
     },
     XorgGrant {
+        table: "ingest_gaps",
+        privilege: "INSERT",
+        why: "the ingest loop's row for lost segments of a member's event file (CO-1)",
+    },
+    XorgGrant {
         table: "audit_records",
         privilege: "INSERT (<content>)",
         why: "retention.apply records and the denial sweep's summaries (audit section 10.2 step 4, section 5.4)",

@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::pin::pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use krishiv_platform_api::task_session::{EngineAnswer, TaskSession, TaskSessions, TaskStatement};
 use krishiv_platform_store::{Store, StoreError};
@@ -112,7 +112,7 @@ impl From<End> for Stop {
 }
 
 /// The time since boot, suspended time included: a paused machine does not stop it.
-fn now() -> Duration {
+pub(crate) fn now() -> Duration {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let clock = ClockId::Boottime;
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -204,6 +204,7 @@ impl TaskRunner for SqlRunner {
             let Some(compute_id) = work.compute_id else {
                 return false;
             };
+            let began = Instant::now();
             let run_as = self.executor().run_as(holder, work.attempt.run_id).await;
             let Ok(Some(run_as)) = run_as else {
                 return false;
@@ -219,8 +220,9 @@ impl TaskRunner for SqlRunner {
             };
             // Only the query started last can still run: the statements go one after the other.
             if let Some(query) = work.query_ids.last() {
-                // Half, so that a cancel with no answer still leaves `close` its turn.
-                let _ = timeout(budget / 2, self.sessions.cancel(&session, query)).await;
+                // Half of what is left after the lookup, so that a cancel with no answer still leaves `close` its turn.
+                let left = budget.saturating_sub(began.elapsed()) / 2;
+                let _ = timeout(left, self.sessions.cancel(&session, query)).await;
             }
             self.sessions.close(&session).await
         })
@@ -252,14 +254,10 @@ impl Attempt<'_> {
     async fn try_statements(&mut self) -> Result<std::convert::Infallible, Stop> {
         let executor = self.task.executor;
         let claim = self.claim;
-        // Read before `running_for` is, so the time the next calls take counts against the timeout; in the call, so a
-        // retried one does not count its wait twice.
-        let (started, asked) = self
-            .stored(|| async {
-                let asked = now();
-                Ok((executor.started(claim).await?, asked))
-            })
-            .await?;
+        // `asked` is on the clock `deadline` is on, read in the call just before `running_for` is, so a retried call
+        // does not count its wait twice and the deadline is never later than the timeout.
+        let started = self.stored(|| executor.started(claim)).await?;
+        let asked = started.asked;
         // Known before the fence is asked: an earlier holder may have left both in the engine, and a cancel stops them.
         self.session = claim
             .engine_session_id
@@ -438,6 +436,10 @@ impl Attempt<'_> {
             // session's close is the Sweeper's.
             Ok(Ended::TakenOver) => return Left::TakenOver,
             Err(_) => return Left::NotRenewed,
+        }
+        if let Some(statement) = statement {
+            // What fails here is the Sweeper's: it ends the row from the statement's record.
+            let _ = timeout(self.task.timing.close, executor.refused(claim, statement)).await;
         }
         if let Some(session) = &self.session {
             // What fails or takes too long here is the Sweeper's to repeat: the session's close is still owed.

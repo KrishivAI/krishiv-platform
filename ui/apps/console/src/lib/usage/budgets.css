@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The Budgets page: cards that fill the width there is, and a form that stays readable. */
+.bu-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+.bu-list > li {
+  min-width: 0;
+}
+.bu-card,
+.bu-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+.bu-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.bu-head h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+.bu-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.bu-quiet {
+  color: var(--muted);
+  font-size: 13px;
+}
+.bu-spent {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.bu-card h3 {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.bu-alerts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bu-alerts li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.bu-alerts time {
+  color: var(--muted);
+}
+.bu-form {
+  gap: var(--space-4);
+  max-width: 40rem;
+  margin: 0 0 var(--space-4);
+}
+.bu-form h2,
+.bu-form .k-field {
+  margin: 0;
+}
+.bu-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

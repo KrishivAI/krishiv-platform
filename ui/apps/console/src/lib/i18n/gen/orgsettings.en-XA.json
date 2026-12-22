@@ -1,0 +1,20 @@
+{
+  "title": "[Šéttîñgš ··]",
+  "intro": "[Whát thé örgáñîzátîöñ îš çálléd. Öñlý örgáñîzátîöñ ádmîñš šéé thîš págé. ···························]",
+  "formLabel": "[Örgáñîzátîöñ šéttîñgš ·······]",
+  "general": "[Géñérál ·]",
+  "name": "[Örgáñîzátîöñ ñámé ·····]",
+  "nameHelp": "[Šhöwñ át thé töp öf thé Ådmîñ áréá. Åt möšt 100 çháráçtérš. ······················]",
+  "nameRequired": "[Éñtér á ñámé. ····]",
+  "nameLong": "[Üšé át möšt 100 çháráçtérš. ·········]",
+  "nameHidden": "[Thé ñámé háš á çháráçtér thát çáññöt bé šééñ, šüçh áš á táb ör á zérö-wîdth špáçé. Týpé ît ágáîñ. ·····································]",
+  "unsaved": "[Üñšávéd çháñgéš ····]",
+  "discard": "[Dîšçárd ·]",
+  "save": "[Šávé çháñgéš ···]",
+  "saving": "[Šávîñg… ·]",
+  "saved": "[Šávéd. ·]",
+  "failed": "[Ñöt šávéd: {reason} ······]",
+  "stale": "[Šöméöñé élšé çháñgéd thîš tö {value} whîlé ýöü wéré héré. Šávé ágáîñ tö répláçé ît. ································]",
+  "forbiddenTitle": "[Öñlý örgáñîzátîöñ ádmîñš çháñgé théšé šéttîñgš ·················]",
+  "forbiddenBody": "[Åšk áñ örgáñîzátîöñ ádmîñ tö çháñgé thém. ···············]"
+}

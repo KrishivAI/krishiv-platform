@@ -39,6 +39,26 @@ An agent is never granted either verb.
 
 When you grant something that gives nothing, the answer warns you. `parent_not_visible` means that the grantee
 lacks `USE` on a parent. `already_inherited` means that the grantee already has the verb from higher up.
+
+A grant can have an end. Set `expires_at` to a time in the future when you make it, or choose the end in the
+console. At that time new requests are refused. What was already going on ends a little later, or not at all, as after
+a grant is removed:
+
+| What was already going on | When it ends |
+|---|---|
+| A compute that checked `RUN` for you just before | Up to 30 seconds later |
+| Sandboxes and kernels, when the grant gave the right to run them | About a minute later |
+| A storage key that was already handed out | Up to 15 minutes later |
+| A statement that is already running | It finishes |
+| A streaming query that is already running | It goes on. Stop it yourself |
+
+What someone made while the grant held stays theirs.
+
+To change the end, grant the same verb again with another `expires_at`; `null` removes the end, and leaving
+`expires_at` out keeps it. If the grant was removed in the meantime, the same call makes it again; the console looks
+first and tells you. What an object inherits from its parent ends when the parent's grant ends. A grant of `MANAGE`
+cannot have an end.
+
 In SQL on a compute, `GRANT` and `REVOKE` are refused in 0.1 ([what a statement may do](#what-a-statement-may-do)).
 
 ### A grant with an end
@@ -73,11 +93,11 @@ What the grantee made in the meantime stays theirs. An edit that sends the `ETag
 
 ## Roles
 
-A role is a named set of grants.
+A role is a named set of grants. A role has no end: it holds until someone changes or removes it.
 
 | Role | Where | What it is |
 |---|---|---|
-| `viewer`, `operator`, `admin` | One workspace | Set at `/api/v1/w/{ws}/role-bindings/{principal}`. The admin of a workspace does not need to be an organization admin. |
+| `viewer`, `operator`, `admin` | One workspace | Set at `/api/v1/w/{ws}/role-bindings/{principal}`. The admin of a workspace does not need to be an organization admin. An agent's role is not set there: it is a `viewer` of each workspace it is admitted to, until it is removed. |
 | `org_admin` | The organization | Set at `/api/v1/org/role-bindings/{principal}`. Manages people, teams and workspaces. It gives no right to data. |
 
 ## Members of a workspace

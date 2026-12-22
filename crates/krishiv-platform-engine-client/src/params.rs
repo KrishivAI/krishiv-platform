@@ -67,6 +67,7 @@ pub trait ValueProto {
     fn expression(&self) -> Expression {
         Expression {
             literal: Some(self.literal()),
+            ..Expression::default()
         }
     }
 }

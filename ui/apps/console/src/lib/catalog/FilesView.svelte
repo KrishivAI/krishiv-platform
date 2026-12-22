@@ -219,7 +219,7 @@
           <tr>
             <th scope="col">{m.filesName()}</th><th scope="col">{m.filesSize()}</th><th scope="col">
               {m.filesModified()}
-            </th><th scope="col"><span class="sr-only">{m.filesDownloadShort()}</span></th>
+            </th><th scope="col"><span class="f-sr">{m.filesActions()}</span></th>
           </tr>
         </thead>
         <tbody>
@@ -305,5 +305,13 @@
     .k-grid--cards td.f-none {
       display: none;
     }
+  }
+  .f-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 </style>

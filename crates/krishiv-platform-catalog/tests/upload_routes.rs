@@ -432,6 +432,32 @@ async fn a_folder_store_takes_no_upload_and_keeps_no_handle_open() -> TestResult
     // The handle was cut with its record, then the store refused the upload.
     let records = records(&v).await?;
     assert_eq!(count(&records, "file.upload", "allowed"), 1, "{records:?}");
+    assert_eq!(count(&records, "file.upload", "failed"), 1, "{records:?}");
+    Ok(())
+}
+
+/// A read that fails leaves no `file.download` record at all: the record is committed only when the URL goes out.
+#[tokio::test]
+async fn a_read_that_fails_leaves_no_download_record() -> TestResult {
+    let v = setup().await?;
+    let folder = Folder::new();
+    let app = app(&v, v.person, &Arc::new(folder.backend.clone()))?;
+    let uri = format!(
+        "/api/v1/w/{}/volumes/{}/files/missing.txt",
+        WorkspaceId::from_uuid(v.ws),
+        VolumeId::from_uuid(v.volume)
+    );
+    let response = app
+        .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
+        .await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let records = records(&v).await?;
+    assert_eq!(
+        count(&records, "file.download", "allowed"),
+        0,
+        "{records:?}"
+    );
+    assert_eq!(count(&records, "file.download", "failed"), 0, "{records:?}");
     Ok(())
 }
 

@@ -141,11 +141,32 @@ const STATE: &[AuditField] = &[AuditField {
     secret: false,
 }];
 
+/// The change of an organization's declared cost tag keys.
+const COST_TAG_KEYS: &[AuditField] = &[AuditField {
+    name: "keys",
+    secret: false,
+}];
+
+/// The fields of a budget. Its scope and unit change only by its create and its delete.
+const BUDGET: &[AuditField] = &[
+    plain("name"),
+    plain("scope"),
+    plain("unit"),
+    plain("amount"),
+    plain("thresholds"),
+    plain("forecast"),
+    plain("anomaly"),
+    plain("destination_ids"),
+];
+
 /// The change of a name.
 const NAME: &[AuditField] = &[AuditField {
     name: "name",
     secret: false,
 }];
+
+/// The change of a quota.
+const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
 
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
@@ -171,6 +192,15 @@ const WEBHOOK: &[AuditField] = &[
     plain("events"),
     plain("state"),
     plain("owner"),
+];
+
+/// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
+/// the text.
+const CONTEXT_ITEM: &[AuditField] = &[
+    plain("name"),
+    plain("source"),
+    plain("tables"),
+    plain("published"),
 ];
 
 /// What a change of an alert rule may say: each field as JSON text.
@@ -261,6 +291,20 @@ const fn starting(
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("agent.create", &["create_agent"]),
+    action("agent.delete", &["delete_agent"]),
+    action("agent.resume", &["resume_agent"]),
+    action("agent.suspend", &["suspend_agent"]),
+    action("agent.transfer", &["transfer_agent"]),
+    action("agent.update", &["update_agent"]),
+    action("agent_credential.create", &["create_agent_credential"]),
+    action("agent_credential.delete", &["delete_agent_credential"]),
+    action("agent_membership.create", &["admit_agent"]),
+    action("agent_membership.delete", &["remove_agent"]),
+    action("alert.create", &["create_alert"]),
+    action("alert.delete", &["delete_alert"]),
+    action("alert.evaluate", &["evaluate_alert"]),
+    action("alert.update", &["update_alert"]),
     changing("alert_rule.create", &["create_alert_rule"], ALERT_RULE),
     action("alert_rule.delete", &["delete_alert_rule"]),
     changing("alert_rule.update", &["update_alert_rule"], ALERT_RULE),
@@ -279,6 +323,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     },
     action("branch.create", &["create_branch"]),
     action("branch.discard", &["discard_branch"]),
+    changing("budget.create", &["create_budget"], BUDGET),
+    changing("budget.delete", &["delete_budget"], BUDGET),
+    changing("budget.update", &["update_budget"], BUDGET),
     action("catalog.create", &["create_catalog"]),
     action("catalog.drop", &["drop_catalog"]),
     action("catalog.purge", &["purge_catalog"]),
@@ -296,6 +343,14 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.start", &["start_compute"], "compute.start"),
     starting("compute.stop", &["stop_compute"], "compute.stop"),
     changing("compute.update", &["update_compute"], COMPUTE),
+    action("context_item.create", &["create_context_item"]),
+    action("context_item.delete", &["delete_context_item"]),
+    changing(
+        "context_item.update",
+        &["update_context_item"],
+        CONTEXT_ITEM,
+    ),
+    changing("cost_tag.declare", &["declare_cost_tags"], COST_TAG_KEYS),
     action("credential.delete", &["delete_my_credential"]),
     action(
         "credential.enrol",
@@ -311,6 +366,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "rename_my_credential",
         ],
     ),
+    action("dashboard.create", &["create_dashboard"]),
+    action("dashboard.delete", &["delete_dashboard"]),
+    action("dashboard.restore", &["restore_dashboard"]),
+    action("dashboard.run", &["run_dashboard"]),
+    action("dashboard.update", &["update_dashboard"]),
     action("file.commit", &["complete_file_upload"]),
     action("file.delete", &["delete_file"]),
     AuditAction {
@@ -332,6 +392,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
     action("mcp_statement.run", &["mcp_run_statement"]),
+    action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
     action("network.connection.refused", &[]),
     action("notebook_session.create", &["create_notebook_session"]),
@@ -361,6 +422,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("organization.recover", &[]),
     action("organization.setup", &["setup"]),
     changing("organization.update", &["update_organization"], NAME),
+    changing(
+        "organization_quota.set",
+        &["set_organization_quotas"],
+        QUOTA,
+    ),
     action("person.accept", &["accept_invitation"]),
     action("person.add", &["add_person"]),
     action("person.deactivate", &["deactivate_person"]),
@@ -382,11 +448,18 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    action("saved_query.create", &["create_saved_query"]),
+    action("saved_query.delete", &["delete_saved_query"]),
+    action("saved_query.restore", &["restore_saved_query"]),
+    action("saved_query.update", &["update_saved_query"]),
     action("schema.create", &["create_schema"]),
     action("schema.drop", &["drop_schema"]),
     action("schema.purge", &["purge_schema"]),
     action("schema.undrop", &["undrop_schema"]),
     action("schema.update", &["patch_schema"]),
+    action("secret.create", &["create_secret"]),
+    action("secret.rotate", &["rotate_secret"]),
+    action("secret.update", &["patch_secret"]),
     action("service_principal.create", &["create_service_principal"]),
     action(
         "service_principal.deactivate",
@@ -421,6 +494,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         records: AuditRecords::DeniedOnly,
         ..action("table.read", &[])
     },
+    action("table.stats.mute", &["mute_table_stats"]),
+    action("table.stats.unmute", &["unmute_table_stats"]),
     action("team.create", &["create_team"]),
     action("team.delete", &["delete_team"]),
     action("team.member_add", &["add_team_member"]),

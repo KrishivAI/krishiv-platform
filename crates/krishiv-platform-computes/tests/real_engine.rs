@@ -262,6 +262,8 @@ const fn refusal(mode: SessionMode) -> &'static str {
     match mode {
         SessionMode::Read => READ_ONLY,
         SessionMode::Write => NOT_BY_NAME,
+        // No class: the engine refuses nothing by mode in a load's session, and no text goes into one.
+        SessionMode::Load(_) => "no refusal",
     }
 }
 
@@ -649,6 +651,43 @@ async fn system_tables_show_own_rows_only(mode: SessionMode) -> TestResult {
         engine.cancel(&running.target).await?,
         CancelAnswer::Cancelled
     );
+    Ok(())
+}
+
+/// What an agent may run over `run_query`: a query answers; whatever would change the data, the catalog or the
+/// session is refused by the session itself, before it does anything.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn a_read_only_session_answers_queries_and_changes_nothing() -> TestResult {
+    let (server, engine) = start().await?;
+    let answer = run(&engine, &submission(&server, "SELECT 1 + 1 AS two")).await?;
+    assert!(
+        matches!(&answer, Outcome::Rows(rows) if rows.len() == 1),
+        "{answer:?}"
+    );
+    let tables = |outcome: &Outcome| format!("{outcome:?}");
+    let before = tables(&run(&engine, &submission(&server, "SHOW TABLES")).await?);
+    for text in [
+        "CREATE TABLE agent_t (x INT) USING parquet",
+        "CREATE TABLE agent_t USING parquet AS SELECT 1 AS x",
+        "CREATE OR REPLACE VIEW agent_v AS SELECT 1 AS x",
+        "CREATE TEMPORARY VIEW agent_v AS SELECT 1 AS x",
+        "CREATE SCHEMA agent_s",
+        "INSERT INTO agent_t VALUES (1)",
+        "DROP TABLE IF EXISTS agent_t",
+        "DROP SCHEMA IF EXISTS agent_s",
+        "SET spark.sql.ansi.enabled=false",
+        "SET krishiv.io.local.allowedRoots=/",
+        "EXECUTE IMMEDIATE 'CREATE SCHEMA agent_s'",
+    ] {
+        let outcome = run(&engine, &submission(&server, text)).await?;
+        eprintln!("{:<34} {text}", outcome.class());
+        assert_eq!(outcome.class(), READ_ONLY, "{text}: {outcome:?}");
+    }
+    let after = tables(&run(&engine, &submission(&server, "SHOW TABLES")).await?);
+    assert_eq!(after, before);
+    let schemas = run(&engine, &submission(&server, "SHOW SCHEMAS")).await?;
+    assert!(!tables(&schemas).contains("agent_s"), "{schemas:?}");
     Ok(())
 }
 

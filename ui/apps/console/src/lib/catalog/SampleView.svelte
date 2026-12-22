@@ -1,18 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- An object's Sample tab: `SELECT * FROM <name> LIMIT 100` on the person's current compute (the frame's
-     picker), never run on opening. The cost comes first: the plan's estimate on a running
-     compute, or, on a stopped one, that the sample starts it (the estimate never starts a compute).
+     picker), never run on opening. A line before the button says which compute runs it, and that a stopped one
+     starts. This server has no estimate of a plan's cost yet, so the line names none.
      The rows are the first result page, at most 100, in a plain grid: no virtual scroll and none of the SQL
      editor's messages (the page's size budget). -->
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { pickCompute, storedChoice } from "#lib/computes/ComputePicker.svelte";
-  import { usableComputesQuery } from "#lib/computes/queries.ts";
-  import { dataBytes } from "#lib/format.ts";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
-  import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { cancelStatement, estimateStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
+  import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { isTerminal } from "#lib/sql/statement.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -23,22 +21,14 @@
 
   const text = $derived(sampleText(parts));
   const usable = createQuery(() => usableComputesQuery(ws));
-  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws)));
+  const wsDefault = createQuery(() => defaultComputeQuery(ws));
+  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const stopped = $derived(compute !== null && compute.state !== "running");
-
-  // Read, never recorded, never starts a compute: a stopped one answers `{estimate: null}`.
-  const estimate = createQuery(() => ({
-    queryKey: ["sample-estimate", ws, compute?.name ?? "", text],
-    queryFn: () => estimateStatement(ws, text, compute?.name ?? ""),
-    enabled: compute !== null && !stopped,
-    staleTime: 60_000,
-    retry: false,
-  }));
 
   let runId = $state<string>();
   let runError = $state<unknown>();
   let starting = $state(false);
-  const run = createQuery(() => statementQuery(ws, runId, () => false));
+  const run = createQuery(() => statementQuery(ws, runId));
   const s = $derived(run.data);
   const done = $derived(s?.state === "succeeded");
   const result = createInfiniteQuery(() => resultQuery(ws, runId ?? "", done));
@@ -69,7 +59,7 @@
 <div class="s-wrap">
   <pre class="s-text"><code>{text}</code></pre>
 
-  {#if usable.isPending}
+  {#if usable.isPending || wsDefault.isPending}
     <Loading />
   {:else if usable.isError}
     <ErrorState read error={usable.error} onRetry={() => usable.refetch()} />
@@ -79,14 +69,6 @@
     <p class="s-cost" aria-live="polite">
       {#if stopped}
         {m.sampleStopped({ compute: compute.name })}
-      {:else if estimate.isPending}
-        {m.sampleEstimating({ compute: compute.name })}
-      {:else if estimate.data?.estimate}
-        {m.sampleEstimate({
-          compute: compute.name,
-          bytes: dataBytes(estimate.data.estimate.bytes, locale()),
-          count: estimate.data.estimate.files ?? 0,
-        })}
       {:else}
         {m.sampleNoEstimate({ compute: compute.name })}
       {/if}

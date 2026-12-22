@@ -374,6 +374,26 @@ impl ApiError {
         self.0.hidden.0.as_ref()
     }
 
+    /// The error an answer with `status` and `envelope` carried, for a caller inside the install that passes it on.
+    /// What the wire leaves out (the cause, what a `404` hides) is gone, and so is the support id.
+    #[must_use]
+    pub fn from_envelope(status: u16, envelope: ErrorEnvelope) -> Self {
+        let body = envelope.error;
+        Self(Box::new(Parts {
+            status,
+            code: body.code,
+            class: body.class,
+            sqlstate: body.sqlstate,
+            message: body.message,
+            hint: body.hint,
+            details: body.details,
+            chain: body.chain,
+            cause: None,
+            hidden: Mark::default(),
+            retry_after: None,
+        }))
+    }
+
     /// The wire form, with the request's support id.
     #[must_use]
     pub fn into_envelope(self, support_id: SupportId) -> ErrorEnvelope {
@@ -461,6 +481,15 @@ mod tests {
 
     fn support() -> SupportId {
         SupportId::from_bytes([0x11; 16]).unwrap_or_else(|_| unreachable!("non-zero bytes"))
+    }
+
+    #[test]
+    fn an_error_read_back_from_its_envelope_is_the_same() {
+        let error = ApiError::new(ErrorCode::Conflict, "The compute is stopped.")
+            .with_class("KRISHIV_X", Some("KV001".to_owned()))
+            .with_hint("Start it.");
+        let back = ApiError::from_envelope(error.status(), error.clone().into_envelope(support()));
+        assert_eq!(back, error);
     }
 
     #[test]

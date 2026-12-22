@@ -367,6 +367,28 @@ fn delete_blocking(root: &PathBuf, key: &Prefix) -> Result<(), StorageError> {
     }
 }
 
+/// The `ETag` of the regular file `name` in `dir`; `None` when it is absent or not a regular file (a link is never
+/// followed).
+fn etag_of(dir: &impl std::os::fd::AsFd, name: &str) -> std::io::Result<Option<String>> {
+    match rustix::fs::openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => {
+            let mut f = File::from(fd);
+            if f.metadata()?.is_file() {
+                hash_into(&mut f, std::io::sink()).map(|h| Some(h.etag()))
+            } else {
+                Ok(None)
+            }
+        }
+        Err(Errno::NOENT | Errno::LOOP) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Removes `key` only while it is the object whose `ETag` is `etag`: the name is renamed to a temporary one (one
 /// step, so no write lands between the check and the removal), the object there is hashed, and it is unlinked when
 /// it is the named one, else renamed back without replacing anything. When a newer object took the name in
@@ -379,6 +401,14 @@ fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<boo
     let Some(dir) = open_folder(root, &parts, false).map_err(errno(key.as_str()))? else {
         return Ok(false);
     };
+    // A name that holds another object is left untouched: the key never leaves its place (a create-only write
+    // cannot take it) and no old-mtime temporary file exists for the sweep. Only a name that matches is moved
+    // aside, which closes the window between this check and the removal.
+    match etag_of(&dir, name) {
+        Ok(Some(found)) if found == etag => {}
+        Ok(_) => return Ok(false),
+        Err(e) => return Err(io(key.as_str())(e)),
+    }
     let tomb = temp_name();
     match rustix::fs::renameat_with(&dir, name, &dir, tomb.as_str(), RenameFlags::NOREPLACE) {
         Ok(()) => {}

@@ -6,6 +6,10 @@
 //! (ended ones), for the console's Queries pages, the CLI and agents. The tables and their writers are the
 //! store's (AU-T1, the collector AU-T2).
 //!
+//! [`split`] shares a member's running time in an hour among its queries, and [`hours`] is the
+//! housekeeping job that calls it and writes `usage_hours`. [`late`] pays the records that come
+//! after an hour is final, and [`expire`] deletes what is old.
+//!
 //! [`audit`]: the search over `audit_records` and `org_audit_records` (the audit spec's rows "Search audit",
 //! "Organization audit" and "One record").
 //!
@@ -27,11 +31,17 @@ pub mod audit;
 pub mod collect;
 pub mod diagnoses;
 pub mod diagnosis;
+pub mod expire;
 pub mod figures;
 pub mod health;
+pub mod history;
+pub mod hours;
 pub mod ingest;
+mod job;
+pub mod late;
 pub mod queries;
 pub mod serve;
+pub mod split;
 pub mod write;
 
 use krishiv_platform_api::RouteEntry;

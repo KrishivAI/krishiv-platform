@@ -28,8 +28,8 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    FileWriteHandleId, OidcProviderId, OperationId, PersonId, PlatformId as _, SessionId, TeamId,
-    TokenId, VolumeId, WebhookId, WorkspaceId,
+    CredentialId, DashboardId, FileWriteHandleId, OidcProviderId, OperationId, PersonId,
+    PlatformId as _, SavedQueryId, SessionId, TeamId, TokenId, VolumeId, WebhookId, WorkspaceId,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -47,7 +47,10 @@ const CONSOLE_URL: &str = "https://console.krishiv.test";
 /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
 /// admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or removed. Their
 /// 409 is the state of what the walk planted. A 400 or 404 for all four is a route of the caller's own: a passkey or a
-/// device request that was never begun, and a token that a console session does not have.)
+/// device request that was never begun, and a token that a console session does not have. The volume file routes are
+/// not mounted in this World, so their 404s are the router's own and prove nothing about access: their refusals, with
+/// an own-volume positive control, are in `isolation.rs` (`the_other_organizations_volume_files_are_absent`) and
+/// `audit_records.rs`.)
 const ANSWERS: &[(&str, [u16; 4])] = &[
     ("abort_file_upload", [404, 404, 404, 404]),
     ("add_grants", [403, 403, 404, 200]),
@@ -57,6 +60,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("add_passkey_finish", [400, 400, 400, 400]),
     ("add_person", [403, 403, 403, 201]),
     ("add_team_member", [403, 403, 403, 201]),
+    ("admit_agent", [403, 403, 404, 201]),
     ("approve_device_request", [404, 404, 404, 404]),
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
@@ -64,37 +68,55 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("complete_file_upload", [404, 404, 404, 404]),
     ("create_alert_rule", [403, 403, 404, 201]),
     ("create_branch", [403, 403, 404, 201]),
+    ("create_budget", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
+    ("change_my_password", [400, 400, 400, 400]),
+    ("create_agent", [403, 403, 403, 201]),
+    ("create_agent_credential", [404, 404, 404, 201]),
     ("create_compute", [403, 403, 404, 201]),
+    ("create_compute_token", [404, 503, 404, 503]),
+    ("create_dashboard", [403, 403, 404, 201]),
     ("create_my_token", [201, 201, 201, 201]),
     ("create_notebook_session", [400, 400, 404, 400]),
     ("create_notebook_ticket", [400, 400, 404, 400]),
     ("create_oidc_provider", [403, 403, 403, 201]),
+    ("create_saved_query", [403, 403, 404, 201]),
     ("create_schema", [404, 403, 404, 201]),
     ("create_service_principal", [403, 403, 403, 201]),
     ("create_service_token", [403, 403, 403, 201]),
     ("create_team", [403, 403, 403, 201]),
+    ("create_context_item", [403, 403, 404, 201]),
     ("create_webhook", [403, 403, 404, 400]),
     ("create_workspace", [403, 403, 403, 202]),
     ("deactivate_person", [403, 403, 403, 200]),
     ("deactivate_service_principal", [403, 403, 403, 200]),
     ("decide_client_consent", [400, 400, 400, 400]),
+    ("declare_cost_tags", [403, 403, 403, 412]),
     ("delete_alert_rule", [403, 403, 404, 404]),
+    ("delete_budget", [403, 403, 404, 412]),
     ("delete_compute", [403, 403, 404, 412]),
+    ("delete_agent", [403, 403, 403, 412]),
+    ("delete_agent_credential", [404, 404, 404, 204]),
+    ("delete_dashboard", [404, 404, 404, 404]),
     ("delete_file", [404, 404, 404, 404]),
     ("delete_flag", [403, 403, 403, 404]),
     ("delete_flag_rule", [403, 403, 403, 404]),
+    ("delete_my_credential", [404, 404, 404, 404]),
     ("delete_my_current_token", [400, 400, 400, 400]),
     ("delete_my_session", [404, 404, 404, 204]),
     ("delete_my_token", [404, 404, 404, 204]),
     ("delete_notebook_session", [404, 404, 404, 404]),
     ("delete_oidc_provider", [403, 403, 403, 412]),
+    ("delete_saved_query", [404, 404, 404, 404]),
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_team", [403, 403, 403, 412]),
+    ("delete_context_item", [403, 403, 404, 404]),
     ("delete_webhook", [403, 403, 404, 404]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("deny_device_request", [404, 404, 404, 404]),
+    ("diff_dashboard_versions", [404, 404, 404, 404]),
+    ("diff_saved_query_versions", [404, 404, 404, 404]),
     ("discard_branch", [403, 403, 404, 202]),
     ("drop_catalog", [404, 403, 404, 412]),
     ("drop_object", [404, 404, 404, 412]),
@@ -103,9 +125,15 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_alert_rule", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
     ("get_branch", [200, 200, 404, 200]),
+    ("get_budget", [404, 404, 404, 200]),
+    ("get_budget_status", [404, 404, 404, 200]),
     ("get_catalog", [404, 200, 404, 200]),
+    ("get_agent", [404, 404, 404, 200]),
     ("get_client_consent", [400, 400, 400, 400]),
     ("get_compute", [200, 200, 404, 200]),
+    ("get_cost_tags", [200, 200, 200, 200]),
+    ("get_dashboard", [404, 404, 404, 404]),
+    ("get_dashboard_version", [404, 404, 404, 404]),
     ("get_device_request", [404, 404, 404, 404]),
     ("get_file_upload", [404, 404, 404, 404]),
     ("get_flag", [403, 403, 403, 404]),
@@ -119,14 +147,19 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_operation", [200, 200, 404, 200]),
     ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_org_operation", [403, 403, 403, 200]),
+    ("get_org_setting", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
+    ("get_organization_quotas", [200, 200, 200, 200]),
     ("get_person", [403, 403, 403, 200]),
     ("get_query", [404, 404, 404, 200]),
+    ("get_saved_query", [404, 404, 404, 404]),
+    ("get_saved_query_version", [404, 404, 404, 404]),
     ("get_schema", [404, 404, 404, 200]),
     ("get_service_principal", [403, 403, 403, 200]),
     ("get_statement", [404, 404, 404, 200]),
     ("get_statement_result", [404, 404, 404, 409]),
     ("get_system_health", [403, 403, 403, 200]),
+    ("get_table_stats", [404, 404, 404, 200]),
     ("get_team", [403, 403, 403, 200]),
     ("get_usage", [200, 200, 404, 200]),
     ("get_webhook", [403, 403, 404, 404]),
@@ -137,10 +170,15 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("install_samples", [403, 403, 404, 202]),
     ("list_alert_rules", [200, 200, 404, 200]),
     ("list_branches", [200, 200, 404, 200]),
+    ("list_budgets", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
+    ("list_agent_credentials", [404, 404, 404, 200]),
+    ("list_agents", [200, 200, 200, 200]),
     ("list_compute_auto_decisions", [200, 200, 404, 200]),
     ("list_compute_sizes", [200, 200, 404, 200]),
     ("list_computes", [200, 200, 404, 200]),
+    ("list_dashboard_versions", [404, 404, 404, 404]),
+    ("list_dashboards", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),
     ("list_file_versions", [404, 404, 404, 404]),
     ("list_files", [404, 404, 404, 404]),
@@ -148,6 +186,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_grants", [200, 200, 404, 200]),
     ("list_kernels", [200, 200, 404, 200]),
     ("list_members", [403, 403, 404, 200]),
+    ("list_my_credentials", [200, 200, 200, 200]),
     ("list_my_sessions", [200, 200, 200, 200]),
     ("list_my_tokens", [200, 200, 200, 200]),
     ("list_objects", [404, 404, 404, 200]),
@@ -158,6 +197,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_person_owned", [403, 403, 403, 200]),
     ("list_queries", [200, 200, 404, 200]),
     ("list_role_bindings", [403, 403, 404, 200]),
+    ("list_saved_queries", [200, 200, 404, 200]),
+    ("list_saved_query_versions", [404, 404, 404, 404]),
     ("list_schemas", [404, 200, 404, 200]),
     ("list_service_principals", [403, 403, 403, 200]),
     ("list_service_tokens", [403, 403, 403, 200]),
@@ -165,11 +206,14 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_table_commits", [404, 404, 404, 200]),
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
+    ("list_context_items", [200, 200, 404, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
+    ("list_workspace_agents", [200, 200, 404, 200]),
     ("list_workspaces", [200, 200, 200, 200]),
     ("lookup_name", [404, 404, 404, 200]),
     ("move_file", [404, 404, 404, 404]),
+    ("mute_table_stats", [404, 404, 404, 200]),
     ("patch_catalog", [404, 403, 404, 412]),
     ("patch_object", [404, 404, 404, 412]),
     ("patch_schema", [404, 404, 404, 412]),
@@ -183,12 +227,17 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("reinvite_person", [403, 403, 403, 200]),
     ("release_notebook_presence", [404, 404, 404, 404]),
     ("remove_grants", [403, 403, 404, 204]),
+    ("remove_agent", [403, 403, 404, 204]),
     ("remove_member", [403, 403, 404, 204]),
     ("remove_org_grants", [403, 403, 403, 204]),
     ("remove_team_member", [403, 403, 403, 204]),
+    ("rename_my_credential", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
     ("restart_compute", [403, 403, 404, 409]),
     ("restore_file", [404, 404, 404, 404]),
+    ("resume_agent", [404, 404, 404, 200]),
+    ("restore_dashboard", [404, 404, 404, 404]),
+    ("restore_saved_query", [404, 404, 404, 404]),
     ("restore_workspace", [403, 403, 403, 200]),
     ("retry_workspace", [403, 403, 403, 409]),
     ("set_flag_rule", [403, 403, 403, 404]),
@@ -198,32 +247,43 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("search_audit", [200, 200, 404, 200]),
     ("search_org_audit", [403, 403, 403, 200]),
     ("set_org_role_binding", [403, 403, 403, 200]),
+    ("set_org_setting", [403, 403, 403, 412]),
+    ("set_organization_quotas", [403, 403, 403, 412]),
     ("set_role_binding", [403, 403, 404, 200]),
     ("set_workspace_setting", [403, 403, 404, 412]),
     ("start_compute", [403, 202, 404, 202]),
     ("start_file_upload", [404, 404, 404, 404]),
     ("stop_compute", [403, 403, 404, 202]),
     ("stop_kernel", [404, 404, 404, 404]),
+    ("suspend_agent", [404, 404, 404, 200]),
     ("switch_notebook_compute", [400, 400, 404, 400]),
     ("test_oidc_provider", [403, 403, 403, 200]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
+    ("unmute_table_stats", [404, 404, 404, 200]),
     ("update_alert_rule", [403, 403, 404, 404]),
+    ("update_budget", [403, 403, 404, 412]),
     ("update_compute", [403, 403, 404, 412]),
+    ("transfer_agent", [403, 403, 403, 200]),
+    ("update_agent", [404, 404, 404, 412]),
+    ("update_dashboard", [404, 404, 404, 404]),
     ("update_flag", [403, 403, 403, 404]),
     ("update_me", [412, 412, 412, 412]),
     ("update_oidc_provider", [403, 403, 403, 412]),
     ("update_organization", [403, 403, 403, 412]),
     ("update_person", [403, 403, 403, 412]),
+    ("update_saved_query", [404, 404, 404, 404]),
     ("update_service_principal", [403, 403, 403, 412]),
     ("update_team", [403, 403, 403, 412]),
+    ("update_context_item", [403, 403, 404, 404]),
     ("update_webhook", [403, 403, 404, 404]),
     ("update_workspace", [403, 403, 404, 412]),
 ];
 
 /// The lists that answer these callers (by their place in [`ANSWERS`]) with nothing, and the admin with something.
 const EMPTY: &[(&str, &[usize])] = &[
+    ("list_budgets", &[0, 1]),
     ("list_catalogs", &[0]),
     ("list_dropped", &[0, 1]),
     ("list_queries", &[0, 1]),
@@ -602,8 +662,25 @@ impl World {
             )
             .await?;
         self.name("op", OperationId::from_uuid(operation));
+        let made = self
+            .make(
+                boss,
+                "/w/{ws}/budgets",
+                json!({"name": "all", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100}),
+            )
+            .await?;
+        self.name(
+            "budget",
+            made["id"].as_str().ok_or_else(|| made.to_string())?,
+        );
         // A refusal comes before the lookup, so a webhook that is not there is as good as one that is.
         self.name("webhook", WebhookId::from_uuid(Uuid::new_v4()));
+        // As a webhook: a context item that is not there.
+        self.name("item", Uuid::new_v4());
+        // The same for a dashboard, a saved query and the number of one of their versions.
+        self.name("dashboard", DashboardId::from_uuid(Uuid::new_v4()));
+        self.name("saved_query", SavedQueryId::from_uuid(Uuid::new_v4()));
+        self.name("number", 1);
         // As a webhook: a rule that is not there.
         self.name("rule", krishiv_platform_records::alerts::new_rule_id());
         let operation = self
@@ -667,6 +744,23 @@ impl World {
         .await?;
         self.name("team", &team);
         let _: TeamId = team.parse()?;
+        let admin = PersonId::from_uuid(self.admin).to_string();
+        let made = self
+            .make(
+                boss,
+                "/org/agents",
+                json!({"name": "walker", "owner": {"kind": "person", "id": admin}, "purpose": "Walk"}),
+            )
+            .await?;
+        let agent = made["id"].as_str().ok_or("no id")?.to_owned();
+        self.name("agent", &agent);
+        let made = self
+            .make(boss, &format!("/org/agents/{agent}/credentials"), json!({}))
+            .await?;
+        self.name(
+            "delete_agent_credential.credential",
+            made["id"].as_str().ok_or_else(|| made.to_string())?,
+        );
 
         self.session(self.admin).await?;
         let session = self
@@ -678,6 +772,10 @@ impl World {
         self.name("session", SessionId::from_uuid(session));
         self.name("token", TokenId::from_uuid(token));
         self.name("user_code", "BCDF-GHJK");
+        // No one's credential: the routes are the caller's own.
+        self.name("credential", CredentialId::from_uuid(Uuid::new_v4()));
+        self.name("get_org_setting.key", "session.idle_minutes");
+        self.name("set_org_setting.key", "session.idle_minutes");
         Ok(())
     }
 
@@ -687,6 +785,7 @@ impl World {
             "list_grants" => format!("?object=workspace/{}", self.named["ws"]),
             "list_org_grants" => format!("?object=team/{}", self.named["team"]),
             "list_shared" => "?direction=with_me".to_owned(),
+            "diff_dashboard_versions" | "diff_saved_query_versions" => "?from=1&to=2".to_owned(),
             "lookup_name" => "?name=main.sales.orders".to_owned(),
             _ => String::new(),
         }
@@ -708,6 +807,12 @@ impl World {
             "set_org_role_binding" => json!({"roles": ["org_admin"]}),
             "set_role_binding" => json!({"roles": ["viewer"]}),
             "set_workspace_setting" => json!({"value": true}),
+            "set_org_setting" => json!({"value": 60}),
+            // Not the password: a change that worked would end the admin's other sessions.
+            "change_my_password" => json!({
+                "current": "not the password at all", "new": "another long enough password",
+            }),
+            "rename_my_credential" => json!({"name": "walked"}),
             "create_compute" => json!({"name": "mine", "size": "XS"}),
             "update_compute" => json!({"idle_timeout": 120}),
             "run_statement" => json!({"compute": "etl", "text": "SELECT 1"}),
@@ -719,6 +824,35 @@ impl World {
                 "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
             }),
             "update_webhook" => json!({"name": "renamed"}),
+            "create_context_item" | "update_context_item" => json!({
+                "name": "Churn", "source": "the data team", "published": true,
+                "document": {"kind": "term", "definition": "Customers who left."},
+            }),
+            "create_agent" => json!({
+                "name": "second", "owner": {"kind": "person", "id": person}, "purpose": "Walk",
+            }),
+            "update_agent" => json!({"purpose": "Changed"}),
+            "transfer_agent" => {
+                json!({"owner": {"kind": "person", "id": PersonId::from_uuid(self.admin).to_string()}})
+            }
+            "create_agent_credential" | "suspend_agent" => json!({}),
+            "admit_agent" => json!({"agent": self.named["agent"]}),
+            "create_budget" => json!({
+                "name": "walked", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100,
+            }),
+            "update_budget" => json!({"amount": 200}),
+            "declare_cost_tags" => json!({"keys": [{"key": "team"}]}),
+            "create_dashboard" => {
+                json!({"name": "walk", "document": {"version": 1, "title": "Walk"}})
+            }
+            "update_dashboard" => json!({"document": {"version": 1, "title": "Walk"}}),
+            "create_saved_query" => json!({
+                "name": "walk", "document": {"version": 1, "title": "Walk", "sql": "SELECT 1"},
+            }),
+            "update_saved_query" => json!({
+                "document": {"version": 1, "title": "Walk", "sql": "SELECT 1"},
+            }),
+            "restore_dashboard" | "restore_saved_query" => json!({"number": 1}),
             "create_alert_rule" => {
                 json!({"name": "walked", "kind": "query_long", "params": {"seconds": 60}})
             }
@@ -731,6 +865,7 @@ impl World {
                 "client_secret_ref": "env:WALK",
             }),
             "update_oidc_provider" => json!({"name": "Renamed"}),
+            "set_organization_quotas" => json!({"compute_vcpus": 64}),
             "add_member" | "add_team_member" => json!({"principal": self.named["other"]}),
             "create_my_token" | "create_service_token" => json!({"name": "second"}),
             "undrop_catalog" | "undrop_schema" | "undrop_object" | "deactivate_person" => json!({}),

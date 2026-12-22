@@ -8,6 +8,7 @@
 
 pub mod api;
 pub mod branches;
+pub mod context;
 pub mod fold_version;
 pub mod iceberg;
 pub mod location;

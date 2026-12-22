@@ -8,13 +8,13 @@ import {
   currentEntry,
   NEW_MENU,
   NEW_PAGES,
-  ORG_MENU,
-  streamOf,
+  keyRootOf,
   WORKSPACE_MENU,
   WORKSPACE_PAGES,
   withPages,
   workspaceBase,
 } from "./menu";
+import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
   it("shows only what the capability report names, in menu order (X8)", () => {
@@ -53,9 +53,23 @@ describe("entries without a page in this build", () => {
       WORKSPACE_PAGES,
       (e) => e.id,
     ).map((e) => e.id);
-    expect(shown).toEqual(["home", "catalog", "sql", "computes", "queries", "access", "settings"]);
+    expect(shown).toEqual([
+      "home",
+      "catalog",
+      "sql",
+      "dashboards",
+      "alerts",
+      "computes",
+      "queries",
+      "access",
+      "audit",
+      "usage",
+      "settings",
+    ]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
-    expect(created).toEqual(["/sql", "/computes/new"]);
+    expect(created).toEqual(["/sql", "/computes/new", "/catalog/__connect"]);
+    // Its page exists; the entry waits until the server can load a file into a table.
+    expect(NEW_PAGES.has("table")).toBe(false);
   });
 
   // The one entry that stays hidden although its pages are here: the server does not serve the job routes yet. Row
@@ -73,6 +87,10 @@ describe("entries without a page in this build", () => {
 });
 
 describe("the organization menu", () => {
+  it("every entry of the Admin menu has a text of its own", () => {
+    for (const { id } of ORG_MENU) expect(orgLabel(id)).not.toBe(id);
+  });
+
   it("marks the entry a path is under, and none at the organization root", () => {
     expect(currentEntry("/org/people", "/org", ORG_MENU)).toBe("people");
     expect(currentEntry("/org/people/p1", "/org", ORG_MENU)).toBe("people");
@@ -85,8 +103,8 @@ describe("the organization menu", () => {
 
 describe("the stream of an area", () => {
   it("is the workspace's, the organization's or the person's, each under its own key root", () => {
-    expect(streamOf({ kind: "workspace", ws: "me" })).toEqual({ path: "/api/v1/w/me/events", keyRoot: ["w", "me"] });
-    expect(streamOf({ kind: "org" })).toEqual({ path: "/api/v1/org/events", keyRoot: ["org"] });
-    expect(streamOf({ kind: "me" })).toEqual({ path: "/api/v1/me/events", keyRoot: ["me"] });
+    expect(keyRootOf({ kind: "workspace", ws: "me" })).toEqual(["w", "me"]);
+    expect(keyRootOf({ kind: "org", menu: ORG_MENU, label: orgLabel })).toEqual(["org"]);
+    expect(keyRootOf({ kind: "me" })).toEqual(["me"]);
   });
 });

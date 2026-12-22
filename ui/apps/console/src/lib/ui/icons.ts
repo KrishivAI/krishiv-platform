@@ -30,6 +30,12 @@ export const ICONS = {
   ],
   cd: [["path", { d: "M6 9l6 6 6-6" }]],
   cr: [["path", { d: "M9 6l6 6-6 6" }]],
+  dash: [
+    ["rect", { x: "3", y: "3", width: "8", height: "10", rx: "1.5" }],
+    ["rect", { x: "13", y: "3", width: "8", height: "6", rx: "1.5" }],
+    ["rect", { x: "13", y: "11", width: "8", height: "10", rx: "1.5" }],
+    ["rect", { x: "3", y: "15", width: "8", height: "6", rx: "1.5" }],
+  ],
   table: [
     ["rect", { x: "3", y: "4", width: "18", height: "16", rx: "2" }],
     ["path", { d: "M3 10h18M9 10v10M15 10v10" }],
@@ -49,6 +55,7 @@ export const ICONS = {
   ],
   code: [["path", { d: "M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" }]],
   folder: [["path", { d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }]],
+  bell: [["path", { d: "M6 16V9a6 6 0 0 1 12 0v7l2 2H4zM10 21h4" }]],
   jobs: [
     ["rect", { x: "3", y: "5", width: "18", height: "16", rx: "2" }],
     ["path", { d: "M3 10h18M8 3v4M16 3v4M12 13v3l2 1.2" }],
@@ -111,17 +118,11 @@ export const ICONS = {
     ["circle", { cx: "12", cy: "8", r: "4" }],
     ["path", { d: "M4 21a8 8 0 0 1 16 0" }],
   ],
-  term: [
-    ["rect", { x: "3", y: "4", width: "18", height: "16", rx: "2" }],
-    ["path", { d: "M7 9l3 3-3 3M12.5 15H17" }],
-  ],
   info: [
     ["circle", { cx: "12", cy: "12", r: "9" }],
     ["path", { d: "M12 11v5.5M12 7.6v.1" }],
   ],
-  cmd: [["path", { d: "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z" }]],
   refresh: [["path", { d: "M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" }]],
-  book: [["path", { d: "M4 19V5a2 2 0 0 1 2-2h14v14H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h14" }]],
   // Drawn for the notebook page on the same grid: a "more" menu and a cell's "clear output".
   more: [["path", { d: "M5 12h.01M12 12h.01M19 12h.01", "stroke-width": "3" }]],
   erase: [["path", { d: "M8 20h12M5.5 14.5l8-8 5 5-6.5 6.5H9.5z" }]],
