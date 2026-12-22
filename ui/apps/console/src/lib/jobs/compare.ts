@@ -21,8 +21,7 @@ export type Comparison = {
   tasks: ComparedTask[];
 };
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The same JSON: the order of an object's fields says nothing, and a null field is one that is not set. */
 function sameJson(a: unknown, b: unknown): boolean {

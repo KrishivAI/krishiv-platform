@@ -82,7 +82,9 @@ export const jobDefinitionQuery = (ws: string, job: string, version: number) => 
     try {
       do {
         const query = { page_size: PAGE_SIZE, ...(token ? { page_token: token } : {}) };
-        const page = body(await api.GET("/api/v1/w/{ws}/jobs/{job}/versions", { params: { path: { ws, job }, query } }));
+        const page = body(
+          await api.GET("/api/v1/w/{ws}/jobs/{job}/versions", { params: { path: { ws, job }, query } }),
+        );
         const found = page.items.find((v) => v.number === version);
         if (found) return found.definition;
         if (page.items.some((v) => v.number < version)) return null;
