@@ -6,8 +6,15 @@ import type { Proposal } from "./model.ts";
 
 const PAGE = 100;
 
-/** The changes that move a proposal from one list to another, for the frame's poll. */
-export const PROPOSAL_EVENTS = ["proposal.accept", "proposal.reject", "proposal.expire"] as const;
+/** The changes that move a proposal's state, for the frame's poll. It reads everything about proposals again at every
+ * turn, so a new one shows too, though filing one is recorded under another name. */
+export const PROPOSAL_EVENTS = [
+  "proposal.accept",
+  "proposal.apply",
+  "proposal.reject",
+  "proposal.withdraw",
+  "proposal.expire",
+] as const;
 
 export const proposalsKey = (ws: string) => ["w", ws, "proposal"] as const;
 

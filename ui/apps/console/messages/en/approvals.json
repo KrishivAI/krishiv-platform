@@ -56,6 +56,7 @@
   "rejectTitle": "Reject this change?",
   "rejectBody": "{target} will not run. The agent {agent} has to ask again.",
   "saidApplied": "Approved, and the change was made.",
+  "saidExpired": "Approved, but it expired before the change was made. The agent has to ask again.",
   "saidFailed": "Approved, but the change was refused and not made ({error}). The agent has to ask again.",
   "saidPending": "Approved. The change is being made.",
   "saidRejected": "Rejected. The change will not be made.",

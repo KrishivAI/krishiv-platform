@@ -63,6 +63,7 @@ export const acceptOnce = (): string => msg("approvals", "acceptOnce", "It runs 
 export const rejectTitle = (): string => msg("approvals", "rejectTitle", "Reject this change?");
 export const rejectBody = (values: { target: string | number; agent: string | number }): string => msg("approvals", "rejectBody", "{target} will not run. The agent {agent} has to ask again.", values);
 export const saidApplied = (): string => msg("approvals", "saidApplied", "Approved, and the change was made.");
+export const saidExpired = (): string => msg("approvals", "saidExpired", "Approved, but it expired before the change was made. The agent has to ask again.");
 export const saidFailed = (values: { error: string | number }): string => msg("approvals", "saidFailed", "Approved, but the change was refused and not made ({error}). The agent has to ask again.", values);
 export const saidPending = (): string => msg("approvals", "saidPending", "Approved. The change is being made.");
 export const saidRejected = (): string => msg("approvals", "saidRejected", "Rejected. The change will not be made.");

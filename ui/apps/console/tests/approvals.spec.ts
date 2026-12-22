@@ -120,6 +120,27 @@ test("an approval whose change is refused says so, with the error", async ({ pag
   await expect(page.getByRole("status").getByText("refused and not made (KRISHIV_VERSION_MISMATCH)")).toBeVisible();
 });
 
+for (const [state, words] of [
+  ["applied", "Approved, and the change was made."],
+  ["failed", "refused and not made (KRISHIV_VERSION_MISMATCH)"],
+  ["expired", "it expired before the change was made"],
+] as const)
+  test(`an approval still under way is said again when it ends as ${state}`, async ({ page }) => {
+    let now: object = waiting;
+    await open(page, `${LIST}/${WAITING_UPDATE}`, {
+      [`POST ${ONE}:accept`]: { json: { ...waiting, state: "approved" } },
+    });
+    await page.route(`**${ONE}`, (route) => route.fulfill({ json: { ...now, payload: PAYLOAD } }));
+    now = { ...waiting, state: "applying" };
+    await decide(page, "Approve");
+    const said = page.getByRole("status");
+    await expect(said.getByText("Approved. The change is being made.")).toBeVisible();
+    now = { ...waiting, state, error_class: state === "failed" ? "KRISHIV_VERSION_MISMATCH" : null };
+    await nextPoll(page);
+    await expect(said.getByText(words)).toBeVisible();
+    await expect(said.getByText("being made")).toHaveCount(0);
+  });
+
 test("Reject sends one decision and says the change will not be made", async ({ page }) => {
   const stubs = await open(page, `${LIST}/${WAITING_UPDATE}`);
   await decide(page, "Reject");

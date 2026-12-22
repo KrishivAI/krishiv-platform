@@ -11,7 +11,15 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { payloadText, plainText, refusalText, stateAt, stateView, whoText } from "#lib/approvals/model.ts";
+  import {
+    approvalText,
+    payloadText,
+    plainText,
+    refusalText,
+    stateAt,
+    stateView,
+    whoText,
+  } from "#lib/approvals/model.ts";
   import { accept, PROPOSAL_EVENTS, proposalQuery, proposalsKey, reject } from "#lib/approvals/queries.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { badgeClass } from "#lib/computes/model.ts";
@@ -61,12 +69,10 @@
   const mine = $derived(decide.variables?.id === id && !decide.isPending);
   const result = $derived(mine ? decide.data : undefined);
   const refused = $derived(mine && decide.isError ? refusalText(decide.error) : "");
-  const failed = $derived(result?.state === "failed");
   const said = $derived.by(() => {
-    if (!result) return "";
-    if (decide.variables?.what === "reject") return m.saidRejected();
-    if (failed) return m.saidFailed({ error: result.error_class ?? m.unknownError() });
-    return result.state === "applied" ? m.saidApplied() : m.saidPending();
+    if (!result) return undefined;
+    if (decide.variables?.what === "reject") return { text: m.saidRejected(), tone: "ok" };
+    return approvalText(result, p);
   });
 </script>
 
@@ -109,9 +115,9 @@
     <div class="al-stack">
       <div role="status">
         {#if said}
-          <div class="k-callout {failed ? 'k-callout--warn' : 'k-callout--ok'}">
-            <Icon name={failed ? "warn" : "check"} />
-            <p>{said}</p>
+          <div class="k-callout {said.tone === 'warn' ? 'k-callout--warn' : 'k-callout--ok'}">
+            <Icon name={said.tone === "warn" ? "warn" : "check"} />
+            <p>{said.text}</p>
           </div>
         {/if}
       </div>

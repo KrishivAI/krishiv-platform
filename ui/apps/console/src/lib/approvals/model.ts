@@ -56,7 +56,8 @@ export function stateView(state: string): { word: string; tone: Tone } {
 }
 
 /** Characters that draw nothing or turn the text around them: they could make a text read as another. */
-const HIDDEN = /[\p{Cf}\p{Zl}\p{Zp}\u007f-\u009f\u115f\u1160\u3164\uffa0]|[\ufe00-\ufe0f]|[\u{e0100}-\u{e01ef}]/gu;
+const HIDDEN =
+  /[\p{Cf}\p{Zl}\p{Zp}\u007f-\u009f\u115f\u1160\u2800\u3164\uffa0]|\u034f|[\u17b4\u17b5]|[\u180b-\u180d\u180f]|[\ufe00-\ufe0f]|[\u{e0100}-\u{e01ef}]/gu;
 
 /** An agent's text with every hidden character written out as its `\u` escape. */
 export const plainText = (text: string): string =>
@@ -80,6 +81,19 @@ export function payloadText(payload: Payload): string | undefined {
 
 /** A person's or agent's name, else its id. */
 export const whoText = (who: { id: string; name?: string | null }): string => plainText(who.name || who.id);
+
+type Outcome = Pick<Proposal, "state" | "error_class">;
+const underWay = (state: string): boolean => state === "approved" || state === "applying";
+
+/** What an approval came to, in words. The answer to the approval can come before the change is made: from then on the
+ * proposal as it is read again says how it ended. One still read as open is older than the answer. */
+export function approvalText(answer: Outcome, read: Outcome | undefined): { text: string; tone: "ok" | "warn" } {
+  const last = underWay(answer.state) && read && read.state !== "open" ? read : answer;
+  if (last.state === "failed")
+    return { text: m.saidFailed({ error: last.error_class ?? m.unknownError() }), tone: "warn" };
+  if (last.state === "expired") return { text: m.saidExpired(), tone: "warn" };
+  return { text: last.state === "applied" ? m.saidApplied() : m.saidPending(), tone: "ok" };
+}
 
 /** Why a decision did not go through. A server failure can leave the change made or not, so it promises neither. */
 export function refusalText(error: unknown): string {

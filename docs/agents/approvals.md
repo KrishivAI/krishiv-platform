@@ -6,8 +6,8 @@ description: "Proposals in the Krishiv Platform: an agent never changes anything
 
 > **Draft.** Only part of this page is served. An agent can propose an update or a delete of a workspace context
 > item, and a person decides in the console, see [Approvals](../console/approvals-and-flags.md#approvals), or through
-> the routes below. Still *(design)*: `diff` proposals, telling the owner and other approvers, and the
-> `krishiv approvals` commands.
+> the routes below. Still *(design)*: `diff` proposals and the refusal of one whose file changed, telling the owner and
+> other approvers, the expiry of an approved proposal, and the `krishiv approvals` commands.
 
 An agent does not change things. A tool of class `write`, such as `propose_change`, files a proposal, and a person
 decides on it.
@@ -42,11 +42,12 @@ open ── approved ── applying ── applied
   └── expired     (after 24 hours, the workspace's approval_expiry_seconds)
 ```
 
-An approved proposal that nothing could start within an hour also expires.
+An approved proposal that nothing could start within an hour will also expire *(design)*. Today an approved change is
+made at once.
 
 Only an open proposal can be approved; a second approver gets `KRISHIV_PROPOSAL_NOT_APPROVABLE` with its current
-state. An expired proposal cannot be applied (`KRISHIV_PROPOSAL_EXPIRED`). A `diff` whose file changed since the
-agent read it is refused with `KRISHIV_PROPOSAL_STALE`.
+state. The same goes for one that has expired. A `diff` whose file changed since the agent read it will be refused
+*(design)*.
 
 ## Deciding
 
@@ -64,9 +65,9 @@ krishiv approvals reject <id>
 |---|---|
 | `GET /api/v1/w/{ws}/proposals` | The proposals you may see. |
 | `GET /api/v1/w/{ws}/proposals/{p}` | One proposal with what it would do, in full. |
-| `POST /api/v1/w/{ws}/proposals/{p}:accept`, `:reject` | Decide. `:accept` takes an `Idempotency-Key`; a change that takes longer than 10 seconds answers `202` with an operation. |
+| `POST /api/v1/w/{ws}/proposals/{p}:accept`, `:reject` | Decide. `:accept` makes the change before it answers, and answers with the proposal: `applied`, or `failed` with the reason. |
 | `POST /api/v1/w/{ws}/proposals/{p}:withdraw` | The agent takes its proposal back. |
 
-Each step is an audit record (`proposal.create`, `proposal.accept`, `proposal.apply` and so on), and the tool call
-that filed it is a row of [`system.ai.agent_activity`](../reference/system/agent-activity.md) with its
-`proposal_id`.
+Each step is an audit record: `mcp_proposal.file` when the agent files it, then `proposal.accept`, `proposal.apply`,
+`proposal.reject`, `proposal.withdraw` or `proposal.expire`. The tool call that filed it is a row of
+[`system.ai.agent_activity`](../reference/system/agent-activity.md) with its `proposal_id`.

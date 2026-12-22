@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import { listOf, payloadText, plainText, refusalText, stateAt, stateView, whoText } from "./model.ts";
+import { approvalText, listOf, payloadText, plainText, refusalText, stateAt, stateView, whoText } from "./model.ts";
 
 const NOW = Date.parse("2026-11-28T17:41:00Z");
 const later = "2026-11-28T17:41:01Z";
@@ -39,11 +39,36 @@ describe("the payload as text", () => {
 describe("an agent's text", () => {
   it("shows what would draw nothing or turn the text", () => {
     expect(plainText("ok\u2066x\u2028\u{e0041}")).toBe("ok\\u2066x\\u2028\\udb40\\udc41");
+    for (const c of ["\u034f", "\u17b4", "\u17b5", "\u180b", "\u180c", "\u180d", "\u180f", "\u2800"])
+      expect(plainText(`a${c}b`)).toBe(`a\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}b`);
     expect(plainText("Größe, 数量, naïve")).toBe("Größe, 数量, naïve");
   });
   it("names who it is, else gives the id", () => {
     expect(whoText({ id: "sp_1", name: "loader" })).toBe("loader");
     expect(whoText({ id: "sp_1", name: null })).toBe("sp_1");
+  });
+});
+
+describe("what an approval came to", () => {
+  const failed = { state: "failed", error_class: "KRISHIV_X" } as const;
+  it("is the proposal as read again, once the answer came before the change", () => {
+    for (const state of ["approved", "applying"] as const) {
+      expect(approvalText({ state }, undefined)).toEqual({ text: "Approved. The change is being made.", tone: "ok" });
+      expect(approvalText({ state }, { state: "open" }).text).toContain("being made");
+      expect(approvalText({ state }, { state: "applying" }).text).toContain("being made");
+      expect(approvalText({ state }, { state: "applied" })).toEqual({
+        text: "Approved, and the change was made.",
+        tone: "ok",
+      });
+      expect(approvalText({ state }, failed).text).toContain("not made (KRISHIV_X)");
+      expect(approvalText({ state }, failed).tone).toBe("warn");
+      expect(approvalText({ state }, { state: "expired" }).text).toContain("expired before the change was made");
+      expect(approvalText({ state }, { state: "expired" }).tone).toBe("warn");
+    }
+  });
+  it("is the answer when that already says how it ended", () => {
+    expect(approvalText({ state: "applied" }, { state: "open" }).text).toContain("was made");
+    expect(approvalText(failed, { state: "open" }).tone).toBe("warn");
   });
 });
 

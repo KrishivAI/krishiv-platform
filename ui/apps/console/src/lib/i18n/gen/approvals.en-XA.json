@@ -56,6 +56,7 @@
   "rejectTitle": "[Réjéçt thîš çháñgé? ······]",
   "rejectBody": "[{target} wîll ñöt rüñ. Thé ágéñt {agent} háš tö ášk ágáîñ. ······················]",
   "saidApplied": "[Åpprövéd, áñd thé çháñgé wáš mádé. ············]",
+  "saidExpired": "[Åpprövéd, büt ît éxpîréd béföré thé çháñgé wáš mádé. Thé ágéñt háš tö ášk ágáîñ. ······························]",
   "saidFailed": "[Åpprövéd, büt thé çháñgé wáš réfüšéd áñd ñöt mádé ({error}). Thé ágéñt háš tö ášk ágáîñ. ··································]",
   "saidPending": "[Åpprövéd. Thé çháñgé îš béîñg mádé. ············]",
   "saidRejected": "[Réjéçtéd. Thé çháñgé wîll ñöt bé mádé. ··············]",
