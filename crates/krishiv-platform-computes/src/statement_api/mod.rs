@@ -36,6 +36,7 @@
 //! `platformd` mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
 
 mod connect;
+mod cursor;
 mod engine;
 mod housekeeping;
 mod mcp;

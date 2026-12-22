@@ -72,6 +72,7 @@ use krishiv_platform_types::log::Cause;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use super::cursor::{PageCursor, Position, position};
 use super::engine::{
     CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress, StatementEngine,
     StatementSigner, Submission, Submitted, Target,
@@ -422,35 +423,6 @@ pub const PAGE_RESPONSE_BUDGET: usize = 4 << 20;
 /// read never waits that long.
 pub const PAGE_WAIT: Duration = Duration::from_secs(5);
 
-/// Where a page starts: after the response `after` (`None`: the first), `skip` rows into the next batch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct PageCursor {
-    after: Option<String>,
-    skip: usize,
-}
-
-impl PageCursor {
-    /// `None` for a token this engine never gave.
-    fn parse(token: &str) -> Option<Self> {
-        let (skip, after) = token.split_once('.')?;
-        if skip.is_empty() || !skip.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        Some(Self {
-            after: (!after.is_empty()).then(|| after.to_owned()),
-            skip: skip.parse().ok()?,
-        })
-    }
-
-    fn token(&self) -> String {
-        format!(
-            "{}.{}",
-            self.skip,
-            self.after.as_deref().unwrap_or_default()
-        )
-    }
-}
-
 /// What a page read answers for `e`, when the engine no longer holds the result or the position asked for.
 fn result_gone(e: &EngineError) -> Option<PageRead> {
     if e.is("INVALID_CURSOR.POSITION_NOT_AVAILABLE") {
@@ -459,25 +431,6 @@ fn result_gone(e: &EngineError) -> Option<PageRead> {
         Some(PageRead::Gone)
     } else {
         None
-    }
-}
-
-/// What sets the session's position for a request's catalog and schema.
-#[derive(Debug, PartialEq, Eq)]
-enum Position {
-    /// SQL: both names, or a schema alone with the keyword (a bare `USE x` takes a catalog named `x` first).
-    Sql(String),
-    /// A catalog alone: the catalog call, which never sets a namespace.
-    Catalog(String),
-}
-
-fn position(catalog: Option<&str>, schema: Option<&str>) -> Option<Position> {
-    let quote = |s: &str| format!("`{}`", s.replace('`', "``"));
-    match (catalog, schema) {
-        (Some(c), Some(s)) => Some(Position::Sql(format!("USE {}.{}", quote(c), quote(s)))),
-        (None, Some(s)) => Some(Position::Sql(format!("USE SCHEMA {}", quote(s)))),
-        (Some(c), None) => Some(Position::Catalog(c.to_owned())),
-        (None, None) => None,
     }
 }
 
@@ -1060,9 +1013,8 @@ mod tests {
     use crate::statement_api::PAGE_WAIT;
 
     use super::{
-        CLIENT_IDLE, ConnectEngine, Filling, Instant, Kept, Mutex, NoAnswer, PageCursor,
-        PageLimits, PageRead, Position, Progress, ResultTypes, RowError, StatementEngine, Stop,
-        Submission, Target, cached, lock, position,
+        CLIENT_IDLE, ConnectEngine, Filling, Instant, Kept, Mutex, NoAnswer, PageLimits, PageRead,
+        Progress, ResultTypes, RowError, StatementEngine, Stop, Submission, Target, cached, lock,
     };
 
     const KEEP: Duration = Duration::from_millis(50);
@@ -1970,39 +1922,5 @@ mod tests {
             "four attaches, then no answer"
         );
         Ok(())
-    }
-
-    #[test]
-    fn a_cursor_reads_back_and_a_foreign_one_is_refused() {
-        let c = PageCursor {
-            after: Some("r.7".to_owned()),
-            skip: 12,
-        };
-        assert_eq!(PageCursor::parse(&c.token()), Some(c));
-        assert_eq!(
-            PageCursor::parse("0."),
-            Some(PageCursor {
-                after: None,
-                skip: 0
-            })
-        );
-        for bad in ["", ".r1", "x.r1", "r1", "-1.r1"] {
-            assert_eq!(PageCursor::parse(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_position_quotes_names_and_never_reads_one_as_the_other() {
-        let sql = |s: &str| Some(Position::Sql(s.to_owned()));
-        assert_eq!(
-            position(Some("main"), Some("sales")),
-            sql("USE `main`.`sales`")
-        );
-        assert_eq!(position(None, Some("a`b")), sql("USE SCHEMA `a``b`"));
-        assert_eq!(
-            position(Some("c"), None),
-            Some(Position::Catalog("c".to_owned()))
-        );
-        assert_eq!(position(None, None), None);
     }
 }
