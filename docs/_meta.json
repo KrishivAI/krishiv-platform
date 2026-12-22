@@ -5,6 +5,7 @@
   "console": "Console",
   "security": "Security",
   "agents": "Agents",
+  "operations": "Operations",
   "privacy": "What the platform sends",
   "reference": "Reference"
 }
