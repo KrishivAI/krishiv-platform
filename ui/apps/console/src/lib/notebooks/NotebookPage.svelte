@@ -960,7 +960,7 @@
                     {/if}
                   </p>
                   {#if r.error !== undefined && r.statement?.state !== "failed"}
-                    <ErrorState plain error={r.error} />
+                    <ErrorState error={r.error} />
                   {/if}
                   {#if r.page}
                     {@const shown = r.page.rows.slice(0, SHOWN_ROWS)}

@@ -716,7 +716,7 @@
           {:else if noCompute}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
           {:else if callError}
-            <ErrorState error={callError} onRetry={run} />
+            <ErrorState code error={callError} onRetry={run} />
           {:else if !runId && !submitting}
             <Empty icon="code" title={m.idleTitle()} body={m.idleBody()} />
           {:else if busy}
@@ -730,7 +730,7 @@
             </div>
           {:else if s?.state === "failed"}
             <div class="sqlx-failed">
-              <ErrorState error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
+              <ErrorState code error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
               {#if failedAt}
                 {@const line = failedAt.line}
                 <p class="sqlx-at">
@@ -766,7 +766,7 @@
               {/snippet}
             </Empty>
           {:else if result.error && pages.length === 0}
-            <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+            <ErrorState code error={result.error} onRetry={() => void result.refetch()} />
           {:else if s}
             <div class="sqlx-done">
               <p class="sqlx-ok" role="status" aria-live="polite">

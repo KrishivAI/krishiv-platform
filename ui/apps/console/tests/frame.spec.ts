@@ -445,7 +445,7 @@ test("a chunk still missing after that one load shows the error page, with no de
 });
 
 // A server that does not serve the capability report or a page's read (it answers 404): the workspace list decides
-// whether the workspace exists, and a read it does not serve says "coming in a later release", never "Not found".
+// whether the workspace exists, and a read it does not serve says "Not available yet", never "Not found".
 const NOT_SERVED = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found" } } };
 
 test("a listed workspace whose capability read answers 404 shows the frame with the whole menu", async ({ page }) => {
@@ -463,19 +463,40 @@ test("a workspace the list does not name is still Not found when its capability 
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible({ timeout: 15_000 });
 });
 
-test("a page read the server does not serve says it is coming in a later release", async ({ page }) => {
+test("a page read the server does not serve says it is not available yet, with a way back", async ({ page }) => {
   await stubApi(page, {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": NOT_SERVED,
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members": NOT_SERVED,
   });
   await page.goto("/w/acme/access");
-  await expect(page.getByText("Coming in a later release").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Not available yet", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
+  const state = page.getByRole("alert").filter({ hasText: "Not available yet" }).first();
+  await expect(state.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(state.getByRole("link", { name: "Go to the start page" })).toBeVisible();
 });
 
-test("organization and /me reads the server does not serve say coming in a later release (rc.1 audit)", async ({
-  page,
-}) => {
+test("a read that got no answer says to check the connection; a long wait is in minutes", async ({ page }) => {
+  await stubApi(page);
+  await page.route(/\/api\/v1\/org\/teams/, (route) => route.abort());
+  await page.goto("/org/teams");
+  const state = page.getByRole("alert").filter({ hasText: "Something went wrong" });
+  await expect(state).toContainText("This could not load. Check your connection, then try again.", { timeout: 30_000 });
+  await expect(state.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.route(/\/api\/v1\/org\/people/, (route) =>
+    route.fulfill({
+      status: 429,
+      headers: { "Retry-After": "600" },
+      json: { error: { code: "rate_limited", class: "KRISHIV_RATE_LIMITED", message: "Too many requests." } },
+    }),
+  );
+  await page.goto("/org/people");
+  const limited = page.getByRole("alert").filter({ hasText: "Too many requests" });
+  await expect(limited).toContainText("Try again in 10 minutes.", { timeout: 30_000 });
+  await expect(limited).not.toContainText("KRISHIV_RATE_LIMITED");
+});
+
+test("organization and /me reads the server does not serve say not available yet (rc.1 audit)", async ({ page }) => {
   await stubApi(page, {
     "GET /api/v1/org/people": NOT_SERVED,
     "GET /api/v1/org/teams": NOT_SERVED,
@@ -504,7 +525,7 @@ test("organization and /me reads the server does not serve say coming in a later
     "/me",
   ]) {
     await page.goto(path);
-    await expect(page.getByText("Coming in a later release").first(), path).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Not available yet", { exact: true }).first(), path).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("Something went wrong"), path).toHaveCount(0);
   }
 });
@@ -517,7 +538,7 @@ test("no page asks for an events stream, and none says it is reconnecting", asyn
   await expect(page.getByText(/Reconnecting/)).toHaveCount(0);
 });
 
-test("an action that answers 404 keeps its own words, not the later-release text", async ({ page }) => {
+test("an action that answers 404 keeps its own words, not the not-available-yet text", async ({ page }) => {
   await stubApi(page, {
     [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${WS_MEMBERS.items.find((x) => x.name === "data-eng")?.id}`]:
       NOT_SERVED,
@@ -525,7 +546,7 @@ test("an action that answers 404 keeps its own words, not the later-release text
   await page.goto("/w/acme/access");
   await page.getByRole("combobox", { name: "Role of data-eng" }).selectOption("viewer", { timeout: 15_000 });
   await expect(page.getByText(/The role of data-eng was not changed/)).toBeVisible();
-  await expect(page.getByText("Coming in a later release")).toHaveCount(0);
+  await expect(page.getByText("Not available yet", { exact: true })).toHaveCount(0);
 });
 
 test("Access, Settings and Queries render and ask the server for themselves when the capability read answers 404", async ({
@@ -538,7 +559,7 @@ test("Access, Settings and Queries render and ask the server for themselves when
       timeout: 15_000,
     });
     await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
-    await expect(page.getByText("Coming in a later release")).toHaveCount(0);
+    await expect(page.getByText("Not available yet", { exact: true })).toHaveCount(0);
   }
 });
 

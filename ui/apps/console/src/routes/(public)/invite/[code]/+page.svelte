@@ -149,7 +149,7 @@
     <p>{m.notFoundBody()}</p>
   {:else if invitation.isError}
     <h1>{m.titleNoOrg()}</h1>
-    <ErrorState plain error={invitation.error} onRetry={() => invitation.refetch()} />
+    <ErrorState error={invitation.error} onRetry={() => invitation.refetch()} />
   {:else if inv && mode}
     <div>
       <h1>{m.title({ organization: inv.organization })}</h1>
