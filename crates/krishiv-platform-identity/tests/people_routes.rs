@@ -24,6 +24,7 @@ use krishiv_platform_api::{
     ApiRouter, CSRF_HEADER, Caller, FrameConfig, Listener, RouteEntry, RouteTable,
 };
 use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::people_routes::{
     self, DEACTIVATE_SELF, LAST_ADMIN, PERSON_EMAIL_TAKEN, PERSON_NOT_ACTIVE, PERSON_NOT_PENDING,
     REASSIGN_INACTIVE, REASSIGN_KIND, REASSIGN_NOT_MEMBER, REASSIGN_SELF, REASSIGN_UNKNOWN,
@@ -36,6 +37,7 @@ use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::throttle::{Limit, SignInLimits};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
+use krishiv_platform_identity::{own, passkey_routes};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::owned::OwnedKind;
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -62,7 +64,7 @@ const CATALOGS: OwnedKind = OwnedKind {
     touch: "version = version + 1, updated_at = now()",
 };
 
-/// Lets `admin` through and refuses anyone else.
+/// Lets `admin` through and refuses anyone else, but for a person's own credentials.
 #[derive(Debug)]
 struct AdminOnly(Uuid);
 
@@ -72,11 +74,11 @@ impl AccessCheck for AdminOnly {
         caller: &'a Caller,
         _verb: &'static str,
         _resource_kind: &'static str,
-        _entry: &'static RouteEntry,
+        entry: &'static RouteEntry,
         _params: &'a [(String, String)],
     ) -> CheckFuture<'a> {
         Box::pin(async move {
-            if caller.principal_id == self.0 {
+            if caller.principal_id == self.0 || entry.path.starts_with("/api/v1/me/") {
                 Ok(())
             } else {
                 Err(ApiError::new(ErrorCode::PermissionDenied, "Not an admin."))
@@ -130,9 +132,12 @@ impl World {
 
         let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
             .with_owned_kinds([CATALOGS])
+            .with_passkeys(Party::new("krishiv.example.com", CONSOLE, "Krishiv")?)
             .with_limits(limits);
         let mut entries = people_routes::entries();
         entries.extend(routes::entries());
+        entries.extend(own::entries());
+        entries.extend(passkey_routes::entries());
         let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
         let clock = Arc::new(ManualClock::at(Timestamp::now()));
         let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
@@ -142,7 +147,8 @@ impl World {
                 api.clone(),
                 authenticate,
             ));
-        let app = routes::mount(people_routes::mount(router)?)?.finish(
+        let router = routes::mount(people_routes::mount(router)?)?;
+        let app = passkey_routes::mount(own::mount(router)?)?.finish(
             api,
             FrameConfig {
                 allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
@@ -685,6 +691,50 @@ async fn a_reinvite_voids_the_earlier_code_and_takes_only_a_pending_person() -> 
     }
     assert_eq!(w.records("person.reinvite").await?.len(), 1);
     assert_eq!(w.failed("person.reinvite").await?, 1);
+    Ok(())
+}
+
+/// Under `passkey_only` an accept opens a restricted session and leaves the person `pending`. A new code ends it, also
+/// while the new code is live, and only the new code's session can go on.
+#[tokio::test]
+async fn a_reinvite_ends_the_sessions_the_earlier_code_opened() -> TestResult {
+    const BEGIN: &str = "/api/v1/me/credentials/passkey:begin";
+    let w = World::new().await?;
+    let write = w.session().await?;
+    w.exec(
+        None,
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.methods', '\"passkey_only\"') \
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+        &[w.org],
+    )
+    .await?;
+    let added = add(&w, &write, "Bo", "bo@example.com").await?;
+    let id = text(&added.body, "/person/id")?.to_owned();
+    let accept = async |code: &str| -> Result<String, Box<dyn Error>> {
+        let uri = format!("{INVITATIONS}/{code}:accept");
+        let opened = w.call("", "POST", &uri, None, Some(json!({}))).await?;
+        assert_eq!(opened.status, StatusCode::OK, "{}", opened.body);
+        let cookie = opened.cookie.ok_or("no cookie")?;
+        let pair = cookie.split(';').next().ok_or("an empty cookie")?;
+        let (_, session) = pair.split_once('=').ok_or("no cookie value")?;
+        Ok(session.to_owned())
+    };
+    let earlier = accept(text(&added.body, "/invitation/code")?).await?;
+    let begun = w.call(&earlier, "POST", BEGIN, None, None).await?;
+    assert_eq!(begun.status, StatusCode::OK, "{}", begun.body);
+
+    let again = w
+        .call(&write, "POST", &format!("{BASE}/{id}:reinvite"), None, None)
+        .await?;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    let ended = w.call(&earlier, "POST", BEGIN, None, None).await?;
+    assert_eq!(ended.status, StatusCode::UNAUTHORIZED, "{}", ended.body);
+
+    let later = accept(text(&again.body, "/code")?).await?;
+    let begun = w.call(&later, "POST", BEGIN, None, None).await?;
+    assert_eq!(begun.status, StatusCode::OK, "{}", begun.body);
+    let ended = w.call(&earlier, "POST", BEGIN, None, None).await?;
+    assert_eq!(ended.status, StatusCode::UNAUTHORIZED, "{}", ended.body);
     Ok(())
 }
 

@@ -1129,6 +1129,17 @@ async fn an_invited_person_registers_a_passkey_and_only_then_is_active() -> Test
     let enrolled = world.register(&held, &mut key).await?;
     assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
     assert_eq!(state().await?, ("active".to_owned(), true));
+    // The registration ended the first accept's session too.
+    let left = format!("{}={left}", session::COOKIE);
+    let ended = world
+        .post(
+            "/api/v1/me/credentials/passkey:begin",
+            Some(&left),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(ended.status, StatusCode::UNAUTHORIZED, "{}", ended.body);
     let used = world.post(&uri, None, None, None).await?;
     assert_eq!(used.status, StatusCode::NOT_FOUND, "{}", used.body);
     let records = world.records("person.accept").await?;

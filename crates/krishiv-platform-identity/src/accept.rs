@@ -8,7 +8,8 @@
 //! - **`passkey_only`:** opens a restricted session of [`session::ENROL_MINUTES`] and writes nothing else. The code
 //!   stays live, so a person who closes the page asks again with the same link; the passkey's registration uses the
 //!   code up and makes the person `active` (`POST /me/credentials/passkey:finish`). Until then an invited person
-//!   stays `pending`, and their restricted session lives only as long as the code ([`session::find`]).
+//!   stays `pending`, and their restricted session lives only as long as the code ([`session::find`]); a new code
+//!   ends the sessions opened with the earlier one.
 //! - **`oidc_only`:** answers the provider's address and sets the state cookie, as `/auth/oidc/{provider}:begin`.
 //!   The first sign-in there uses the code up (`crate::oidc_callback`).
 //!
@@ -16,8 +17,9 @@
 //! code is for, answer the same `404`, as `GET /auth/invitations/{code}` does. The route is public and limited per
 //! client address. A refused password (`400`) leaves the code live.
 //!
-//! **Twice at once.** The password is hashed outside any transaction; then one transaction uses the code up by a
-//! guarded update, so of two requests with one code the second finds none and answers `404`.
+//! **Twice at once.** The password is hashed outside any transaction; then one transaction locks the
+//! person's row and the code's, in the order a new code does, and uses the code up. So of two requests with one code
+//! the second finds none and answers `404`, and a code replaced meanwhile opens nothing.
 //!
 //! **Audit.** Each accept writes one `person.accept` record with the person as its principal, in the transaction
 //! that does the work.
@@ -138,6 +140,7 @@ impl Accepting<'_> {
             .await
             .map_err(|_| internal("the password did not hash"))?;
         let mut tx = self.begin(PASSWORD_METHOD).await?;
+        self.locked(&mut tx).await?;
         let used: Option<(Uuid, String)> = sqlx::query_as(
             "UPDATE invitations SET used_at = clock_timestamp() \
              WHERE org_id = $1 AND hash = $2 AND used_at IS NULL AND expires_at > clock_timestamp() \
@@ -180,6 +183,9 @@ impl Accepting<'_> {
         .execute(&mut *tx)
         .await
         .map_err(database)?;
+        session::end_enrol(&mut tx, self.org_id, person)
+            .await
+            .map_err(database)?;
         self.enrol(tx, &Coded { person, kind }, "password").await
     }
 
@@ -237,8 +243,19 @@ impl Accepting<'_> {
         Ok(tx)
     }
 
-    /// The code's person, the code's row held to the end of `tx`: a reinvite or another accept waits.
+    /// The code's person, with their row and then the code's held to the end of `tx`: a reinvite, a reset or another
+    /// accept waits, and one that came first is seen by the read after the locks.
     async fn locked(&self, tx: &mut TenantTx) -> Result<Coded, HttpError> {
+        sqlx::query(
+            "SELECT 1 FROM principals WHERE org_id = $1 AND id = ( \
+                 SELECT principal_id FROM invitations WHERE org_id = $1 AND hash = $2 AND used_at IS NULL) \
+             FOR NO KEY UPDATE",
+        )
+        .bind(self.org_id)
+        .bind(hash(self.code).as_slice())
+        .execute(&mut **tx)
+        .await
+        .map_err(database)?;
         sqlx::query(
             "SELECT 1 FROM invitations WHERE org_id = $1 AND hash = $2 AND used_at IS NULL FOR UPDATE",
         )

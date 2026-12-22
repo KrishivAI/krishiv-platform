@@ -472,20 +472,22 @@ async fn register_finish(
 
 /// Uses up the person's live invitation, in the registration's transaction (section 6a rule 3). Under
 /// `passkey_only` `:accept` leaves the code live until a passkey is registered; the setting is not read here,
-/// since it can change between `:accept` and this call (Fable e853aec2d finding 4). Under the other values
+/// since it can change between `:accept` and this call. Under the other values
 /// `:accept` used the code already (and a reset ends the person's sessions), so the update is then a no-op.
-/// A person who was still `pending` (their invitation, accepted under `passkey_only`) is `active` from here.
+/// A person who was still `pending` (their invitation, accepted under `passkey_only`) is `active` from here, and only
+/// by a code still live: without one the answer is `401` and nothing is kept.
 async fn use_invitation(tx: &mut TenantTx, caller: &Live) -> Result<(), HttpError> {
-    sqlx::query(
+    let used: Vec<bool> = sqlx::query_scalar(
         "UPDATE invitations SET used_at = clock_timestamp() \
-         WHERE org_id = $1 AND principal_id = $2 AND used_at IS NULL",
+         WHERE org_id = $1 AND principal_id = $2 AND used_at IS NULL \
+         RETURNING expires_at > clock_timestamp()",
     )
     .bind(caller.org_id)
     .bind(caller.principal_id)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await
     .map_err(|e| store_failure(&StoreError::Database(e)))?;
-    sqlx::query(
+    let activated = sqlx::query(
         "UPDATE principals SET state = 'active', version = version + 1 \
          WHERE org_id = $1 AND id = $2 AND state = 'pending'",
     )
@@ -494,6 +496,9 @@ async fn use_invitation(tx: &mut TenantTx, caller: &Live) -> Result<(), HttpErro
     .execute(&mut **tx)
     .await
     .map_err(|e| store_failure(&StoreError::Database(e)))?;
+    if activated.rows_affected() > 0 && !used.contains(&true) {
+        return Err(session_ended());
+    }
     Ok(())
 }
 
@@ -521,8 +526,7 @@ async fn install_org(api: &AuthApi) -> Result<Option<Uuid>, HttpError> {
     }
 }
 
-/// Whether the organization's row exists (the setup link was redeemed): its audit and count rows reference it
-/// (Fable e853aec2d finding 1).
+/// Whether the organization's row exists (the setup link was redeemed): its audit and count rows reference it.
 async fn set_up(tx: &mut TenantTx, org_id: Uuid) -> Result<bool, HttpError> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1)")
         .bind(org_id)
@@ -550,6 +554,11 @@ async fn finish_error(tx: TenantTx, error: PasskeyError) -> HttpError {
 }
 
 /// The answer of a [`PasskeyError`].
+/// The answer to a request whose session ended while it ran: as to one with no session.
+fn session_ended() -> HttpError {
+    HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+}
+
 fn refusal(error: PasskeyError) -> HttpError {
     match error {
         PasskeyError::PasskeySignInOff => HttpError(
@@ -568,6 +577,7 @@ fn refusal(error: PasskeyError) -> HttpError {
             ApiError::new(ErrorCode::NotFound, "The passkey request has ended.")
                 .with_hint("Start again."),
         ),
+        PasskeyError::SessionEnded => session_ended(),
         PasskeyError::Malformed(problem) => field(
             "credential",
             problem,
