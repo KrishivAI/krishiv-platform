@@ -9659,7 +9659,7 @@
             "description": "A token bound to one statement handle (HQ2a). Not served yet: `400`.",
             "properties": {
               "space": {
-                "description": "The space the statement runs in; the caller needs `USE` on it instead of `RUN` on the compute.",
+                "description": "The space the statement runs in. Once this form is served, the caller needs `USE` on the space instead of `RUN` on the compute.",
                 "type": "string"
               },
               "statement": {

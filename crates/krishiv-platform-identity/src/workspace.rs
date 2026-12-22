@@ -67,8 +67,8 @@ pub struct StatementTokenRequest {
     /// The statement handle the token is bound to (HQ2a); set with `space`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statement: Option<String>,
-    /// The space the statement runs in; the caller needs `USE` on it instead of `RUN` on the compute. Set with
-    /// `statement`.
+    /// The space the statement runs in; set with `statement`. Once this form is served, the caller needs `USE` on
+    /// the space instead of `RUN` on the compute.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
 }
@@ -126,8 +126,8 @@ impl utoipa::PartialSchema for StatementTokenRequest {
             .property(
                 "space",
                 text(
-                    "The space the statement runs in; the caller needs `USE` on it instead of `RUN` on the \
-                     compute.",
+                    "The space the statement runs in. Once this form is served, the caller needs `USE` on the \
+                     space instead of `RUN` on the compute.",
                 ),
             )
             .required("statement")

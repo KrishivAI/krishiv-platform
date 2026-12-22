@@ -6786,7 +6786,7 @@ export interface components {
         };
         /** @description `POST …/statement-tokens`: no body or `{}` for the page's statement token. `statement` and `space` together ask for a handle-bound one, which is not served yet (`400`). */
         StatementTokenRequest: Record<string, never> | {
-            /** @description The space the statement runs in; the caller needs `USE` on it instead of `RUN` on the compute. */
+            /** @description The space the statement runs in. Once this form is served, the caller needs `USE` on the space instead of `RUN` on the compute. */
             space: string;
             /** @description The statement handle the token is bound to. */
             statement: string;
