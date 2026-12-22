@@ -22,6 +22,7 @@
   import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import Dropdown from "./Dropdown.svelte";
@@ -57,6 +58,7 @@
   let navOpen = $state(false);
   let paletteOpen = $state(false);
   let paletteSeen = $state(false);
+  const palette = () => import("./Palette.svelte");
   $effect(() => {
     if (paletteOpen) paletteSeen = true;
   });
@@ -331,12 +333,14 @@
         </div>
       </div>
     {/if}
+    {#if !head && paletteSeen}
+      <!-- Loaded when first opened, so the frame does not carry it; in the page, where its failure to load is read. -->
+      <Lazy load={palette}>
+        {#snippet children(Palette)}
+          <Palette {commands} bind:open={paletteOpen} />
+        {/snippet}
+      </Lazy>
+    {/if}
     {@render children()}
   </main>
 </div>
-{#if !head && paletteSeen}
-  <!-- Loaded when first opened, so the frame does not carry it. -->
-  {#await import("./Palette.svelte") then { default: Palette }}
-    <Palette {commands} bind:open={paletteOpen} />
-  {/await}
-{/if}

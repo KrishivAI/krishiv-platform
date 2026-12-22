@@ -5,6 +5,7 @@
 // reloading the page once.
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
 
 test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
@@ -213,6 +214,27 @@ test.describe("palette", () => {
       await new Promise((done) => setTimeout(done, 50));
     });
     await expect(palette).toBeVisible();
+  });
+
+  test("its code does not load: the page says so, stays, and offers a reload", async ({ page }) => {
+    const chunks = await refuseNewChunks(page);
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    chunks.failing = true;
+    await page.keyboard.press("Control+k");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", NOT_LOADED)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    expect(chunks.refused).toBeGreaterThan(0);
+    chunks.failing = false;
+    await main.getByRole("button", { name: "Reload" }).click();
+    await expect(main.getByRole("heading", NOT_LOADED)).toHaveCount(0);
+    // The page is back: before that, nothing listens for the key.
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await expect(palette.getByRole("combobox")).toBeFocused();
   });
 
   test("typed, it filters the commands", async ({ page }) => {

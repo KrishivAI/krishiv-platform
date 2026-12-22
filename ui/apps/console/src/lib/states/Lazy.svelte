@@ -8,11 +8,23 @@
   import * as m from "#lib/i18n/gen/states.ts";
   import { loadPart } from "#lib/nav.ts";
   import ErrorState from "./ErrorState.svelte";
+  import Loading from "./Loading.svelte";
 
-  let { load, children }: { load: () => Promise<{ default: C }>; children: Snippet<[C]> } = $props();
+  let {
+    load,
+    loading = false,
+    children,
+  }: {
+    load: () => Promise<{ default: C }>;
+    /** Says that it is loading meanwhile: for a part that fills a page or a tab. */
+    loading?: boolean;
+    children: Snippet<[C]>;
+  } = $props();
 </script>
 
-{#await loadPart(load) then { default: Part }}
+{#await loadPart(load)}
+  {#if loading}<Loading />{/if}
+{:then { default: Part }}
   {@render children(Part)}
 {:catch error}
   <ErrorState {error} title={m.partNotLoaded()} retryLabel={m.reload()} onRetry={() => location.reload()} />

@@ -13,6 +13,7 @@
   import * as f from "#lib/i18n/gen/frame.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -31,6 +32,12 @@
   }));
   const found = $derived(lookup.data?.items[0]);
   const others = $derived(lookup.data?.items.slice(1) ?? []);
+
+  // Loaded when first shown.
+  const branchesPage = () => import("#lib/catalog/BranchesPage.svelte");
+  const deletedPage = () => import("#lib/catalog/DeletedPage.svelte");
+  const newTablePage = () => import("#lib/catalog/NewTablePage.svelte");
+  const folderView = () => import("#lib/catalog/FolderView.svelte");
 </script>
 
 <svelte:head>
@@ -39,23 +46,23 @@
   >
 </svelte:head>
 {#if branches}
-  {#await import("#lib/catalog/BranchesPage.svelte")}
-    <Loading />
-  {:then { default: BranchesPage }}
-    <BranchesPage {ws} />
-  {/await}
+  <Lazy load={branchesPage} loading>
+    {#snippet children(BranchesPage)}
+      <BranchesPage {ws} />
+    {/snippet}
+  </Lazy>
 {:else if deleted}
-  {#await import("#lib/catalog/DeletedPage.svelte")}
-    <Loading />
-  {:then { default: DeletedPage }}
-    {#key ws}<DeletedPage {ws} />{/key}
-  {/await}
+  <Lazy load={deletedPage} loading>
+    {#snippet children(DeletedPage)}
+      {#key ws}<DeletedPage {ws} />{/key}
+    {/snippet}
+  </Lazy>
 {:else if newTable}
-  {#await import("#lib/catalog/NewTablePage.svelte")}
-    <Loading />
-  {:then { default: NewTablePage }}
-    {#key ws}<NewTablePage {ws} />{/key}
-  {/await}
+  <Lazy load={newTablePage} loading>
+    {#snippet children(NewTablePage)}
+      {#key ws}<NewTablePage {ws} />{/key}
+    {/snippet}
+  </Lazy>
 {:else}
   <div class="k-page">
     <div class="k-page-head"><h1>{found?.full_name ?? segments.join(".")}</h1></div>
@@ -77,11 +84,11 @@
     {:else if found.kind === "catalog" || found.kind === "schema"}
       {@const kind = found.kind}
       <!-- Its own chunk: a table's page, the one opened most, does not load it. -->
-      {#await import("#lib/catalog/FolderView.svelte")}
-        <Loading />
-      {:then { default: FolderView }}
-        {#key found.id}<FolderView {ws} {kind} id={found.id} parts={segments} />{/key}
-      {/await}
+      <Lazy load={folderView} loading>
+        {#snippet children(FolderView)}
+          {#key found.id}<FolderView {ws} {kind} id={found.id} parts={segments} />{/key}
+        {/snippet}
+      </Lazy>
     {:else}
       {#key found.id}<ObjectView {ws} id={found.id} />{/key}
     {/if}
