@@ -13,12 +13,11 @@ import {
   cellText,
   columnWidth,
   dataBytes,
-  downloadHref,
-  downloadName,
   durationText,
   editorPosition,
   elapsedMs,
   errorPosition,
+  failedCompute,
   heldRows,
   HOLD_ROWS,
   isNumeric,
@@ -45,6 +44,31 @@ describe("statement states", () => {
     );
     expect(progressText({ ...base, state: "pending" }, "starting")).toBe("Starting default");
     expect(progressText({ ...base, state: "pending" }, "running")).toBe("Waiting for default");
+  });
+
+  it("says why a statement waits when its own compute failed, also while that one restarts", () => {
+    const pending: Statement = { ...base, state: "pending", compute_start_seconds: 20 };
+    const failed = { reason: "start_failed", message: "Port 8080 is taken.", at: "2026-11-29T10:00:05Z" };
+    const other = { name: "etl-m", state: "failed" as const, last_failure: failed };
+    expect(failedCompute(pending, [other, { name: "default", state: "failed", last_failure: failed }])).toEqual({
+      view: { word: "Failed", tone: "err", busy: false },
+      text: "The compute default failed. The statement still waits for it.",
+      reason: "Port 8080 is taken.",
+    });
+    expect(
+      failedCompute(pending, [
+        { name: "default", state: "failed_restarting", last_failure: { ...failed, reason: "crashed", message: null } },
+      ]),
+    ).toMatchObject({
+      text: "The compute default failed and is restarting. The statement waits for it.",
+      reason: "Reason: crashed",
+    });
+    expect(failedCompute(pending, [{ name: "default", state: "failed" }])?.reason).toBeNull();
+    // Another compute's failure, a compute that starts, and a statement that runs or was not sent say nothing.
+    expect(failedCompute(pending, [other, { name: "default", state: "starting" }])).toBeNull();
+    expect(failedCompute(pending, [other])).toBeNull();
+    expect(failedCompute(base, [{ name: "default", state: "failed", last_failure: failed }])).toBeNull();
+    expect(failedCompute(undefined, [other])).toBeNull();
   });
 
   it("shows the engine's stage while running, and the send before an id exists", () => {
@@ -197,21 +221,6 @@ describe("the cost of a finished run (UI8)", () => {
   });
   it("shows nothing without a price (open edition)", () => {
     expect(costText({})).toBeNull();
-  });
-});
-
-describe("download", () => {
-  it("asks the rows path for the whole result in the format, names encoded", () => {
-    expect(downloadHref("acme", "st-1", "csv")).toBe("/api/v1/w/acme/statements/st-1/result?download=csv");
-    expect(downloadHref("a b", "st/2", "parquet")).toBe("/api/v1/w/a%20b/statements/st%2F2/result?download=parquet");
-  });
-
-  it("names the file after the query file, or result for a new query", () => {
-    expect(downloadName("q/late devices.sql", "csv")).toBe("late devices.csv");
-    expect(downloadName("Untitled 2.SQL", "parquet")).toBe("Untitled 2.parquet");
-    expect(downloadName("notes.txt", "csv")).toBe("notes.txt.csv");
-    expect(downloadName(undefined, "csv")).toBe("result.csv");
-    expect(downloadName("q/.sql", "csv")).toBe("result.csv");
   });
 });
 

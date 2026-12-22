@@ -4,6 +4,8 @@
 // result value is shown, and how many rows the console holds. No DOM, no calls.
 import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
+import type { Compute } from "#lib/computes/model.ts";
+import { stateView, type StateView } from "#lib/computes/state.ts";
 import * as m from "#lib/i18n/gen/sql.ts";
 
 // The Queries pages share these without loading the editor's messages.
@@ -23,7 +25,7 @@ export type ResultPage = components["schemas"]["ResultPage"];
 
 /**
  * The most rows the console holds for one result (pages of at most 10,000 rows or 16 MiB each): past it the grid
- * stops reading and says the result is truncated, with "download all" (UI1-5b). 100,000 rows of a dozen short
+ * stops reading and says the result is truncated. 100,000 rows of a dozen short
  * columns stay well under the tab's memory; a wide result reaches the page byte limit first.
  */
 export const HOLD_ROWS = 100_000;
@@ -39,31 +41,6 @@ export function runText(doc: string, selection: string): { text: string; selecti
 /** Whether a run can start: a compute to run on, some text, and no run of this tab still going. */
 export function canRun(text: string, compute: string | null, busy: boolean): boolean {
   return compute !== null && !busy && text.trim() !== "";
-}
-
-/** The files a whole result downloads as (Parquet). */
-export const DOWNLOAD_FORMATS = ["csv", "parquet"] as const;
-export type DownloadFormat = (typeof DOWNLOAD_FORMATS)[number];
-
-/**
- * The whole result as one file: the rows path with `download` (the parameter is the console's proposal). A plain
- * same-origin link while the rows go through `platformd` (BP4, the cookie's `/api/` path), so the browser writes the
- * file to disk as it arrives and the tab never holds the result; `platformd` audits `result.download` with the row
- * count. `workspace` is the id (`workspaceIdQuery`); no link until it is known.
- */
-export function downloadHref(
-  workspace: string | undefined,
-  statement: string,
-  format: DownloadFormat,
-): string | undefined {
-  if (workspace === undefined) return undefined;
-  return `/api/v1/w/${encodeURIComponent(workspace)}/statements/${encodeURIComponent(statement)}/result?download=${format}`;
-}
-
-/** The download's file name: the query file's name with the format's extension, or "result" for a new query. */
-export function downloadName(file: string | undefined, format: DownloadFormat): string {
-  const name = file ? file.slice(file.lastIndexOf("/") + 1).replace(/\.sql$/i, "") : "";
-  return `${name.trim() === "" ? "result" : name}.${format}`;
 }
 
 /** A column's width in px: its name and type, or a typical value, whichever is wider, within 72 to 360. */
@@ -94,6 +71,31 @@ export function progressText(s: Statement | undefined, computeState: string | un
     return m.queued({ compute: s.compute });
   }
   return s.stage ?? m.running();
+}
+
+/**
+ * The compute a pending statement waits for, once it failed: its state, what that means for the statement, and why
+ * it failed. Null while there is nothing wrong to say. The computes are read apart from the statement, so its own
+ * compute is looked up by name: the picker may show another one by now.
+ */
+export function failedCompute(
+  s: Statement | undefined,
+  computes: Pick<Compute, "name" | "state" | "last_failure">[],
+): { view: StateView; text: string; reason: string | null } | null {
+  if (s?.state !== "pending") return null;
+  const c = computes.find((x) => x.name === s.compute);
+  if (c?.state !== "failed" && c?.state !== "failed_restarting") return null;
+  return {
+    view: stateView(c.state),
+    text:
+      c.state === "failed"
+        ? m.computeFailed({ compute: s.compute })
+        : m.computeFailedRestarting({ compute: s.compute }),
+    // The engine's own words when there are any, else the failure's stable word.
+    reason: c.last_failure
+      ? c.last_failure.message?.trim() || m.computeFailedReason({ reason: c.last_failure.reason })
+      : null,
+  };
 }
 
 /**

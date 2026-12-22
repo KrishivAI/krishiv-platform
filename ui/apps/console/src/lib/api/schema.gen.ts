@@ -4943,6 +4943,15 @@ export interface components {
        * @enum {string|null}
        */
       health_reason?: "not_checked" | "dns" | "connection_refused" | "timeout" | "tls_refused" | "bad_answer" | null;
+      /** @description Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute. */
+      last_failure?: {
+        /** @description A short word, such as `start_failed` or `crashed`. */
+        reason: string;
+        /** @description What the engine or the backend said last; can be several lines. */
+        message: string | null;
+        /** Format: date-time */
+        at: string;
+      } | null;
       start_refusal?: components["schemas"]["StartRefusal"] | null;
       /** @description A size name of GET …/compute-sizes. */
       size: string;

@@ -9,9 +9,8 @@
      finished run shows its cost when the install prices computes. The text is a file of My files: `/w/{ws}/sql/{file}`
      opens one, every edit is written 2 s after the last keystroke, and a new query becomes "Untitled.sql" (or the first
      free "Untitled n.sql") on its first save, the address following it. A file someone else saved since it was opened
-     stops the saving until the person opens their version or saves theirs as a copy. Download (CSV, Parquet) is a
-     link to the rows path for the whole result, which the browser writes to disk as it arrives (audited
-     `result.download`); a result truncated at the console's hold offers it as "download all". A finished result has tabs: Results (the grid), Plan (the query record's plan, read
+     stops the saving until the person opens their version or saves theirs as a copy. A
+     finished result has tabs: Results (the grid), Plan (the query record's plan, read
      when the tab opens) and Messages (the statement's steps and figures). File tabs over the editor hold the open
      files (and the new query); the list and the tab that showed are remembered per workspace, so `/w/{ws}/sql`
      opens that tab again; a closed tab comes back with the reopen button or Alt Shift T. -->
@@ -36,9 +35,8 @@
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
-  import Dropdown from "#lib/frame/Dropdown.svelte";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
-  import { price } from "#lib/computes/model.ts";
+  import { badgeClass, price } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -49,13 +47,11 @@
     canRun,
     costText,
     dataBytes,
-    DOWNLOAD_FORMATS,
-    downloadHref,
-    downloadName,
     durationText,
     editorPosition,
     elapsedMs,
     errorPosition,
+    failedCompute,
     failureBody,
     heldRows,
     EMPTY_PAGE_PAUSE_MS,
@@ -74,7 +70,6 @@
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
   import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
-  import { workspaceIdQuery } from "#lib/session.ts";
   import ResultGrid from "#lib/sql/ResultGrid.svelte";
   import ResultTabs from "#lib/sql/ResultTabs.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
@@ -89,7 +84,6 @@
 
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
-  const workspaceId = createQuery(() => workspaceIdQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
   const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const noCompute = $derived(usable.isSuccess && !wsDefault.isPending && compute === null);
@@ -609,6 +603,8 @@
 
   const fmtCount = $derived(new Intl.NumberFormat(locale()));
   const time = $derived(s ? durationText(elapsedMs(s, now), locale()) : "");
+  // The compute the statement waits for, when it failed: said in place of "Waiting for" or "Starting".
+  const waitsOn = $derived(failedCompute(s, usable.data?.items ?? []));
   const doneLine = $derived.by(() => {
     if (!s) return "";
     const rows = m.rowsIn({ count: s.row_count ?? held.rows.length, time });
@@ -797,34 +793,10 @@
             {:else if s.state === "cancelled"}
               {@render cancelled()}
             {:else}
-              <div class="sqlx-done">
-                <p class="sqlx-ok" role="status" aria-live="polite">
-                  <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
-                  <span>{doneLine}</span>
-                </p>
-                {#if runId}
-                  {@const id = runId}
-                  <Dropdown label={m.download()} buttonClass="k-btn k-btn--sm k-btn--ghost">
-                    {#snippet button()}<Icon name="down" small /><span>{m.download()}</span>{/snippet}
-                    {#snippet items(close)}
-                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
-                      {#each DOWNLOAD_FORMATS as f (f)}
-                        <a
-                          role="menuitem"
-                          href={downloadHref(workspaceId.data, id, f)}
-                          download={downloadName(file, f)}
-                          onclick={close}
-                        >
-                          {f === "csv" ? m.downloadCsv() : m.downloadParquet()}
-                        </a>
-                      {/each}
-                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                    {/snippet}
-                  </Dropdown>
-                {/if}
-              </div>
-              <!-- The download's time limit as a line, not a title: touch and keyboard reach it too. -->
-              {#if runId}<p class="sqlx-note">{m.downloadKept()}</p>{/if}
+              <p class="sqlx-ok" role="status" aria-live="polite">
+                <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
+                <span>{doneLine}</span>
+              </p>
             {/if}
             <ResultTabs {ws} statement={s} truncated={held.truncated} {oversized}>
               {#snippet results()}
@@ -833,12 +805,6 @@
                     {m.truncated({ rows: fmtCount.format(HOLD_ROWS) })}
                     {#if busy}
                       {m.truncatedRunning()}
-                    {:else if runId && s?.state === "succeeded"}
-                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
-                      <a href={downloadHref(workspaceId.data, runId, "csv")} download={downloadName(file, "csv")}>
-                        {m.downloadAll()}
-                      </a>
-                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
                     {/if}
                   </p>
                 {/if}
@@ -883,13 +849,22 @@
 </div>
 
 {#snippet progress()}
-  <div class="sqlx-progress" role="status" aria-live="polite">
-    <p>
-      <span class="k-badge k-badge--info">{m.running()}</span>
-      <span>{progressText(s, compute?.state)}</span>
+  <div class="sqlx-progress">
+    <p role="status" aria-live="polite">
+      {#if waitsOn}
+        <span class={badgeClass(waitsOn.view.tone)}>{waitsOn.view.word}</span>
+        <span>{waitsOn.text}</span>
+      {:else}
+        <span class="k-badge k-badge--info">{m.running()}</span>
+        <span>{progressText(s, compute?.state)}</span>
+      {/if}
       {#if s}<span class="muted">{m.elapsed({ time })}</span>{/if}
     </p>
-    <progress aria-label={progressText(s, compute?.state)}></progress>
+    <!-- Outside the status line: the engine's last log lines can be long, and are not read out on every change. -->
+    {#if waitsOn?.reason}<p class="sqlx-why">{waitsOn.reason}</p>{/if}
+    {#if !waitsOn || waitsOn.view.busy}
+      <progress aria-label={waitsOn?.text ?? progressText(s, compute?.state)}></progress>
+    {/if}
   </div>
 {/snippet}
 
