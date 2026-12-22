@@ -1487,8 +1487,16 @@
               "null"
             ]
           },
+          "field": {
+            "description": "A metric view's column: the dimension or measure it is, by its name in the definition.",
+            "type": "string"
+          },
           "masked": {
             "description": "A column mask applies for the caller.",
+            "type": "boolean"
+          },
+          "measure": {
+            "description": "A metric view's column is a measure. Left out of every other column.",
             "type": "boolean"
           },
           "name": {
@@ -4419,6 +4427,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "current": {
+            "description": "Whether it is the live file's current version, which a restore of it leaves as it is. A deleted file has none.",
+            "type": "boolean"
+          },
           "kind": {
             "$ref": "#/components/schemas/VersionKind",
             "description": "What made it."
@@ -4441,6 +4453,7 @@
         "required": [
           "version",
           "kind",
+          "current",
           "committed_at"
         ],
         "type": "object"

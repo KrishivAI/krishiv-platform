@@ -8,6 +8,11 @@ These pages ship with the features they describe. A page about a part that the `
 serve yet starts with a **Draft** note. A Draft page may describe code that is merged but not served, code still
 in review, or the design; its note says which, and values that are only design are marked *(design)*.
 
+- [Quickstart](quickstart.md): install, first sign-in, first compute, sample data, a query and PySpark.
+- [Architecture](concepts/architecture.md): control plane, computes, storage and PostgreSQL, and what runs where.
+- [Workspaces and tenancy](concepts/workspaces-and-tenancy.md): organization, workspace and project, and what separates them.
+- [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
+- [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
 - [Connect an agent](agents/connect-an-agent.md): the platform MCP's address, signing in and the setup for each client.
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.
