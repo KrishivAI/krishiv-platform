@@ -5612,6 +5612,41 @@
         },
         "type": "object"
       },
+      "LimitsBody": {
+        "description": "The body of `GET /api/v1/limits`.",
+        "properties": {
+          "enabled": {
+            "description": "Whether this install limits requests. When it does not, there are no limits to show.",
+            "type": "boolean"
+          },
+          "organization": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PointsBody",
+                "description": "The points of the caller's organization, over everyone in it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "principal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PointsBody",
+                "description": "The caller's own points, over all their sessions and tokens."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
       "LineKind": {
         "anyOf": [
           {
@@ -7998,6 +8033,35 @@
         ],
         "description": "A field that Auto can move.",
         "x-krishiv-open": true
+      },
+      "PointsBody": {
+        "description": "One holder's limit and what is left of it.",
+        "properties": {
+          "burst": {
+            "description": "The most points there can be at once.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "per_minute": {
+            "description": "The points that come back each minute.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remaining": {
+            "description": "The points left now.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "per_minute",
+          "burst",
+          "remaining"
+        ],
+        "type": "object"
       },
       "PrincipalKind": {
         "anyOf": [
@@ -12371,6 +12435,56 @@
           }
         },
         "summary": "Redeems an approved device code or a browser flow's code for the CLI's token; a device code not redeemed answers `400` `invalid_request` with `error.class` `KRISHIV_AUTHORIZATION_PENDING` (poll again after the interval), `KRISHIV_SLOW_DOWN` (add 5 seconds to the interval), `KRISHIV_ACCESS_DENIED`, `KRISHIV_EXPIRED_TOKEN`, `KRISHIV_INVALID_GRANT` or `KRISHIV_UNSUPPORTED_GRANT_TYPE`."
+      }
+    },
+    "/api/v1/limits": {
+      "get": {
+        "operationId": "get_limits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitsBody"
+                }
+              }
+            },
+            "description": "The limits of the caller and of their organization.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's request limits and how much of them is left. This call costs no points.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
       }
     },
     "/api/v1/me": {

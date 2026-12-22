@@ -331,7 +331,7 @@ fn members_take_connections_from_platformd_only() -> Result<(), String> {
 }
 
 /// Images of the chart that no release has yet. One leaves this list in the change that makes the release build it.
-const NOT_RELEASED: [&str; 2] = ["operator", "collector"];
+const NOT_RELEASED: [&str; 1] = ["collector"];
 
 #[test]
 fn the_charts_images_are_the_releases() -> Result<(), String> {
@@ -358,6 +358,17 @@ fn the_charts_images_are_the_releases() -> Result<(), String> {
                 "release.yml has `{repo}`: {released}; keep the chart, the release and NOT_RELEASED equal"
             ));
         }
+    }
+    // The default tag is the chart's appVersion, and a release's tag is the workspace version (release.yml checks it).
+    let app = read("charts/krishiv/Chart.yaml")?
+        .lines()
+        .find_map(|l| l.strip_prefix("appVersion: ").map(str::to_owned))
+        .ok_or("Chart.yaml has no appVersion")?;
+    if app != env!("CARGO_PKG_VERSION") {
+        return Err(format!(
+            "Chart.yaml's appVersion is {app}, the workspace version is {}: the default images would not exist",
+            env!("CARGO_PKG_VERSION")
+        ));
     }
     // An image written out anywhere else in the chart would be a second source.
     for file in ["platformd", "operator", "networkpolicy", "preflight"] {

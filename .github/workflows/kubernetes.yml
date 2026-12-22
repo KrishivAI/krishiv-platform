@@ -15,6 +15,7 @@ on:
       - crates/krishiv-operator/**
       - crates/krishiv-platform-compute-kubernetes/**
       - crates/krishiv-platform-store/migrations/**
+      - crates/krishiv-platform-store/src/bootstrap_roles.sql
       - crates/platformd/**
       - .github/scripts/k8s-install.sh
       - deploy/images/postgres-packages.txt
@@ -27,6 +28,7 @@ on:
       - crates/krishiv-operator/**
       - crates/krishiv-platform-compute-kubernetes/**
       - crates/krishiv-platform-store/migrations/**
+      - crates/krishiv-platform-store/src/bootstrap_roles.sql
       - crates/platformd/**
       - .github/scripts/k8s-install.sh
       - deploy/images/postgres-packages.txt

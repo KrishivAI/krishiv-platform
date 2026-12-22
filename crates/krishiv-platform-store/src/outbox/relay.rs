@@ -52,6 +52,13 @@ pub const RECORDS_EVERY: SignedDuration = SignedDuration::from_secs(5);
 /// The most batches of one record table in one turn; a table that used them all is due again at the next pass.
 pub const RECORD_BATCHES: u64 = 10;
 
+/// The most batches of the outbox in one pass of [`Relay::run`]; what is left goes on at once in the next pass, after
+/// the record tables that are due, unless the relay is told to stop.
+pub const OUTBOX_BATCHES: u64 = 10;
+
+/// The longest wait of [`Relay::run`] after failed passes (a longer tick stays the wait).
+pub const RETRY_MOST: Duration = Duration::from_secs(15);
+
 /// Days before today (UTC) that every turn stamps: a record is ingested up to 8 days after its time (section 8.3's
 /// late records), and one more for a clock that differs from the database's.
 pub const RECENT_DAYS: i32 = 9;
@@ -200,6 +207,13 @@ fn micros(duration: SignedDuration, what: &str) -> Result<i64, StoreError> {
         .ok_or_else(|| {
             StoreError::Refused(format!("relay: {what} {duration} is not a positive length"))
         })
+}
+
+/// The wait before the next pass after `failures` failed ones in a row: the tick, doubled for every failure after the
+/// first, up to [`RETRY_MOST`].
+fn wait(tick: Duration, failures: u32) -> Duration {
+    let doubled = 2u32.saturating_pow(failures.saturating_sub(1));
+    tick.saturating_mul(doubled).min(RETRY_MOST.max(tick))
 }
 
 /// What one stamping transaction did.
@@ -620,7 +634,9 @@ impl Relay {
     }
 
     /// Runs passes until `shutdown` resolves: one at once, then one after each wake-up or each tick, each over the
-    /// outbox and then over the record tables that are due ([`Relay::records_turn`]). The
+    /// outbox (at most [`OUTBOX_BATCHES`] batches; a pass that leaves rows is followed by the next at once) and then
+    /// over the record tables that are due ([`Relay::records_turn`]). After failed passes over the outbox the wait
+    /// grows from the tick to [`RETRY_MOST`], so a database that is down is not reported every tick. The
     /// appends' notifications are folded into one wake-up while a pass runs, so a burst costs a
     /// pass or two, not one per append. `on_pass` sees every pass's table and its result or error (the caller logs; a failed
     /// pass is retried on the next wake). A cut listener is opened again by its task; the tick goes on meanwhile.
@@ -630,8 +646,17 @@ impl Relay {
     {
         tokio::pin!(shutdown);
         let wakes = Wakes::start(&self.store, APPENDED, self.tick).await;
+        let mut failures = 0u32;
         loop {
-            let pass = self.pass().await;
+            let pass = self
+                .pass_over(Table::Outbox, Days::ALL, OUTBOX_BATCHES)
+                .await;
+            failures = if pass.is_err() {
+                failures.saturating_add(1)
+            } else {
+                0
+            };
+            let more = matches!(pass, Ok(Pass::Stamped { more: true, .. }));
             // Without the lease the record tables are not tried: the next pass is theirs too.
             let without = matches!(pass, Ok(Pass::Standby | Pass::Lost { .. }));
             on_pass(Table::Outbox, pass);
@@ -640,11 +665,35 @@ impl Relay {
                     on_pass(table, pass);
                 }
             }
+            let wait = if more {
+                Duration::ZERO
+            } else {
+                wait(self.tick, failures)
+            };
             tokio::select! {
+                // The stop first: a backlog's zero wait must not win over it.
+                biased;
                 () = &mut shutdown => return,
-                () = tokio::time::sleep(self.tick) => {}
+                () = tokio::time::sleep(wait) => {}
                 () = wakes.notified() => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wait_grows_with_failures_to_its_limit_and_never_under_the_tick() {
+        let second = Duration::from_secs(1);
+        let waits: Vec<u64> = [0, 1, 2, 3, 4, 5, 40, u32::MAX]
+            .map(|failures| wait(second, failures).as_secs())
+            .to_vec();
+        assert_eq!(waits, [1, 1, 2, 4, 8, 15, 15, 15]);
+        let hour = Duration::from_secs(3600);
+        assert_eq!(wait(hour, 0), hour);
+        assert_eq!(wait(hour, 9), hour);
     }
 }

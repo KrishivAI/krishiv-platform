@@ -11,6 +11,7 @@ making anything in a registry public) is always the owner's action.
 - The platform has its own numbers, semantic versioning from `0.1.0`; the engine's numbers are separate.
   A tag is `v<version>`. The version lives once, in `[workspace.package]` of `Cargo.toml`, and every crate takes it
   with `version.workspace = true`. Between releases it carries `-dev` (`0.1.0-dev`).
+  `appVersion` in `charts/krishiv/Chart.yaml` is the same version (a test compares them): it is the default image tag.
 - A 0.x minor does not break `/api/v1` either, from the first release anybody outside installs.
 - No release can be skipped on upgrade (OD5): each minor names the one release it upgrades from.
 
@@ -135,7 +136,8 @@ Not yet isolated (finding 3 and the owner note):
 ## The release's images
 
 The compose form names three images, every one by digest (`cargo xtask install-bundle` refuses a tag). The release
-also builds four it does not name, compute, the egress proxy, the sandbox probe and the dataplane:
+also builds six it does not name, compute, the egress proxy, the sandbox probe, the dataplane, the operator and the
+router:
 
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
@@ -147,8 +149,8 @@ also builds four it does not name, compute, the egress proxy, the sandbox probe 
   attestation beside it. A new GHCR package is private: the owner makes it public after publishing the draft. The
   tags are pushed before the scans and `sign`, so a tag run that fails after `images` leaves unsigned images under
   the version tags (in the private package; compose.yml names digests, never tags): delete them, or let the rerun
-  of the tag replace them. The same holds for the compute, egress-proxy, sandbox-probe and dataplane images below,
-  each in its own package: delete their version tags too.
+  of the tag replace them. The same holds for the compute, egress-proxy, sandbox-probe, dataplane, operator
+  and router images below, each in its own package: delete their version tags too.
 - **the engine** `ghcr.io/krishivai/krishiv`, not named by compose.yml: the engine release in `engine-version.toml`,
   resolved to its digest and accepted only with the attestation the engine's `publish-docker.yml` pushed for that tag.
   The release does not change or retag it.
@@ -181,6 +183,13 @@ also builds four it does not name, compute, the egress proxy, the sandbox probe 
   `krishiv-dataplane` on the same base (`deploy/images/program-image.sh dataplane`), at
   `/usr/local/bin/krishiv-dataplane`; it is run with `--config <file>`. Scanned, signed and attested as platformd's is
   (a new, private GHCR package, made public by the owner with platformd's).
+- **operator** `ghcr.io/krishivai/operator`, not named by compose.yml but by the Helm chart (`images.registry` and
+  `images.tag`): the two release archives' `krishiv-operator` on the same base
+  (`deploy/images/program-image.sh operator`), at `/usr/local/bin/krishiv-operator`. Scanned, signed and attested as
+  platformd's is (a new, private GHCR package, made public by the owner with platformd's).
+- **router** `ghcr.io/krishivai/router`, not named by compose.yml: the two release archives' `krishiv-router` on the
+  same base (`deploy/images/program-image.sh router`), at `/usr/local/bin/krishiv-router`. Scanned, signed and attested
+  as platformd's is (a new, private GHCR package, made public by the owner with platformd's).
 - **postgres**: our own image, `ghcr.io/krishivai/postgres:<postgres version>-<version>`, amd64 and arm64
   (`deploy/images/postgres-image.sh`): the official image cut down to the packages of
   `deploy/images/postgres-packages.txt`, with the updates of `postgres-fixes.txt` when its base lacks any. The server's
@@ -196,7 +205,8 @@ https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs
 --certificate-oidc-issuer https://token.actions.githubusercontent.com` (the draft notes carry the line with the
 digest).
 
-**Image scans.** The `images` job scans the images we build (platformd, compute, egress proxy, sandbox probe, dataplane, postgres) strictly, for amd64 and arm64: any
+**Image scans.** The `images` job scans the images we build (platformd, compute, egress proxy, sandbox probe, dataplane, operator,
+router, postgres) strictly, for amd64 and arm64: any
 HIGH or CRITICAL with a fix fails, and there is no exception list. The third-party images the compose form only
 references (`deploy/images/third-party.toml`: minio) are scanned for both architectures too. The release
 fails on a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has

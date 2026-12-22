@@ -199,7 +199,7 @@ impl OperatorConfig {
                 "image_prefixes is empty: no image would be allowed".to_owned(),
             ));
         }
-        // A prefix that stops inside a path segment would let `ghcr.io/krishiv-ai` allow `ghcr.io/krishiv-ai-x/`.
+        // A prefix that stops inside a path segment would let `ghcr.io/krishivai` allow `ghcr.io/krishivai-x/`.
         if let Some(p) = t
             .image_prefixes
             .iter()
@@ -315,7 +315,7 @@ engine_min_version = "0.4.0"
         let c = OperatorConfig::parse(GOOD)?;
         assert!(c.image_allowed("ghcr.io/krishivai/engine:0.2"));
         assert!(c.image_allowed("registry.example/a/b@sha256:00"));
-        assert!(!c.image_allowed("ghcr.io/krishiv-ai-x/engine:0.2"));
+        assert!(!c.image_allowed("ghcr.io/krishivai-x/engine:0.2"));
         assert!(!c.image_allowed("ghcr.io/krishivai/"));
         assert!(!c.image_allowed("docker.io/library/busybox"));
         Ok(())
