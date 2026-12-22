@@ -13,6 +13,7 @@
 //! | `session.idle_minutes` | minutes, 15 to 43,200 (30 days) | 720 (12 hours) | [`crate::session`] |
 //! | `token.max_days` | days, 1 to 365 | 365 | tokens (section 3), `GET /api/v1/me` |
 //! | `analytics.events` | `off` or `on` | `off` | [`krishiv_platform_api::analytics_switch`] (product analytics) |
+//! | `analytics.retention_days` | days, 7 to 395 | 90 | the event retention job (0.2.1); no reader yet |
 //!
 //! **An unset key** reads as its default with `version` 0 and `set_at` the organization's `created_at`; a `PUT`
 //! with `If-Match: "0"` (or none) makes the row at version 1. Every later `PUT` raises the version, and the write
@@ -64,13 +65,16 @@ pub const SIGN_IN_METHODS: &str = "sign_in.methods";
 pub const SESSION_IDLE_MINUTES: &str = "session.idle_minutes";
 /// The key of the longest token lifetime, in days.
 pub const TOKEN_MAX_DAYS: &str = "token.max_days";
+/// The key of the days product events are kept.
+pub const ANALYTICS_RETENTION_DAYS: &str = "analytics.retention_days";
 
 /// The keys served, in the order of the module doc.
-pub const KEYS: [&str; 4] = [
+pub const KEYS: [&str; 5] = [
     SIGN_IN_METHODS,
     SESSION_IDLE_MINUTES,
     TOKEN_MAX_DAYS,
     ANALYTICS_EVENTS,
+    ANALYTICS_RETENTION_DAYS,
 ];
 
 /// The values of `sign_in.methods`; the first is the default.
@@ -87,6 +91,12 @@ pub const IDLE_MINUTES: (i64, i64) = (15, 43_200);
 
 /// The range of `token.max_days`; the default is its top.
 pub const TOKEN_DAYS: (i64, i64) = (1, 365);
+
+/// The days product events are kept when `analytics.retention_days` is not set.
+pub const DEFAULT_RETENTION_DAYS: i64 = 90;
+
+/// The range of `analytics.retention_days`.
+pub const RETENTION_DAYS: (i64, i64) = (7, 395);
 
 /// The entries this module mounts.
 #[must_use]
@@ -115,6 +125,7 @@ fn default_of(key: &str) -> Value {
         SESSION_IDLE_MINUTES => json!(DEFAULT_IDLE_MINUTES),
         TOKEN_MAX_DAYS => json!(TOKEN_DAYS.1),
         ANALYTICS_EVENTS => json!(SWITCH[0]),
+        ANALYTICS_RETENTION_DAYS => json!(DEFAULT_RETENTION_DAYS),
         _ => json!(METHODS[0]),
     }
 }
@@ -136,6 +147,7 @@ fn problem(key: &str, value: &Value) -> Option<String> {
         SIGN_IN_METHODS => return one_of(&METHODS),
         ANALYTICS_EVENTS => return one_of(&SWITCH),
         SESSION_IDLE_MINUTES => IDLE_MINUTES,
+        ANALYTICS_RETENTION_DAYS => RETENTION_DAYS,
         _ => TOKEN_DAYS,
     };
     match value.as_i64() {

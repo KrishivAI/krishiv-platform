@@ -237,6 +237,7 @@ async fn unset_keys_read_their_defaults_and_a_write_moves_the_version() -> TestR
         ("session.idle_minutes", json!(720)),
         ("token.max_days", json!(365)),
         ("analytics.events", json!("off")),
+        ("analytics.retention_days", json!(90)),
     ] {
         let read = world.call(&token, "GET", key, None, None).await?;
         assert_eq!(read.status, StatusCode::OK, "{key}: {}", read.body);
@@ -357,6 +358,9 @@ async fn an_unknown_key_is_404_and_a_bad_value_400() -> TestResult {
         ("token.max_days", json!(0)),
         ("token.max_days", json!(366)),
         ("token.max_days", json!("30")),
+        ("analytics.retention_days", json!(6)),
+        ("analytics.retention_days", json!(396)),
+        ("analytics.retention_days", json!("90")),
         ("session.idle_minutes", json!(14)),
         ("session.idle_minutes", json!(43_201)),
         ("sign_in.methods", json!("magic_link")),
