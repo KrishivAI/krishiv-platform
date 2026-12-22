@@ -72,7 +72,14 @@ krishiv-platform-types = { workspace = true }
 rustls = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt-multi-thread",
+  "test-util",
+] }
 tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
 tower = { workspace = true, features = ["util"] }
 url = { workspace = true }

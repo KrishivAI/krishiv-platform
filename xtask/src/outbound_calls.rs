@@ -103,6 +103,10 @@ const OPENERS: &[(&str, To)] = &[
         To::Row("Computes"),
     ),
     (
+        "crates/krishiv-platform-identity/src/exchange_keys.rs",
+        To::Row("Token issuer"),
+    ),
+    (
         "crates/krishiv-platform-identity/src/oidc_client.rs",
         To::Row("Identity provider"),
     ),

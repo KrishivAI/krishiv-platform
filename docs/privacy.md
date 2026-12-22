@@ -16,6 +16,7 @@ addresses that the install, an admin or a user of the platform gave it.
 | Object store | `KRISHIV_OBJECT_STORE_URL`. The files of volumes. A browser reaches the store at `KRISHIV_OBJECT_STORE_PUBLIC_URL`, if that is set. |
 | Computes | A compute that someone starts. The platform sends it statements and reads their results. A compute is a process beside the platform, or a Pod if the platform runs computes on Kubernetes. |
 | Identity provider | An admin adds an OpenID Connect provider ([Single sign-on](reference/identity/index.md#single-sign-on)). The platform asks it for its keys and exchanges sign-in codes. |
+| Token issuer | An admin adds a [trust rule](reference/identity/tokens.md#exchanging-a-workloads-token) to a service principal. When a workload exchanges a token of that issuer, the platform asks the issuer for its keys. A Kubernetes rule with pasted keys sends nothing. |
 | Kubernetes API | `KRISHIV_COMPUTES_KUBERNETES_NAMESPACE`. The API server of the cluster the platform runs in. |
 | Webhooks | *(design)* An address that someone adds for events. This version refuses to add one, so it sends none. |
 | Hosts a sandbox may reach | *(design)* The host names an admin allows for sandboxes. This version starts no sandboxes. |
