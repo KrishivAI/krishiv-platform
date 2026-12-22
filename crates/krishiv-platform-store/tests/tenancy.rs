@@ -326,6 +326,8 @@ const IDENTITY_ORG_ROWS: &str = "\
     VALUES ({org}, gen_random_uuid(), 'register', {p}, '{}', now() + interval '5 minutes'); \
     INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
+    INSERT INTO trust_rules (org_id, id, principal_id, provider, issuer, claims, created_by) \
+    VALUES ({org}, gen_random_uuid(), {p}, 'github', 'https://token.actions.githubusercontent.com', '{}', {p}); \
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
     VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
     INSERT INTO flags (org_id, key, owner_id) VALUES ({org}, 'console.x', {p}); \
@@ -361,6 +363,10 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
     VALUES ({org}, {ws}, {p}, 'admin', {p}); \
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
+    WITH t AS (INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'pii', 'pii', {p}, {p}) RETURNING id) \
+    INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, 'catalog', 'x', {p} FROM t; \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
 
@@ -676,6 +682,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("sign_in_steps", "org_id", "tries = 1"),
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
+    ("trust_rules", "org_id", "token_minutes = 30"),
     ("device_requests", "org_id", "polled_at = now()"),
     ("flags", "org_id", "state = 'archived'"),
     ("flag_rules", "org_id", "version = 2"),
@@ -691,6 +698,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("invitations", "org_id", "expires_at = now()"),
     ("org_settings", "org_id", "value = 'renamed'"),
     ("workspace_settings", "org_id", "value = 'renamed'"),
+    ("tags", "org_id", "version = 2"),
+    ("tag_assignments", "org_id", "value = 'renamed'"),
     ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
     ("sample_installs", "org_id", "updated_at = now()"),
     ("saved_queries", "org_id", "version = 2"),

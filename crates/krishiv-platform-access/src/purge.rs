@@ -13,11 +13,13 @@ use uuid::Uuid;
 
 /// Deletes the `grants` and `grant_versions` rows of the securable `id` of workspace `workspace`, and those of the
 /// paths under it: every row whose `object_id` starts with `<id>/` (a volume's `volume_path` rows, a foreign
-/// catalog's `foreign_schema` and `foreign_table` rows). Ids are unique over all kinds, so no kind is asked for and
+/// catalog's `foreign_schema` and `foreign_table` rows), or with `<id>=` (the values of a tag). The tags on the
+/// securable go too (its `tag_assignments` rows). Ids are unique over all kinds, so no kind is asked for and
 /// a new one needs no change here.
 ///
-/// "Starts with" is a range in byte order (`0` is the character after `/`), which the indexes `grants_by_object` and
-/// `grant_versions_by_object` answer; a purge of many objects would otherwise read the workspace's grants for each.
+/// "Starts with" is a range in byte order (`0` is the character after `/`, `>` the one after `=`), which the indexes
+/// `grants_by_object` and `grant_versions_by_object` answer; a purge of many objects would otherwise read the
+/// workspace's grants for each.
 ///
 /// Runs under the settings of `org` and `workspace`, in the transaction that deletes the securable's own row.
 ///
@@ -32,10 +34,13 @@ pub async fn purge_grants(
     for sql in [
         "DELETE FROM grants WHERE org_id = $1 AND workspace_id = $2 \
            AND (object_id COLLATE \"C\" = $3 \
-                OR (object_id COLLATE \"C\" >= $3 || '/' AND object_id COLLATE \"C\" < $3 || '0'))",
+                OR (object_id COLLATE \"C\" >= $3 || '/' AND object_id COLLATE \"C\" < $3 || '0') \
+                OR (object_id COLLATE \"C\" >= $3 || '=' AND object_id COLLATE \"C\" < $3 || '>'))",
         "DELETE FROM grant_versions WHERE org_id = $1 AND workspace_id = $2 \
            AND (object_id COLLATE \"C\" = $3 \
-                OR (object_id COLLATE \"C\" >= $3 || '/' AND object_id COLLATE \"C\" < $3 || '0'))",
+                OR (object_id COLLATE \"C\" >= $3 || '/' AND object_id COLLATE \"C\" < $3 || '0') \
+                OR (object_id COLLATE \"C\" >= $3 || '=' AND object_id COLLATE \"C\" < $3 || '>'))",
+        "DELETE FROM tag_assignments WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3",
     ] {
         sqlx::query(sql)
             .bind(org)
