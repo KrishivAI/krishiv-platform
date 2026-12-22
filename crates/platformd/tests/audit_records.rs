@@ -620,10 +620,10 @@ const WITHOUT_FAILED: [&str; 32] = [
     // A read that fails answered nothing and leaves no record.
     "get_audit_record",
     "get_org_audit_record",
-    // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
-    // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
     // `404` for a job that is not there; else only an error of ours: a paused job stays paused.
     "pause_job",
+    // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
+    // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
     "purge_object",
     // As `deactivate_service_principal`.
     "reactivate_service_principal",
