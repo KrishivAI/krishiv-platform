@@ -1241,7 +1241,8 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
             frame.clone(),
         )?;
     let keys = PlatformKeys::new();
-    let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
+    let programs_router =
+        programs_router(&store, Arc::clone(&engine), mcp_reads, Arc::clone(&metrics)).await?;
     let public_router = match mcp_mount::router(
         &config.console_url,
         keys.clone(),
@@ -1275,7 +1276,12 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     let compute_internal_router = match config.compute_internal {
         Some(_) => Some(compute_internal::router_over(
             iceberg_state,
-            SessionAccess::new(store.clone(), Arc::new(SystemClock), authority.clone()),
+            SessionAccess::new(
+                store.clone(),
+                Arc::new(SystemClock),
+                authority.clone(),
+                metrics,
+            ),
             keys.clone(),
             FrameConfig::default(),
         )?),

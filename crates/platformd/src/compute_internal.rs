@@ -37,6 +37,7 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState, frame_error,
 };
 use krishiv_platform_store::Store;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::SystemClock;
 use serde_json::Value;
 
@@ -64,7 +65,8 @@ impl VerifyToken for NoVerifier {
 /// inside the frame of `frame` (`serve` gives the default; a test, a capturing error log). Its commits are
 /// refused (`crate::mounts::NoCommits`); `serve` builds it with `router_over` and the public listener's
 /// Iceberg state, so both listeners commit through the same managed folder. `authority` names the program whose
-/// certificate may act for a principal in [`ACCESS_CHECK`]; without one none may.
+/// certificate may act for a principal in [`ACCESS_CHECK`]; without one none may. `metrics` counts
+/// the sessions refused there.
 ///
 /// # Errors
 /// [`ServeError`] when the router cannot be built (a bug: the table and the root are fixed).
@@ -73,10 +75,11 @@ pub fn router(
     verifier: impl VerifyToken,
     frame: FrameConfig,
     authority: Option<Arc<InstallAuthority>>,
+    metrics: Arc<Metrics>,
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
-        SessionAccess::new(store.clone(), Arc::new(SystemClock), authority),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), authority, metrics),
         verifier,
         frame,
     )

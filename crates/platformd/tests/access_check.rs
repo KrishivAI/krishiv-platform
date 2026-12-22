@@ -39,11 +39,13 @@ struct World {
     mira: Uuid,
     compute: Uuid,
     member: Uuid,
+    metrics: Arc<Metrics>,
 }
 
 async fn world() -> Result<World, Box<dyn Error>> {
     let w = World {
         db: TestDb::new().await?,
+        metrics: Arc::default(),
         org: Uuid::new_v4(),
         ws: Uuid::new_v4(),
         asha: Uuid::new_v4(),
@@ -160,7 +162,18 @@ impl World {
             verifier,
             FrameConfig::default(),
             authority,
+            Arc::clone(&self.metrics),
         )?)
+    }
+
+    /// The samples of the counter of refused checks.
+    fn refusals(&self) -> Vec<String> {
+        self.metrics
+            .render()
+            .lines()
+            .filter_map(|line| line.strip_prefix("krishiv_platform_access_check_refused_total"))
+            .map(str::to_owned)
+            .collect()
     }
 
     fn compute_id(&self) -> String {
@@ -430,6 +443,7 @@ async fn a_refused_run_is_recorded_with_the_token_the_program_named() -> TestRes
     w.grant_run(w.mira).await?;
     let (_, answer) = ask(&app, &w.token(w.mira, "oidc")).await?;
     assert_eq!(answer, json!({ "allowed": true }), "with the grant");
+    assert_eq!(w.refusals(), ["{reason=\"no_run\"} 3"]);
     Ok(())
 }
 
@@ -495,6 +509,16 @@ async fn the_platform_mcp_opens_a_session_for_the_holder_of_a_live_token() -> Te
         ask(&app, &body).await?,
         refused("token_not_live"),
         "MCP is off in the workspace"
+    );
+    // One count for each refusal above; the allowed session and the bad requests count nothing.
+    assert_eq!(
+        w.refusals(),
+        [
+            "{reason=\"actor_mismatch\"} 1",
+            "{reason=\"program_not_allowed\"} 1",
+            "{reason=\"token_not_live\"} 4",
+            "{reason=\"unknown_subject\"} 1",
+        ]
     );
     Ok(())
 }

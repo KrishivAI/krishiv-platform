@@ -245,6 +245,17 @@ pub static AUTO_HELD: MetricDef = MetricDef {
            raise, but a query spilled or was aborted out of memory). A held change writes no decision.",
 };
 
+/// Refused access checks.
+pub static ACCESS_CHECK_REFUSED: MetricDef = MetricDef {
+    name: "krishiv_platform_access_check_refused_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Reason],
+    help: "Sessions a compute asked about (`access:check`) and was told not to open. `reason` is `no_run` (the \
+           principal holds no `RUN` on the compute; also an audit record), `unknown_subject`, `token_not_live`, \
+           `actor_mismatch` or `program_not_allowed`, which leave no audit record. The compute is not a label: its \
+           own log names the session. A check answered with an error is not counted here.",
+};
+
 /// Auto's steps that failed.
 pub static AUTO_STEP_ERRORS: MetricDef = MetricDef {
     name: "krishiv_platform_auto_step_errors_total",
@@ -319,6 +330,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &STARTS_QUEUED,
     &START_WAIT,
     &STARTS_REFUSED,
+    &ACCESS_CHECK_REFUSED,
     &AUTO_DECISIONS,
     &AUTO_HELD,
     &AUTO_STEP_ERRORS,
@@ -428,6 +440,8 @@ pub struct Metrics {
     starts: Mutex<Starts>,
     jobs: Mutex<JobSeries>,
     auto: Mutex<AutoCounts>,
+    /// By reason.
+    access_refused: Mutex<BTreeMap<&'static str, u64>>,
 }
 
 /// What Auto's loop counted.
@@ -514,6 +528,17 @@ impl Metrics {
     /// Counts one start of a compute that the full queue did not take.
     pub fn start_refused(&self, class: &'static str, reason: &'static str) {
         *self.starts().refused.entry((class, reason)).or_default() += 1;
+    }
+
+    fn access_refusals(&self) -> MutexGuard<'_, BTreeMap<&'static str, u64>> {
+        self.access_refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts one session a compute was told not to open, by reason.
+    pub fn access_check_refused(&self, reason: &'static str) {
+        *self.access_refusals().entry(reason).or_default() += 1;
     }
 
     fn auto(&self) -> MutexGuard<'_, AutoCounts> {
@@ -626,6 +651,14 @@ impl Metrics {
             for ((class, reason), count) in &starts.refused {
                 let labels = label_text(STARTS_REFUSED.labels, &[class, reason]);
                 line(&mut out, STARTS_REFUSED.name, &labels, &count.to_string());
+            }
+        }
+        let refused = self.access_refusals().clone();
+        if !refused.is_empty() {
+            header(&mut out, &ACCESS_CHECK_REFUSED);
+            for (reason, count) in &refused {
+                let labels = label_text(ACCESS_CHECK_REFUSED.labels, &[reason]);
+                number(&mut out, ACCESS_CHECK_REFUSED.name, &labels, *count);
             }
         }
         let auto = self.auto().clone();
@@ -1037,6 +1070,22 @@ mod tests {
         for want in [
             "# TYPE krishiv_platform_agents_sessions_ended_after_suspend_total counter",
             "krishiv_platform_agents_sessions_ended_after_suspend_total 3",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_refused_access_checks_render_by_reason() {
+        let metrics = Metrics::new();
+        metrics.access_check_refused("token_not_live");
+        metrics.access_check_refused("no_run");
+        metrics.access_check_refused("token_not_live");
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_access_check_refused_total counter",
+            "krishiv_platform_access_check_refused_total{reason=\"no_run\"} 1",
+            "krishiv_platform_access_check_refused_total{reason=\"token_not_live\"} 2",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }
