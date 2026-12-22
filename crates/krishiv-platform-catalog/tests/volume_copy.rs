@@ -565,6 +565,16 @@ impl StorageBackend for Racing<'_> {
     async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
         self.folder.backend.sha256(key, max).await
     }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        self.folder.backend.read_range(key, etag, offset, len).await
+    }
     async fn put_new(
         &self,
         request: &KeyRequest,
@@ -1193,6 +1203,19 @@ impl StorageBackend for NoHash<'_> {
         self.s3.backend.stat(key).await
     }
     async fn sha256(&self, key: &Prefix, _max: u64) -> Result<[u8; 32], StorageError> {
+        Err(StorageError::Io {
+            key: key.to_string(),
+            source: std::io::Error::other("this test reads no object's bytes"),
+        })
+    }
+
+    async fn read_range(
+        &self,
+        key: &Prefix,
+        _etag: &str,
+        _offset: u64,
+        _len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
         Err(StorageError::Io {
             key: key.to_string(),
             source: std::io::Error::other("this test reads no object's bytes"),
