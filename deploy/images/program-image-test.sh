@@ -82,7 +82,7 @@ for arch in amd64 arm64; do
   for p in "${programs[@]}"; do echo "$p for $arch" > "$dir/in/$arch/$p"; done
 done
 mkdir -p "$dir/half/amd64"; cp "$dir/in/amd64/"* "$dir/half/amd64/"
-mkdir -p "$dir/one"; cp -r "$dir/in/." "$dir/one/"; rm "$dir/one/arm64/krishiv-sandbox-files"
+mkdir -p "$dir/one"; cp -R "$dir/in/." "$dir/one/"; rm "$dir/one/arm64/krishiv-sandbox-files"
 for f in LICENSE LICENSE-APACHE NOTICE; do echo "$f" > "$dir/repo/$f"; done
 
 run() { # LABEL WANT_EXIT IMAGE BIN_DIR [ENV=VALUE...]
@@ -112,6 +112,7 @@ images() { # IMAGE FOLDER LICENSE PROGRAM...
     <<<"$("$crane" manifest "$out")" > /dev/null
   for arch in amd64 arm64; do
     cfg=$("$crane" config --platform "linux/$arch" "$out")
+    # shellcheck disable=SC2016 # $program and $license are jq variables
     check "$name $arch runs $1 as 65532" jq -e --arg program "$folder/$1" --arg license "$license" \
       '.config.Entrypoint == [$program] and .config.User == "65532:65532"
         and .config.Labels["org.opencontainers.image.licenses"] == $license' <<<"$cfg" > /dev/null
