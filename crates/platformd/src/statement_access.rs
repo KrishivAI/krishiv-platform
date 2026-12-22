@@ -71,10 +71,13 @@ use krishiv_platform_access::read::decide_many_in;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_catalog::names;
+use krishiv_platform_computes::compute_api::StatementsUnavailable;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{RUN_ACTION, RunDecision, StatementAccess};
+use krishiv_platform_computes::statement_token::{capability, unavailable};
 use krishiv_platform_computes::statements::compute_named;
 use krishiv_platform_identity::compute_token::ComputeRun;
+use krishiv_platform_identity::statement_token::StatementCompute;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Outcome as RecordOutcome, Party, RecordTable,
@@ -419,20 +422,88 @@ impl ComputeRun for DecisionStatements {
                 .await
                 .map_err(|e| failure(&e))?
                 .ok_or_else(ApiError::not_found)?;
-            match self.decide(caller, recorder, workspace_id, id).await? {
-                RunDecision::Allowed { .. } => Ok(id),
-                RunDecision::Hidden => Err(ApiError::hidden_object(HiddenObject {
-                    kind: ComputeId::KIND.name,
-                    id: ComputeId::from_uuid(id).to_string(),
-                    privilege: "RUN",
-                })),
-                RunDecision::Denied { chain } => Err(ApiError::permission_denied(
-                    "You may not run statements on this compute.",
-                    chain,
-                )),
-            }
+            self.may_run(caller, recorder, workspace_id, id).await?;
+            Ok(id)
         })
     }
+}
+
+/// The statement token route's `RUN` and statement surface (HQ14-1): the decision as [`ComputeRun`]'s, on the
+/// compute's id, then the compute's `statements` as its read words it ([`capability`]). No member reports a
+/// statement surface yet, so an allowed caller is answered `409` with the reason; the endpoint comes with the
+/// member's statement surface (RT2-g).
+impl StatementCompute for DecisionStatements {
+    fn surface<'a>(
+        &'a self,
+        caller: &'a Caller,
+        recorder: &'a Recorder,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<String, ApiError>> {
+        Box::pin(async move {
+            self.may_run(caller, recorder, workspace_id, compute_id)
+                .await?;
+            let (kind, backend, serving) =
+                read_surface(&self.store, caller.org_id, workspace_id, compute_id)
+                    .await
+                    .map_err(|e| failure(&e))?
+                    .ok_or_else(ApiError::not_found)?;
+            // `capability` names a reason for every compute until a member reports its statement surface.
+            let reason = capability(&kind, &backend, serving)
+                .reason
+                .unwrap_or(StatementsUnavailable::EngineHasNoStatements);
+            Err(unavailable(reason))
+        })
+    }
+}
+
+impl DecisionStatements {
+    /// `RUN` for `caller` on the compute `id`: `404` when hidden, `403` with the decision's chain when refused.
+    async fn may_run(
+        &self,
+        caller: &Caller,
+        recorder: &Recorder,
+        workspace_id: Uuid,
+        id: Uuid,
+    ) -> Result<(), ApiError> {
+        match self.decide(caller, recorder, workspace_id, id).await? {
+            RunDecision::Allowed { .. } => Ok(()),
+            RunDecision::Hidden => Err(ApiError::hidden_object(HiddenObject {
+                kind: ComputeId::KIND.name,
+                id: ComputeId::from_uuid(id).to_string(),
+                privilege: "RUN",
+            })),
+            RunDecision::Denied { chain } => Err(ApiError::permission_denied(
+                "You may not run statements on this compute.",
+                chain,
+            )),
+        }
+    }
+}
+
+/// The live compute's `kind` and `backend`, and whether a running member takes sessions; `None` when it is gone.
+async fn read_surface(
+    store: &Store,
+    org_id: Uuid,
+    workspace_id: Uuid,
+    compute_id: Uuid,
+) -> Result<Option<(String, String, bool)>, StoreError> {
+    let mut tx = store.workspace(org_id, workspace_id).await?;
+    let row: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT c.kind, c.backend, EXISTS (SELECT 1 FROM compute_members m \
+             WHERE m.org_id = c.org_id AND m.workspace_id = c.workspace_id AND m.compute_id = c.id \
+               AND m.state = 'running' AND m.accepts_new) \
+         FROM computes c \
+         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3 AND c.deleted_at IS NULL",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(compute_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(StoreError::Database)?;
+    tx.commit().await?;
+    Ok(row)
 }
 
 /// Whether the organization is the operations organization.
