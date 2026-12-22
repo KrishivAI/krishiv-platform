@@ -21,6 +21,7 @@ use uuid::Uuid;
 use super::ComputeApi;
 use super::create::{engine_setting, idle_timeout};
 use super::edit::remove_in;
+use super::enforce;
 use crate::claims::ComputeKey;
 use crate::refusal::{GateRefusal, StartRefusal};
 use crate::settings::Profile;
@@ -38,6 +39,8 @@ pub enum JobRefused {
     Gate(GateRefusal),
     /// The workspace holds [`MOST_JOB_COMPUTES`] already.
     Limit,
+    /// The run-as principal's compute policy does not allow the size.
+    Policy,
     /// The queue of compute starts is full: the system's refusal, asked again later.
     Busy,
 }
@@ -131,6 +134,12 @@ impl ComputeApi {
                 word: run.size.to_owned(),
             })
         })?;
+        if !enforce::size_allowed(&mut tx, self, run.workspace_id, run.run_as, &size.name)
+            .await
+            .map_err(|e| e.0)?
+        {
+            return Ok(Err(JobRefused::Policy));
+        }
         let profile = Profile::Batch;
         let idle = idle_timeout(rules, profile, None).map_err(|e| e.0)?;
         let engine = engine_setting(rules, "stable").map_err(|e| e.0)?;
