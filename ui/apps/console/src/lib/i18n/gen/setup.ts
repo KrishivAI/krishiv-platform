@@ -18,7 +18,7 @@ export const refusedName = (): string => msg("setup", "refusedName", "Enter your
 export const longName = (): string => msg("setup", "longName", "Use a name of 255 characters or fewer.");
 export const refusedEmail = (): string => msg("setup", "refusedEmail", "Enter an email address, such as you@example.com.");
 export const missingEmail = (): string => msg("setup", "missingEmail", "Enter your email address.");
-export const refusedPassword = (): string => msg("setup", "refusedPassword", "Use a password of 12 characters or more.");
+export const refusedPassword = (): string => msg("setup", "refusedPassword", "Use a password of 8 characters or more.");
 export const submit = (): string => msg("setup", "submit", "Continue");
 export const ssoLater = (): string => msg("setup", "ssoLater", "You can add single sign-on later, in Organization settings.");
 export const expiredTitle = (): string => msg("setup", "expiredTitle", "This link was used or has expired");

@@ -1,3 +1,5 @@
 {
-  "catalog": "Catalog and files"
+  "sql": "SQL editor and queries",
+  "catalog": "Catalog and files",
+  "jobs": "Jobs"
 }

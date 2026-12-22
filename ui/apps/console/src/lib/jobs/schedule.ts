@@ -60,6 +60,25 @@ export function hourIn(zone: string): (at: string) => number {
   return (t) => at(Date.parse(t)).hour;
 }
 
+/** The first minute of the date `day` (UTC midnight of it), found by halving: no zone is further than 14 hours from UTC,
+ * and a date whose midnight a clock change skips starts at the first minute it has. */
+function firstMinute(at: ReturnType<typeof calendar>, day: number): number {
+  let before = day / MINUTE_MS - 15 * 60;
+  let from = day / MINUTE_MS + 15 * 60;
+  while (from - before > 1) {
+    const mid = Math.floor((before + from) / 2);
+    if (at(mid * MINUTE_MS).day < day) before = mid;
+    else from = mid;
+  }
+  return from * MINUTE_MS;
+}
+
+/** The date `t` falls on in `zone`, as UTC midnight of it. */
+export const dateIn = (t: number, zone: string): number => calendar(zone)(t).day;
+
+/** When the date `day` (UTC midnight of it) starts in `zone`. */
+export const dayStart = (day: number, zone: string): number => firstMinute(calendar(zone), day);
+
 /**
  * The starts of the days in `zone`, from today's to the one that ends the last day: one more than there are days.
  * Each is the first minute that has the day's date there, so a day that starts at 01:00 (the clocks skip its
@@ -68,18 +87,7 @@ export function hourIn(zone: string): (at: string) => number {
 export function weekBounds(now: number, zone: string): number[] {
   const at = calendar(zone);
   const today = at(now).day;
-  return Array.from({ length: WEEK_DAYS + 1 }, (_, i) => {
-    const day = today + i * DAY_MS;
-    // No zone is further than 14 hours from UTC; the first minute of the date is found by halving.
-    let before = day / MINUTE_MS - 15 * 60;
-    let from = day / MINUTE_MS + 15 * 60;
-    while (from - before > 1) {
-      const mid = Math.floor((before + from) / 2);
-      if (at(mid * MINUTE_MS).day < day) before = mid;
-      else from = mid;
-    }
-    return from * MINUTE_MS;
-  });
+  return Array.from({ length: WEEK_DAYS + 1 }, (_, i) => firstMinute(at, today + i * DAY_MS));
 }
 
 /**

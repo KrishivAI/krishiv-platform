@@ -43,5 +43,6 @@ that, and people can still join the data in one query.
 ## Next
 
 - [Organizations and workspaces](../reference/tenancy/index.md): naming rules, deleting and restoring.
-- [Access model](../reference/identity/access.md): verbs, grants and roles.
+- [Access](access.md): grants, roles and how a request is decided.
+- [Access model](../reference/identity/access.md): every verb and route.
 - [Security](../security/index.md)

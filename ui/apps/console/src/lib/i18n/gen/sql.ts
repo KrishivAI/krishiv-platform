@@ -28,6 +28,9 @@ export const submitting = (): string => msg("sql", "submitting", "Sending the st
 export const startingCompute = (values: { compute: string | number; seconds: string | number }): string => msg("sql", "startingCompute", "Starting {compute}, about {seconds} s", values);
 export const startingComputeNoTime = (values: { compute: string | number }): string => msg("sql", "startingComputeNoTime", "Starting {compute}", values);
 export const queued = (values: { compute: string | number }): string => msg("sql", "queued", "Waiting for {compute}", values);
+export const computeFailed = (values: { compute: string | number }): string => msg("sql", "computeFailed", "The compute {compute} failed. The statement still waits for it.", values);
+export const computeFailedReason = (values: { reason: string | number }): string => msg("sql", "computeFailedReason", "Reason: {reason}", values);
+export const computeFailedRestarting = (values: { compute: string | number }): string => msg("sql", "computeFailedRestarting", "The compute {compute} failed and is restarting. The statement waits for it.", values);
 export const running = (): string => msg("sql", "running", "Running");
 export const stateSucceeded = (): string => msg("sql", "stateSucceeded", "Succeeded");
 export const stateFailed = (): string => msg("sql", "stateFailed", "Failed");
@@ -44,12 +47,12 @@ export const expiredTitle = (): string => msg("sql", "expiredTitle", "This resul
 export const expiredBody = (): string => msg("sql", "expiredBody", "A result is kept for an hour after its last page was read. Run the statement again to see it.");
 export const truncated = (values: { rows: string | number }): string => msg("sql", "truncated", "Showing the first {rows} rows, the most the console holds; the rest of the result was not read.", values);
 export const oversizedRow = (): string => msg("sql", "oversizedRow", "One row of this result is larger than 16 MiB and is shown alone.");
-export const download = (): string => msg("sql", "download", "Download");
-export const downloadCsv = (): string => msg("sql", "downloadCsv", "CSV");
-export const downloadParquet = (): string => msg("sql", "downloadParquet", "Parquet");
-export const downloadAll = (): string => msg("sql", "downloadAll", "Download all as CSV");
-export const downloadKept = (): string => msg("sql", "downloadKept", "A result can be downloaded for an hour after its last page was read; after that, run the statement again.");
 export const loadingMore = (): string => msg("sql", "loadingMore", "Loading more rows");
+export const rowsSoFar = (): string => msg("sql", "rowsSoFar", "These are the rows so far. More are read as you scroll.");
+export const truncatedRunning = (): string => msg("sql", "truncatedRunning", "Cancel the statement if these are enough.");
+export const pageGone = (): string => msg("sql", "pageGone", "The compute no longer holds the next rows. Run the statement again to read them.");
+export const goneTitle = (): string => msg("sql", "goneTitle", "The compute no longer holds these rows");
+export const goneBody = (): string => msg("sql", "goneBody", "Run the statement again to see its result.");
 export const pageFailed = (): string => msg("sql", "pageFailed", "The next rows could not be read.");
 export const cancelledBody = (): string => msg("sql", "cancelledBody", "The statement was cancelled before it finished.");
 export const runAgain = (): string => msg("sql", "runAgain", "Run again");
