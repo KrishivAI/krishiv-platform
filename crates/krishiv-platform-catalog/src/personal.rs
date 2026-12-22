@@ -307,7 +307,7 @@ mod tests {
     use super::{candidate, schema_name};
 
     #[test]
-    fn the_name_is_the_addresss_local_part_in_the_letters_a_schema_takes() {
+    fn the_name_comes_from_the_local_part_in_the_letters_a_schema_takes() {
         assert_eq!(
             schema_name(Some("Asha.Rao+x@Example.com"), "A"),
             "asha_rao_x"
