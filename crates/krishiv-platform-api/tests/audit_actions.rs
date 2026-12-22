@@ -137,7 +137,7 @@ fn an_unregistered_action_is_named() {
         )
     };
     let texts = [
-        problem(&entry(Audit::Action("job.create"))),
+        problem(&entry(Audit::Action("job.nothing"))),
         problem(&entry(Audit::AuditedRead("operation.cancel"))),
         problem(&entry(Audit::Action("operation.cancel"))),
         problem(&entry(Audit::Action("operation.cancel")).doc(Doc {
@@ -150,7 +150,7 @@ fn an_unregistered_action_is_named() {
     assert!(
         texts[0]
             .as_ref()
-            .is_some_and(|t| t.contains("`job.create` is not in the registry"))
+            .is_some_and(|t| t.contains("`job.nothing` is not in the registry"))
     );
     assert!(
         texts[1]

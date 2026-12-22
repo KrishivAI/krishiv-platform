@@ -5686,6 +5686,10 @@ export interface components {
       comment?: string | null;
       /** @description Masked for the caller (X9). */
       masked?: boolean;
+      /** @description A metric view's column: the dimension or measure it is, by its name in the definition. */
+      field?: string;
+      /** @description A metric view's column is a measure. Left out of every other column. */
+      measure?: boolean;
     };
     ObjectList: {
       items: components["schemas"]["ObjectItem"][];
