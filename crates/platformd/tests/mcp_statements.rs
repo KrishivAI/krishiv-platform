@@ -19,6 +19,7 @@ use krishiv_platform_computes::statement_api::{
     CancelAnswer, ENGINE_NOT_READ_ONLY, EngineFailure, NoAnswer, PageLimits, PageRead, Progress,
     ResultTypes, StatementEngine, Submission, Submitted, Target,
 };
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::StatementRequest;
 use krishiv_platform_mcp::errors::READ_ONLY_UNAVAILABLE;
@@ -152,6 +153,14 @@ impl StatementEngine for OldEngine {
                 message: "no read-only session".to_owned(),
             }))
         })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        _: &'a Target,
+        _: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("no load is sent here".into())) })
     }
 
     fn progress<'a>(

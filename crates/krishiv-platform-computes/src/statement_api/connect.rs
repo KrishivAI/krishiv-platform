@@ -64,6 +64,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{
     CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, SessionMode, TlsMaterial,
 };
@@ -74,7 +75,7 @@ use uuid::Uuid;
 
 use super::engine::{
     CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress, StatementEngine,
-    Submission, Submitted, Target,
+    Submission, Submitted, Target, own_task,
 };
 use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
@@ -542,16 +543,34 @@ impl ConnectEngine {
                 Err(e) => return Err(no_answer(e)),
             }
         }
-        let first = match client
-            .execute_sql_with(owned.ids(), &submission.text, &submission.parameters, true)
-            .await
-        {
-            Ok(mut stream) => match stream.message().await {
-                Err(status) => Err(CallError::from(status)),
-                Ok(Some(_) | None) => Ok(()),
-            },
-            Err(e) => Err(e),
+        let sent = async {
+            let (text, parameters) = (&submission.text, &submission.parameters);
+            let mut stream = client
+                .execute_sql_with(owned.ids(), text, parameters, true)
+                .await?;
+            Ok(stream.message().await.map(|_| ())?)
         };
+        self.submitted(target, &client, &owned, sent.await).await
+    }
+
+    async fn submit_load_inner(&self, t: &Target, load: LoadPlan) -> Result<Submitted, NoAnswer> {
+        let client = self.client(t)?;
+        let owned = OwnedIds::of(t);
+        let sent = async {
+            let mut stream = client.execute_load(owned.ids(), load).await?;
+            Ok(stream.message().await.map(|_| ())?)
+        };
+        self.submitted(t, &client, &owned, sent.await).await
+    }
+
+    /// What the engine's first message says of a submitted operation.
+    async fn submitted(
+        &self,
+        target: &Target,
+        client: &EngineClient,
+        owned: &OwnedIds,
+        first: Result<(), CallError>,
+    ) -> Result<Submitted, NoAnswer> {
         match first {
             Ok(()) => {
                 self.keep(target);
@@ -566,7 +585,7 @@ impl ConnectEngine {
                 Ok(Submitted::Abandoned)
             }
             Err(CallError::Engine(e)) => Ok(Submitted::Refused(
-                Self::failure(&client, owned.ids(), e).await,
+                Self::failure(client, owned.ids(), e).await,
             )),
             Err(CallError::NotConfirmed(_)) => Ok(not_confirmed()),
             Err(e) => Err(no_answer(e)),
@@ -964,18 +983,17 @@ impl StatementEngine for ConnectEngine {
         &'a self,
         submission: &'a Submission,
     ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
-        // Its own task: a caller that stops waiting must not drop the call (see the module's "submit").
-        let task = tokio::spawn({
-            let (engine, submission) = (self.clone(), submission.clone());
-            async move { engine.submit_inner(&submission).await }
-        });
-        Box::pin(async move {
-            task.await.unwrap_or_else(|e| {
-                Err(NoAnswer(
-                    Cause::new("submit task: ").length_of(&e.to_string()),
-                ))
-            })
-        })
+        let (engine, submission) = (self.clone(), submission.clone());
+        own_task(async move { engine.submit_inner(&submission).await })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        target: &'a Target,
+        load: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        let (engine, target) = (self.clone(), target.clone());
+        own_task(async move { engine.submit_load_inner(&target, load).await })
     }
 
     fn progress<'a>(

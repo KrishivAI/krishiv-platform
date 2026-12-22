@@ -38,6 +38,7 @@
 mod connect;
 mod engine;
 mod housekeeping;
+mod load;
 mod mcp;
 mod params;
 mod read;
@@ -45,6 +46,7 @@ mod refusals;
 mod rows;
 mod run;
 mod session_mode;
+mod start_row;
 mod starts;
 mod wire;
 
@@ -77,8 +79,9 @@ pub use engine::{
     Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
+pub use load::{LOAD_START_MAX, LoadEnd, TableLoad, run_load};
 pub use mcp::{McpRefused, McpRows, McpStatement, run_read_only};
-pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
+pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page};
 #[cfg(feature = "bench")]
 #[doc(hidden)]
 pub use rows::convert_all;
