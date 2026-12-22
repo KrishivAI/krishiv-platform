@@ -923,7 +923,9 @@ impl World {
             "rename_my_credential" => json!({"name": "walked"}),
             "create_compute" => json!({"name": "mine", "size": "XS"}),
             "update_compute" => json!({"idle_timeout": 120}),
-            "run_statement" => json!({"compute": "etl", "text": "SELECT 1"}),
+            // The compute has no member here: waiting for the statement would spend the default 10 seconds on each
+            // caller it takes, of the 60 the test has.
+            "run_statement" => json!({"compute": "etl", "text": "SELECT 1", "wait_timeout": 0}),
             "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
             "create_catalog" | "create_schema" => json!({"name": "walked"}),
             "rename_object" => json!({"name": "walked"}),
