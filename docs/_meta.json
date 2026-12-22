@@ -1,5 +1,8 @@
 {
   "index": "Introduction",
+  "quickstart": "Quickstart",
+  "concepts": "Concepts",
+  "security": "Security",
   "agents": "Agents",
   "reference": "Reference"
 }
